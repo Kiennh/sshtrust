@@ -166,3 +166,53 @@ func TestKeycloakDirectory(t *testing.T) {
 		}
 	}
 }
+
+// L-2: the same secret file reached through another spelling, a symlink or
+// a hard link is refused.
+func TestKeycloakDirectorySecretDistinct(t *testing.T) {
+	prov := "  provisioner:\n    client_id: sshtrust-provisioner\n    client_secret_file: /run/secrets/prov\n"
+	for _, alias := range []string{"/run//secrets/prov", "/run/secrets/./prov", "/run/x/../secrets/prov", "/run/secrets/prov/"} {
+		if _, err := loadBody(t, prov+"  directory:\n    client_id: sshtrust-directory\n    client_secret_file: "+alias+"\n"); err == nil ||
+			!strings.Contains(err.Error(), "file secret của keycloak.provisioner") {
+			t.Errorf("alias %q: err = %v", alias, err)
+		}
+	}
+
+	dir := t.TempDir()
+	provFile := filepath.Join(dir, "prov")
+	if err := os.WriteFile(provFile, []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "dir")
+	os.WriteFile(other, []byte("s"), 0o600)
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(provFile, link); err != nil {
+		t.Fatal(err)
+	}
+	hard := filepath.Join(dir, "hard")
+	if err := os.Link(provFile, hard); err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(dirFile string) *CA {
+		c := &CA{}
+		c.Keycloak.Provisioner.ClientID, c.Keycloak.Provisioner.ClientSecretFile = "p", provFile
+		c.Keycloak.Directory.ClientID, c.Keycloak.Directory.ClientSecretFile = "d", dirFile
+		return c
+	}
+	for _, same := range []string{link, hard} {
+		if err := cfg(same).CheckSecretFilesDistinct(); err == nil {
+			t.Errorf("%s: same file accepted", same)
+		}
+	}
+	for _, ok := range []string{other, filepath.Join(dir, "missing")} {
+		if err := cfg(ok).CheckSecretFilesDistinct(); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	// Only one feature on: nothing to compare.
+	c := cfg(link)
+	c.Keycloak.Provisioner.ClientID, c.Keycloak.Provisioner.ClientSecretFile = "", ""
+	if err := c.CheckSecretFilesDistinct(); err != nil {
+		t.Error(err)
+	}
+}

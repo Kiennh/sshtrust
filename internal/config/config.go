@@ -294,11 +294,32 @@ func (c *CA) validateDirectory() error {
 	if !filepath.IsAbs(d.ClientSecretFile) || strings.ContainsAny(d.ClientSecretFile, "\x00\n\r") {
 		return fmt.Errorf("keycloak.directory.client_secret_file phải là đường dẫn tuyệt đối")
 	}
-	if d.ClientSecretFile == c.Keycloak.Provisioner.ClientSecretFile {
+	// Lexical check (L-2); symlinks/hard links are caught at startup by
+	// CheckSecretFilesDistinct.
+	if p := c.Keycloak.Provisioner.ClientSecretFile; p != "" && filepath.Clean(d.ClientSecretFile) == filepath.Clean(p) {
 		return fmt.Errorf("keycloak.directory.client_secret_file không được trùng file secret của keycloak.provisioner")
 	}
 	if _, err := keycloakadmin.AdminBaseURL(c.Keycloak.Issuer); err != nil {
 		return fmt.Errorf("keycloak.issuer %q (bắt buộc hợp lệ khi bật keycloak.directory): %w", c.Keycloak.Issuer, err)
+	}
+	return nil
+}
+
+// CheckSecretFilesDistinct fails if keycloak.directory and
+// keycloak.provisioner point at the same secret file through symlinks, hard
+// links or path tricks that validateDirectory cannot see (L-2). Missing
+// files are not an error here (the CA warns about them separately).
+func (c *CA) CheckSecretFilesDistinct() error {
+	if !c.UserDirectory() || !c.NodeClientProvisioning() {
+		return nil
+	}
+	a, errA := os.Stat(c.Keycloak.Directory.ClientSecretFile)
+	b, errB := os.Stat(c.Keycloak.Provisioner.ClientSecretFile)
+	if errA != nil || errB != nil {
+		return nil
+	}
+	if os.SameFile(a, b) {
+		return fmt.Errorf("keycloak.directory.client_secret_file và keycloak.provisioner.client_secret_file là cùng một file: hai client phải có secret riêng (directory chỉ view-users, provisioner có manage-clients)")
 	}
 	return nil
 }

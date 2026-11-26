@@ -31,6 +31,11 @@ func main() {
 	if err != nil {
 		fatal(log, "config", err)
 	}
+	// Same secret file for directory and provisioner (symlink/hard link):
+	// a configuration error, refused like every other invalid config.
+	if err := cfg.CheckSecretFilesDistinct(); err != nil {
+		fatal(log, "config", err)
+	}
 	// Risky but permitted settings (e.g. wildcard host rules shared by nodes).
 	cfg.LogWarnings(log)
 
