@@ -159,4 +159,55 @@ describe('createApi', () => {
       await expect(api.createInstallSession('s1')).rejects.toMatchObject({ status, message: 'thông điệp từ CA' });
     }
   });
+
+  it('searchDirectoryUsers: GET đúng đường dẫn, q được mã hóa, limit và signal được truyền', async () => {
+    const users = [{ username: 'kien', display_name: 'Nguyễn Kiên', email: 'kien@example.com' }];
+    const { api, calls } = setup(() => jsonRes(users));
+    const ctrl = new AbortController();
+    const r = await api.searchDirectoryUsers('Nguyễn K&x=1#', 10, ctrl.signal);
+    expect(r).toEqual(users);
+    const u = new URL(calls[0]!.url);
+    expect(u.pathname).toBe('/v1/admin/directory/users');
+    expect(u.searchParams.get('q')).toBe('Nguyễn K&x=1#');
+    expect(u.searchParams.get('limit')).toBe('10');
+    expect(u.searchParams.has('x')).toBe(false);
+    expect(calls[0]!.url).not.toContain('#');
+    expect(calls[0]!.init.method).toBe('GET');
+    expect(calls[0]!.init.signal).toBe(ctrl.signal);
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('searchDirectoryUsers: bỏ qua limit khi không truyền', async () => {
+    const { api, calls } = setup(() => jsonRes([]));
+    await api.searchDirectoryUsers('ki');
+    expect(new URL(calls[0]!.url).searchParams.has('limit')).toBe(false);
+  });
+
+  it('searchDirectoryUsers: 429 mang Retry-After, 409/502 là ApiError', async () => {
+    const { api } = setup(() => jsonRes({ error: 'quá nhanh' }, 429, { 'Retry-After': '7' }));
+    await expect(api.searchDirectoryUsers('ki')).rejects.toMatchObject({ status: 429, retryAfter: 7 });
+    for (const status of [409, 502]) {
+      const { api: a } = setup(() => jsonRes({ error: 'x' }, status));
+      await expect(a.searchDirectoryUsers('ki')).rejects.toMatchObject({ status });
+    }
+  });
+
+  it('searchDirectoryUsers: hủy request không bị báo thành lỗi mất kết nối', async () => {
+    const ctrl = new AbortController();
+    const { api } = setup(() => {
+      ctrl.abort();
+      throw new DOMException('aborted', 'AbortError');
+    });
+    const err = await api.searchDirectoryUsers('ki', 10, ctrl.signal).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(ApiError);
+    expect((err as Error).name).toBe('AbortError');
+  });
+
+  it('createGrant: 400/502 của CA (không có trên Keycloak, vô hiệu hóa) giữ nguyên thông điệp', async () => {
+    const { api } = setup(() => jsonRes({ error: 'người dùng "x" không có trên Keycloak' }, 400));
+    await expect(api.createGrant({ server_id: 's', account: 'a', subject_type: 'user', subject: 'x' })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('không có trên Keycloak'),
+    });
+  });
 });

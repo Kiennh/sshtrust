@@ -7,6 +7,7 @@ import type {
   CertFilter,
   CertPage,
   Device,
+  DirectoryUser,
   Features,
   DeviceFilter,
   Grant,
@@ -25,10 +26,13 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Giây chờ theo header Retry-After (429); vắng nếu CA không gửi hoặc trình duyệt không đọc được (CORS). */
+  readonly retryAfter?: number;
+  constructor(status: number, message: string, retryAfter?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -64,11 +68,11 @@ export function createApi(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch: typeof fetch = opts.fetchImpl ?? ((...a) => fetch(...a));
 
-  async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     const token = await opts.getToken();
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
-    const init: RequestInit = { method, headers, credentials: 'omit', cache: 'no-store' };
+    const init: RequestInit = { method, headers, credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
@@ -76,7 +80,9 @@ export function createApi(opts: ClientOptions) {
     let res: Response;
     try {
       res = await doFetch(base + path, init);
-    } catch {
+    } catch (e) {
+      // Bị hủy chủ động (gõ tiếp): để nơi gọi nhận lỗi hủy gốc, không báo "mất kết nối".
+      if (signal?.aborted) throw e;
       throw new ApiError(0, 'Không kết nối được tới CA. Kiểm tra mạng, địa chỉ CA và cấu hình CORS.');
     }
     if (!res.ok) {
@@ -87,13 +93,14 @@ export function createApi(opts: ClientOptions) {
         parsed = null;
       }
       if (res.status === 401) opts.onUnauthorized?.();
-      throw new ApiError(res.status, messageFor(res.status, parsed));
+      const ra = Number(res.headers.get('Retry-After'));
+      throw new ApiError(res.status, messageFor(res.status, parsed), Number.isFinite(ra) && ra > 0 ? ra : undefined);
     }
     return res;
   }
 
-  async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await send(method, path, body);
+  async function json<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const res = await send(method, path, body, signal);
     try {
       return (await res.json()) as T;
     } catch {
@@ -136,6 +143,13 @@ export function createApi(opts: ClientOptions) {
     userAccess: (username: string) =>
       json<UserAccess>('GET', `/v1/admin/users/${enc(username)}/access`),
     revokeUser: (sub: string) => none('POST', `/v1/admin/users/${enc(sub)}/revoke`),
+
+    /**
+     * Thư mục người dùng Keycloak (cần features.user_directory). q: 2..64 ký tự đã kiểm tra ở nơi gọi;
+     * limit 1..20 (CA mặc định 10). `signal` để hủy khi người dùng gõ tiếp.
+     */
+    searchDirectoryUsers: (q: string, limit?: number, signal?: AbortSignal) =>
+      json<DirectoryUser[]>('GET', '/v1/admin/directory/users' + buildQuery({ q, limit }), undefined, signal),
 
     // devices
     listDevices: (f: DeviceFilter = {}) =>

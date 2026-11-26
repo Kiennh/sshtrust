@@ -2,9 +2,12 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { errorMessage } from '../api/client';
 import type { Server, SubjectType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
+import { useFeatures } from '../auth/useFeatures';
 import { isoToLocalInput, localInputToISO } from '../lib/auditFilter';
+import { resolveSubject } from '../lib/directorySearch';
 import { useAsync } from '../lib/useAsync';
 import { grantWarnings, validateSubject } from '../lib/validate';
+import { UserPicker } from './UserPicker';
 import { Alert, Check, ErrorBox, Field, Modal, ctl } from './ui';
 
 export interface GrantDraft {
@@ -26,7 +29,12 @@ export function GrantForm({ servers, draft, onClose }: Props) {
   const [serverId, setServerId] = useState(draft?.serverId ?? '');
   const [account, setAccount] = useState(draft?.account ?? '');
   const [subjectType, setSubjectType] = useState<SubjectType>(draft?.subjectType ?? 'user');
+  // `subject`: ô nhập tự do (nhóm, hoặc người dùng khi CA chưa bật thư mục). `picked`: người dùng đã chọn từ
+  // thư mục Keycloak; prefill từ draft (nút "Cấp" trong ma trận) coi như đã chọn, server vẫn kiểm tra lại.
   const [subject, setSubject] = useState(draft?.subject ?? '');
+  const [picked, setPicked] = useState(draft?.subjectType !== 'group' ? (draft?.subject ?? '') : '');
+  const { features } = useFeatures();
+  const directory = features?.user_directory === true;
   const [expires, setExpires] = useState('');
   const [reason, setReason] = useState('');
   const [ack, setAck] = useState(false);
@@ -43,7 +51,8 @@ export function GrantForm({ servers, draft, onClose }: Props) {
     const errs: Record<string, string> = {};
     if (!server) errs.server = 'Chọn server.';
     if (!account || !server?.accounts.includes(account)) errs.account = 'Chọn account của server.';
-    const subjectMsg = validateSubject(subjectType, subject.trim());
+    const resolved = resolveSubject({ directory, type: subjectType, picked, free: subject });
+    const subjectMsg = resolved.pickError ?? validateSubject(subjectType, resolved.subject);
     if (subjectMsg) errs.subject = subjectMsg;
     const expISO = localInputToISO(expires);
     if (expires && !expISO) errs.expires = 'Thời gian không hợp lệ.';
@@ -59,7 +68,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
         server_id: server.id,
         account,
         subject_type: subjectType,
-        subject: subject.trim(),
+        subject: resolved.subject,
         ...(expISO ? { expires_at: expISO } : {}),
         ...(reason.trim() ? { reason: reason.trim() } : {}),
       });
@@ -116,27 +125,45 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 Nhóm (role Keycloak)
               </Check>
             </fieldset>
-            <Field
-              label={subjectType === 'user' ? 'Username' : 'Tên role/nhóm (vd. dev-team)'}
-              error={errors.subject}
-              className="col-sm-7"
-            >
-              <input
-                className={ctl(errors.subject)}
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                list={subjectType === 'user' ? 'known-users' : undefined}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              {subjectType === 'user' && (
-                <datalist id="known-users">
-                  {users.data?.map((u) => (
-                    <option key={u.sub} value={u.username} />
-                  ))}
-                </datalist>
-              )}
-            </Field>
+            {directory && subjectType === 'user' ? (
+              <div className="col-sm-7">
+                <UserPicker
+                  label="Người dùng (chọn từ Keycloak)"
+                  value={picked}
+                  onChange={(u) => {
+                    setPicked(u);
+                    if (u) setErrors((e) => ({ ...e, subject: '' }));
+                  }}
+                  error={errors.subject}
+                />
+              </div>
+            ) : (
+              <Field
+                label={subjectType === 'user' ? 'Username' : 'Tên role/nhóm (vd. dev-team)'}
+                error={errors.subject}
+                className="col-sm-7"
+              >
+                <input
+                  className={ctl(errors.subject)}
+                  value={subject}
+                  onChange={(e) => {
+                    setSubject(e.target.value);
+                    // Nếu thư mục bật sau khi đã gõ tay, không giữ lại giá trị prefill cũ như thể đã chọn.
+                    if (subjectType === 'user') setPicked('');
+                  }}
+                  list={subjectType === 'user' ? 'known-users' : undefined}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {subjectType === 'user' && (
+                  <datalist id="known-users">
+                    {users.data?.map((u) => (
+                      <option key={u.sub} value={u.username} />
+                    ))}
+                  </datalist>
+                )}
+              </Field>
+            )}
           </div>
           <div className="row g-3 mb-3">
             <Field label="Hạn (tùy chọn)" error={errors.expires} className="col-sm-5">

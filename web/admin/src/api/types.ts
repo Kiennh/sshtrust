@@ -64,6 +64,18 @@ export interface Features {
   public_url?: string;
   /** true khi CA bật keycloak.provisioner và có public_url: dùng được lệnh cài một dòng (install-sessions). */
   install_sessions?: boolean;
+  /**
+   * true khi CA bật keycloak.directory: GET /v1/admin/directory/users dùng được và POST /v1/admin/grants
+   * (subject_type=user) chỉ nhận username có thật, đang bật trên Keycloak. false/vắng: ô nhập username tự do.
+   */
+  user_directory?: boolean;
+}
+
+/** GET /v1/admin/directory/users: người dùng Keycloak đang bật (không có service account). */
+export interface DirectoryUser {
+  username: string;
+  display_name?: string;
+  email?: string;
 }
 
 /**

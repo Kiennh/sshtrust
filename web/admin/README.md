@@ -68,7 +68,7 @@ npm run build    # tsc --noEmit + vite build => dist/
 | --- | --- | --- |
 | `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
 | `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
-| `/grants` | Ma trận account x chủ thể theo server; xem theo user/nhóm; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý) |
+| `/grants` | Ma trận account x chủ thể theo server; xem theo user/nhóm; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
 | `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt, thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
@@ -89,6 +89,13 @@ Ghi chú:
     (kèm dry-run) dựng bởi `src/lib/installCommand.ts`, giá trị chỉ nhận `[A-Za-z0-9._:-]`, lạ thì không hiện lệnh;
     chưa có `node_client` thì báo cần đặt trước; secret đặt vào file trên server, không qua portal.
   - Cả hai luồng có mục "Gỡ cài đặt" (`--uninstall` từ `/install.sh`).
+- Form "Thêm quyền": khi `GET /v1/admin/features` có `user_directory: true` và loại chủ thể là "Người dùng", ô Username
+  thành combobox (`UserPicker`, logic thuần ở `src/lib/directorySearch.ts`): gõ >= 2 ký tự, debounce 250ms, hủy/bỏ
+  kết quả cũ khi gõ tiếp, gọi `GET /v1/admin/directory/users?q=&limit=10`. Bắt buộc chọn một mục (không submit được giá
+  trị gõ tự do; lỗi "Chọn người dùng từ danh sách."); prefill từ nút "Cấp" trong ma trận coi như đã chọn (CA vẫn kiểm
+  tra lại). Lỗi 429/502/409 hiện thông điệp tiếng Việt. `user_directory` tắt hoặc features chưa tải: giữ ô nhập tự do
+  + gợi ý từ `GET /v1/admin/users`; loại "Nhóm" không đổi. Tab "Theo người dùng / nhóm" luôn là ô nhập tự do (để xem/
+  thu hồi grant của user đã bị xóa khỏi Keycloak).
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,

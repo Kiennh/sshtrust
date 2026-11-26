@@ -18,3 +18,7 @@ legend.form-label { font-size: inherit; padding: 0; }
 /* hộp thoại: <dialog> native, bố cục do .modal-dialog / .modal-content của Tabler */
 dialog.native-modal { width: 100%; max-width: 100vw; max-height: 100vh; padding: 0; border: 0; background: transparent; color: var(--tblr-body-color); overflow: auto; }
 dialog.native-modal::backdrop { background: rgb(0 0 0 / 0.5); }
+
+/* ô chọn người dùng từ thư mục Keycloak: danh sách nằm trong luồng (không absolute) để không bị hộp thoại cắt */
+.picker-list { max-height: 14rem; overflow-y: auto; }
+.picker-list .list-group-item-action { cursor: pointer; }
