@@ -42,17 +42,65 @@ export SSHTRUST_ISSUER=http://keycloak:8080/realms/evg-dev
 bin/sshtrust login            # user: kien / kien
 bin/sshtrust enroll           # thiết bị ở trạng thái pending
 # duyệt thiết bị (kien thuộc nhóm /sshtrust/admins):
-TOKEN=...                     # access token của admin
-curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8443/v1/admin/devices/<device-id>/approve
-bin/sshtrust cert
-ssh -p 2222 ubuntu-dev@localhost
+bin/sshtrust admin devices --status pending
+bin/sshtrust admin devices approve <device-id>
+bin/sshtrust connect          # chọn server; hoặc: bin/sshtrust ssh sshd-1
 ```
 
 Lưu ý stack dev:
 
-- Migration trong `migrations/` (kể cả `0003_servers_grants.sql` và `0004_audit_events.sql`) chỉ được Postgres chạy **khi volume dữ liệu còn trống**. Đã có stack cũ thì chạy `make down` (xóa volume, mất dữ liệu dev) rồi `make up`; nếu không CA sẽ lỗi vì thiếu bảng.
+- Migration trong `migrations/`: volume Postgres trống thì tự áp lúc khởi tạo; DB dev **đã có sẵn** thì chạy `make migrate` (áp các file chưa áp, ghi bảng `schema_migrations`, chạy lại an toàn, không cần `make down`). Nếu 0005 báo `node_client` dùng chung cho nhiều server, đặt `node_client = ''` cho các server thừa (`UPDATE servers SET node_client = '' WHERE name = '...'`) rồi chạy lại.
 - Realm Keycloak cũng chỉ được import khi khởi tạo: client mới trong `deploy/keycloak/evg-dev-realm.json` (ví dụ `sshtrust-admin` cho admin portal ở `http://localhost:5173`) cần `make down` rồi `make up`.
 - `sshtrust-node` trong container sshd đăng nhập Keycloak bằng service account `sshtrust-node-dev` (secret dev trong realm), tự sinh `/etc/ssh/sshtrust/principals/ubuntu-dev` (nội dung `sshd-1:ubuntu-dev`) và gửi log đăng nhập về CA (`docker compose -f deploy/docker-compose.yml logs sshd`). Cấu hình prod: `deploy/README-node.md`.
+
+## Quản lý server, tài khoản và quyền truy cập
+
+Quyền SSH được quản lý trong CA, không sửa tay trên server:
+
+- **Server**: tên, hostname, port, môi trường (`dev|staging|prod`), các **account** đăng nhập trên server, và `node_client` (client Keycloak của `sshtrust-node` trên máy đó).
+- **Quyền (grant)**: cho một **người dùng** hoặc một **nhóm** (role Keycloak `/ssh/<role>`) vào một account của một server, có thể kèm hạn và lý do. Chứng chỉ mang principal `<server>:<account>`.
+- **Xóa quyền**: xóa grant (hoặc bớt account, xóa server) sẽ đưa chứng chỉ còn hạn mang principal đó vào KRL; người dùng xin lại chứng chỉ sẽ không còn principal đó. `sshtrust-node` đồng bộ file principals (`/etc/ssh/sshtrust/principals/<account>`) từ CA mỗi phút.
+- Server `prod` và account `root` là nhạy cảm: TTL ngắn, cần MFA (step-up), không cấp cho khóa phần mềm ở `prod`.
+
+Admin (nhóm `/sshtrust/admins`) quản lý ở hai nơi:
+
+| Nơi | Cách dùng |
+| --- | --- |
+| Admin portal (`web/admin`) | `cd web/admin && npm install && npm run dev` → http://localhost:5173. Màn hình: Servers, Quyền, Người dùng, Thiết bị, Chứng chỉ, **Log truy cập**. Xem `web/admin/README.md`. |
+| CLI | `sshtrust admin servers add --name sshd-1 --host localhost --port 2222 --env dev --account ubuntu-dev`<br>`sshtrust admin grant add --server sshd-1 --account ubuntu-dev --user kien --expires 8h`<br>`sshtrust admin grant rm <id>`, `sshtrust admin devices approve <id>`, `sshtrust admin access <user>` |
+
+Dev có sẵn server `sshd-1` và quyền nhóm `dev-team` → `sshd-1:ubuntu-dev` (seed trong `configs/ca.dev.yaml`).
+
+### Log truy cập
+
+CA ghi audit cho cấp/từ chối chứng chỉ, thao tác quản trị và thiết bị. Nếu `sshtrust-node` chạy với `-ship-logins` (xem `deploy/README-node.md`), các lần **đăng nhập SSH thật** cũng được gửi về; CA đánh dấu `verified` khi serial và `KeyID` khớp chứng chỉ đã cấp.
+
+- Admin: màn hình **Log truy cập** trong portal (lọc theo người dùng, server, account, thiết bị, serial, thời gian; xuất CSV), hoặc `sshtrust admin audit --user kien --server sshd-1 --since 24h`.
+- Người dùng xem log của chính mình: `sshtrust log`.
+- Thời gian lưu: `audit.retention_days`.
+
+## Dùng hằng ngày (client desktop)
+
+```bash
+sshtrust servers                 # server mình được vào (tên, env, account, cần MFA?)
+sshtrust connect                 # chọn server/account bằng bộ chọn: gõ để lọc, ↑/↓, Enter
+sshtrust ssh sshd-1              # hoặc: sshtrust ssh ubuntu-dev@sshd-1 -- -L 8080:localhost:80
+sshtrust cert -s sshd-1:ubuntu-dev   # chỉ xin chứng chỉ, không mở ssh
+sshtrust log                     # lịch sử truy cập của mình
+```
+
+`sshtrust ssh` tự xin chứng chỉ khi thiếu hoặc sắp hết hạn, rồi chạy `ssh` thật.
+
+**Autocomplete** (tên lệnh, cờ, server, account; đọc cache cục bộ nên nhanh, không gọi mạng):
+
+```bash
+source <(sshtrust completion bash)          # bash; thêm vào ~/.bashrc
+sshtrust completion zsh > "${fpath[1]}/_sshtrust"   # zsh
+sshtrust completion fish > ~/.config/fish/completions/sshtrust.fish
+sshtrust completion powershell | Out-String | Invoke-Expression   # PowerShell
+```
+
+**Dùng `ssh <tên-server>.sshtrust` thuần OpenSSH** (kèm autocomplete của shell cho `ssh`; hậu tố `.sshtrust` để alias không bao giờ trùng host thật, ví dụ `ssh sshd-1.sshtrust`): chạy `sshtrust sync-config --install` (hỏi xác nhận, sao lưu `~/.ssh/config`, thêm `Include ~/.sshtrust/ssh_config` ở đầu file; từ chối nếu một `Host` có sẵn trùng alias). Chứng chỉ không tự gia hạn theo cách này; hết hạn thì chạy `sshtrust cert -s <server>`.
 
 ## Client macOS
 
