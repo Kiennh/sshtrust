@@ -4,13 +4,21 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+# Production: bắt buộc https (node từ chối http:// nếu không có -insecure-dev).
 Environment=SSHTRUST_CA_URL=https://sshtrust.evgcorp.net
+# Khuyến nghị: ghim User CA (lấy bằng: ssh-keygen -l -f user_ca.pub). Không đặt = chỉ cảnh báo.
+#Environment=SSHTRUST_USER_CA_FINGERPRINT=SHA256:...
+# Thư mục riêng cho file do node quản lý (sshd_config trỏ vào đây: deploy/sshd/sshtrust.conf).
+# '+' = chạy ngoài sandbox, tạo thư mục trước khi dựng namespace ProtectSystem.
+ExecStartPre=+/usr/bin/install -d -m 0755 /etc/ssh/sshtrust
 ExecStart=/usr/local/bin/sshtrust-node
 Restart=always
 RestartSec=5
 ProtectSystem=strict
-ReadWritePaths=/etc/ssh
+ReadWritePaths=/etc/ssh/sshtrust
 NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
 
 [Install]
 WantedBy=multi-user.target

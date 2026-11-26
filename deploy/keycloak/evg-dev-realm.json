@@ -10,6 +10,7 @@
     {
       "clientId": "sshtrust-client",
       "name": "SSHTrust client (desktop + mobile)",
+      "description": "DEV ONLY - realm import cho moi truong dev, khong dung o production",
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
@@ -19,7 +20,7 @@
         "oauth2.device.authorization.grant.enabled": "true",
         "access.token.lifespan": "300"
       },
-      "defaultClientScopes": ["openid", "profile", "email"],
+      "defaultClientScopes": ["openid", "profile", "email", "basic", "acr"],
       "optionalClientScopes": ["offline_access"],
       "protocolMappers": [
         {
@@ -39,11 +40,37 @@
     {
       "clientId": "sshtrust-ca",
       "name": "SSHTrust CA (resource server)",
+      "description": "DEV ONLY - secret dev, khong dung o production",
       "publicClient": false,
       "bearerOnly": false,
       "standardFlowEnabled": false,
       "serviceAccountsEnabled": true,
       "secret": "dev-only-change-me"
+    },
+    {
+      "clientId": "sshtrust-node-dev",
+      "name": "SSHTrust node (dev, service account)",
+      "description": "DEV ONLY - secret dev, khong dung o production. Node xin host cert qua client credentials; azp = sshtrust-node-dev khop policy.hosts trong configs/ca.dev.yaml",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "dev-only-node-secret",
+      "attributes": { "access.token.lifespan": "300" },
+      "defaultClientScopes": ["profile", "email", "basic"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "aud-sshtrust-ca",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "sshtrust-ca", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
     }
   ],
   "users": [
@@ -55,6 +82,7 @@
       "firstName": "Kien",
       "lastName": "Dev",
       "credentials": [ { "type": "password", "value": "kien", "temporary": false } ],
+      "realmRoles": ["default-roles-evg-dev", "offline_access"],
       "groups": ["/ssh/dev-team", "/sshtrust/admins"]
     }
   ]

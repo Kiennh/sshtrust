@@ -11,7 +11,7 @@ services:
       POSTGRES_DB: sshtrust
     volumes:
       - ../migrations:/docker-entrypoint-initdb.d:ro
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sshtrust"]
       interval: 3s
@@ -26,7 +26,7 @@ services:
       KC_HOSTNAME: http://keycloak:8080   # thêm "127.0.0.1 keycloak" vào /etc/hosts
     volumes:
       - ./keycloak/evg-dev-realm.json:/opt/keycloak/data/import/evg-dev-realm.json:ro
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
 
   vault:
     image: hashicorp/vault:1.18
@@ -34,7 +34,7 @@ services:
     environment:
       VAULT_DEV_ROOT_TOKEN_ID: dev-root
       VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
-    ports: ["8200:8200"]
+    ports: ["127.0.0.1:8200:8200"]
 
   ca:
     build: { context: .., dockerfile: Dockerfile }
@@ -45,12 +45,15 @@ services:
     volumes:
       - ../configs/ca.dev.yaml:/etc/sshtrust/ca.yaml:ro
       - ./dev-secrets:/secrets:ro
-    ports: ["8443:8443"]
+    ports: ["127.0.0.1:8443:8443"]
 
   # Máy chủ SSH thử nghiệm: đăng nhập bằng chứng chỉ, không có authorized_keys.
   sshd:
     build: { context: .., dockerfile: deploy/sshd/Dockerfile }
+    # Hostname khớp mẫu policy.hosts "*.dev.evg.internal" (configs/ca.dev.yaml) cho client
+    # sshtrust-node-dev; dùng khi node xin host cert (POST /v1/hosts/sign).
+    hostname: sshd-1.dev.evg.internal
     environment:
-      SSHTRUST_CA_URL: http://ca:8443
+      SSHTRUST_CA_URL: http://ca:8443   # DEV ONLY: http, entrypoint truyền -insecure-dev
     depends_on: [ca]
-    ports: ["2222:22"]
+    ports: ["127.0.0.1:2222:22"]
