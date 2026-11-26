@@ -23,7 +23,7 @@ Hiện chưa có test: `internal/api`, `internal/authn`, `internal/registry` (Me
 
 ## Quy tắc
 - Test tất định, không phụ thuộc mạng ngoài hay giờ thực (tiêm đồng hồ nếu mã cho phép; nếu không thì ghi nhận cho lead).
-- Chạy `go test -race ./...` và `make lint`; báo cáo coverage trước/sau cho từng package (`go test -cover`). Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
+- Chạy `go test -race ./...` và `make lint`; báo cáo coverage trước/sau cho từng package (`go test -cover`). Xong việc KHÔNG tự commit: kết thúc báo cáo bằng khối "Yêu cầu commit" (mẫu và quy tắc ở mục "Commit" trong CLAUDE.md; sửa lỗi = mục riêng) để lead giao `committer`.
 
 ## Báo cáo
 Test đã thêm, coverage thay đổi, bug/khó test tìm thấy (file:dòng), việc dở.

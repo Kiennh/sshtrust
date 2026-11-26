@@ -20,7 +20,7 @@ Chỉ `web/admin/`. Giao diện bằng tiếng Việt; code và tên biến bằ
 ## Cách làm
 - Đủ lint + typecheck + build (`npm run build`) trước khi báo xong; thêm test cho logic không tầm thường.
 - Không đụng vào Makefile/CI; cần tích hợp CI thì đề nghị lead giao `node-devops`.
-- Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
+- Xong việc KHÔNG tự commit: kết thúc báo cáo bằng khối "Yêu cầu commit" (mẫu và quy tắc ở mục "Commit" trong CLAUDE.md; sửa lỗi = mục riêng) để lead giao `committer`.
 
 ## Báo cáo
 Đã đổi gì, màn hình nào dùng API thật/mock, endpoint còn thiếu, kết quả build/test.

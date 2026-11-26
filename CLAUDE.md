@@ -24,17 +24,27 @@ Lead (phiên chính) điều phối; mỗi agent sở hữu một vùng thư m�
 | `mobile-dev` | sonnet | `apple/` (Swift package `SSHTrustKit`, app macOS), `mobile/ios`, `mobile/android` | Một nền tảng mỗi lượt; PoP phải khớp test vector `internal/api/testdata/pop_vectors.json`. Khóa phần mềm, chỉ dùng nội bộ (chưa có Apple Developer account) |
 | `test-engineer` | haiku | chỉ `*_test.go`, `testdata` | Không sửa mã production |
 | `ops-runner` | haiku | không sở hữu thư mục | Chạy `make lint test`/`clients`, đo coverage, sửa định dạng cơ học; không sửa logic |
+| `committer` | haiku | không sở hữu thư mục | Chỉ commit theo "Yêu cầu commit" (xác minh diff, chạy kiểm tra, commit riêng từng yêu cầu); không sửa mã, không push |
 
 Nguyên tắc chọn model: logic mật mã/chính sách/thiết kế hệ thống → opus; cài đặt tính năng thông thường → sonnet; viết test, chạy lệnh, việc lặp lại dễ → haiku. Test do haiku viết mà lộ bug ở mã bảo mật thì giao lại cho `ca-backend` (opus) sửa và `security-reviewer` xem.
 
 Quy tắc phối hợp: hai agent ghi mã không chạy song song trên cùng thư mục; cần đổi ngoài vùng thì báo lead.
 
-## Commit (agent tự commit để lưu vết; không push)
+## Commit (agent `committer` thực hiện, để lưu vết; không push)
 
-- **Xong việc thì agent tự commit** phần mình đã sửa, sau khi kiểm tra của vùng mình qua (Go: `make lint test`; `web/admin`: `npm run lint && npm test && npm run build`). Kiểm tra đỏ thì không commit, báo lead. Không push; push và PR do lead hoặc người dùng quyết định.
-- **Sửa lỗi là commit riêng**, không `--amend`, không squash vào commit tính năng trước đó. Lỗi từ rà soát bảo mật, test đỏ hay bug: mỗi mục (hoặc nhóm cùng nguyên nhân) một commit; message nêu mã phát hiện và cách sửa (vd `Node: dừng khi RevokedKeys nằm trong khối Match (H1)`). Tính năng mới và sửa lỗi không chung commit.
-- **Chỉ commit file của mình, theo đường dẫn**: `git add <đường-dẫn>` rồi `git commit <đường-dẫn> -m ...`. Cấm `git add -A`/`git add .`, `git commit -a`, `--amend`, rebase, reset, `checkout --`, `stash`, hoặc bất cứ lệnh nào làm mất hay gộp thay đổi chưa commit của người khác.
-- **File đã có thay đổi chưa commit không phải của mình** (xem `git diff <file>` trước khi add): không commit file đó, báo lead (cắt từng hunk dễ nhầm). Gặp `index.lock` thì chờ vài giây rồi thử lại, đừng xóa file lock.
-- **Message**: tiếng Việt, dạng `<Vùng>: <mô tả ngắn>` như lịch sử (vd `CA: ...`, `Node: ...`, `Admin portal: ...`), thân commit giải thích vì sao khi không hiển nhiên. Thêm dòng attribution theo quy ước harness nếu có.
-- **Báo cáo cuối** liệt kê hash và tiêu đề từng commit (`git log --oneline -n`), việc nào chưa commit và vì sao.
-- Agent chỉ đọc (`security-reviewer`) không commit. `ops-runner` chỉ commit sửa định dạng/đồng bộ tài liệu mình đã làm, mỗi loại một commit `Định dạng: ...` / `Tài liệu: ...`. File dùng chung (`CLAUDE.md`, `README.md` gốc, `.claude/`) do lead commit.
+Agent ghi mã **không tự commit**: subagent không gọi được agent khác, nên việc commit đi qua lead và agent `committer` (haiku, chỉ có Read/Grep/Glob/Bash, không sửa được file).
+
+- **Quy trình:** agent ghi mã xong việc và kiểm tra của vùng mình qua → kết thúc báo cáo bằng khối **"Yêu cầu commit"** → lead giao nguyên khối đó cho `committer` → `committer` xác minh diff, chạy kiểm tra, tạo commit rồi báo hash. Lead đọc `git log --oneline` để xác nhận trước khi nói với người dùng là đã commit.
+- **Mẫu "Yêu cầu commit"** (mỗi nhóm thay đổi một mục; thứ tự mục = thứ tự commit):
+  ```
+  Yêu cầu commit
+  1. Vùng: Node | Loại: tính năng | sửa lỗi (H1)
+     Đường dẫn: deploy/install-node.sh deploy/installtest/ ...
+     Message: <tiêu đề> + <thân tùy chọn>
+     Kiểm tra đã chạy: make lint test → xanh
+  ```
+- **Sửa lỗi là commit riêng**, không `--amend`, không squash vào commit tính năng trước đó. Lỗi từ rà soát bảo mật, test đỏ hay bug: mỗi mục (hoặc nhóm cùng nguyên nhân) một mục "Yêu cầu commit" riêng; message nêu mã phát hiện và cách sửa (vd `Node: dừng khi RevokedKeys nằm trong khối Match (H1)`). Tính năng mới và sửa lỗi không chung commit.
+- **Kiểm tra trước khi commit:** Go `make lint test`; `web/admin` `npm run lint && npm test && npm run build`; chỉ `.md` thì không cần. Đỏ thì không commit, báo lại cho agent/lead.
+- **Phạm vi:** `committer` chỉ commit đúng đường dẫn trong yêu cầu, qua `git add -- <đường-dẫn>` và `git commit -m ... -- <đường-dẫn>`. Cấm `add -A`/`add .`, `commit -a`, `--amend`, rebase, reset, `checkout --`, `stash`, `clean`, push. File đã có thay đổi chưa commit không thuộc yêu cầu (của người dùng hay phiên khác): không commit file đó, báo lại; không cắt từng hunk. Không bao giờ thêm `.env`, khóa, `deploy/dev-secrets/`, `deploy/.generated/`.
+- **Message:** tiếng Việt, dạng `<Vùng>: <mô tả ngắn>` như lịch sử (vd `CA: ...`, `Node: ...`, `Admin portal: ...`), thân giải thích vì sao khi không hiển nhiên. Dòng `Co-Authored-By` theo quy ước attribution của harness do bên yêu cầu ghi vào message; `committer` giữ nguyên, không tự thêm.
+- **Không push** (push và PR do lead hoặc người dùng quyết định). `security-reviewer` chỉ đọc, không có yêu cầu commit. File dùng chung (`CLAUDE.md`, `README.md` gốc, `.claude/`) do lead yêu cầu commit.

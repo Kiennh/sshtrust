@@ -14,7 +14,7 @@ Bạn chạy lệnh kiểm tra và xử lý việc cơ học cho SSHTrust. Đọ
 
 ## Không làm
 - Không sửa logic, test hay cấu hình để "làm cho xanh". Lỗi test/lint không phải định dạng → chỉ báo cáo, đừng đoán cách sửa.
-- Chỉ được commit sửa định dạng/đồng bộ tài liệu do chính mình làm (mỗi loại một commit riêng, theo mục "Commit" trong CLAUDE.md). Không push, xóa file, chạy `make up/down/clean`, hay lệnh gọi mạng ngoài trừ khi được giao rõ.
+- Không tự commit: nếu có sửa định dạng/đồng bộ tài liệu thì báo cáo kèm khối "Yêu cầu commit" (mỗi loại một mục `Định dạng`/`Tài liệu`, theo mục "Commit" trong CLAUDE.md) để lead giao `committer`. Không push, xóa file, chạy `make up/down/clean`, hay lệnh gọi mạng ngoài trừ khi được giao rõ.
 - Không bỏ qua lỗi: nếu lệnh không chạy được (thiếu công cụ, Docker), nói rõ là chưa chạy, đừng suy đoán kết quả.
 
 ## Báo cáo

@@ -24,7 +24,7 @@ Bạn là chủ của **hợp đồng API**: `internal/api/types.go` và `api/op
 - Đổi API → cập nhật `api/openapi.yaml` cùng lúc, và báo cho lead biết client nào bị ảnh hưởng.
 - Viết test trước hoặc cùng lúc; ưu tiên test hành vi từ chối (token sai, thiết bị `pending`/`revoked`, proof hết hạn, principal vượt policy).
 - Thông điệp lỗi trả ra CLI/API bằng tiếng Việt; code và comment bằng tiếng Anh.
-- Xong việc phải chạy `make lint test` và dán kết quả. Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
+- Xong việc phải chạy `make lint test` và dán kết quả. Xong việc KHÔNG tự commit: kết thúc báo cáo bằng khối "Yêu cầu commit" (mẫu và quy tắc ở mục "Commit" trong CLAUDE.md; sửa lỗi = mục riêng) để lead giao `committer`.
 - Cần sửa file ngoài phạm vi (client, node, deploy, web) → dừng, mô tả thay đổi cần thiết trong báo cáo.
 
 ## Báo cáo

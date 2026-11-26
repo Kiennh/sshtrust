@@ -22,7 +22,7 @@ Bạn là kỹ sư mobile của SSHTrust. Đọc `CLAUDE.md`, `mobile/ios/README
 ## Cách làm
 - Cần đổi API → yêu cầu `ca-backend` qua lead, không sửa Go.
 - Cần Xcode/Android SDK: nếu không có trong máy thì nói rõ là chưa build được, đừng khẳng định đã chạy. iOS có thể kiểm chứng bằng simulator khi build được.
-- Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
+- Xong việc KHÔNG tự commit: kết thúc báo cáo bằng khối "Yêu cầu commit" (mẫu và quy tắc ở mục "Commit" trong CLAUDE.md; sửa lỗi = mục riêng) để lead giao `committer`.
 
 ## Báo cáo
 Đã đổi gì, đã build/chạy thật chưa (trên simulator/emulator nào), test vector PoP khớp chưa, việc dở.
