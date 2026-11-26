@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# sshtrust-node installer. Served by the CA at GET /install.sh; the CA replaces the three
-# placeholders on the declaration lines below before serving the file. When the value still
-# starts with the "at-at" marker the file was run locally and the matching SSHTRUST_* variable
-# must be set instead.
+# sshtrust-node installer. The CA serves it in two forms and replaces placeholders in the file:
+#   GET /i/<token>   one-time link made by the admin portal: all six placeholders are replaced
+#                    (CA URL, token URL, User CA fingerprint, client id, server name, client
+#                    secret). This is the "session mode": no arguments, no variables, no prompt.
+#   GET /install.sh  generic: only the first three are replaced; the other three stay as the
+#                    "at-at" marker and count as "not set" (use it for --uninstall/--dry-run or a
+#                    manual install with SSHTRUST_* variables).
+# When a value still starts with the marker the file was run locally and the matching SSHTRUST_*
+# variable must be set instead.
 #
+#   curl -fsSL https://<ca>/i/<token> | sudo bash                      # one command, from the portal
 #   curl -fsSL https://<ca>/install.sh | sudo SSHTRUST_CLIENT_ID=... SSHTRUST_CLIENT_SECRET_FILE=... bash
 #   (do not pass the secret itself through SSHTRUST_CLIENT_SECRET: see README-node.md, "Secret")
 #   ... | sudo ... bash -s -- --dry-run      # print/verify only, write nothing
 #   ... | sudo bash -s -- --uninstall        # remove node, unit and sshd drop-in
+#
+# Supported: Ubuntu 20.04+, Rocky Linux 8/9 (and AlmaLinux/RHEL/CentOS 8/9); other systemd Linux
+# distributions run with a warning. Output: one line per step; details on failure or with
+# SSHTRUST_VERBOSE=1. The run ends with a result block (success or "LỖI ở bước ...", exit != 0).
 #
 # Full documentation: deploy/README-node.md ("Cài nhanh bằng một lệnh").
 set -euo pipefail
@@ -15,6 +25,18 @@ set -euo pipefail
 CA_URL="${SSHTRUST_CA_URL:-@@CA_URL@@}"
 TOKEN_URL="${SSHTRUST_TOKEN_URL:-@@TOKEN_URL@@}"
 USER_CA_FP="${SSHTRUST_USER_CA_FINGERPRINT:-@@USER_CA_FP@@}"
+CLIENT_ID_IN="${SSHTRUST_CLIENT_ID:-@@CLIENT_ID@@}"
+SERVER_IN="${SSHTRUST_SERVER:-@@SERVER@@}"
+# Remember whether tracing was on, then switch it off before the secret line is executed: with
+# xtrace the assignment below (and later uses of the value) would be printed to stderr. Session mode
+# refuses to continue when the user asked for tracing (checked in main, before the secret is read).
+XTRACE_ON=0
+case $- in *x*) XTRACE_ON=1 ;; esac
+case :${SHELLOPTS:-}: in *:xtrace:*) XTRACE_ON=1 ;; esac
+{ set +x; } 2>/dev/null
+# Embedded secret of a /i/<token> script: a plain shell variable (never exported), so it is in no
+# child's environment or argv. Cleared as soon as it is read.
+SECRET_EMBED='@@CLIENT_SECRET@@'
 # Global (not local to main): the EXIT trap runs after main has returned.
 WORK=''
 BIN_TMP=''
@@ -25,6 +47,8 @@ STAGED_SECRET=''  # new secret written next to the real one; moved into place on
 UCA_PATH=''       # user_ca.pub is put back (from $WORK) when the trial run fails
 RESTORE_UCA=0
 UCA_HAD=0
+VERBOSE="${SSHTRUST_VERBOSE:-0}"
+STEP_NO=0 STEP_TOTAL=12 STEP_NAME='khởi động' STEP_ACTIVE=0 STEP_OPEN=0 STEP_LOG='' FAIL_SHOWN=0 DRY_RUN=0
 
 # Everything lives inside main() and main is invoked on the very last line: a download that is
 # cut half way ends in a syntax error before anything has been executed.
@@ -45,11 +69,11 @@ main() {
   local FORCE=${SSHTRUST_FORCE:-0}
   case $FORCE in 0 | 1) ;; *) printf 'LỖI: SSHTRUST_FORCE chỉ nhận 0 hoặc 1.\n' >&2; return 2 ;; esac
 
-  local DRY=0 UNINSTALL=0
+  local DRY=0 UNINSTALL=0 SESSION=0
   local arg
   for arg in "$@"; do
     case $arg in
-      --dry-run) DRY=1 ;;
+      --dry-run) DRY=1; DRY_RUN=1 ;;
       --uninstall) UNINSTALL=1 ;;
       -h | --help) usage; return 0 ;;
       *) printf 'LỖI: tham số không hợp lệ: %s\n' "$arg" >&2; usage >&2; return 2 ;;
@@ -73,22 +97,83 @@ main() {
   local SECRET_DEFAULT=$SECRET_DIR/node-client-secret
 
   # ---- state -----------------------------------------------------------------------------
-  local LAST_CHANGED=0 SSHD_UNIT='' SSHD_BIN='' SSHD_CHANGED=0
+  local LAST_CHANGED=0 SSHD_UNIT='' SSHD_BIN='' SSHD_CHANGED=0 INLINE=0
+  local OS_ID='' OS_LIKE='' OS_VER='' OS_NAME='' PKG='' OS_SUPPORTED=0
+  local CHK_CA='' CHK_KRL='' CHK_NODE='' PR_TOTAL=0 PR_MISSING='' PR_NAMES='' SELINUX_NOTE=''
+  local target_desc=
   local SECRET_PATH='' SECRET_FROM_ENV=0 USER_CA_PINS='' ARCH='' SUMS_NOTE='' SHIP='' HARDEN='' INSECURE='' SERVER='' CLIENT_ID=''
   local CURL_BASE=() CURL_OPTS=() SERVICE_START='' BIN_SHA=''
   local MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE='' TRIAL_SECRET=''
   [ -z "$SECRET" ] || SECRET_FROM_ENV=1
+  # Session mode: the CA replaced the client-secret placeholder (script from /i/<token>).
+  if [ -n "$SECRET_EMBED" ]; then
+    case $SECRET_EMBED in @@*) ;; *) SESSION=1 ;; esac
+  fi
+  [ "$VERBOSE" = 1 ] || VERBOSE=0
+  if [ "$UNINSTALL" = 1 ]; then STEP_TOTAL=1; fi
+  RERUN_HINT='chạy lại đúng lệnh cài (cài lại an toàn)'
+  if [ "$SESSION" = 1 ]; then RERUN_HINT='tạo lệnh cài MỚI trong admin portal (link /i/ chỉ dùng được một lần)'; fi
 
   # ---- helpers ---------------------------------------------------------------------------
-  step() { printf '\n==> %s\n' "$*"; }
-  say() { printf '    %s\n' "$*"; }
-  plan() { printf '    [dry-run] %s\n' "$*"; }
-  warn() { printf 'CẢNH BÁO: %s\n' "$*" >&2; }
-  die() { printf 'LỖI: %s\n' "$*" >&2; exit 1; }
+  # Output model: "[n/N] step name ... ok" per step. say() details are kept per step and shown
+  # only with SSHTRUST_VERBOSE=1 or when the step fails; warn()/plan() always print.
+  close_line() { if [ "$STEP_OPEN" = 1 ]; then printf '\n'; STEP_OPEN=0; fi; }
+  end_step() {
+    [ "$STEP_ACTIVE" = 1 ] || return 0
+    STEP_ACTIVE=0
+    if [ "$STEP_OPEN" = 1 ]; then
+      printf ' ok\n'
+      STEP_OPEN=0
+    elif [ "$DRY_RUN" != 1 ]; then
+      printf '    ... ok\n'
+    fi
+  }
+  step() {
+    end_step
+    STEP_NO=$((STEP_NO + 1))
+    STEP_NAME=$1
+    STEP_LOG=''
+    STEP_ACTIVE=1
+    STEP_OPEN=1
+    printf '[%s/%s] %s ...' "$STEP_NO" "$STEP_TOTAL" "$1"
+  }
+  say() {
+    STEP_LOG+="    $*"$'\n'
+    if [ "$VERBOSE" = 1 ]; then close_line; printf '    %s\n' "$*"; fi
+    return 0
+  }
+  plan() { close_line; printf '    [dry-run] %s\n' "$*"; }
+  warn() { close_line; printf 'CẢNH BÁO: %s\n' "$*" >&2; }
+  # fail <cause> [fix]: the closing summary line of a failed run; exits 1.
+  fail() {
+    local cause=$1 fix=${2:-'xem chi tiết ở trên, sửa rồi chạy lại đúng lệnh cài (cài lại an toàn)'}
+    close_line
+    if [ "${SESSION:-0}" = 1 ]; then
+      # The link is single use and the CA rotated the node's secret when the script was fetched, so
+      # "run the same command again" is wrong whatever the cause; say what is true instead.
+      printf '\nLƯU Ý (chế độ phiên, link /i/): link này đã dùng và CA đã xoay secret của node ngay khi tải script. Nếu node đã được cài từ trước thì secret nó đang dùng không còn hiệu lực: node sẽ ngừng đồng bộ (KRL/principals không cập nhật) cho tới khi cài lại thành công. Chạy lại cùng lệnh sẽ không được; cần tạo lệnh cài MỚI trong admin portal sau khi xử lý nguyên nhân.\n' >&2
+      fix='xử lý nguyên nhân ở trên rồi tạo lệnh cài MỚI trong admin portal (link /i/ đã dùng, secret của node đã đổi)'
+    fi
+    printf '\n✘ LỖI ở bước %s: %s — %s\n' "$STEP_NAME" "$cause" "$fix" >&2
+    FAIL_SHOWN=1
+    exit 1
+  }
+  # die <message> [fix]: full message first (unchanged wording), then the one-line summary last.
+  die() {
+    local msg=$1 fix=${2:-} cause
+    close_line
+    if [ "$VERBOSE" != 1 ] && [ -n "$STEP_LOG" ]; then printf '%s' "$STEP_LOG" >&2; fi
+    printf 'LỖI: %s\n' "$msg" >&2
+    cause=${msg%%$'\n'*}
+    cause=${cause%%. *}
+    cause=${cause%.}
+    if [ "${#cause}" -gt 220 ]; then cause="${cause:0:217}..."; fi
+    fail "$cause" "$fix"
+  }
   # soft_fail: a hard error in a real run, only a warning in --dry-run (so a dry run on a
   # machine that is not the target still shows the whole plan).
   soft_fail() {
-    if [ "$DRY" = 1 ]; then warn "(dry-run, bỏ qua) $*"; else die "$*"; fi
+    if [ "$DRY" = 1 ]; then warn "(dry-run, bỏ qua) $1"; else die "$1" "${2:-}"; fi
   }
   # Value that may end up in a systemd unit / URL: no whitespace, quotes, %, $, backslash.
   is_safe() {
@@ -101,7 +186,8 @@ main() {
   }
   have() { command -v "$1" >/dev/null 2>&1; }
   cleanup() {
-    [ -n "$BIN_TMP" ] && rm -f "$BIN_TMP"
+    local rc=$?
+    if [ -n "$BIN_TMP" ]; then rm -f "$BIN_TMP"; fi
     # The trial run did not succeed: nothing it was about to change may stay changed. The staged
     # secret is dropped (the old one was never touched) and the previous user_ca.pub comes back
     # (WORK is still there: it is removed below). KRL/principals written by the trial itself are
@@ -118,10 +204,16 @@ main() {
     if [ "$RESTORE_BIN" = 1 ] && [ -n "$BIN_PATH" ]; then
       if [ "$RESTORE_HAD_PREV" = 1 ] && [ -e "$BIN_PATH.prev" ]; then mv -f "$BIN_PATH.prev" "$BIN_PATH"; else rm -f "$BIN_PATH" "$BIN_PATH.prev"; fi
     fi
-    [ -n "$WORK" ] && rm -rf "$WORK"
+    if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+    # Any exit that did not go through fail(): still end with the one summary line.
+    if [ "$rc" != 0 ] && [ "$FAIL_SHOWN" = 0 ]; then
+      close_line
+      printf '\n✘ LỖI ở bước %s: lỗi không mong đợi (mã thoát %s) — chạy lại với SSHTRUST_VERBOSE=1 để xem chi tiết\n' "$STEP_NAME" "$rc" >&2
+    fi
     return 0
   }
   trap cleanup EXIT
+  trap 'exit 130' INT TERM HUP
 
   sha256_of() {
     if have sha256sum; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi
@@ -153,15 +245,15 @@ main() {
   # print Retry-After and stop (no loop, no retry).
   fetch_dl() {
     local url=$1 out=$2 code ra
-    code=$(curl "${CURL_BASE[@]}" -D "$WORK/dl.hdr" -o "$out" -w '%{http_code}' "$url") || die "Không tải được $url (lỗi mạng/TLS)."
+    code=$(curl "${CURL_BASE[@]}" -D "$WORK/dl.hdr" -o "$out" -w '%{http_code}' "$url") || die "Không tải được $url (lỗi mạng/TLS)." "kiểm tra mạng/DNS/đồng hồ máy và chứng chỉ TLS của CA rồi chạy lại"
     case $code in
       200) ;;
       429)
         ra=$(awk 'tolower($1) == "retry-after:" { gsub(/\r/, "", $2); v = $2 } END { print v }' "$WORK/dl.hdr")
         case $ra in '' | *[!0-9]*) ra=60 ;; esac
-        die "CA đang giới hạn tốc độ tải /dl/ (HTTP 429, tối đa 10 lần/phút mỗi IP). Đợi $ra giây rồi chạy lại lệnh cài. Script không tự thử lại. Nhiều server cùng một IP (NAT) dùng chung hạn mức: cài lần lượt, hoặc ghim SSHTRUST_NODE_SHA256."
+        die "CA đang giới hạn tốc độ tải /dl/ (HTTP 429, tối đa 10 lần/phút mỗi IP). Đợi $ra giây rồi chạy lại lệnh cài. Script không tự thử lại. Nhiều server cùng một IP (NAT) dùng chung hạn mức: cài lần lượt, hoặc ghim SSHTRUST_NODE_SHA256." "đợi $ra giây rồi chạy lại đúng lệnh cài"
         ;;
-      *) die "Tải $url thất bại: HTTP $code." ;;
+      *) die "Tải $url thất bại: HTTP $code." "kiểm tra CA đang chạy và có binary trong thư mục dist" ;;
     esac
   }
 
@@ -190,8 +282,10 @@ main() {
         warn "Không reload được $SSHD_UNIT; cấu hình đã qua 'sshd -t'. Chạy tay: systemctl reload $SSHD_UNIT"
         return 1
       fi
+    elif systemctl is-active --quiet "$SSHD_UNIT.socket" 2>/dev/null; then
+      say "$SSHD_UNIT.service chưa chạy nhưng $SSHD_UNIT.socket đang lắng nghe (socket activation, Ubuntu 22.10+): sshd đọc cấu hình mới ở kết nối kế tiếp, không cần restart."
     else
-      say "$SSHD_UNIT chưa chạy (socket activation?): cấu hình áp dụng khi sshd khởi động."
+      say "$SSHD_UNIT chưa chạy: cấu hình áp dụng khi sshd khởi động."
     fi
   }
 
@@ -200,51 +294,70 @@ main() {
   # ======================================================================================
   do_uninstall() {
     step "Gỡ sshtrust-node"
-    if [ "$(id -u)" != 0 ]; then soft_fail "Cần chạy bằng root (sudo)."; fi
-    [ "$(uname -s)" = Linux ] || die "Chỉ hỗ trợ Linux."
-    have systemctl && [ -d /run/systemd/system ] || soft_fail "Cần systemd."
+    if [ "$(id -u)" != 0 ]; then soft_fail "Cần chạy bằng root (sudo)." "chạy lại bằng sudo"; fi
+    [ "$(uname -s)" = Linux ] || die "Chỉ hỗ trợ Linux." "chạy trên server Linux"
+    have systemctl && [ -d /run/systemd/system ] || soft_fail "Cần systemd." "chạy trên server dùng systemd"
     if have systemctl; then detect_sshd_unit; fi
     SSHD_BIN=$(command -v sshd || true)
+    # What this installer put into sshd: the drop-in file and/or the inline block (sshd without Include).
+    local has_dropin=0 has_block=0
+    if [ -e "$SSHD_DROPIN" ]; then has_dropin=1; fi
+    if [ -f "$SSHD_CONFIG" ]; then
+      case $(block_state) in
+        ok) has_block=1 ;;
+        bad) [ "$DRY" = 1 ] || die "Khối '# BEGIN sshtrust' ... '# END sshtrust' trong $SSHD_CONFIG bị hỏng (thiếu/thừa dòng đánh dấu). Dừng, chưa gỡ gì." "sửa tay khối đó trong $SSHD_CONFIG rồi chạy lại --uninstall" ;;
+      esac
+    fi
     if [ "$DRY" = 1 ]; then
-      plan "nếu $SSHD_DROPIN tồn tại: 'sshd -t' phải đạt TRƯỚC (đang lỗi thì dừng, trừ SSHTRUST_FORCE=1)"
-      plan "gỡ $SSHD_DROPIN; sshd -t; reload ${SSHD_UNIT:-ssh} (lỗi thì khôi phục drop-in và dừng, node vẫn chạy)"
+      plan "nếu $SSHD_DROPIN hoặc khối '# BEGIN sshtrust' trong $SSHD_CONFIG tồn tại: 'sshd -t' phải đạt TRƯỚC (đang lỗi thì dừng, trừ SSHTRUST_FORCE=1)"
+      plan "gỡ $SSHD_DROPIN và/hoặc khối inline; sshd -t; reload ${SSHD_UNIT:-ssh} (lỗi thì khôi phục và dừng, node vẫn chạy)"
       plan "SAU ĐÓ: systemctl disable --now sshtrust-node; xóa $UNIT, $UNIT_DROPIN, $BIN; systemctl daemon-reload"
     else
       # Safe order: take sshd away from the node first (drop-in removed, validated, reloaded),
       # and only then stop the node. Stopping the node first would leave sshd trusting the CA
       # with a KRL that is never refreshed again.
-      if [ -e "$SSHD_DROPIN" ]; then
+      if [ "$has_dropin" = 1 ] || [ "$has_block" = 1 ]; then
         local pre_ok=0
         if [ -z "$SSHD_BIN" ]; then
-          [ "$FORCE" = 1 ] || die "Không thấy sshd để kiểm tra cấu hình sau khi gỡ drop-in. Dừng, chưa gỡ gì. Nếu chắc chắn, chạy lại với SSHTRUST_FORCE=1."
+          [ "$FORCE" = 1 ] || die "Không thấy sshd để kiểm tra cấu hình sau khi gỡ drop-in. Dừng, chưa gỡ gì. Nếu chắc chắn, chạy lại với SSHTRUST_FORCE=1." "cài/khôi phục sshd rồi chạy lại, hoặc SSHTRUST_FORCE=1 nếu chắc chắn"
           warn "Không thấy sshd: gỡ drop-in mà không kiểm tra (SSHTRUST_FORCE=1)."
         elif ! "$SSHD_BIN" -t 2>"$WORK/sshd-t.log"; then
-          sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
+          close_line; sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
           if [ "$FORCE" != 1 ]; then
-            die "'sshd -t' đang LỖI từ trước khi gỡ. Nếu tiếp tục, node bị tắt trong khi sshd vẫn tin User CA và KRL không còn được cập nhật (thu hồi mới không tới server này), và không thể reload sshd để áp dụng thay đổi. Dừng, chưa gỡ gì. Sửa cấu hình sshd rồi chạy lại; hoặc chạy lại với SSHTRUST_FORCE=1 nếu chấp nhận rủi ro đó."
+            die "'sshd -t' đang LỖI từ trước khi gỡ. Nếu tiếp tục, node bị tắt trong khi sshd vẫn tin User CA và KRL không còn được cập nhật (thu hồi mới không tới server này), và không thể reload sshd để áp dụng thay đổi. Dừng, chưa gỡ gì. Sửa cấu hình sshd rồi chạy lại; hoặc chạy lại với SSHTRUST_FORCE=1 nếu chấp nhận rủi ro đó." "sửa cấu hình sshd (sshd -t) rồi chạy lại --uninstall, hoặc SSHTRUST_FORCE=1 nếu chấp nhận rủi ro"
           fi
           warn "'sshd -t' đang lỗi từ trước; tiếp tục vì SSHTRUST_FORCE=1. sshd sẽ KHÔNG được reload."
         else
           pre_ok=1
         fi
-        cp -p "$SSHD_DROPIN" "$WORK/dropin.bak"
+        # Back up everything about to change; uninstall_restore puts it all back.
+        if [ "$has_dropin" = 1 ]; then cp -p "$SSHD_DROPIN" "$WORK/dropin.bak"; fi
+        if [ "$has_block" = 1 ]; then cp -p "$SSHD_CONFIG" "$WORK/sshd_config.bak"; fi
+        uninstall_restore() {
+          if [ "$has_dropin" = 1 ]; then put_file "$WORK/dropin.bak" "$SSHD_DROPIN" 0644 || true; fi
+          if [ "$has_block" = 1 ]; then put_file "$WORK/sshd_config.bak" "$SSHD_CONFIG" "$(stat -c %a "$SSHD_CONFIG")" || true; fi
+        }
         rm -f "$SSHD_DROPIN"
+        if [ "$has_block" = 1 ]; then
+          strip_block "$WORK/sshd_config.bak" >"$WORK/sshd_config.stripped"
+          put_file "$WORK/sshd_config.stripped" "$SSHD_CONFIG" "$(stat -c %a "$SSHD_CONFIG")"
+        fi
         if [ -n "$SSHD_BIN" ] && "$SSHD_BIN" -t 2>"$WORK/sshd-t.log"; then
           SSHD_CHANGED=1
           if ! reload_sshd; then
             if [ "$FORCE" = 1 ]; then
               warn "Reload sshd lỗi; tiếp tục gỡ node vì SSHTRUST_FORCE=1. sshd vẫn đang chạy với cấu hình cũ (tin User CA, KRL không còn được cập nhật)."
             else
-              put_file "$WORK/dropin.bak" "$SSHD_DROPIN" 0644 || true
-              die "Reload sshd LỖI sau khi gỡ drop-in. Đã khôi phục $SSHD_DROPIN và KHÔNG tắt node (nếu tắt, sshd vẫn tin User CA và KRL ngừng cập nhật). Xử lý lỗi reload (systemctl status $SSHD_UNIT) rồi chạy lại; hoặc SSHTRUST_FORCE=1 để gỡ node bất chấp."
+              uninstall_restore
+              die "Reload sshd LỖI sau khi gỡ drop-in. Đã khôi phục cấu hình sshd (drop-in/khối inline) và KHÔNG tắt node (nếu tắt, sshd vẫn tin User CA và KRL ngừng cập nhật). Xử lý lỗi reload (systemctl status $SSHD_UNIT) rồi chạy lại; hoặc SSHTRUST_FORCE=1 để gỡ node bất chấp." "xử lý lỗi reload sshd (systemctl status $SSHD_UNIT) rồi chạy lại --uninstall"
             fi
           fi
         elif [ "$pre_ok" = 0 ]; then
           warn "'sshd -t' không đạt sau khi gỡ drop-in; KHÔNG reload sshd. Kiểm tra cấu hình sshd bằng tay."
         else
-          sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
-          put_file "$WORK/dropin.bak" "$SSHD_DROPIN" 0644 || true
-          die "'sshd -t' lỗi sau khi gỡ drop-in; đã khôi phục $SSHD_DROPIN, node vẫn chạy, chưa gỡ gì thêm. Kiểm tra cấu hình sshd rồi chạy lại."
+          close_line; sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
+          uninstall_restore
+          die "'sshd -t' lỗi sau khi gỡ drop-in; đã khôi phục $SSHD_DROPIN và khối inline (nếu có), node vẫn chạy, chưa gỡ gì thêm. Kiểm tra cấu hình sshd rồi chạy lại." "kiểm tra cấu hình sshd (sshd -t) rồi chạy lại --uninstall"
         fi
       fi
       systemctl disable --now sshtrust-node >/dev/null 2>&1 || true
@@ -252,17 +365,18 @@ main() {
       rmdir "$UNIT_DIR" 2>/dev/null || true
       systemctl daemon-reload
     fi
+    end_step
     if [ "$DRY" = 1 ]; then
-      printf '\n==> Dry-run xong: không gỡ gì cả.\n'
+      printf '\n✔ DRY-RUN XONG: không gỡ gì cả.\n'
       return 0
     fi
     cat <<EOF
 
-Đã gỡ sshtrust-node (dịch vụ, unit, drop-in systemd, drop-in sshd, binary).
+✔ ĐÃ GỠ sshtrust-node (dịch vụ, unit, drop-in systemd, drop-in/khối inline sshd, binary).
 Còn giữ lại (xóa tay nếu không cần nữa):
   - $ETC_SSHTRUST        (user_ca.pub, revoked.krl, principals/, trạng thái)
   - $SECRET_DIR          (secret của node: $SECRET_DEFAULT)
-  - $SSHD_BAK            (bản sao lưu sshd_config nếu installer đã chèn dòng Include)
+  - $SSHD_BAK            (bản sao lưu sshd_config nếu installer đã sửa file đó)
   - dòng '$SSHD_INCLUDE_LINE' trong $SSHD_CONFIG (nếu installer chèn; vô hại)
 Xóa tay:  sudo rm -rf $ETC_SSHTRUST $SECRET_DIR
 Lưu ý: gỡ drop-in nghĩa là sshd KHÔNG còn tin User CA của sshtrust, và nếu trước đó bật SSHTRUST_HARDEN=1
@@ -274,26 +388,136 @@ EOF
   # ======================================================================================
   # install
   # ======================================================================================
-  preflight() {
-    step "Kiểm tra môi trường"
-    [ "$(uname -s)" = Linux ] || die "Chỉ hỗ trợ Linux (hệ điều hành hiện tại: $(uname -s))."
-    if [ "$(id -u)" != 0 ]; then soft_fail "Cần chạy bằng root: ... | sudo bash"; fi
-    if ! have systemctl || [ ! -d /run/systemd/system ]; then soft_fail "Cần systemd (không thấy systemctl hoặc /run/systemd/system)."; fi
+  # detect_os: the FIRST output line. Reads /etc/os-release without sourcing it (and without awk,
+  # which may itself be missing). Sets OS_*, PKG (apt|dnf|yum|''), ARCH, OS_SUPPORTED.
+  detect_os() {
+    local k v major
+    [ "$(uname -s)" = Linux ] || die "Chỉ hỗ trợ Linux (hệ điều hành hiện tại: $(uname -s))." "chạy trên server Linux (Ubuntu 20.04+ hoặc Rocky Linux 8/9)"
     case $(uname -m) in
       x86_64 | amd64) ARCH=amd64 ;;
       aarch64 | arm64) ARCH=arm64 ;;
-      *) die "Kiến trúc CPU không được hỗ trợ: $(uname -m) (chỉ x86_64, aarch64)." ;;
+      *)
+        if [ "$UNINSTALL" = 1 ]; then ARCH=$(uname -m); else die "Kiến trúc CPU không được hỗ trợ: $(uname -m) (chỉ x86_64, aarch64)." "dùng máy x86_64 hoặc aarch64"; fi ;;
     esac
-    local t
+    if [ -r /etc/os-release ]; then
+      while IFS='=' read -r k v || [ -n "$k" ]; do
+        v=${v%\"}; v=${v#\"}; v=${v%\'}; v=${v#\'}
+        case $k in
+          ID) OS_ID=${v,,} ;;
+          ID_LIKE) OS_LIKE=${v,,} ;;
+          VERSION_ID) OS_VER=$v ;;
+          NAME) OS_NAME=$v ;;
+        esac
+      done </etc/os-release
+    fi
+    [ -n "$OS_NAME" ] || OS_NAME=${OS_ID:-Linux}
+    major=${OS_VER%%.*}
+    case $major in '' | *[!0-9]*) major=0 ;; esac
+    case $OS_ID in
+      ubuntu) [ "$major" -ge 20 ] && OS_SUPPORTED=1 ;;
+      rocky | almalinux | rhel | centos) { [ "$major" = 8 ] || [ "$major" = 9 ]; } && OS_SUPPORTED=1 ;;
+    esac
+    # Package manager: the RHEL family prefers dnf (yum on very old systems); everything else apt.
+    case " $OS_ID $OS_LIKE " in
+      *" rhel "* | *" fedora "* | *" centos "* | *" rocky "* | *" almalinux "*)
+        if have dnf; then PKG=dnf; elif have yum; then PKG=yum; fi ;;
+      *)
+        if have apt-get; then PKG=apt; elif have dnf; then PKG=dnf; elif have yum; then PKG=yum; fi ;;
+    esac
+    local status='được hỗ trợ'
+    if [ "$OS_SUPPORTED" != 1 ]; then status='CHƯA kiểm thử (hỗ trợ chính thức: Ubuntu 20.04+, Rocky Linux 8/9); vẫn chạy tiếp, có thể lỗi'; fi
+    printf 'Hệ điều hành: %s%s (%s), kiến trúc %s — %s\n' "$OS_NAME" "${OS_VER:+ $OS_VER}" "${PKG:-không có apt/dnf/yum}" "$ARCH" "$status"
+  }
+
+  # Package that provides a command, for the detected family.
+  pkg_for() {
+    case $1 in
+      curl) echo curl ;;
+      ssh-keygen) if [ "$PKG" = apt ]; then echo openssh-client; else echo openssh-clients; fi ;;
+      awk) echo gawk ;;
+      cmp) echo diffutils ;;
+      ca-certificates) echo ca-certificates ;;
+      *) echo coreutils ;;
+    esac
+  }
+
+  # ensure_deps: install the missing CLIENT tools (curl, ssh-keygen, ...) with the system package
+  # manager. A missing sshd is NOT installed (the server must already run OpenSSH): see preflight.
+  # SSHTRUST_NO_DEPS=1 turns the installation off (then a missing tool stops the run).
+  ensure_deps() {
+    local t pkgs='' cmds='' p
     for t in curl ssh-keygen awk cmp mktemp install; do
-      have "$t" || die "Thiếu lệnh '$t'. Hãy cài gói tương ứng rồi chạy lại."
+      if ! have "$t"; then cmds="$cmds $t"; pkgs="$pkgs $(pkg_for "$t")"; fi
     done
-    have sha256sum || have shasum || die "Thiếu sha256sum (hoặc shasum)."
+    if ! have sha256sum && ! have shasum; then cmds="$cmds sha256sum"; pkgs="$pkgs coreutils"; fi
+    if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] && [ ! -s /etc/ssl/ca-bundle.pem ]; then
+      cmds="$cmds (gói chứng chỉ CA)"
+      pkgs="$pkgs ca-certificates"
+    fi
+    if [ -z "$pkgs" ]; then say "Đủ công cụ cần thiết (curl, ssh-keygen, awk, ...)."; return 0; fi
+    # de-duplicate the package list
+    local uniq=''
+    for p in $pkgs; do case " $uniq " in *" $p "*) ;; *) uniq="$uniq $p" ;; esac; done
+    pkgs=${uniq# }
+    if [ "${SSHTRUST_NO_DEPS:-0}" = 1 ]; then
+      die "Thiếu:$cmds (SSHTRUST_NO_DEPS=1 nên không tự cài)." "cài gói '$pkgs' rồi chạy lại (hoặc bỏ SSHTRUST_NO_DEPS)"
+    fi
+    if [ -z "$PKG" ]; then
+      die "Thiếu:$cmds và không thấy apt-get/dnf/yum để tự cài." "cài tay gói tương ứng ($pkgs) rồi chạy lại"
+    fi
+    if [ "$DRY" = 1 ]; then plan "cài phụ thuộc thiếu bằng $PKG: $pkgs"; return 0; fi
+    say "Thiếu:$cmds. Cài gói bằng $PKG: $pkgs"
+    local runner=() ok=0 prc=0
+    if have timeout; then runner=(timeout 900); fi
+    # shellcheck disable=SC2086 # $pkgs is a space separated list of package names
+    case $PKG in
+      apt)
+        if { DEBIAN_FRONTEND=noninteractive ${runner[@]+"${runner[@]}"} apt-get update -qq &&
+          DEBIAN_FRONTEND=noninteractive ${runner[@]+"${runner[@]}"} apt-get install -y -qq --no-install-recommends $pkgs; } >"$WORK/deps.log" 2>&1; then ok=1; else prc=$?; fi ;;
+      *)
+        if ${runner[@]+"${runner[@]}"} "$PKG" install -y -q $pkgs >"$WORK/deps.log" 2>&1; then ok=1; else prc=$?; fi ;;
+    esac
+    if [ "$ok" != 1 ]; then
+      close_line; sed 's/^/    | /' "$WORK/deps.log" >&2 || true
+      if [ "$prc" = 124 ]; then warn "$PKG chạy quá 15 phút nên bị dừng (mạng hoặc kho gói chậm/không tới được)."; fi
+      die "Không cài được gói phụ thuộc: $pkgs (mã thoát $prc; xem log ở trên nếu có)." "kiểm tra mạng/kho gói rồi cài tay: $PKG install -y $pkgs"
+    fi
+    for t in curl ssh-keygen awk cmp mktemp install; do
+      have "$t" || die "Đã cài gói nhưng vẫn thiếu lệnh '$t'." "cài tay gói '$(pkg_for "$t")' rồi chạy lại"
+    done
+    say "Đã cài: $pkgs"
+  }
+
+  # detect_include_support: does THIS sshd parse "Include"? (OpenSSH < 8.2, e.g. Rocky 8's 8.0,
+  # does not.) The answer comes from a real parse of a tiny scratch config under $WORK: the only
+  # evidence taken is sshd's own "Bad configuration option: Include". Any other failure (missing
+  # host keys, no /run/sshd) proves nothing, so the normal Include path stays in force.
+  detect_include_support() {
+    INLINE=0
+    [ -n "$SSHD_BIN" ] || return 0
+    local d=$WORK/inc
+    mkdir -p "$d"
+    printf 'LogLevel VERBOSE\n' >"$d/frag.conf"
+    printf 'Include %s\n' "$d/frag.conf" >"$d/with.conf"
+    "$SSHD_BIN" -t -f "$d/with.conf" >"$d/out.log" 2>&1 || true
+    if grep -qi 'bad configuration option: include' "$d/out.log"; then
+      INLINE=1
+      say "sshd này không hiểu 'Include' (OpenSSH < 8.2): dùng chế độ inline (khối '# BEGIN sshtrust' ở đầu $SSHD_CONFIG)."
+    fi
+  }
+
+  preflight() {
+    step "Kiểm tra hệ thống"
+    if [ "$(id -u)" != 0 ]; then soft_fail "Cần chạy bằng root: ... | sudo bash" "chạy lại bằng sudo"; fi
+    if ! have systemctl || [ ! -d /run/systemd/system ]; then soft_fail "Cần systemd (không thấy systemctl hoặc /run/systemd/system)." "chạy trên server dùng systemd (không phải container thường)"; fi
+    # sshd is checked BEFORE any package is installed: a server without OpenSSH stops with nothing touched.
     SSHD_BIN=$(command -v sshd || true)
-    [ -n "$SSHD_BIN" ] || die "Không tìm thấy sshd. Cài openssh-server trước (server chỉ cần OpenSSH + sshtrust-node)."
-    [ -f "$SSHD_CONFIG" ] || die "Không thấy $SSHD_CONFIG."
+    [ -n "$SSHD_BIN" ] || soft_fail "Không tìm thấy sshd. Installer KHÔNG tự cài openssh-server (server chỉ cần OpenSSH + sshtrust-node)." "cài OpenSSH server (Ubuntu: apt-get install -y openssh-server; Rocky: dnf install -y openssh-server) rồi chạy lại"
+    [ -f "$SSHD_CONFIG" ] || soft_fail "Không thấy $SSHD_CONFIG." "cài/khởi tạo OpenSSH server rồi chạy lại"
+    ensure_deps
     if have systemctl; then detect_sshd_unit; fi
-    say "Linux/$ARCH, sshd: $SSHD_BIN, unit: $SSHD_UNIT"
+    detect_include_support
+    say "Linux/$ARCH, sshd: ${SSHD_BIN:-không có}, unit: $SSHD_UNIT"
   }
 
   resolve_config() {
@@ -302,9 +526,9 @@ EOF
     for v in CA_URL TOKEN_URL USER_CA_FP; do
       if is_placeholder "${!v}"; then
         case $v in
-          CA_URL) die "CA_URL chưa được thay (chạy file cục bộ?). Đặt biến môi trường SSHTRUST_CA_URL." ;;
-          TOKEN_URL) die "TOKEN_URL chưa được thay (chạy file cục bộ?). Đặt biến môi trường SSHTRUST_TOKEN_URL." ;;
-          USER_CA_FP) die "Vân tay User CA chưa được thay (chạy file cục bộ?). Đặt SSHTRUST_USER_CA_FINGERPRINT=SHA256:..." ;;
+          CA_URL) die "CA_URL chưa được thay (chạy file cục bộ?). Đặt biến môi trường SSHTRUST_CA_URL." "lấy lệnh cài từ admin portal (hoặc đặt SSHTRUST_CA_URL)" ;;
+          TOKEN_URL) die "TOKEN_URL chưa được thay (chạy file cục bộ?). Đặt biến môi trường SSHTRUST_TOKEN_URL." "lấy lệnh cài từ admin portal (hoặc đặt SSHTRUST_TOKEN_URL)" ;;
+          USER_CA_FP) die "Vân tay User CA chưa được thay (chạy file cục bộ?). Đặt SSHTRUST_USER_CA_FINGERPRINT=SHA256:..." "lấy lệnh cài từ admin portal (hoặc đặt SSHTRUST_USER_CA_FINGERPRINT)" ;;
         esac
       fi
     done
@@ -315,12 +539,20 @@ EOF
     case $SHIP in 0 | 1) ;; *) die "SSHTRUST_SHIP_LOGINS chỉ nhận 0 hoặc 1." ;; esac
     HARDEN=${SSHTRUST_HARDEN:-0}
     case $HARDEN in 0 | 1) ;; *) die "SSHTRUST_HARDEN chỉ nhận 0 hoặc 1." ;; esac
-    CLIENT_ID=${SSHTRUST_CLIENT_ID:-}
-    [ -n "$CLIENT_ID" ] || die "Thiếu SSHTRUST_CLIENT_ID (client Keycloak của node, ví dụ sshtrust-node-db1-prod)."
-    SERVER=${SSHTRUST_SERVER:-}
+    CLIENT_ID=$CLIENT_ID_IN
+    if is_placeholder "$CLIENT_ID"; then CLIENT_ID=''; fi
+    [ -n "$CLIENT_ID" ] || die "Thiếu client ID của node (client Keycloak, ví dụ sshtrust-node-db1-prod)." "dùng lệnh cài one-time từ admin portal (trang server), hoặc đặt SSHTRUST_CLIENT_ID"
+    SERVER=$SERVER_IN
+    if is_placeholder "$SERVER"; then SERVER=''; fi
+    if [ "$SESSION" = 1 ]; then
+      # The CA validates these before embedding; re-check what the shell is about to treat as data.
+      case $SECRET_EMBED in *[!A-Za-z0-9._~+=-]*) die "Secret nhúng trong script có ký tự không hợp lệ (script bị sửa?)." "lấy lệnh cài mới từ admin portal" ;; esac
+      [ "${#SECRET_EMBED}" -ge 16 ] && [ "${#SECRET_EMBED}" -le 256 ] || die "Secret nhúng trong script sai độ dài (script bị sửa?)." "lấy lệnh cài mới từ admin portal"
+      say "Chế độ phiên: client/server/secret nhúng sẵn trong script, không cần nhập gì."
+    fi
 
     # Everything below lands in a systemd unit: refuse any odd character (line/variable injection).
-    is_safe "$CA_URL" || die "CA URL chứa ký tự không hợp lệ (chỉ cho phép A-Za-z0-9:/._+=@-)."
+    is_safe "$CA_URL" || die "CA URL chứa ký tự không hợp lệ (chỉ cho phép A-Za-z0-9:/._+=@-)." "dùng URL CA không có ký tự lạ"
     is_safe "$TOKEN_URL" || die "Token URL chứa ký tự không hợp lệ (chỉ cho phép A-Za-z0-9:/._+=@-)."
     is_safe "$CLIENT_ID" || die "SSHTRUST_CLIENT_ID chứa ký tự không hợp lệ (chỉ cho phép A-Za-z0-9:/._+=@-)."
     if [ -n "$SERVER" ]; then is_safe "$SERVER" || die "SSHTRUST_SERVER chứa ký tự không hợp lệ."; fi
@@ -361,7 +593,7 @@ EOF
   # a secret kept in /tmp, /var/tmp, a home directory, behind a symlink or a ".." path may be
   # readable by this script yet invisible to the service (PrivateTmp, ProtectHome).
   ensure_secret_dir() {
-    [ ! -L "$SECRET_DIR" ] || die "$SECRET_DIR là symlink: từ chối."
+    [ ! -L "$SECRET_DIR" ] || die "$SECRET_DIR là symlink: từ chối." "xóa symlink đó (chỉ root được tạo thư mục $SECRET_DIR) rồi chạy lại"
     install -d -m 0700 -o 0 -g 0 "$SECRET_DIR"
   }
   # store_secret: secret on stdin -> a STAGED temp file next to $SECRET_DEFAULT (0600 root). The
@@ -376,13 +608,13 @@ EOF
     if ! { cat >"$tmp" && [ -s "$tmp" ] && chmod 0600 "$tmp" && chown 0:0 "$tmp"; }; then
       rm -f "$tmp"
       STAGED_SECRET=''
-      die "Không ghi được secret tạm cạnh $SECRET_DEFAULT (secret rỗng hoặc lỗi ghi)."
+      die "Không ghi được secret tạm cạnh $SECRET_DEFAULT (secret rỗng hoặc lỗi ghi)." "kiểm tra dung lượng đĩa và quyền ghi $SECRET_DIR rồi chạy lại"
     fi
     TRIAL_SECRET=$tmp
   }
   commit_secret() {
     if [ -n "$STAGED_SECRET" ]; then
-      mv -f "$STAGED_SECRET" "$SECRET_DEFAULT"
+      mv -f "$STAGED_SECRET" "$SECRET_DEFAULT" || die "Không thay được $SECRET_DEFAULT bằng secret mới." "kiểm tra quyền ghi $SECRET_DIR rồi chạy lại"
       say "Đã thay secret: $SECRET_DEFAULT (root:root 0600)."
     fi
     STAGED_SECRET=''
@@ -391,31 +623,34 @@ EOF
 
   # Decide where the secret comes from and put it in $SECRET_DEFAULT. Sets SECRET_PATH.
   resolve_secret() {
-    step "Secret của node"
+    step "Ghi secret của node"
     SECRET_PATH=$SECRET_DEFAULT
     local given=${SSHTRUST_CLIENT_SECRET_FILE:-}
+    # Session mode: the embedded secret is the default source (an explicit file/variable still wins).
+    if [ "$SESSION" = 1 ] && [ -z "$SECRET" ] && [ -z "$given" ]; then SECRET=$SECRET_EMBED; fi
+    SECRET_EMBED=''
     if [ "$SECRET_FROM_ENV" = 1 ]; then
       warn "Biến SSHTRUST_CLIENT_SECRET đã được đặt$([ -n "$given" ] && echo ' (bị bỏ qua vì có SSHTRUST_CLIENT_SECRET_FILE, nhưng giá trị vẫn đã lộ)'). Với 'sudo VAR=... bash' giá trị nằm trong dòng lệnh của sudo/env: người khác trên máy thấy được qua ps, và có thể vào log của sudo. Script không in hay đặt nó vào dòng lệnh nào, nhưng cách truyền này vẫn có thể làm lộ secret. Nên xoay secret nếu máy dùng chung, và dùng SSHTRUST_CLIENT_SECRET_FILE (file root:root 0600) hoặc nhập qua terminal."
     fi
     if [ -n "$given" ]; then
-      is_safe "$given" || die "SSHTRUST_CLIENT_SECRET_FILE chứa ký tự không hợp lệ (chỉ cho phép A-Za-z0-9:/._+=@-)."
-      case $given in /*) ;; *) die "SSHTRUST_CLIENT_SECRET_FILE phải là đường dẫn tuyệt đối." ;; esac
+      is_safe "$given" || die "SSHTRUST_CLIENT_SECRET_FILE chứa ký tự không hợp lệ (chỉ cho phép A-Za-z0-9:/._+=@-)." "đặt đường dẫn tuyệt đối đơn giản, ví dụ /root/node-secret"
+      case $given in /*) ;; *) die "SSHTRUST_CLIENT_SECRET_FILE phải là đường dẫn tuyệt đối." "đặt đường dẫn tuyệt đối, ví dụ /root/node-secret" ;; esac
       # Open once and inspect/copy through the same descriptor (no check-then-use race on the path).
-      if ! { exec 9<"$given"; } 2>/dev/null; then die "Không mở được file secret: $given"; fi
+      if ! { exec 9<"$given"; } 2>/dev/null; then die "Không mở được file secret: $given" "kiểm tra file tồn tại và root đọc được"; fi
       local st kind owner mode
-      st=$(stat -L -c '%F|%u|%a' /dev/fd/9 2>/dev/null) || die "Không đọc được thuộc tính của file secret: $given"
+      st=$(stat -L -c '%F|%u|%a' /dev/fd/9 2>/dev/null) || die "Không đọc được thuộc tính của file secret: $given" "kiểm tra file secret"
       IFS='|' read -r kind owner mode <<<"$st"
-      [ "$kind" = "regular file" ] || die "File secret $given không phải file thường ($kind)."
+      [ "$kind" = "regular file" ] || die "File secret $given không phải file thường ($kind)." "dùng một file thường (root:root 0600)"
       # Linux only (the installer refuses other systems): stat -c is GNU/busybox.
       if [ "$owner" != 0 ]; then
-        soft_fail "File secret $given thuộc uid $owner, không phải root: từ chối (người khác có thể đã đổi nội dung). Chạy: sudo chown root:root $given && sudo chmod 0600 $given"
+        soft_fail "File secret $given thuộc uid $owner, không phải root: từ chối (người khác có thể đã đổi nội dung). Chạy: sudo chown root:root $given && sudo chmod 0600 $given" "chown root:root $given && chmod 0600 $given rồi chạy lại"
       fi
       if [ $((8#$mode & 077)) -ne 0 ]; then warn "File secret $given cho group/others truy cập (mode $mode); nên chmod 0600."; fi
       if [ "$given" -ef "$SECRET_DEFAULT" ]; then
         # Re-run with the default location itself: keep it, only normalize ownership/mode.
         say "Dùng lại file secret mặc định: $SECRET_DEFAULT"
         if [ "$DRY" != 1 ]; then
-          [ -s "$SECRET_DEFAULT" ] || die "File secret rỗng: $SECRET_DEFAULT"
+          [ -s "$SECRET_DEFAULT" ] || die "File secret rỗng: $SECRET_DEFAULT" "ghi lại secret (chạy lại lệnh cài từ admin portal, hoặc đặt SSHTRUST_CLIENT_SECRET_FILE)"
           chmod 0600 "$SECRET_DEFAULT"
           chown 0:0 "$SECRET_DEFAULT"
         fi
@@ -440,7 +675,7 @@ EOF
       fi
       return 0
     fi
-    if [ -z "$SECRET" ]; then
+    if [ -z "$SECRET" ] && [ "$SESSION" != 1 ]; then
       if { : </dev/tty; } 2>/dev/null; then
         printf '    Nhập client secret của %s (không hiển thị): ' "$CLIENT_ID" >/dev/tty
         IFS= read -rs SECRET </dev/tty || true
@@ -448,10 +683,10 @@ EOF
       fi
     fi
     if [ -z "$SECRET" ]; then
-      die "Thiếu secret: đặt SSHTRUST_CLIENT_SECRET_FILE=/đường/dẫn (khuyến nghị), hoặc chạy trong terminal để nhập (SSHTRUST_CLIENT_SECRET chỉ là phương án cuối: lộ qua ps/log sudo)."
+      die "Thiếu secret: đặt SSHTRUST_CLIENT_SECRET_FILE=/đường/dẫn (khuyến nghị), hoặc chạy trong terminal để nhập (SSHTRUST_CLIENT_SECRET chỉ là phương án cuối: lộ qua ps/log sudo)." "dùng lệnh cài one-time từ admin portal (đã kèm secret), hoặc đặt SSHTRUST_CLIENT_SECRET_FILE"
     fi
     if [ "$DRY" = 1 ]; then
-      plan "ghi secret vào $SECRET_DEFAULT (root:root 0600)"
+      plan "ghi secret vào $SECRET_DEFAULT (root:root 0600) sau khi đồng bộ thử thành công"
     else
       store_secret < <(printf '%s' "$SECRET")
       say "Đã chuẩn bị secret (sẽ thay $SECRET_DEFAULT sau khi chạy thử thành công)."
@@ -462,40 +697,40 @@ EOF
   # Phase 1 (read-only for the system): download into $WORK and verify. Nothing is installed yet,
   # so a rate limit, a bad checksum or a bad pin stops the run with the machine untouched.
   download_binary() {
-    step "Tải sshtrust-node (linux/$ARCH)"
+    step "Tải sshtrust-node"
     local name=sshtrust-node-linux-$ARCH want got
     # Download and verify inside $WORK (0700, ours): the checksum is never computed on a file in
     # a directory somebody else could write to.
     local tmp=$WORK/sshtrust-node
-    say "Tải $CA_URL/dl/$name"
+    say "Tải $CA_URL/dl/$name (linux/$ARCH)"
     fetch_dl "$CA_URL/dl/$name" "$tmp"
-    [ -s "$tmp" ] || die "Binary tải về rỗng."
+    [ -s "$tmp" ] || die "Binary tải về rỗng." "kiểm tra CA có binary trong dist rồi chạy lại"
 
     want=${SSHTRUST_NODE_SHA256:-}
     if [ -n "$want" ]; then
       want=$(printf '%s' "$want" | tr 'A-F' 'a-f')
-      case $want in *[!0-9a-f]* | '') die "SSHTRUST_NODE_SHA256 không phải chuỗi hex." ;; esac
-      [ "${#want}" = 64 ] || die "SSHTRUST_NODE_SHA256 phải dài 64 ký tự hex."
+      case $want in *[!0-9a-f]* | '') die "SSHTRUST_NODE_SHA256 không phải chuỗi hex." "sửa SSHTRUST_NODE_SHA256 (64 ký tự hex) hoặc bỏ biến này" ;; esac
+      [ "${#want}" = 64 ] || die "SSHTRUST_NODE_SHA256 phải dài 64 ký tự hex." "sửa SSHTRUST_NODE_SHA256 (64 ký tự hex) hoặc bỏ biến này"
       SUMS_NOTE="checksum ghim bằng SSHTRUST_NODE_SHA256"
     else
       fetch_dl "$CA_URL/dl/SHA256SUMS" "$WORK/SHA256SUMS"
       want=$(awk -v f="$name" '$2 == f || $2 == "*" f { print $1; exit }' "$WORK/SHA256SUMS" | tr 'A-F' 'a-f')
-      [ -n "$want" ] || die "SHA256SUMS không có dòng cho $name."
+      [ -n "$want" ] || die "SHA256SUMS không có dòng cho $name." "báo admin CA cập nhật SHA256SUMS trong thư mục dist"
       case $want in *[!0-9a-f]*) die "SHA256SUMS có giá trị sai định dạng cho $name." ;; esac
       [ "${#want}" = 64 ] || die "SHA256SUMS có giá trị sai độ dài cho $name."
       SUMS_NOTE="checksum lấy từ SHA256SUMS của CA"
       # SHA256SUMS comes from the same origin as the binary: this only catches corruption, not a
       # compromised CA. Pin SSHTRUST_NODE_SHA256 (obtained out of band) for more than that.
-      warn "SHA256SUMS cùng nguồn với binary nên chỉ chống file hỏng/tải dở, KHÔNG chống CA bị chiếm. Muốn chắc hơn: đặt SSHTRUST_NODE_SHA256=<hex lấy qua kênh khác>."
+      say "Lưu ý: SHA256SUMS cùng nguồn với binary nên chỉ chống file hỏng/tải dở, KHÔNG chống CA bị chiếm. Muốn chắc hơn: đặt SSHTRUST_NODE_SHA256=<hex lấy qua kênh khác>."
     fi
     got=$(sha256_of "$tmp")
-    [ "$got" = "$want" ] || die "Sai checksum binary: nhận $got, mong đợi $want. Dừng, chưa thay đổi gì."
+    [ "$got" = "$want" ] || die "Sai checksum binary: nhận $got, mong đợi $want. Dừng, chưa thay đổi gì." "tải bị hỏng hoặc binary trên CA đã đổi: chạy lại; nếu vẫn lỗi, báo admin CA"
     say "Checksum đúng ($SUMS_NOTE): $got"
     BIN_SHA=$want
   }
 
   install_binary() {
-    step "Cài sshtrust-node"
+    step "Cài sshtrust-node và User CA"
     local tmp=$WORK/sshtrust-node
     if [ "$DRY" = 1 ]; then
       plan "cài $BIN (install -m 0755 -o 0 -g 0 tới tên tạm cùng thư mục rồi mv atomic)"
@@ -509,7 +744,22 @@ EOF
     # unproven binary in place of a working one (restored by cleanup, or removed on a fresh install).
     BIN_PATH=$BIN
     RESTORE_HAD_PREV=0
-    if [ -e "$BIN" ]; then cp -p "$BIN" "$BIN.prev" && RESTORE_HAD_PREV=1; fi
+    # A symlink at .prev is never followed (cp would write through it): drop it first.
+    if [ -L "$BIN.prev" ]; then rm -f "$BIN.prev" || die "Không xóa được symlink $BIN.prev. Dừng, chưa đổi gì."; fi
+    if [ -f "$BIN.prev" ]; then
+      # Left by an earlier run that was killed between the replacement and the end of its trial.
+      # It is the last binary that worked; the current $BIN may be an unproven one, so it must not be
+      # overwritten with a copy of $BIN.
+      warn "Còn $BIN.prev từ một lần cài bị ngắt giữa chừng: giữ nguyên (đó là bản chạy được gần nhất, $BIN hiện tại có thể chưa được kiểm). Nếu bước chạy thử lần này lỗi, $BIN được trả về bản .prev đó."
+      RESTORE_HAD_PREV=1
+    elif [ -e "$BIN" ]; then
+      rm -f "$BIN.prev" || die "Không dọn được $BIN.prev. Dừng, chưa đổi gì."
+      if ! cp -p "$BIN" "$BIN.prev"; then
+        rm -f "$BIN.prev"
+        die "Không sao lưu được $BIN sang $BIN.prev. Dừng, chưa đổi gì (binary đang chạy giữ nguyên)."
+      fi
+      RESTORE_HAD_PREV=1
+    fi
     RESTORE_BIN=1
     mv -f "$BIN_TMP" "$BIN"
     BIN_TMP=''
@@ -528,31 +778,31 @@ EOF
       t='' b='' rest=''
       read -r t b rest <<<"$line" || true
       case $t in '' | '#'*) continue ;; esac
-      case $t in *-cert-v01@openssh.com) die "user.pub chứa chứng chỉ ($t), không phải khóa công khai. Dừng; sshd chưa bị đụng tới." ;; esac
+      case $t in *-cert-v01@openssh.com) die "user.pub chứa chứng chỉ ($t), không phải khóa công khai. Dừng; sshd chưa bị đụng tới." "báo admin CA: /v1/ca/user.pub phải trả khóa công khai thuần" ;; esac
       printf '%s\n' "$t" | grep -Eq '^[a-z0-9@.-]+$' && printf '%s\n' "$b" | grep -Eq '^[A-Za-z0-9+/=]+$' ||
-        die "user.pub có dòng không phải khóa công khai SSH thuần (tùy chọn hoặc rác?). Dừng; sshd chưa bị đụng tới."
+        die "user.pub có dòng không phải khóa công khai SSH thuần (tùy chọn hoặc rác?). Dừng; sshd chưa bị đụng tới." "báo admin CA kiểm tra nội dung /v1/ca/user.pub"
       n=$((n + 1))
-      [ "$n" -le 20 ] || die "user.pub có quá nhiều khóa (>20). Dừng."
+      [ "$n" -le 20 ] || die "user.pub có quá nhiều khóa (>20). Dừng." "báo admin CA rút gọn danh sách khóa User CA"
       printf '%s %s\n' "$t" "$b" >"$one"
       fp=$(ssh-keygen -l -E sha256 -f "$one" 2>/dev/null | awk 'NR == 1 { print $2 }') || true
-      [ -n "$fp" ] || die "user.pub có dòng không phải khóa công khai SSH hợp lệ. Dừng; sshd chưa bị đụng tới."
+      [ -n "$fp" ] || die "user.pub có dòng không phải khóa công khai SSH hợp lệ. Dừng; sshd chưa bị đụng tới." "báo admin CA kiểm tra nội dung /v1/ca/user.pub"
       case $USER_CA_PINS in
         *" $fp "*) ;;
-        *) die "User CA trả về khóa $fp KHÔNG nằm trong vân tay đã ghim ($USER_CA_FP). Từ chối cả file; sshd chưa bị đụng tới. Có thể CA đã xoay khóa, bạn đang nói chuyện với CA lạ, hoặc có khóa lạ bị nối thêm. Khi xoay khóa, ghim cả vân tay cũ và mới (ngăn bằng dấu phẩy)." ;;
+        *) die "User CA trả về khóa $fp KHÔNG nằm trong vân tay đã ghim ($USER_CA_FP). Từ chối cả file; sshd chưa bị đụng tới. Có thể CA đã xoay khóa, bạn đang nói chuyện với CA lạ, hoặc có khóa lạ bị nối thêm. Khi xoay khóa, ghim cả vân tay cũ và mới (ngăn bằng dấu phẩy)." "KHÔNG tiếp tục nếu chưa chắc: xác minh vân tay User CA với admin CA (khi xoay khóa, ghim cả cũ và mới)" ;;
       esac
       case $seen in *" $fp "*) continue ;; esac # duplicate key: written once (same as the node)
       seen="$seen$fp "
       printf '%s %s\n' "$t" "$b" >>"$out"
     done <"$in"
-    [ "$n" -gt 0 ] || die "user.pub không chứa khóa công khai SSH nào."
+    [ "$n" -gt 0 ] || die "user.pub không chứa khóa công khai SSH nào." "báo admin CA kiểm tra khóa User CA"
   }
 
   # Phase 1: download and check the pin; nothing is written to the system.
   fetch_user_ca() {
-    step "User CA"
+    step "Lấy User CA"
     local f=$WORK/user.pub
-    fetch "$CA_URL/v1/ca/user.pub" "$f" || die "Không tải được $CA_URL/v1/ca/user.pub"
-    [ -s "$f" ] || die "user.pub tải về rỗng."
+    fetch "$CA_URL/v1/ca/user.pub" "$f" || die "Không tải được $CA_URL/v1/ca/user.pub" "kiểm tra mạng tới CA rồi chạy lại"
+    [ -s "$f" ] || die "user.pub tải về rỗng." "báo admin CA kiểm tra khóa User CA"
     filter_user_ca "$f" "$WORK/user.pub.pinned"
     say "Mọi khóa trong user.pub đều khớp vân tay đã ghim: $USER_CA_FP"
   }
@@ -582,7 +832,7 @@ EOF
   }
 
   trial_sync() {
-    step "Chạy thử đồng bộ (sshtrust-node -once)"
+    step "Chạy thử đồng bộ với CA"
     if [ "$DRY" = 1 ]; then
       plan "$BIN -once với cấu hình trên; phải thành công trước khi đụng tới sshd"
       return 0
@@ -604,11 +854,11 @@ EOF
         -p PrivateTmp=yes -p ProtectHome=yes -p ProtectSystem=strict -p "ReadWritePaths=$ETC_SSHTRUST" -p NoNewPrivileges=yes -p RuntimeMaxSec=120 \
         "${sargs[@]}" "$BIN" -once >"$WORK/once.log" 2>&1; then ok=1; fi
     else
-      say "Ghi chú: không có systemd-run (hoặc systemd < 240) nên chạy thử NGOÀI sandbox của dịch vụ; lỗi đọc secret do sandbox chỉ lộ ra sau khi bật dịch vụ (bước kiểm tra sau restart sẽ bắt)."
+      say "Ghi chú: không có systemd-run (hoặc systemd < 240, ví dụ Rocky 8 có systemd 239) nên chạy thử NGOÀI sandbox của dịch vụ; lỗi đọc secret do sandbox chỉ lộ ra sau khi bật dịch vụ (bước kiểm tra sau restart sẽ bắt)."
       if env -i PATH="$PATH" "${envs[@]}" ${runner[@]+"${runner[@]}"} "$BIN" -once >"$WORK/once.log" 2>&1; then ok=1; fi
     fi
     if [ "$ok" != 1 ]; then
-      sed 's/^/    | /' "$WORK/once.log" >&2 || true
+      close_line; sed 's/^/    | /' "$WORK/once.log" >&2 || true
       cat >&2 <<EOF
 
 LỖI: Đồng bộ thử với CA thất bại. sshd CHƯA bị thay đổi; binary, secret và user_ca.pub được trả về như cũ (binary bị gỡ nếu là cài mới). Kiểm tra:
@@ -618,9 +868,9 @@ LỖI: Đồng bộ thử với CA thất bại. sshd CHƯA bị thay đổi; bi
   - Máy này ra được $CA_URL và $TOKEN_URL (tường lửa, DNS, đồng hồ hệ thống).
   - Secret nằm ở $SECRET_PATH (root:root 0600); dịch vụ chỉ đọc file này.
   - File principals đã có sẵn do người vận hành viết tay (không nằm trong $ETC_SSHTRUST/principals/.managed) sẽ bị node từ chối ghi đè.
-Sửa xong chạy lại đúng lệnh cài (cài lại an toàn).
+Sửa xong $RERUN_HINT.
 EOF
-      exit 1
+      fail "đồng bộ thử với CA thất bại (client '$CLIENT_ID'); sshd chưa bị đổi, file của node cũ (nếu có) được giữ nguyên" "xem lý do trong log ở trên (secret/server/mạng tới CA), sửa rồi chạy lại đúng lệnh cài"
     fi
     say "Đồng bộ thử thành công (User CA, KRL, principals)."
     RESTORE_BIN=0
@@ -824,6 +1074,10 @@ EOF
   check_existing_sshd() {
     step "Kiểm tra thiết lập sshd sẵn có"
     local EFF='' d want v conflicts=0
+    # A damaged inline block (see configure_sshd) is found now, while nothing has been installed.
+    if [ "$(block_state)" = bad ]; then
+      die "Khối '# BEGIN sshtrust' ... '# END sshtrust' trong $SSHD_CONFIG bị hỏng (thiếu/thừa dòng đánh dấu hoặc lặp). Dừng, chưa thay đổi gì; không tự sửa để khỏi xóa nhầm cấu hình của bạn." "sửa tay (giữ đúng một cặp BEGIN/END hoặc xóa cả khối) trong $SSHD_CONFIG rồi chạy lại"
+    fi
     if read_sshd_effective; then
       for d in revokedkeys trustedusercakeys authorizedprincipalsfile; do
         want=$(expect_of "$d")
@@ -858,7 +1112,7 @@ EOF
     fi
     check_sshd_cmdline_options
     # A sshd_config without the Include would start reading stale files in sshd_config.d once we add it.
-    if needs_include; then
+    if needs_include && [ "$INLINE" != 1 ]; then
       local stale='' pth
       for pth in "$SSHD_DROPIN_DIR"/*.conf; do
         if [ -f "$pth" ] && [ "$pth" != "$SSHD_DROPIN" ]; then stale="$stale $pth"; fi
@@ -875,20 +1129,19 @@ EOF
     elif [ "$FORCE" = 1 ]; then
       warn "SSHTRUST_FORCE=1: tiếp tục dù có xung đột. Drop-in $SSHD_DROPIN được đọc ĐẦU TIÊN nên sẽ ĐÈ lên các giá trị toàn cục trên; nhưng khối Match (nếu có, xem trên) vẫn GHI ĐÈ drop-in với kết nối khớp Match: KRL/CA/principals của sshtrust không áp dụng cho các kết nối đó. Những gì cấu hình cũ phụ thuộc vào có thể ngừng hoạt động."
     else
-      soft_fail "Dừng, chưa thay đổi gì. Xử lý các xung đột trên rồi chạy lại; hoặc chạy lại với SSHTRUST_FORCE=1 nếu chấp nhận."
+      soft_fail "Dừng, chưa thay đổi gì. Xử lý các xung đột trên rồi chạy lại; hoặc chạy lại với SSHTRUST_FORCE=1 nếu chấp nhận." "xử lý xung đột sshd nêu ở trên (hoặc SSHTRUST_FORCE=1 nếu chấp nhận rủi ro) rồi chạy lại"
     fi
   }
 
-  rollback_sshd() { # <had_dropin> <had_include_change>
+  rollback_sshd() { # <had_dropin> <config_changed>: put the drop-in and sshd_config back as they were
     if [ "$1" = 1 ]; then put_file "$WORK/dropin.bak" "$SSHD_DROPIN" 0644; else rm -f "$SSHD_DROPIN"; fi
     if [ "$2" = 1 ]; then put_file "$WORK/sshd_config.orig" "$SSHD_CONFIG" "$(stat -c %a "$SSHD_CONFIG")"; fi
     SSHD_CHANGED=0
   }
 
-  sshd_dropin_content() {
+  # The directives sshtrust needs; shared by the drop-in file and the inline block.
+  sshd_directives() {
     cat <<'EOF'
-# Managed by the sshtrust installer (install-node.sh); re-running it overwrites this file.
-# The 00- prefix matters: sshd keeps the FIRST value of a single-valued directive.
 TrustedUserCAKeys /etc/ssh/sshtrust/user_ca.pub
 AuthorizedPrincipalsFile /etc/ssh/sshtrust/principals/%u
 RevokedKeys /etc/ssh/sshtrust/revoked.krl
@@ -904,6 +1157,32 @@ AuthorizedKeysFile none
 EOF
     fi
   }
+  sshd_dropin_content() {
+    printf '%s\n' "# Managed by the sshtrust installer (install-node.sh); re-running it overwrites this file." \
+      "# The 00- prefix matters: sshd keeps the FIRST value of a single-valued directive."
+    sshd_directives
+  }
+  # Inline mode (sshd without Include support): the same directives as a marked block at the very
+  # top of sshd_config, i.e. before every Match.
+  sshd_inline_block() {
+    printf '%s\n' '# BEGIN sshtrust' \
+      "# Managed by the sshtrust installer (install-node.sh); re-running it rewrites this block, --uninstall removes it." \
+      "# Placed first on purpose: sshd keeps the FIRST value of a single-valued directive, and this sshd has no Include."
+    sshd_directives
+    printf '%s\n' '# END sshtrust'
+  }
+  # block_state: none (no block) | ok (exactly one well-formed block) | bad (unbalanced/repeated markers).
+  block_state() {
+    [ -f "$SSHD_CONFIG" ] || { echo none; return 0; }
+    awk 'BEGIN { st = "none" }
+      /^# BEGIN sshtrust$/ { if (st == "none") st = "open"; else st = "bad"; next }
+      /^# END sshtrust$/ { if (st == "open") st = "closed"; else st = "bad"; next }
+      END { if (st == "closed") print "ok"; else if (st == "none") print "none"; else print "bad" }' "$SSHD_CONFIG"
+  }
+  # strip_block <file>: the file without the marked block (only call when block_state is ok).
+  strip_block() {
+    awk '/^# BEGIN sshtrust$/ { skip = 1; next } /^# END sshtrust$/ { skip = 0; next } !skip { print }' "$1"
+  }
 
   configure_sshd() {
     step "Cấu hình sshd"
@@ -911,43 +1190,68 @@ EOF
       warn "SSHTRUST_HARDEN=1: sshd sẽ TẮT đăng nhập bằng mật khẩu và authorized_keys. Nếu chứng chỉ/principals chưa hoạt động bạn sẽ bị khóa ngoài."
       warn "Giữ nguyên phiên SSH đang mở và thử đăng nhập bằng chứng chỉ ở phiên mới TRƯỚC khi đóng phiên này."
     fi
-    local need_include=0
+    local need_include=0 bstate target=$SSHD_DROPIN
     if needs_include; then need_include=1; fi
+    if [ "$INLINE" = 1 ]; then target="khối '# BEGIN sshtrust' trong $SSHD_CONFIG"; fi
+    target_desc=$target
+    bstate=$(block_state)
+    [ "$bstate" != bad ] || die "Khối '# BEGIN sshtrust' ... '# END sshtrust' trong $SSHD_CONFIG bị hỏng (thiếu/thừa dòng đánh dấu hoặc lặp). Không tự sửa để khỏi xóa nhầm cấu hình của bạn." "sửa tay (giữ đúng một cặp BEGIN/END hoặc xóa cả khối) trong $SSHD_CONFIG rồi chạy lại"
     if [ "$DRY" = 1 ]; then
-      if [ "$need_include" = 1 ]; then plan "sao lưu $SSHD_CONFIG -> $SSHD_BAK và chèn '$SSHD_INCLUDE_LINE' ở ĐẦU file (Include phải đứng trước mọi Match)"; fi
-      plan "ghi $SSHD_DROPIN (0644):"
-      sshd_dropin_content | sed 's/^/        /'
+      if [ "$INLINE" = 1 ]; then
+        plan "sshd không hiểu Include: sao lưu $SSHD_CONFIG -> $SSHD_BAK và chèn khối sau ở ĐẦU file (trước mọi Match); không ghi $SSHD_DROPIN:"
+        sshd_inline_block | sed 's/^/        /'
+      else
+        if [ "$need_include" = 1 ]; then plan "sao lưu $SSHD_CONFIG -> $SSHD_BAK và chèn '$SSHD_INCLUDE_LINE' ở ĐẦU file (Include phải đứng trước mọi Match)"; fi
+        plan "ghi $SSHD_DROPIN (0644):"
+        sshd_dropin_content | sed 's/^/        /'
+      fi
       plan "sshd -t; nếu lỗi thì khôi phục và dừng"
       return 0
     fi
 
     local new=$WORK/dropin.conf had_dropin=0 had_include_change=0
     sshd_dropin_content >"$new"
-    install -d -m 0755 -o 0 -g 0 "$SSHD_DROPIN_DIR"
+    if [ "$INLINE" != 1 ]; then install -d -m 0755 -o 0 -g 0 "$SSHD_DROPIN_DIR"; fi
     if [ -f "$SSHD_DROPIN" ]; then
       cp -p "$SSHD_DROPIN" "$WORK/dropin.bak"
       had_dropin=1
     fi
     cp -p "$SSHD_CONFIG" "$WORK/sshd_config.orig"
 
+    # Desired sshd_config: the original without an old inline block, plus (as needed) the Include line
+    # or the inline block at the top. Rewritten only when that differs from what is there.
+    local base=$WORK/sshd_config.base want=$WORK/sshd_config.new
+    if [ "$bstate" = ok ]; then strip_block "$WORK/sshd_config.orig" >"$base"; else cp "$WORK/sshd_config.orig" "$base"; fi
+    if [ "$INLINE" = 1 ]; then
+      { sshd_inline_block; cat "$base"; } >"$want"
+    elif [ "$need_include" = 1 ]; then
+      { printf '%s\n' "# Added by the sshtrust installer: Include must precede every Match block." "$SSHD_INCLUDE_LINE"; cat "$base"; } >"$want"
+    else
+      cp "$base" "$want"
+    fi
     SSHD_CHANGED=0
-    if [ "$need_include" = 1 ]; then
-      say "$SSHD_CONFIG chưa có Include cho sshd_config.d: sao lưu và chèn ở đầu file."
+    if ! cmp -s "$want" "$SSHD_CONFIG"; then
+      if [ "$INLINE" = 1 ]; then
+        say "sshd không hiểu Include: sao lưu và chèn khối '# BEGIN sshtrust' ở đầu $SSHD_CONFIG."
+      elif [ "$need_include" = 1 ]; then
+        say "$SSHD_CONFIG chưa có Include cho sshd_config.d: sao lưu và chèn ở đầu file."
+      fi
       if [ ! -e "$SSHD_BAK" ]; then cp -p "$SSHD_CONFIG" "$SSHD_BAK"; fi
-      { printf '%s\n' "# Added by the sshtrust installer: Include must precede every Match block." "$SSHD_INCLUDE_LINE"; cat "$WORK/sshd_config.orig"; } >"$WORK/sshd_config.new"
-      put_file "$WORK/sshd_config.new" "$SSHD_CONFIG" "$(stat -c %a "$SSHD_CONFIG")"
+      put_file "$want" "$SSHD_CONFIG" "$(stat -c %a "$SSHD_CONFIG")"
       had_include_change=1
       SSHD_CHANGED=1
     fi
-    put_file "$new" "$SSHD_DROPIN" 0644
-    if [ "$LAST_CHANGED" = 1 ]; then SSHD_CHANGED=1; fi
+    if [ "$INLINE" != 1 ]; then
+      put_file "$new" "$SSHD_DROPIN" 0644
+      if [ "$LAST_CHANGED" = 1 ]; then SSHD_CHANGED=1; fi
+    fi
 
     if ! "$SSHD_BIN" -t 2>"$WORK/sshd-t.log"; then
-      sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
+      close_line; sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
       rollback_sshd "$had_dropin" "$had_include_change"
-      die "'sshd -t' báo lỗi (xem ở trên); đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Nguyên nhân thường gặp: cấu hình sshd sẵn có đã lỗi, hoặc sshd quá cũ (trước 8.2) không hỗ trợ Include (khi đó thêm tay các chỉ thị trong $SSHD_DROPIN vào $SSHD_CONFIG)."
+      die "'sshd -t' báo lỗi (xem ở trên); đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Nguyên nhân thường gặp: cấu hình sshd sẵn có đã lỗi (chạy 'sshd -t' để xem)." "sửa lỗi cấu hình sshd nêu ở trên rồi chạy lại (sshd chưa bị đổi, không bị reload)"
     fi
-    say "Đã ghi $SSHD_DROPIN; 'sshd -t' đạt."
+    say "Đã ghi $target; 'sshd -t' đạt."
 
     # sshd keeps the first value of single-valued directives: a setting earlier in sshd_config
     # (before the Include) or a Match block could still win over the drop-in. Verify the effective
@@ -963,17 +1267,17 @@ EOF
       done
       if [ -n "$bad_hard" ]; then
         rollback_sshd "$had_dropin" "$had_include_change"
-        die "Cấu hình sshd hiệu lực sai cho:$bad_hard. Nếu giữ, server sẽ không nhận khóa CA/KRL của sshtrust. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Chạy 'sshd -T | grep -i -E \"trustedusercakeys|authorizedprincipalsfile|revokedkeys\"' và xử lý thiết lập đứng trước (gộp tay vào $SSHD_DROPIN), rồi chạy lại."
+        die "Cấu hình sshd hiệu lực sai cho:$bad_hard. Nếu giữ, server sẽ không nhận khóa CA/KRL của sshtrust. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Chạy 'sshd -T | grep -i -E \"trustedusercakeys|authorizedprincipalsfile|revokedkeys\"' và xử lý thiết lập đứng trước (gộp tay vào $target), rồi chạy lại." "xử lý thiết lập sshd đứng trước (xem lệnh gợi ý ở trên) rồi chạy lại"
       fi
       if [ -n "$bad_soft" ]; then
         if [ "$FORCE" = 1 ]; then
           warn "!!! AuthorizedPrincipalsFile hiệu lực KHÁC sshtrust (SSHTRUST_FORCE=1 nên vẫn tiếp tục): principals do node đồng bộ có thể KHÔNG được dùng, cấp quyền ở CA sẽ không có tác dụng với tài khoản/Match bị ảnh hưởng. !!!"
         else
           rollback_sshd "$had_dropin" "$had_include_change"
-          die "AuthorizedPrincipalsFile hiệu lực khác sshtrust (xem trên): grant ở CA sẽ không áp xuống server. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Xử lý thiết lập đứng trước rồi chạy lại, hoặc SSHTRUST_FORCE=1 để tiếp tục kèm cảnh báo."
+          die "AuthorizedPrincipalsFile hiệu lực khác sshtrust (xem trên): grant ở CA sẽ không áp xuống server. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Xử lý thiết lập đứng trước rồi chạy lại, hoặc SSHTRUST_FORCE=1 để tiếp tục kèm cảnh báo." "xử lý AuthorizedPrincipalsFile đứng trước (hoặc SSHTRUST_FORCE=1) rồi chạy lại"
         fi
       fi
-      [ -n "$bad_hard$bad_soft" ] || say "Cấu hình hiệu lực (sshd -T, kết nối mẫu) đúng như mong đợi."
+      if [ -z "$bad_hard$bad_soft" ]; then CHK_CA=ok; say "Cấu hình hiệu lực (sshd -T, kết nối mẫu) đúng như mong đợi."; else CHK_CA=bad; fi
 
       # Match scopes: evaluate the effective config for a connection matching each Match line found
       # in the text (user/address/host/laddr/lport; Group and negations cannot be reproduced).
@@ -995,10 +1299,11 @@ EOF
       done <<<"$MATCH_TXT"
       if [ -n "$match_bad" ]; then
         if [ "$FORCE" = 1 ]; then
+          CHK_CA=bad
           warn "!!! SSHTRUST_FORCE=1: khối Match GHI ĐÈ drop-in sshtrust với các kết nối khớp:$match_bad. KRL/User CA/principals của sshtrust KHÔNG áp dụng cho những kết nối đó (khóa đã thu hồi có thể dùng được, grant bị bỏ qua). !!!"
         else
           rollback_sshd "$had_dropin" "$had_include_change"
-          die "Khối Match ghi đè chỉ thị của sshtrust với một số kết nối:$match_bad. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Xóa 3 chỉ thị đó khỏi khối Match rồi chạy lại."
+          die "Khối Match ghi đè chỉ thị của sshtrust với một số kết nối:$match_bad. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Xóa 3 chỉ thị đó khỏi khối Match rồi chạy lại." "xóa 3 chỉ thị đó khỏi khối Match trong cấu hình sshd rồi chạy lại"
         fi
       fi
       if [ -n "$SCAN_INCOMPLETE" ]; then partial_msg="$partial_msg (quét Include chưa hết)"; fi
@@ -1006,6 +1311,7 @@ EOF
         warn "CHƯA kiểm hết khối Match (không dựng được ngữ cảnh 'sshd -T -C' đầy đủ cho:$partial_msg; ví dụ điều kiện Group hoặc phủ định). Hãy tự chạy 'sshd -T -C user=...,host=...,addr=...' cho các ngữ cảnh đó."
       fi
     else
+      CHK_CA=skip
       say "Không chạy được 'sshd -T' (thiếu host key?): bỏ qua bước kiểm tra cấu hình hiệu lực."
     fi
   }
@@ -1037,7 +1343,7 @@ EOF
   }
 
   install_node_service() {
-    step "Dịch vụ systemd sshtrust-node"
+    step "Cài và bật dịch vụ sshtrust-node"
     if [ "$DRY" = 1 ]; then
       plan "ghi $UNIT (0644)"
       plan "ghi $UNIT_DROPIN (0644) với:"
@@ -1058,12 +1364,13 @@ EOF
       )
     } >"$WORK/dropin-systemd.conf"
     put_file "$WORK/dropin-systemd.conf" "$UNIT_DROPIN" 0644
+    selinux_relabel
     systemctl daemon-reload
     systemctl enable sshtrust-node >/dev/null 2>&1
     SERVICE_START=$(date '+%Y-%m-%d %H:%M:%S')
     # restart (not just start): an upgrade must pick up the new binary and configuration.
     if ! systemctl restart sshtrust-node; then
-      die "Không khởi động được sshtrust-node. Xem: journalctl -u sshtrust-node -n 50 --no-pager"
+      die "Không khởi động được sshtrust-node. Xem: journalctl -u sshtrust-node -n 50 --no-pager" "xem journalctl -u sshtrust-node -n 50 --no-pager, sửa rồi chạy lại đúng lệnh cài"
     fi
     say "Đã bật và khởi động sshtrust-node."
   }
@@ -1071,8 +1378,8 @@ EOF
   # The node reads the secret lazily, so the unit can be "active" while every sync fails.
   # Wait a few seconds, then check the unit state and its own log for those failures.
   verify_node_service() {
-    if [ "$DRY" = 1 ]; then return 0; fi
     step "Kiểm tra dịch vụ sau khi khởi động"
+    if [ "$DRY" = 1 ]; then plan "chờ ~5 giây rồi kiểm tra sshtrust-node active và log không có lỗi đồng bộ"; return 0; fi
     sleep 5
     local bad='' logs=''
     systemctl is-active --quiet sshtrust-node || bad="dịch vụ sshtrust-node không ở trạng thái active ($(systemctl is-active sshtrust-node 2>&1 || true))"
@@ -1084,6 +1391,7 @@ EOF
       say "Không có journald: chỉ kiểm được trạng thái active, không đọc được log lỗi của dịch vụ."
     fi
     if [ -n "$bad" ]; then
+      close_line
       [ -z "$logs" ] || printf '%s\n' "$logs" | sed 's/^/    | /' >&2
       cat >&2 <<MSG
 
@@ -1092,48 +1400,146 @@ Cách khắc phục:
   - Xem log:  journalctl -u sshtrust-node -n 50 --no-pager
   - "reading client secret file": dịch vụ không đọc được $SECRET_PATH. Kiểm tra: ls -l $SECRET_PATH (root:root 0600, không rỗng).
   - "principals sync failed": xem hướng dẫn trong README-node.md (mục Xử lý sự cố) và cấu hình server/node_client ở CA.
-Sửa xong chạy lại đúng lệnh cài (cài lại an toàn); gỡ hẳn: --uninstall.
+Sửa xong $RERUN_HINT; gỡ hẳn: --uninstall.
 MSG
-      exit 1
+      fail "$bad; sshd chưa bị đổi" "xem journalctl -u sshtrust-node -n 50 --no-pager (secret/server/mạng), sửa rồi chạy lại đúng lệnh cài"
     fi
     say "sshtrust-node đang chạy, chưa thấy lỗi đồng bộ trong log."
   }
 
+  # SELinux (Rocky/RHEL): files this installer wrote get the default label of their location, so
+  # a re-label is normally a no-op; run it anyway so a file moved in from elsewhere cannot keep a
+  # wrong type. A real policy denial would show up as an AVC (see post_checks).
+  selinux_relabel() {
+    have getenforce || return 0
+    local mode p done_any=0
+    mode=$(getenforce 2>/dev/null || true)
+    case $mode in Enforcing | Permissive) ;; *) return 0 ;; esac
+    if [ "$DRY" = 1 ]; then plan "SELinux $mode: restorecon -R cho $ETC_SSHTRUST, $SECRET_DIR, $BIN, unit, $SSHD_DROPIN_DIR"; return 0; fi
+    have restorecon || { say "SELinux $mode nhưng không có restorecon: bỏ qua gắn nhãn lại."; return 0; }
+    for p in "$ETC_SSHTRUST" "$SECRET_DIR" "$BIN" "$UNIT" "$UNIT_DIR" "$SSHD_DROPIN_DIR" "$SSHD_CONFIG"; do
+      if [ -e "$p" ]; then
+        restorecon -R "$p" >/dev/null 2>&1 || warn "restorecon -R $p lỗi (SELinux $mode)."
+        done_any=1
+      fi
+    done
+    if [ "$done_any" = 1 ]; then say "SELinux $mode: đã chạy restorecon trên file sshtrust vừa ghi."; fi
+  }
+
+  # selinux_avc: recent AVC denials that mention sshd/sshtrust (audit log, else the kernel journal).
+  selinux_avc() {
+    local mode out=''
+    have getenforce || return 0
+    mode=$(getenforce 2>/dev/null || true)
+    [ "$mode" = Enforcing ] || return 0
+    if have ausearch; then
+      out=$(ausearch -m avc,user_avc -ts recent 2>/dev/null | grep -E 'sshd|sshtrust' | head -n 3 || true)
+    elif have journalctl && [ -n "$SERVICE_START" ]; then
+      out=$(journalctl -k --since "$SERVICE_START" --no-pager -o cat 2>/dev/null | grep -E 'avc: +denied.*(sshd|sshtrust)' | head -n 3 || true)
+    fi
+    if [ -n "$out" ]; then
+      SELINUX_NOTE=1
+      warn "SELinux (Enforcing) vừa chặn thao tác liên quan sshd/sshtrust (AVC). Xem: ausearch -m avc -ts recent | audit2why ; sửa nhãn: restorecon -R $ETC_SSHTRUST $SECRET_DIR $BIN"
+      printf '%s\n' "$out" | sed 's/^/    | /' >&2
+    fi
+  }
+
+  # post_checks: facts for the result block. A missing Unix account is a warning, never a failure:
+  # the node only writes principals files, it does not create users.
+  post_checks() {
+    step "Kiểm tra cuối"
+    if [ "$DRY" = 1 ]; then plan "kiểm tra node active, KRL hợp lệ, tài khoản Unix của từng file principals"; return 0; fi
+    CHK_NODE=bad
+    systemctl is-active --quiet sshtrust-node && CHK_NODE=ok
+    CHK_KRL=bad
+    if [ -s "$ETC_SSHTRUST/revoked.krl" ]; then
+      # ssh-keygen -Q: 0 = key not revoked, 1 = revoked, 255 = KRL unreadable.
+      local qrc=0
+      ssh-keygen -Q -f "$ETC_SSHTRUST/revoked.krl" "$ETC_SSHTRUST/user_ca.pub" >/dev/null 2>&1 || qrc=$?
+      if [ "$qrc" != 255 ]; then CHK_KRL=ok; fi
+    fi
+    local f name
+    PR_TOTAL=0 PR_MISSING='' PR_NAMES=''
+    for f in "$ETC_SSHTRUST/principals"/*; do
+      [ -f "$f" ] || continue
+      name=${f##*/}
+      PR_TOTAL=$((PR_TOTAL + 1))
+      if { have getent && getent passwd "$name" >/dev/null 2>&1; } || { ! have getent && id -u "$name" >/dev/null 2>&1; }; then
+        PR_NAMES="${PR_NAMES:+$PR_NAMES, }$name"
+      else
+        PR_MISSING="${PR_MISSING:+$PR_MISSING, }$name"
+      fi
+    done
+    if [ -n "$PR_MISSING" ]; then
+      warn "Chưa có tài khoản Unix cho: $PR_MISSING (CA đã cấp quyền vào các tài khoản này nhưng người dùng không đăng nhập được cho tới khi tạo tài khoản, ví dụ: useradd -m <tên>)."
+    fi
+    selinux_avc
+  }
+
+  # The closing block of a successful run: result line, short checklist, and only what is still to do.
   summary() {
+    end_step
     if [ "$DRY" = 1 ]; then
-      printf '\n==> Dry-run xong: không có gì được ghi vào hệ thống (chỉ tải file vào thư mục tạm để kiểm tra).\n'
+      printf '\n✔ DRY-RUN XONG: không có gì được ghi vào hệ thống (chỉ tải file vào thư mục tạm để kiểm tra).\n'
       return 0
     fi
-    cat <<EOF
-
-==> Hoàn tất cài sshtrust-node
-Đã cài:
-  - binary        $BIN ($SUMS_NOTE)
-  - User CA       $ETC_SSHTRUST/user_ca.pub (vân tay ghim: $USER_CA_FP)
-  - sshd          $SSHD_DROPIN (TrustedUserCAKeys, AuthorizedPrincipalsFile, RevokedKeys, LogLevel VERBOSE)
-  - dịch vụ       sshtrust-node (đồng bộ KRL + principals mỗi ~1 phút$([ "$SHIP" = 1 ] && echo ', gửi log đăng nhập'))
-  - cấu hình      $UNIT_DROPIN (không chứa secret); secret ở $SECRET_PATH
-Cứng hóa sshd: $([ "$HARDEN" = 1 ] && echo 'ĐÃ BẬT (mật khẩu và authorized_keys bị tắt)' || echo 'không (mật khẩu/authorized_keys vẫn dùng được; bật bằng SSHTRUST_HARDEN=1 khi đã chắc chứng chỉ hoạt động)')
-
-Kiểm tra:
-  journalctl -u sshtrust-node -f          # tìm dòng "principals updated"
-  systemctl status sshtrust-node
-  sshd -T | grep -i -E 'trustedusercakeys|authorizedprincipalsfile|revokedkeys'
-
-Cần làm tiếp:
-  1. Tài khoản Unix tương ứng phải tồn tại sẵn trên server này (node chỉ ghi principals, không tạo user).
-  2. Server phải được thêm trong CA (API /v1/admin/servers) với node_client = '$CLIENT_ID', rồi cấp quyền (grants).
-  3. Thử đăng nhập bằng chứng chỉ từ máy client (sshtrust connect ...) ở phiên mới trước khi đóng phiên hiện tại.
-Gỡ cài đặt: curl -fsSL $CA_URL/install.sh | sudo bash -s -- --uninstall
-EOF
+    local label=$CLIENT_ID
+    if [ -n "$SERVER" ]; then label="$SERVER ($CLIENT_ID)"; fi
+    printf '\n✔ CÀI XONG: %s\n' "$label"
+    if [ "$CHK_NODE" = ok ]; then printf '  ✔ sshtrust-node đang chạy (active)\n'; else printf '  ✘ sshtrust-node KHÔNG active: systemctl status sshtrust-node\n'; fi
+    printf '  ✔ đồng bộ với CA ok (User CA, KRL, principals)\n'
+    case $CHK_CA in
+      ok) printf '  ✔ sshd tin User CA (TrustedUserCAKeys, RevokedKeys, AuthorizedPrincipalsFile hiệu lực đúng)\n' ;;
+      bad) printf '  ! sshd KHÔNG áp dụng đúng cấu hình sshtrust (đã ép bằng SSHTRUST_FORCE=1): xem cảnh báo ở trên\n' ;;
+      *) printf "  ! chưa kiểm được sshd tin User CA (sshd -T không chạy được): chạy 'sshd -T | grep -i -E \"trustedusercakeys|revokedkeys\"'\n" ;;
+    esac
+    if [ "$CHK_KRL" = ok ]; then printf '  ✔ KRL hợp lệ (%s)\n' "$ETC_SSHTRUST/revoked.krl"; else printf '  ✘ KRL thiếu hoặc hỏng: %s\n' "$ETC_SSHTRUST/revoked.krl"; fi
+    if [ "$PR_TOTAL" = 0 ]; then
+      printf '  ! principals: chưa có tài khoản nào được cấp quyền cho server này\n'
+    else
+      printf '  ✔ principals: %s tài khoản đã nhận%s\n' "$PR_TOTAL" "$([ -n "$PR_NAMES" ] && echo " (có tài khoản Unix: $PR_NAMES)")"
+    fi
+    if [ "$INLINE" = 1 ]; then printf '  i sshd cũ không có Include: cấu hình nằm trong khối "# BEGIN sshtrust" ở đầu %s\n' "$SSHD_CONFIG"; fi
+    local todo=0
+    printf '\nViệc cần làm tiếp:\n'
+    if [ -n "$PR_MISSING" ]; then todo=$((todo + 1)); printf '  %s. Tạo tài khoản Unix còn thiếu: %s\n' "$todo" "$PR_MISSING"; fi
+    if [ "$PR_TOTAL" = 0 ]; then todo=$((todo + 1)); printf '  %s. Cấp quyền (grant) cho server này trong admin portal; node nhận sau tối đa ~1 phút.\n' "$todo"; fi
+    if [ "$CHK_CA" != ok ]; then todo=$((todo + 1)); printf '  %s. Kiểm tra tay sshd có áp dụng cấu hình sshtrust (xem dòng ! ở trên).\n' "$todo"; fi
+    if [ -n "$SELINUX_NOTE" ]; then todo=$((todo + 1)); printf '  %s. Xử lý các AVC của SELinux đã nêu ở trên.\n' "$todo"; fi
+    if [ "$HARDEN" = 1 ]; then todo=$((todo + 1)); printf '  %s. Đã bật cứng hóa (mật khẩu/authorized_keys bị tắt): thử đăng nhập bằng chứng chỉ ở phiên MỚI trước khi đóng phiên này.\n' "$todo"; fi
+    todo=$((todo + 1))
+    printf '  %s. Thử đăng nhập từ máy client: sshtrust connect %s\n' "$todo" "${SERVER:-<server>}"
+    printf 'Gỡ cài đặt: curl -fsSL %s/install.sh | sudo bash -s -- --uninstall\n' "$CA_URL"
+    if [ "$VERBOSE" = 1 ]; then
+      printf '\nChi tiết: binary %s (%s); User CA %s (ghim %s); sshd %s; cấu hình dịch vụ %s; secret %s; cứng hóa sshd: %s\n' \
+        "$BIN" "$SUMS_NOTE" "$ETC_SSHTRUST/user_ca.pub" "$USER_CA_FP" "$target_desc" "$UNIT_DROPIN" "$SECRET_PATH" "$([ "$HARDEN" = 1 ] && echo bật || echo tắt)"
+    fi
   }
 
   # ---- run -------------------------------------------------------------------------------
+  # Session mode guards, before anything reads the embedded secret.
+  if [ "$SESSION" = 1 ]; then
+    if [ "$XTRACE_ON" = 1 ]; then
+      SECRET_EMBED=''
+      die "Script đang chạy với xtrace (bash -x, set -x hoặc SHELLOPTS=xtrace): giá trị secret sẽ bị in ra log. Dừng trước khi đọc secret nhúng." "chạy lại không có xtrace"
+    fi
+    if [ "$DRY" = 1 ] || [ "$UNINSTALL" = 1 ]; then
+      SECRET_EMBED=''
+      die "Link /i/<token> chỉ dùng để cài thật, không dùng cho --dry-run hay --uninstall: dùng /install.sh cho dry-run/gỡ (script này mang secret dùng một lần; dừng trước khi đọc nó)." "dùng /install.sh cho dry-run hoặc gỡ: curl -fsSL <ca>/install.sh | sudo bash -s -- --dry-run|--uninstall"
+    fi
+  fi
+  detect_os # the first output line
+  if [ "$SESSION" = 1 ]; then
+    local src=${BASH_SOURCE[0]:-}
+    if [ -n "$src" ] && [ -f "$src" ]; then
+      warn "Script này CHỨA SECRET của node và đang chạy từ file $src (không phải từ stdin). Xóa file ngay sau khi chạy xong (rm -f $src), đừng lưu, chép hay chia sẻ nó."
+    fi
+  fi
   if [ "$DRY" = 1 ]; then printf 'CHẾ ĐỘ DRY-RUN: chỉ in việc sẽ làm; không ghi gì vào hệ thống.\n'; fi
   # Private work directory (0700, owned by the invoking user): downloads and checksums live here
   # and never in a directory another group could write to.
   WORK=$(umask 077 && mktemp -d)
-  [ "$(stat -c '%a %u' "$WORK")" = "700 $(id -u)" ] || die "Thư mục tạm $WORK không phải 0700 của người chạy: từ chối."
+  [ "$(stat -c '%a %u' "$WORK")" = "700 $(id -u)" ] || die "Thư mục tạm $WORK không phải 0700 của người chạy: từ chối." "kiểm tra TMPDIR/quyền thư mục tạm rồi chạy lại"
   if [ "$UNINSTALL" = 1 ]; then
     do_uninstall
     return 0
@@ -1152,18 +1558,24 @@ EOF
   install_node_service
   verify_node_service
   configure_sshd
+  selinux_relabel
   reload_sshd || true
+  post_checks
   summary
 }
 
 usage() {
   cat <<'EOF'
-Cài sshtrust-node và cấu hình sshd (chạy bằng root).
+Cài sshtrust-node và cấu hình sshd (chạy bằng root). Hỗ trợ: Ubuntu 20.04+, Rocky Linux 8/9.
 
+  curl -fsSL https://<ca>/i/<token> | sudo bash        # MỘT lệnh, link một lần lấy từ admin portal
   curl -fsSL https://<ca>/install.sh | sudo [BIẾN=giá_trị ...] bash [-s -- --dry-run|--uninstall]
 
+Với link /i/<token> không cần tham số, biến hay nhập gì (client, server, secret đã nhúng sẵn).
+Với /install.sh (cài thủ công, --dry-run, --uninstall) đặt các biến sau:
+
 Biến môi trường:
-  SSHTRUST_CLIENT_ID            (bắt buộc) client Keycloak của node
+  SSHTRUST_CLIENT_ID            client Keycloak của node (bắt buộc với /install.sh)
   SSHTRUST_CLIENT_SECRET_FILE   file chứa secret, chủ root (khuyến nghị); luôn được chép sang /etc/sshtrust/node-client-secret
   SSHTRUST_CLIENT_SECRET        secret trực tiếp; KHÔNG khuyến nghị: qua 'sudo VAR=... bash' nó lộ trong ps/log sudo
   (không đặt secret)            chạy trong terminal để nhập, không hiển thị
@@ -1173,6 +1585,8 @@ Biến môi trường:
   SSHTRUST_NODE_SHA256          ghim sha256 của binary (lấy qua kênh khác)
   SSHTRUST_HARDEN               1 = tắt mật khẩu/authorized_keys (mặc định 0)
   SSHTRUST_FORCE                1 = bỏ qua chặn an toàn (sshd có RevokedKeys/TrustedUserCAKeys sẵn; sshd -t lỗi khi --uninstall)
+  SSHTRUST_NO_DEPS              1 = không tự cài curl/ssh-keygen/... thiếu bằng apt/dnf (thiếu thì dừng)
+  SSHTRUST_VERBOSE              1 = in chi tiết từng bước (mặc định chỉ một dòng mỗi bước, chi tiết khi lỗi)
   SSHTRUST_INSECURE_DEV         1 = cho phép CA http:// (CHỈ dev)
 Cờ: --dry-run, --uninstall
 EOF

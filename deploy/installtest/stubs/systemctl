@@ -1,12 +1,27 @@
 #!/bin/bash
-# Fake systemctl: logs every call to /var/log/fake-systemctl.log.
+# Fake systemctl: logs every call to /var/log/fake-systemctl.log. Behaviour switches (files in /srv):
+#   reload_fail    reload exits 1          inactive       every unit is inactive
+#   sshd_inactive  only ssh/sshd inactive  socket_active  <sshd unit>.socket is active
+#   systemd_version  contents replace the version line ("systemd 239 (239-58.el8)")
+#   unit_show      output of `systemctl show`
 echo "systemctl $*" >>/var/log/fake-systemctl.log
+unit=${!#}
 case $1 in
   reload) [ ! -e /srv/reload_fail ] || { echo "Job for ssh.service failed." >&2; exit 1; } ;;
   show) [ ! -f /srv/unit_show ] || cat /srv/unit_show; exit 0 ;;
-  --version) echo "systemd 252 (252.22-1)"; exit 0 ;;
-  cat) exit 0 ;;
+  --version)
+    if [ -f /srv/systemd_version ]; then cat /srv/systemd_version; else echo "systemd 252 (252.22-1)"; fi
+    exit 0 ;;
+  cat)
+    # a unit "exists" when its file exists (ssh.service on Debian/Ubuntu, sshd.service on RHEL)
+    for d in /etc/systemd/system /usr/lib/systemd/system /lib/systemd/system; do [ -e "$d/$unit" ] && exit 0; done
+    case $unit in sshtrust-node.service) exit 0 ;; esac
+    exit 1 ;;
   is-active)
+    case $unit in
+      *.socket) [ -e /srv/socket_active ] || { echo inactive; exit 3; }; exit 0 ;;
+      ssh | sshd) [ ! -e /srv/sshd_inactive ] || { echo inactive; exit 3; } ;;
+    esac
     [ ! -e /srv/inactive ] || { echo inactive; exit 3; }
     exit 0 ;;
 esac

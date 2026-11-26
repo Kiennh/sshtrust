@@ -1,0 +1,6 @@
+#!/bin/bash
+# Fake ausearch: prints /srv/ausearch when non-empty (exit 0), else "<no matches>" (exit 1).
+echo "ausearch $*" >>/var/log/fake-ausearch.log
+if [ -s /srv/ausearch ]; then cat /srv/ausearch; exit 0; fi
+echo "<no matches>" >&2
+exit 1

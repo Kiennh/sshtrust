@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Fake sshtrust CA + Keycloak token endpoint for the installer tests (plain http, dev only).
 Serves /dl/*, /v1/ca/user.pub, /v1/krl, /v1/node/principals and POST /token.
-FAKE_429=1 makes every /dl/* answer 429 (Retry-After: 7); /srv/dl_hits counts /dl/ requests."""
+FAKE_429=1 makes every /dl/* answer 429 (Retry-After: 7); /srv/dl_hits counts /dl/ requests.
+When /srv/expect_secret exists, POST /token only succeeds for exactly that client_secret (401
+otherwise): this proves which secret the node really used."""
 import json, os, sys
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class H(BaseHTTPRequestHandler):
@@ -20,8 +23,13 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get('Content-Length', 0))
-        self.rfile.read(n)
+        body = self.rfile.read(n)
         if self.path == '/token':
+            if os.path.exists('/srv/expect_secret'):
+                want = open('/srv/expect_secret').read()
+                got = parse_qs(body.decode('utf-8', 'replace')).get('client_secret', [''])[0]
+                if got != want:
+                    return self._send(401, json.dumps({'error': 'unauthorized_client'}).encode(), 'application/json')
             self._send(200, json.dumps({'access_token': 't', 'token_type': 'Bearer', 'expires_in': 300}).encode(), 'application/json')
         else:
             self._send(200, b'{}', 'application/json')

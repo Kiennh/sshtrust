@@ -22,13 +22,24 @@ for line in \
     fi
   done
 done
-# The CA replaces these three declaration lines verbatim (internal/server): keep them exactly.
+# The CA replaces these six declaration lines verbatim (internal/server): keep them exactly.
 for line in \
   'CA_URL="${SSHTRUST_CA_URL:-@@CA_URL@@}"' \
   'TOKEN_URL="${SSHTRUST_TOKEN_URL:-@@TOKEN_URL@@}"' \
-  'USER_CA_FP="${SSHTRUST_USER_CA_FINGERPRINT:-@@USER_CA_FP@@}"'; do
+  'USER_CA_FP="${SSHTRUST_USER_CA_FINGERPRINT:-@@USER_CA_FP@@}"' \
+  'CLIENT_ID_IN="${SSHTRUST_CLIENT_ID:-@@CLIENT_ID@@}"' \
+  'SERVER_IN="${SSHTRUST_SERVER:-@@SERVER@@}"' \
+  "SECRET_EMBED='@@CLIENT_SECRET@@'"; do
   if ! grep -qxF -- "$line" install-node.sh; then
     echo "check-install: dòng placeholder bị đổi: '$line'" >&2
+    rc=1
+  fi
+done
+# Each placeholder must appear on its declaration line only: the CA replaces EVERY occurrence, and
+# a copy in a message or comment would be rewritten (the secret would end up in the wrong place).
+for ph in '@@CA_URL@@' '@@TOKEN_URL@@' '@@USER_CA_FP@@' '@@CLIENT_ID@@' '@@SERVER@@' '@@CLIENT_SECRET@@'; do
+  if [ "$(grep -cF -- "$ph" install-node.sh)" != 1 ]; then
+    echo "check-install: placeholder $ph phải xuất hiện đúng 1 lần trong install-node.sh" >&2
     rc=1
   fi
 done

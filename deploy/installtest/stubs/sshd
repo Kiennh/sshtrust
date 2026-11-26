@@ -1,0 +1,19 @@
+#!/bin/bash
+# Test double for sshd. With /srv/no_include present it behaves like OpenSSH < 8.2 (Rocky 8's 8.0):
+# any Include line makes the config invalid ("Bad configuration option: Include"). Otherwise it is
+# the real sshd, so every 'sshd -t/-T' result in the scenarios comes from real OpenSSH.
+if [ -e /srv/no_include ]; then
+  f=/etc/ssh/sshd_config
+  prev=''
+  for a in "$@"; do
+    [ "$prev" = -f ] && f=$a
+    prev=$a
+  done
+  n=$(grep -inE '^[[:space:]]*include[[:space:]]' "$f" 2>/dev/null | head -n 1 | cut -d: -f1 || true)
+  if [ -n "$n" ]; then
+    echo "$f: line $n: Bad configuration option: Include" >&2
+    echo "$f: terminating, 1 bad configuration options" >&2
+    exit 255
+  fi
+fi
+exec /usr/sbin/sshd "$@"

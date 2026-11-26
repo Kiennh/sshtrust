@@ -1,0 +1,3 @@
+#!/bin/bash
+# Fake getenforce: prints the contents of /srv/selinux (Enforcing/Permissive), else Disabled.
+if [ -s /srv/selinux ]; then cat /srv/selinux; else echo Disabled; fi

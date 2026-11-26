@@ -1,0 +1,4 @@
+#!/bin/bash
+# Fake restorecon: logs its arguments.
+echo "restorecon $*" >>/var/log/fake-restorecon.log
+exit 0

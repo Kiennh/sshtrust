@@ -1,0 +1,13 @@
+# Test image for deploy/install-node.sh (see run.sh), RHEL family: real OpenSSH, faked systemd.
+# BASE selects the release (rockylinux:9, rockylinux:8, almalinux:9, ...). curl comes with the base
+# image (curl-minimal on 9), so it is deliberately not listed here.
+ARG BASE=rockylinux:9
+FROM ${BASE}
+RUN dnf install -y openssh-server openssh-clients python3 ca-certificates diffutils findutils shadow-utils procps-ng \
+    && dnf clean all && ssh-keygen -A && mkdir -p /run/sshd /run/systemd/system
+# Keep metadata and the rpms of the packages the dependency scenarios reinstall, so those scenarios
+# do not depend on a slow mirror at run time.
+RUN echo 'keepcache=1' >> /etc/dnf/dnf.conf && dnf makecache -q && dnf reinstall -y -q --downloadonly openssh openssh-clients
+COPY fake_ca.py /opt/fake_ca.py
+COPY stubs/ /opt/stubs/
+RUN chmod +x /opt/stubs/*

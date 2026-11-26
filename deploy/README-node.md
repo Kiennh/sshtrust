@@ -29,20 +29,66 @@ Ghi chú:
 
 ### Cài nhanh bằng một lệnh
 
-Trên server (cần root, Linux + systemd + OpenSSH, `curl`):
+#### Từ admin portal: link một lần (khuyến nghị)
+
+Admin portal tạo link một lần (hiệu lực 15 phút, dùng được một lần). Trên server chạy đúng một lệnh, **không tham số, không biến môi trường, không hỏi gì**:
+
+```bash
+curl -fsSL https://ca.local/i/<token> | sudo bash
+```
+
+CA thay sáu giá trị ngay trong script trước khi phục vụ: URL CA, token endpoint Keycloak, vân tay User CA, **client ID, tên server và client secret** của node.
+Mỗi lần lấy script CA **xoay secret** của client node, nên secret nhúng luôn là bản mới nhất (lấy lại link thì secret cũ hết hiệu lực). Trong script secret chỉ nằm trong
+biến shell (không export) và đi qua stdin vào `/etc/sshtrust/node-client-secret` (`root:root` `0600`): không vào dòng lệnh hay môi trường của tiến trình con, unit systemd, log hay
+đầu ra của `--dry-run`. Mặc định gửi log đăng nhập (`SSHTRUST_SHIP_LOGINS=1`) và **không** cứng hóa sshd (`SSHTRUST_HARDEN=0`); người dùng nâng cao vẫn ghi đè được bằng biến
+`SSHTRUST_*` đặt sau `sudo`. Cài lại (node đã có): secret mới được ghi ra file tạm và chỉ thay secret đang dùng **sau khi** bước chạy thử đồng bộ thành công; cài hỏng không
+làm hỏng cấu hình node đang chạy (lưu ý: CA đã xoay secret ở phía Keycloak, nên node cũ vẫn phải được cài lại cho thành công thì mới đồng bộ tiếp được).
+
+**Giới hạn và lưu ý bảo mật của link `/i/`:**
+
+- **URL `/i/<token>` là bí mật bearer** (ai có URL trong 15 phút và chưa ai dùng là lấy được script mang secret, và việc lấy đó xoay secret của node). **Tắt log đường dẫn `/i/*` ở reverse proxy/WAF/cloudflared**, không cho proxy/WAF ghi body response của `/i/` (body chứa secret), không gửi link qua chat/email (bộ quét link tự mở và **tiêu thụ token**), không đưa vào lịch sử shell chia sẻ hay ticket.
+- **Không lưu, chép hay chia sẻ script** đã tải: nó chứa secret. Nên chạy thẳng `curl ... | sudo bash`. Chạy từ file thì script in cảnh báo lớn "xóa file sau khi chạy" (không dừng). Chạy với `xtrace` (`bash -x`, `set -x`, `SHELLOPTS=xtrace`) bị **từ chối trước khi đọc secret** (xtrace in secret ra log).
+- **Link dùng một lần, secret đã xoay ngay khi tải:** mọi lỗi sau đó (thiếu sshd, xung đột cấu hình, đồng bộ thử thất bại...) làm secret nhúng thành vô dụng và **không chạy lại cùng lệnh được**; script nói rõ điều này và bạn phải **tạo lệnh cài mới trong admin portal**. Nếu node đã cài từ trước thì secret nó đang dùng đã hết hiệu lực: node ngừng đồng bộ (KRL/principals không cập nhật) cho tới khi cài lại thành công. File của node cũ trên đĩa không bị đổi bởi cài hỏng (secret mới chỉ thay sau khi chạy thử đạt), nhưng điều đó không cứu được phía Keycloak. Không có cơ chế "pending" hay hoàn tác secret phía CA; đây là giới hạn đã chấp nhận.
+- **`--dry-run` và `--uninstall` không dùng được với link `/i/`:** script từ chối ngay, trước khi đọc secret (secret đã bị xoay lúc tải, nên đừng dùng link để thử). Dùng `/install.sh` cho hai việc đó.
+- Kiểm tra không phá hủy (root, hệ điều hành, kiến trúc, systemd, có `sshd`) chạy đầu tiên, trước khi cài bất kỳ gói nào; nhưng vì link đã bị dùng nên nếu máy không đạt thì vẫn cần lệnh mới. Hãy kiểm máy mục tiêu (`/install.sh` kèm `--dry-run`) trước khi tạo link thật.
+- **Rate limit:** sau cloudflared/reverse proxy, CA thấy mọi client cùng một IP nên hạn mức theo IP dùng chung; hãy giới hạn tốc độ `/i/*` và `/dl/*` ở proxy.
+
+#### Từ `/install.sh`: cài thủ công, `--dry-run`, `--uninstall`
+
+`GET /install.sh` là bản chung: chỉ điền URL CA, token endpoint và vân tay User CA; client ID, tên server và secret phải tự cung cấp (script coi các giá trị chưa điền là "chưa đặt"):
 
 ```bash
 curl -fsSL https://ca.local/install.sh | sudo SSHTRUST_CLIENT_ID=sshtrust-node-db1-prod SSHTRUST_CLIENT_SECRET_FILE=/root/secret bash
 ```
 
-CA phục vụ `install.sh` với URL CA, token endpoint Keycloak và vân tay User CA đã điền sẵn; binary tải từ `https://<ca>/dl/`.
+Binary tải từ `https://<ca>/dl/`.
+
+#### Hệ điều hành, phụ thuộc và đầu ra
+
+- **Hệ điều hành** (đọc `/etc/os-release`): hỗ trợ chính thức **Ubuntu 20.04+** và **Rocky Linux 8/9** (cùng họ RHEL: AlmaLinux, RHEL, CentOS 8/9). Debian và họ khác chạy được kèm cảnh báo "CHƯA kiểm thử".
+  Dòng đầu tiên của script luôn là: `Hệ điều hành: Rocky Linux 9.4 (dnf), kiến trúc amd64 — được hỗ trợ`.
+- **Phụ thuộc:** thiếu `curl`, `ssh-keygen` (`openssh-client`/`openssh-clients`), `awk`, `cmp`... thì script tự cài bằng `apt-get install -y` hoặc `dnf install -y`
+  (`SSHTRUST_NO_DEPS=1` để tắt: thiếu thì dừng). **Không** tự cài `openssh-server`: thiếu `sshd` thì script dừng và nói cách cài (server phải chạy OpenSSH sẵn).
+- **sshd không hỗ trợ `Include` (OpenSSH < 8.2, ví dụ Rocky 8 có OpenSSH 8.0):** script thử parse thật một file cấu hình nhỏ có `Include`; nếu sshd báo `Bad configuration option: Include` thì dùng chế độ
+  **inline**: chèn khối `# BEGIN sshtrust` ... `# END sshtrust` ở **đầu** `/etc/ssh/sshd_config` (trước mọi `Match`) chứa đúng các chỉ thị của drop-in, không ghi `00-sshtrust.conf`.
+  Mọi kiểm tra hiệu lực (`sshd -t`, `sshd -T`, quét `Match`) vẫn chạy và rollback khôi phục `sshd_config` như cũ; chạy lại thì khối được ghi lại đúng chỗ (không đổi thì không reload);
+  `--uninstall` gỡ khối. Khối bị hỏng (thiếu/lặp dòng đánh dấu) thì script dừng ngay từ bước kiểm tra, chưa đổi gì. Khi sshd về sau có `Include`, chạy lại sẽ chuyển khối inline sang drop-in.
+- **SELinux (Rocky/RHEL):** nếu `getenforce` báo Enforcing/Permissive, sau khi ghi file script chạy `restorecon -R` trên `/etc/ssh/sshtrust`, `/etc/sshtrust`, binary, unit và `sshd_config`; cuối cùng
+  (Enforcing) tìm AVC liên quan `sshd`/`sshtrust` bằng `ausearch -m avc -ts recent` (hoặc journal kernel) và cảnh báo nếu có. Chưa kiểm chứng trên SELinux thật (xem mục kiểm thử).
+- **systemd:** Rocky 8 có systemd 239 (< 240): bước chạy thử chạy ngoài sandbox của dịch vụ (đường dự phòng, có ghi chú). Ubuntu 22.10+ dùng socket activation (`ssh.socket`): nếu `ssh.service` chưa chạy thì không reload,
+  cấu hình áp dụng ở kết nối kế tiếp.
+- **Đầu ra:** mỗi bước một dòng (`[3/12] Tải sshtrust-node ... ok`); chi tiết chỉ khi lỗi hoặc `SSHTRUST_VERBOSE=1`. Kết thúc bằng **một khối kết quả**: thành công là
+  `✔ CÀI XONG: <server> (<client id>)` kèm checklist (node active, đồng bộ CA, sshd tin User CA, KRL, số tài khoản đã nhận principals) và những việc **còn** phải làm;
+  thất bại là dòng cuối `✘ LỖI ở bước <tên bước>: <nguyên nhân> — <cách sửa>` (thông điệp chi tiết nằm ngay phía trên) và mã thoát khác 0.
+- **Kiểm tra cuối:** với mỗi file trong `/etc/ssh/sshtrust/principals/` (do node ghi) script kiểm tài khoản Unix có tồn tại (`getent passwd`); thiếu thì **cảnh báo có tên** và liệt kê trong "Việc cần làm tiếp" (không làm cài thất bại: node không tạo user).
+
 Script chạy lại được nhiều lần (nâng cấp: thay binary, ghi lại cấu hình, restart node). Thứ tự an toàn:
 
 1. Kiểm tra thiết lập sshd sẵn có: (a) `sshd -T`: nếu `RevokedKeys`, `TrustedUserCAKeys` hoặc `AuthorizedPrincipalsFile` đã được đặt khác giá trị của sshtrust; (b) quét VĂN BẢN `sshd_config` và các file `Include`: nếu ba chỉ thị đó xuất hiện sau một dòng `Match`; (c) `sshd_config` chưa có `Include` mà `sshd_config.d` có file `.conf` sót. Gặp một trong ba thì **dừng, chưa đổi gì** (xem "Xung đột với cấu hình sshd sẵn có").
 2. Tải binary và `user.pub` vào thư mục tạm `0700` của script, kiểm checksum và vân tay (sai thì dừng, máy chưa bị đụng tới).
 3. Chép secret sang `/etc/sshtrust/node-client-secret`, cài binary (`install` rồi `mv` atomic; bản cũ được giữ thành `.prev` cho tới khi bước 4 thành công), ghi `user_ca.pub`.
-4. **Chạy thử `sshtrust-node -once` trong cùng sandbox với dịch vụ** (`systemd-run` với `PrivateTmp`, `ProtectHome`, `ProtectSystem=strict`; phải đồng bộ được KRL/principals, thất bại thì dừng trước khi sửa sshd và **trả binary về bản cũ**, hoặc gỡ binary nếu là cài mới; có `RuntimeMaxSec=120` để unit tạm bị dừng đúng hạn). Không có `systemd-run` (hoặc systemd < 240) thì chạy ngoài sandbox và script ghi chú rõ.
-5. Ghi unit và bật dịch vụ `sshtrust-node`, rồi chờ vài giây và kiểm `systemctl is-active` và (có journald) log của dịch vụ tìm lỗi đọc secret/đồng bộ principals. Có lỗi thì script **thoát mã 1, không in "Hoàn tất"**, chỉ cách khắc phục, và **sshd chưa bị đổi gì** (nếu làm ngược lại, sshd sẽ tin CA trong khi KRL không bao giờ được cập nhật). Node đọc secret lười nên dịch vụ có thể "active" mà đồng bộ lỗi mỗi phút; bước này bắt trường hợp đó. Bước chạy thử ở trên đã ghi sẵn `user_ca.pub`, KRL và principals nên node chạy được trước khi sshd tin CA.
+4. **Chạy thử `sshtrust-node -once` trong cùng sandbox với dịch vụ** (`systemd-run` với `PrivateTmp`, `ProtectHome`, `ProtectSystem=strict`; phải đồng bộ được KRL/principals, thất bại thì dừng trước khi sửa sshd và **trả binary về bản cũ**, hoặc gỡ binary nếu là cài mới; có `RuntimeMaxSec=120` để unit tạm bị dừng đúng hạn). Không có `systemd-run` (hoặc systemd < 240, như Rocky 8) thì chạy ngoài sandbox và script ghi chú rõ.
+5. Ghi unit và bật dịch vụ `sshtrust-node`, rồi chờ vài giây và kiểm `systemctl is-active` và (có journald) log của dịch vụ tìm lỗi đọc secret/đồng bộ principals. Có lỗi thì script **thoát mã 1, không in khối "✔ CÀI XONG"** mà in dòng `✘ LỖI ở bước ...`, chỉ cách khắc phục, và **sshd chưa bị đổi gì** (nếu làm ngược lại, sshd sẽ tin CA trong khi KRL không bao giờ được cập nhật). Node đọc secret lười nên dịch vụ có thể "active" mà đồng bộ lỗi mỗi phút; bước này bắt trường hợp đó. Bước chạy thử ở trên đã ghi sẵn `user_ca.pub`, KRL và principals nên node chạy được trước khi sshd tin CA.
 6. Ghi drop-in sshd, `sshd -t`, rồi `sshd -T` (kết nối mẫu và từng ngữ cảnh lấy từ các dòng `Match`) kiểm cấu hình hiệu lực: sai thì **khôi phục** như cũ và dừng. Cuối cùng `reload` sshd (không restart, không cắt phiên đang chạy; không reload nếu cấu hình sshd không đổi).
 
 **Giới hạn tải:** CA giới hạn `/dl/` 10 lần/phút/IP. Script chỉ tải mỗi file một lần, không tự thử lại; gặp HTTP 429 thì in `Retry-After`
@@ -52,7 +98,7 @@ Biến môi trường (đặt sau `sudo`; **không** nên đặt secret ở đâ
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `SSHTRUST_CLIENT_ID` | (bắt buộc) | Client Keycloak của node (xem mục Service account Keycloak) |
+| `SSHTRUST_CLIENT_ID` | (bắt buộc với `/install.sh`; link `/i/<token>` nhúng sẵn) | Client Keycloak của node (xem mục Service account Keycloak) |
 | `SSHTRUST_CLIENT_SECRET_FILE` | | File secret có sẵn (khuyến nghị), đường dẫn tuyệt đối, **chủ là root** (chủ khác bị từ chối; mode cho group/others truy cập thì cảnh báo). Script **luôn chép** nội dung sang `/etc/sshtrust/node-client-secret` (`root:root` `0600`, thư mục `0700`) và unit chỉ trỏ vào đó, dù file nằm ở `/tmp`, `/home`, sau symlink hay đường dẫn có `..`. File nguồn giữ nguyên (xóa nếu không cần). Trỏ chính vào `/etc/sshtrust/node-client-secret` (chạy lại) thì giữ nguyên |
 | (không đặt secret) | | Có terminal thì script nhắc nhập (không echo); chạy lại mà file secret đã có thì dùng lại |
 | `SSHTRUST_CLIENT_SECRET` | | **Không khuyến nghị**, chỉ là phương án cuối. Xem mục "Secret": qua `sudo VAR=... bash` giá trị nằm trong dòng lệnh của sudo/env; script in cảnh báo khi dùng |
@@ -62,6 +108,8 @@ Biến môi trường (đặt sau `sudo`; **không** nên đặt secret ở đâ
 | `SSHTRUST_SHIP_LOGINS` | `1` | `0` để không gửi log đăng nhập về CA |
 | `SSHTRUST_NODE_SHA256` | | Ghim sha256 của binary (ưu tiên hơn `SHA256SUMS`) |
 | `SSHTRUST_HARDEN` | `0` | `1` = thêm `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthorizedKeysFile none` |
+| `SSHTRUST_NO_DEPS` | `0` | `1` = không tự cài `curl`/`ssh-keygen`/... thiếu bằng `apt-get`/`dnf` (thiếu thì dừng) |
+| `SSHTRUST_VERBOSE` | `0` | `1` = in chi tiết từng bước (mặc định mỗi bước một dòng, chi tiết khi lỗi) |
 | `SSHTRUST_INSECURE_DEV` | | `1` = cho phép CA `http://`; CHỈ dev, truyền xuống node |
 
 Cờ (qua `bash -s -- <cờ>`): `--dry-run` (kiểm tra đầu vào, tải binary/`user.pub` vào thư mục tạm để kiểm checksum và vân tay, in việc sẽ
@@ -112,7 +160,7 @@ Sau khi cài: tạo sẵn account Unix tương ứng (node chỉ ghi principals)
 Kiểm tra: `journalctl -u sshtrust-node -f`, tìm `principals updated`.
 
 Dev/CI: `make node-dist` build `bin/dist/sshtrust-node-linux-{amd64,arm64}` và `bin/dist/SHA256SUMS` (compose dev mount thư mục này vào CA tại
-`/dist`, khớp `node_dist_dir` trong `configs/ca.dev.yaml`). `make lint` kiểm cú pháp `install-node.sh` và việc unit nhúng trong script khớp `deploy/sshtrust-node.service`. `deploy/installtest/run.sh [kịch_bản...]` chạy các kịch bản của installer trong Docker (Debian 12, sshd thật, systemd giả; cần Docker, không nằm trong `make lint test`): xung đột `RevokedKeys`/`Match`, rollback, secret ở `/tmp`, ghim vân tay, thứ tự gỡ, giới hạn 429, khôi phục binary.
+`/dist`, khớp `node_dist_dir` trong `configs/ca.dev.yaml`). `make lint` kiểm cú pháp `install-node.sh` và việc unit nhúng trong script khớp `deploy/sshtrust-node.service`. `deploy/installtest/run.sh [kịch_bản...]` chạy các kịch bản của installer trong Docker (sshd thật, systemd giả; cần Docker và, cho kịch bản tự cài phụ thuộc, mạng tới kho gói; không nằm trong `make lint test`): xung đột `RevokedKeys`/`Match`, rollback, secret ở `/tmp`, ghim vân tay, thứ tự gỡ, giới hạn 429, khôi phục binary, chế độ phiên (secret nhúng, không lộ qua argv/môi trường/log), đầu ra gọn và khối `✘ LỖI`, tự cài phụ thuộc, sshd không có `Include` (inline), tài khoản Unix thiếu. Chọn distro bằng `DISTRO=debian|ubuntu|rocky9|rocky8|all` (mặc định `debian`; `IMAGE=...` đổi image gốc). **Giới hạn:** trong container không có systemd thật (`systemctl`, `systemd-run`, `journalctl` là bản giả) và không có SELinux thật (`getenforce`, `restorecon`, `ausearch` là bản giả ghi lại lời gọi); hai phần đó chỉ kiểm chứng trên server thật.
 
 ### Cài thủ công
 
@@ -156,6 +204,48 @@ systemctl daemon-reload && systemctl enable --now sshtrust-node
 Mỗi node một client riêng: confidential, chỉ bật **Service accounts** (tắt Standard flow và Direct access grants), có mapper
 audience `sshtrust-ca`. Trong CA: server có `node_client` = client ID này (API `/v1/admin/servers`), và (khuyến nghị)
 mục `policy.hosts` ghim `subject`. Node nhận principal từ `GET /v1/node/principals` và gửi sự kiện tới `POST /v1/node/events`.
+
+## Tự tạo client Keycloak cho node (tùy chọn)
+
+Mặc định **TẮT**: admin tự tạo client Keycloak cho mỗi node rồi điền `node_client` khi tạo server. Khi bật `keycloak.provisioner`, lúc tạo server (có yêu cầu provision) CA gọi Keycloak Admin API tạo client của node (confidential, chỉ Service accounts, mapper audience `sshtrust-ca`) và xóa nó khi xóa server. Secret của client chỉ hiện **một lần** trong portal (response của `POST /v1/admin/servers`); CA không lưu.
+
+### Thiết lập client provisioner trong Keycloak
+
+1. Realm > Clients > Create client: Client ID `sshtrust-provisioner` (khác `keycloak.audience`), **Client authentication = On** (confidential).
+2. Authentication flow: chỉ bật **Service accounts roles**; tắt Standard flow, Direct access grants, Implicit flow.
+3. Tab Service accounts roles > Assign role > lọc theo clients > `realm-management` > chọn **`manage-clients`** và không gì khác. Các lệnh CA gọi (`internal/keycloakadmin`): `POST /clients`, `GET /clients?clientId=...`, `GET /clients/{id}/client-secret`, **`POST /clients/{id}/client-secret`** (xoay secret mỗi lần phát link cài `/i/`), `DELETE /clients/{id}`. Trong Keycloak `manage-clients` đã bao gồm quyền xem/liệt kê client nên không cần thêm `view-clients`; nếu bản Keycloak của bạn trả 403 ở bước tìm client thì mới thêm `view-clients` (đừng thêm `realm-admin`, `manage-users`...). Mục này đọc từ mã, chưa kiểm chứng trên Keycloak thật.
+4. Tab Credentials: sao chép Client secret vào file do root sở hữu, quyền 0600, rồi mount vào container/pod CA:
+
+```sh
+install -m 0600 -o root -g root /dev/null /etc/sshtrust/keycloak-provisioner.secret
+printf '%s' '<secret>' > /etc/sshtrust/keycloak-provisioner.secret
+```
+
+   (Nếu CA chạy bằng user không phải root, đặt chủ file là user đó, vẫn 0600; hoặc dùng Secret của Kubernetes/Docker secret mount.) CA đọc lại file mỗi lần lấy token, nên xoay secret chỉ cần ghi đè file.
+5. Trong cấu hình CA (xem `configs/ca.prod.example.yaml`), bỏ comment:
+
+```yaml
+keycloak:
+  provisioner:
+    client_id: "sshtrust-provisioner"
+    client_secret_file: /etc/sshtrust/keycloak-provisioner.secret
+```
+
+   Cần cả hai khóa (hoặc bỏ cả hai để tắt), `client_secret_file` là đường dẫn tuyệt đối, `keycloak.issuer` phải là https. `${ENV}` được mở rộng trong hai khóa này.
+
+### Lưu ý bảo mật
+
+- `manage-clients` **rộng**: có thể sửa/xóa BẤT KỲ client nào trong realm (đổi redirect URI, secret, bật flow...). Ai chiếm được secret provisioner hoặc CA là chiếm được quyền đó. Khuyến nghị: đặt SSHTrust trong **realm riêng**, hoặc dùng Keycloak **fine-grained admin permissions** để giới hạn client provisioner vào các client do SSHTrust tạo; bật và theo dõi **admin events** của realm (CREATE/UPDATE/DELETE trên CLIENT).
+- Reverse proxy/WAF/log tập trung **không được ghi response body** của `POST /v1/admin/servers` (chứa secret client một lần). Không bật access log kèm body cho đường dẫn này.
+- Secret provisioner không để trong repo, compose hay biến môi trường prod; chỉ ở file 0600.
+
+### Khi lỗi và ranh giới
+
+- Client ID đã tồn tại trong Keycloak: CA trả **409** và **không bao giờ** nhận (adopt) client có sẵn; chọn `node_client` khác, hoặc tạo server không provision và dùng client tự tạo.
+- Xóa server chỉ xóa client do SSHTrust tạo, nhận biết bằng attribute `sshtrust_server_id` khớp server; client tạo tay không bị xóa.
+- Đổi hoặc xóa `node_client` của server (PUT): CA xóa client cũ nếu nó do SSHTrust tạo cho chính server này (không bao giờ xóa client tạo tay); client mới không tự tạo, phải tự tạo. Keycloak lỗi thì client cũ còn hiệu lực cho tới khi xóa tay (response có `old_node_client_note`). File secret provisioner có quyền group/other chỉ bị cảnh báo, hãy để 0600. Token service account bị từ chối ở endpoint người dùng/admin (403). Provisioning bị từ chối nếu `node_client` trùng `client` của rule `policy.hosts` chưa ghim `subject`.
+- Keycloak/provisioner lỗi: thao tác trả lỗi, không ảnh hưởng node đang chạy (node chỉ dùng client riêng của nó).
+- Dev: `PROVISIONER_CLIENT_ID` và `PROVISIONER_CLIENT_SECRET` trong `.env` (cả hai hoặc bỏ trống cả hai); `make up` ghi `deploy/dev-secrets/keycloak-provisioner.secret` và thêm `keycloak.provisioner` vào `ca.yaml` sinh ra. Realm mẫu `deploy/keycloak/evg-dev-realm.json` không chứa client này (không đặt secret cứng); tạo tay theo các bước trên.
 
 ## Quyền file
 
