@@ -1,0 +1,50 @@
+name: SSHTrust
+options:
+  bundleIdPrefix: vn.evgcorp.sshtrust
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+packages:
+  SSHTrustKit:
+    path: ../SSHTrustKit
+  SSHTrustiOSCore:
+    path: SSHTrustiOSCore
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  SSHTrust:
+    type: application
+    platform: iOS
+    sources: [Sources/SSHTrust]
+    dependencies:
+      - package: SSHTrustKit
+        product: SSHTrustKit
+      - package: SSHTrustiOSCore
+        product: SSHTrustiOSCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: vn.evgcorp.sshtrust.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/SSHTrust/Info.plist
+    info:
+      path: Sources/SSHTrust/Info.plist
+      properties:
+        CFBundleDisplayName: SSHTrust
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CFBundleURLTypes:
+          - CFBundleURLName: vn.evgcorp.sshtrust.callback
+            CFBundleURLSchemes: [sshtrust]
+        # Stack dev dùng http://localhost và http://keycloak: chỉ cho phép mạng local, không tắt ATS.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+schemes:
+  SSHTrust:
+    build:
+      targets:
+        SSHTrust: all

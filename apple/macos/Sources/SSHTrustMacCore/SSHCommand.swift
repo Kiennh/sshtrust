@@ -1,0 +1,127 @@
+import Foundation
+import SSHTrustKit
+
+/// Dựng dòng lệnh `ssh` giống `SSHArgs` / `ValidServer` của internal/agent (Go).
+/// Dữ liệu server do CA trả về chỉ được tin cho việc "được truy cập gì", không tin cho các byte
+/// đi vào dòng lệnh: mọi trường đều được kiểm tra bằng regexp chặt trước khi dùng.
+public enum SSHCommand {
+    public struct ValidationError: Error, Equatable, LocalizedError {
+        public let message: String
+        public var errorDescription: String? { message }
+    }
+
+    /// Chứng chỉ phải còn ít nhất chừng này mới được dùng lại (khớp `MinCertLife` của Go).
+    public static let minCertLife: TimeInterval = 180
+
+    /// Đường dẫn tuyệt đối của ssh: không tìm theo PATH để tránh bị chiếm.
+    public static let sshProgram = "/usr/bin/ssh"
+
+    // MARK: Kiểm tra dữ liệu không tin cậy
+
+    /// Ký tự điều khiển (kể cả ESC) và khoảng trắng đặc biệt thành dấu cách, để hiển thị an toàn.
+    public static func clean(_ s: String) -> String {
+        String(s.unicodeScalars.map { u -> Character in
+            let ctl = u.properties.generalCategory == .control
+            return (ctl || u == "\u{00A0}" || u == "\u{2028}" || u == "\u{2029}") ? " " : Character(u)
+        })
+    }
+
+    private static func matches(_ pattern: String, _ v: String) -> Bool {
+        v.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    public static func isValidServerName(_ s: String) -> Bool { matches("^[a-z0-9][a-z0-9.-]{0,62}\\z", s) }
+    public static func isValidAccount(_ s: String) -> Bool { matches("^[a-z_][a-z0-9_-]{0,31}\\z", s) }
+    /// Không bắt đầu bằng '-', không khoảng trắng/dấu nháy (như `SafeHostname` của Go).
+    public static func isSafeHostname(_ s: String) -> Bool { matches("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}\\z", s) }
+
+    /// Tương đương `ValidServer` của Go.
+    public static func validate(_ s: MyServer) throws {
+        if !isValidServerName(s.name) { throw ValidationError(message: "tên server không hợp lệ: \"\(clean(s.name))\"") }
+        if !isSafeHostname(s.hostname) { throw ValidationError(message: "hostname của \(clean(s.name)) không hợp lệ: \"\(clean(s.hostname))\"") }
+        if !(1...65535).contains(s.port) { throw ValidationError(message: "port của \(clean(s.name)) không hợp lệ: \(s.port)") }
+        for a in s.accounts where !isValidAccount(a.account) {
+            throw ValidationError(message: "account của \(clean(s.name)) không hợp lệ: \"\(clean(a.account))\"")
+        }
+    }
+
+    public static func principal(server: String, account: String) -> String { server + ":" + account }
+
+    // MARK: Trích dẫn
+
+    /// Giá trị trong `-o Key=value`: ssh tách theo khoảng trắng và '%' mở rộng token.
+    public static func optionValue(_ path: String) throws -> String {
+        for u in path.unicodeScalars where u == "\"" || u.properties.generalCategory == .control {
+            throw ValidationError(message: "đường dẫn chứa ký tự không an toàn: \(path.debugDescription)")
+        }
+        var p = path.replacingOccurrences(of: "%", with: "%%")
+        if p.contains(" ") || p.contains("\t") { p = "\"" + p + "\"" }
+        return p
+    }
+
+    /// Trích dẫn một đối số cho sh/zsh: luôn dùng dấu nháy đơn.
+    public static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    // MARK: Đối số ssh
+
+    public struct Params: Equatable, Sendable {
+        public var server: MyServer
+        public var account: String
+        public var keyPath: String
+        public var certPath: String
+        /// known_hosts chứa host CA của sshtrust; nil = chưa có.
+        public var knownHosts: String?
+        public init(server: MyServer, account: String, keyPath: String, certPath: String, knownHosts: String? = nil) {
+            self.server = server; self.account = account; self.keyPath = keyPath
+            self.certPath = certPath; self.knownHosts = knownHosts
+        }
+    }
+
+    /// Vector đối số (không gồm tên chương trình):
+    /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [-o UserKnownHostsFile=...] -- HOST`
+    public static func args(_ p: Params) throws -> [String] {
+        try validate(p.server)
+        guard isValidAccount(p.account) else {
+            throw ValidationError(message: "account không hợp lệ: \"\(clean(p.account))\"")
+        }
+        var a = [
+            "-p", String(p.server.port),
+            "-l", p.account,
+            "-o", "IdentitiesOnly=yes",
+            "-o", "IdentityFile=" + (try optionValue(p.keyPath)),
+            "-o", "CertificateFile=" + (try optionValue(p.certPath)),
+        ]
+        if let kh = p.knownHosts {
+            a += ["-o", "UserKnownHostsFile=~/.ssh/known_hosts " + (try optionValue(kh))]
+        }
+        a += ["--", p.server.hostname]
+        return a
+    }
+
+    /// Nội dung file `.command` mà Terminal.app sẽ chạy. Mọi đối số đều đã qua `args`, rồi được
+    /// trích dẫn bằng dấu nháy đơn; không có phép nối chuỗi nào từ dữ liệu server ngoài hai bước đó.
+    /// Script tự xóa chính nó trước khi chạy ssh.
+    public static func terminalScript(args: [String], title: String) -> String {
+        let cmd = ([sshProgram] + args).map(shellQuote).joined(separator: " ")
+        return """
+        #!/bin/zsh
+        rm -f -- "$0"
+        printf '\\033]0;%s\\007' \(shellQuote(clean(title)))
+        \(cmd)
+        code=$?
+        if [ "$code" -ne 0 ]; then
+          printf '\\nssh kết thúc với mã %s. Nhấn Enter để đóng.\\n' "$code"
+          read -r _
+        fi
+        exit "$code"
+
+        """
+    }
+
+    /// Dạng hiển thị cho người đọc (không dùng để chạy).
+    public static func displayCommand(args: [String]) -> String {
+        ([sshProgram] + args).map(shellQuote).joined(separator: " ")
+    }
+}

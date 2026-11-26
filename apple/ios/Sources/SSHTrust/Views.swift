@@ -1,0 +1,385 @@
+import SSHTrustiOSCore
+import SSHTrustKit
+import SwiftUI
+import UIKit
+
+// MARK: - Thành phần dùng chung
+
+struct EnvTag: View {
+    let env: String
+    var color: Color { env == ServerEnv.prod ? .red : env == ServerEnv.staging ? .orange : .green }
+    var body: some View {
+        Text(Validation.clean(env).uppercased())
+            .font(.system(size: 10, weight: .bold))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(color.opacity(0.18), in: Capsule())
+            .foregroundColor(color)
+    }
+}
+
+struct BannerView: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        if let b = model.banner {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: b.kind == .error ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                    .foregroundColor(b.kind == .error ? .red : .blue)
+                Text(b.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button { model.dismissBanner() } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+            }
+            .padding(10)
+            .background((b.kind == .error ? Color.red : Color.blue).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// Đặt chuỗi vào clipboard của máy này (không đồng bộ Universal Clipboard), tự hết hạn sau `seconds`.
+func copyLocally(_ s: String, expiresIn seconds: TimeInterval = 60) {
+    UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: s]],
+                                  options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(seconds)])
+}
+
+// MARK: - Gốc
+
+struct RootView: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        TabView {
+            ServersTab(model: model).tabItem { Label("Máy chủ", systemImage: "server.rack") }
+            AuditTab(model: model).tabItem { Label("Nhật ký", systemImage: "list.bullet.rectangle") }
+            SettingsTab(model: model).tabItem { Label("Cài đặt", systemImage: "gearshape") }
+        }
+    }
+}
+
+// MARK: - Onboarding
+
+struct OnboardingView: View {
+    @ObservedObject var model: AppModel
+    @State private var name = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(model.stage.title, systemImage: "iphone").font(.headline)
+            switch model.stage {
+            case .signedOut:
+                Text("Đăng nhập bằng tài khoản công ty để bắt đầu. Trình duyệt hệ thống sẽ mở trang Keycloak.")
+                    .font(.callout).foregroundColor(.secondary)
+                Button("Đăng nhập") { Task { await model.signIn() } }
+                    .buttonStyle(.borderedProminent).disabled(model.busy != nil)
+            case .needsEnroll:
+                Text(model.keyProtection == .secureEnclave
+                     ? "Đăng ký thiết bị này. Khóa được tạo trong Secure Enclave (không xuất được, cần Face ID/Touch ID khi ký); thiết bị cần admin duyệt trước khi xin được chứng chỉ."
+                     : "Đăng ký thiết bị này. Khóa được tạo trong Keychain (khóa phần mềm); thiết bị cần admin duyệt trước khi xin được chứng chỉ.")
+                    .font(.callout).foregroundColor(.secondary)
+                TextField("Tên thiết bị", text: $name).textFieldStyle(.roundedBorder)
+                    .onAppear { if name.isEmpty { name = model.defaultDeviceName } }
+                Button("Đăng ký thiết bị") { Task { await model.enroll(name: name) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy != nil || name.trimmingCharacters(in: .whitespaces).isEmpty)
+            case .pending(let id):
+                HStack { ProgressView(); Text("Đang chờ admin duyệt thiết bị…") }
+                Text("Mã thiết bị: \(id)").font(.caption).foregroundColor(.secondary)
+                Text("App tự kiểm tra lại mỗi 5 giây.").font(.caption).foregroundColor(.secondary)
+                Button("Kiểm tra ngay") { Task { await model.refreshStatus() } }
+            case .revoked:
+                Text("Thiết bị này đã bị thu hồi. Vào Cài đặt, chọn \"Quên thiết bị\" rồi đăng ký lại.")
+                    .font(.callout).foregroundColor(.red)
+            case .ready:
+                EmptyView()
+            }
+        }
+    }
+}
+
+// MARK: - Máy chủ
+
+struct ServersTab: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        NavigationView {
+            List {
+                if let _ = model.banner { Section { BannerView(model: model) } }
+                if !model.stage.isReady {
+                    Section { OnboardingView(model: model).padding(.vertical, 4) }
+                } else if model.rows.isEmpty {
+                    Section {
+                        Text(model.servers.isEmpty ? "Bạn chưa được cấp quyền server nào." : "Không có server khớp.")
+                            .foregroundColor(.secondary)
+                    }
+                } else {
+                    Section(footer: footer) {
+                        ForEach(model.rows) { r in
+                            NavigationLink(destination: CertDetailView(model: model, server: r.server, account: r.account)) {
+                                RowView(row: r)
+                            }
+                            .disabled(r.account.hardwareKeyRequired)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Máy chủ")
+            .searchable(text: $model.query, prompt: "Tìm server hoặc account")
+            .refreshable { await model.refreshStatus(); await model.refreshServers() }
+            .overlay { if let b = model.busy { BusyView(text: b) } }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    var footer: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model.lastFetch.map { "Cập nhật \($0.formatted(.relative(presentation: .named)))" } ?? "Chưa tải")
+            if model.rejectedServerCount > 0 {
+                Text("\(model.rejectedServerCount) server bị bỏ (dữ liệu không an toàn)").foregroundColor(.orange)
+            }
+        }
+    }
+}
+
+struct BusyView: View {
+    let text: String
+    var body: some View {
+        VStack(spacing: 8) { ProgressView(); Text(text).font(.footnote) }
+            .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct RowView: View {
+    let row: AppModel.Row
+    var body: some View {
+        let a = row.account
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("\(a.account)@\(Validation.clean(row.server.name))").font(.system(.body, design: .monospaced))
+                    EnvTag(env: row.server.env)
+                }
+                if !row.server.description.isEmpty {
+                    Text(Validation.clean(row.server.description)).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            if a.hardwareKeyRequired {
+                Image(systemName: "lock.fill").foregroundColor(.secondary) // không cấp cho khóa phần mềm
+            } else if a.sensitive {
+                Label("MFA", systemImage: "person.badge.key.fill").font(.caption).foregroundColor(.orange)
+            }
+        }
+    }
+}
+
+// MARK: - Chi tiết chứng chỉ
+
+struct CertDetailView: View {
+    @ObservedObject var model: AppModel
+    let server: MyServer
+    let account: MyAccount
+    @State private var bundle: CompatBundle?
+    @State private var confirmExport = false
+    @State private var copied: String?
+
+    var held: HeldCert? { model.heldCert(server: server.name, account: account.account) }
+
+    var body: some View {
+        List {
+            if let _ = model.banner { Section { BannerView(model: model) } }
+            Section("Đích") {
+                LabeledContent("Server", value: Validation.clean(server.name))
+                LabeledContent("Máy", value: "\(Validation.clean(server.hostname)):\(server.port)")
+                LabeledContent("Account", value: account.account)
+                LabeledContent("Principal", value: Validation.principal(server: server.name, account: account.account))
+            }
+            if let h = held {
+                certSection(h)
+                if model.keyProtection == .secureEnclave { secureEnclaveSection }
+                else if model.settings.compatMode { exportSection(h) } else { compatOffSection }
+            } else {
+                Section {
+                    Button("Xin chứng chỉ") { Task { await model.requestCert(server: server, account: account.account) } }
+                        .disabled(model.busy != nil)
+                } footer: {
+                    Text(model.keyProtection == .secureEnclave
+                         ? "CA cấp chứng chỉ ngắn hạn cho khóa Secure Enclave của thiết bị này, đúng principal ở trên. Bạn sẽ được hỏi Face ID/Touch ID."
+                         : "CA cấp chứng chỉ ngắn hạn cho khóa phần mềm của thiết bị này, đúng principal ở trên.")
+                }
+            }
+        }
+        .navigationTitle("\(account.account)@\(Validation.clean(server.name))")
+        .navigationBarTitleDisplayMode(.inline)
+        .overlay { if let b = model.busy { BusyView(text: b) } }
+        .task { if held == nil { await model.requestCert(server: server, account: account.account) } }
+        .confirmationDialog(CompatWarning.title, isPresented: $confirmExport, titleVisibility: .visible) {
+            Button("Tôi hiểu rủi ro, xuất khóa", role: .destructive) {
+                if let h = held { bundle = model.compatBundle(for: h) }
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: { Text(CompatWarning.body) }
+    }
+
+    func certSection(_ h: HeldCert) -> some View {
+        Section("Chứng chỉ") {
+            LabeledContent("KeyID", value: Validation.clean(h.cert.keyID))
+            LabeledContent("Principals", value: Validation.clean(h.cert.principals.joined(separator: ", ")))
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let left = h.cert.remaining(now: ctx.date)
+                LabeledContent("Còn lại", value: left.map { $0 > 0 ? ServerLogic.humanDuration($0) : "đã hết hạn" } ?? "không hết hạn")
+                    .foregroundColor((left ?? 1) <= 0 ? .red : .primary)
+            }
+            Button("Xin lại chứng chỉ") { Task { await model.requestCert(server: server, account: account.account) } }
+                .disabled(model.busy != nil)
+        }
+    }
+
+    var secureEnclaveSection: some View {
+        Section {
+            Label(CompatWarning.secureEnclaveTitle, systemImage: "lock.shield.fill").foregroundColor(.secondary)
+            Text(CompatWarning.secureEnclaveBody).font(.callout).foregroundColor(.secondary)
+        }
+    }
+
+    var compatOffSection: some View {
+        Section {
+            Text("Muốn dùng chứng chỉ này với app SSH khác (Termius...), bật \"Chế độ tương thích\" trong Cài đặt. Mặc định tắt vì phải xuất khóa riêng phần mềm.")
+                .font(.callout).foregroundColor(.secondary)
+        }
+    }
+
+    func exportSection(_ h: HeldCert) -> some View {
+        Section {
+            Label(CompatWarning.title, systemImage: "exclamationmark.triangle.fill").foregroundColor(.orange)
+            if let b = bundle {
+                exportRow("Khóa riêng (OpenSSH PEM)", "id_ecdsa", b.privateKeyPEM, secret: true)
+                exportRow("Chứng chỉ", "id_ecdsa-cert.pub", b.certificate + "\n", secret: false)
+                if let kh = b.knownHosts { exportRow("known_hosts (host CA)", "known_hosts", kh + "\n", secret: false) }
+                Button("Xóa bản xuất khỏi màn hình", role: .destructive) { bundle = nil }
+            } else {
+                Button("Xuất khóa + chứng chỉ để dùng app khác…") { confirmExport = true }
+            }
+        } header: { Text("Chế độ tương thích") } footer: {
+            Text("Sao chép: chỉ trên máy này, tự xóa sau 60 giây. Chia sẻ: chọn ứng dụng nhận cẩn thận.")
+        }
+    }
+
+    func exportRow(_ title: String, _ file: String, _ text: String, secret: Bool) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button {
+                copyLocally(text); copied = file
+            } label: { Image(systemName: copied == file ? "checkmark" : "doc.on.doc") }
+                .buttonStyle(.borderless)
+            ShareLink(item: text, subject: Text(file)) { Image(systemName: "square.and.arrow.up") }
+                .buttonStyle(.borderless)
+        }
+    }
+}
+
+// MARK: - Nhật ký
+
+struct AuditTab: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        NavigationView {
+            List {
+                if let _ = model.banner { Section { BannerView(model: model) } }
+                if model.stage == .signedOut {
+                    Text("Đăng nhập để xem nhật ký.").foregroundColor(.secondary)
+                } else if model.auditEvents.isEmpty {
+                    Text(model.busy == nil ? "Chưa có sự kiện." : "Đang tải…").foregroundColor(.secondary)
+                } else {
+                    ForEach(model.auditEvents) { e in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(Validation.clean(e.action)).font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text(Validation.clean(e.result)).font(.caption)
+                                    .foregroundColor(e.result == "success" || e.result == "ok" ? .green : .red)
+                            }
+                            Text(target(e)).font(.system(.caption, design: .monospaced))
+                            Text(e.at.formatted(date: .abbreviated, time: .standard)).font(.caption2).foregroundColor(.secondary)
+                        }
+                    }
+                    if model.auditNextCursor != nil {
+                        Button("Tải thêm") { Task { await model.loadAudit(more: true) } }
+                    }
+                }
+            }
+            .navigationTitle("Nhật ký của tôi")
+            .refreshable { await model.loadAudit() }
+            .task { if model.auditEvents.isEmpty { await model.loadAudit() } }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    func target(_ e: AuditEvent) -> String {
+        let s = Validation.clean(e.server), a = Validation.clean(e.account)
+        if !s.isEmpty { return a.isEmpty ? s : "\(a)@\(s)" }
+        return Validation.clean(e.targetID)
+    }
+}
+
+// MARK: - Cài đặt
+
+struct SettingsTab: View {
+    @ObservedObject var model: AppModel
+    @State private var draft = AppSettings()
+    @State private var error: String?
+    @State private var saved = false
+    @State private var confirmForget = false
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("Kết nối") {
+                    TextField("Địa chỉ CA", text: $draft.caURL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Issuer Keycloak", text: $draft.issuer).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Client ID", text: $draft.clientID).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Mẫu host CA (known_hosts)", text: $draft.hostPattern).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if draft.isInsecureRemote {
+                        Text("Cảnh báo: đang dùng http không mã hóa tới máy ngoài. Chỉ dùng cho dev.").foregroundColor(.orange)
+                    }
+                }
+                Section {
+                    Toggle("Chế độ tương thích (Termius...)", isOn: $draft.compatMode)
+                        .disabled(model.keyProtection == .secureEnclave)
+                } header: { Text("Tương thích") } footer: {
+                    Text(model.keyProtection == .secureEnclave ? CompatWarning.secureEnclaveBody
+                         : draft.compatMode ? CompatWarning.body : "Tắt: khóa riêng không bao giờ rời Keychain của app.")
+                }
+                Section {
+                    Toggle("Ưu tiên Secure Enclave", isOn: $draft.preferSecureEnclave)
+                } header: { Text("Khóa") } footer: {
+                    Text("Dùng khóa trong chip nếu máy có (iPhone thật; Simulator thì tự dùng khóa phần mềm). Chỉ áp dụng cho lần đăng ký tiếp theo: "
+                         + "\(KeyStoreSelection.choose(settings: model.settings).reason)")
+                }
+                Section {
+                    Button("Lưu cài đặt") {
+                        Task {
+                            do { try await model.apply(settings: draft); error = nil; saved = true }
+                            catch { self.error = AppModel.message(for: error); saved = false }
+                        }
+                    }
+                    if let e = error { Text(e).foregroundColor(.red) }
+                    if saved { Text("Đã lưu.").foregroundColor(.green) }
+                }
+                Section("Trạng thái") {
+                    LabeledContent("Giai đoạn", value: model.stage.title)
+                    LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
+                    LabeledContent("Khóa", value: model.keyProtection == .secureEnclave ? "Secure Enclave" : "phần mềm (Keychain)")
+                }
+                Section {
+                    Button("Đăng xuất") { Task { await model.signOut() } }.disabled(model.stage == .signedOut)
+                    Button("Quên thiết bị…", role: .destructive) { confirmForget = true }
+                        .disabled(model.settings.deviceID.isEmpty)
+                }
+            }
+            .navigationTitle("Cài đặt")
+            .onAppear { draft = model.settings }
+            .confirmationDialog("Xóa khóa và thông tin thiết bị trên máy này? Bạn phải đăng ký lại và chờ admin duyệt.",
+                                isPresented: $confirmForget, titleVisibility: .visible) {
+                Button("Quên thiết bị", role: .destructive) { Task { await model.forgetDevice() } }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+}

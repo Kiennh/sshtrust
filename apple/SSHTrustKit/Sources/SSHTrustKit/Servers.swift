@@ -1,0 +1,90 @@
+import Foundation
+
+// Logic tương đương internal/agent/servers.go (UsableAccounts, NeedsMFA, MatchServers, ...).
+
+public enum MatchTier: Int, Sendable { case none, exact, prefix, contains }
+
+public enum ServerLogic {
+    /// Bỏ account có grant đã hết hạn (cache có thể cũ vài phút), sắp xếp theo tên.
+    public static func usableAccounts(_ s: MyServer, now: Date = Date()) -> [MyAccount] {
+        s.accounts
+            .filter { a in a.expiresAt.map { $0 > now } ?? true }
+            .sorted { $0.account < $1.account }
+    }
+
+    /// True khi có account dùng được cần MFA bước cao (acr).
+    public static func needsMFA(_ s: MyServer, now: Date = Date()) -> Bool {
+        usableAccounts(s, now: now).contains { $0.sensitive }
+    }
+
+    /// Hạn grant sớm nhất trong các account dùng được; nil nếu không có hạn.
+    public static func earliestExpiry(_ s: MyServer, now: Date = Date()) -> Date? {
+        usableAccounts(s, now: now).compactMap(\.expiresAt).min()
+    }
+
+    /// Khớp tên người dùng gõ: tier tốt nhất có kết quả (khớp đúng tên, tiền tố tên, chứa trong tên/hostname).
+    public static func matchServers(_ servers: [MyServer], query: String) -> (MatchTier, [MyServer]) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return (.none, []) }
+        var exact: [MyServer] = [], prefix: [MyServer] = [], contains: [MyServer] = []
+        for s in servers {
+            let n = s.name.lowercased(), h = s.hostname.lowercased()
+            if n == q { exact.append(s) }
+            else if n.hasPrefix(q) { prefix.append(s) }
+            else if n.contains(q) || h.contains(q) { contains.append(s) }
+        }
+        if !exact.isEmpty { return (.exact, exact) }
+        if !prefix.isEmpty { return (.prefix, prefix) }
+        if !contains.isEmpty { return (.contains, contains) }
+        return (.none, [])
+    }
+
+    /// Lọc lỏng cho danh sách/tìm kiếm: mọi từ phải xuất hiện trong name, hostname, mô tả, env hoặc tên account.
+    public static func filterServers(_ servers: [MyServer], query: String) -> [MyServer] {
+        let words = query.lowercased().split(whereSeparator: { $0.isWhitespace })
+        if words.isEmpty { return servers }
+        return servers.filter { s in
+            let hay = ([s.name, s.hostname, s.description, s.env] + s.accounts.map(\.account)).joined(separator: "\n").lowercased()
+            return words.allSatisfy { hay.contains($0) }
+        }
+    }
+
+    public enum PickError: Error, Equatable {
+        case noAccess(server: String)
+        case noSuchAccount(server: String, account: String, available: [String])
+        case needAccountChoice
+    }
+
+    /// Chọn account đăng nhập: account yêu cầu (lỗi nếu không có quyền), account duy nhất, hoặc `needAccountChoice`.
+    public static func pickAccount(_ s: MyServer, want: String = "", now: Date = Date()) throws -> MyAccount {
+        let acc = usableAccounts(s, now: now)
+        if acc.isEmpty { throw PickError.noAccess(server: s.name) }
+        if !want.isEmpty {
+            if let a = acc.first(where: { $0.account == want }) { return a }
+            throw PickError.noSuchAccount(server: s.name, account: want, available: acc.map(\.account))
+        }
+        if acc.count == 1 { return acc[0] }
+        throw PickError.needAccountChoice
+    }
+
+    /// Cùng quy tắc với `ValidServer` của Go: không đưa dữ liệu CA chưa kiểm tra vào dòng lệnh/ssh_config.
+    public static func isValid(_ s: MyServer) -> Bool {
+        func m(_ p: String, _ v: String) -> Bool { v.range(of: p, options: .regularExpression) != nil }
+        guard m("^[a-z0-9][a-z0-9.-]{0,62}\\z", s.name),
+              m("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}\\z", s.hostname),
+              (1...65535).contains(s.port) else { return false }
+        return s.accounts.allSatisfy { m("^[a-z_][a-z0-9_-]{0,31}\\z", $0.account) }
+    }
+
+    /// "5 phút", "7 giờ 12 phút", "3 ngày" (giống HumanDuration của Go).
+    public static func humanDuration(_ d: TimeInterval) -> String {
+        if d <= 0 { return "đã hết" }
+        if d < 60 { return "dưới 1 phút" }
+        if d < 3600 { return "\(Int(d / 60)) phút" }
+        if d < 48 * 3600 {
+            let h = Int(d / 3600), m = Int(d / 60) % 60
+            return m == 0 ? "\(h) giờ" : "\(h) giờ \(m) phút"
+        }
+        return "\(Int(d / 86400)) ngày"
+    }
+}

@@ -1,0 +1,52 @@
+import Foundation
+import SSHTrustKit
+@testable import SSHTrustiOSCore
+
+// Chứng chỉ do ssh-keygen sinh: KeyID kien@d-7f3a, principals web1:deploy, web1:root, hiệu lực 2026-01-01 00:00Z..01:00Z.
+let fixtureCert = "ecdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgmpnMaUP240oBeOA3M3spD3fm+ygqyg733EvpdYiAssQAAAAIbmlzdHAyNTYAAABBBBpTOouxCJYrERVemNLsPQo8QH/nXOIMS6+uNNB/lScebQ5/QDlZuyGaJWdrRD79WrOk+NigRmMWbjpX/8QcIgYAAAAAAAAQkgAAAAEAAAALa2llbkBkLTdmM2EAAAAcAAAAC3dlYjE6ZGVwbG95AAAACXdlYjE6cm9vdAAAAABpVbkAAAAAAGlVxxAAAAAAAAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1mb3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJtaXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQT9P7D+77DMR92or0ky27VcLPFhrHF5e3VFGHyWXPO/Swb+3qdcOhaRurbRV2KGIDKSj2GloxbzI3G9YE/6jHzAAAAZAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACAizOZppOTMeW1lfqCDVBGq0xVkr2l4QE50/02npujpLwAAACEA03xo7bXJpim9UjSmrallhjtBAJ93wpAK7dYeYWkAix0= kien@host"
+let fixtureNow = Date(timeIntervalSince1970: 1767225600 + 600)
+
+func srv(_ name: String = "web1", host: String = "10.0.0.5", port: Int = 22, env: String = "dev",
+         accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {
+    MyServer(id: "id-" + name, name: name, hostname: host, port: port, env: env, description: "", accounts: accounts)
+}
+
+func device(_ id: String, _ status: String) -> DeviceResponse {
+    try! APICoding.makeDecoder().decode(DeviceResponse.self, from: Data("""
+    {"id":"\(id)","name":"iPhone","platform":"ios","key_protection":"software","attested":false,"status":"\(status)",
+     "created_at":"2026-01-01T00:00:00Z","last_seen_at":"2026-01-01T00:00:00Z"}
+    """.utf8))
+}
+
+final class FakeBackend: Backend, @unchecked Sendable {
+    var session = true
+    var deviceList: [DeviceResponse] = []
+    var serverList: [MyServer] = []
+    var enrolledID = "dev-1"
+    var enrolledNames: [String] = []
+    var signCalls: [String] = []
+    var signError: Error?
+    var cert: String = fixtureCert
+    var pemCalls = 0
+    var keyProtection: KeyProtection = .software
+    var loggedOut = false, keysDeleted = false
+    var pub = try! SSHPublicKey(x963: try! SSHCertificate(authorizedKey: fixtureCert).ecdsaPoint!)
+
+    func hasSession() async -> Bool { session }
+    func login() async throws { session = true }
+    func logout() async throws { session = false; loggedOut = true }
+    func enroll(name: String) async throws -> DeviceResponse { enrolledNames.append(name); return device(enrolledID, "pending") }
+    func devices() async throws -> [DeviceResponse] { deviceList }
+    func servers() async throws -> [MyServer] { serverList }
+    func sign(deviceID: String, principal: String) async throws -> IssuedCert {
+        signCalls.append(principal)
+        if let e = signError { throw e }
+        return IssuedCert(authorizedKey: cert, cert: try SSHCertificate(authorizedKey: cert), hostCA: "ecdsa-sha2-nistp256 AAAAHOSTCA")
+    }
+    func audit(_ q: AuditQuery) async throws -> AuditPage {
+        try APICoding.makeDecoder().decode(AuditPage.self, from: Data(#"{"events":[],"next_cursor":null}"#.utf8))
+    }
+    func userPublicKey() throws -> SSHPublicKey { pub }
+    func userKeyPEM() throws -> String? { pemCalls += 1; if keyProtection == .secureEnclave { return nil }; return "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n" }
+    func deleteKeys() throws { keysDeleted = true }
+}

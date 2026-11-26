@@ -1,0 +1,72 @@
+import Foundation
+import SSHTrustKit
+import SSHTrustMacCore
+
+// Chứng chỉ do ssh-keygen sinh (xem apple/SSHTrustKit tests): KeyID kien@d-7f3a, principals web1:deploy, web1:root,
+// hiệu lực 2026-01-01 00:00:00Z .. 01:00:00Z.
+let fixtureCert = "ecdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgmpnMaUP240oBeOA3M3spD3fm+ygqyg733EvpdYiAssQAAAAIbmlzdHAyNTYAAABBBBpTOouxCJYrERVemNLsPQo8QH/nXOIMS6+uNNB/lScebQ5/QDlZuyGaJWdrRD79WrOk+NigRmMWbjpX/8QcIgYAAAAAAAAQkgAAAAEAAAALa2llbkBkLTdmM2EAAAAcAAAAC3dlYjE6ZGVwbG95AAAACXdlYjE6cm9vdAAAAABpVbkAAAAAAGlVxxAAAAAAAAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1mb3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJtaXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQT9P7D+77DMR92or0ky27VcLPFhrHF5e3VFGHyWXPO/Swb+3qdcOhaRurbRV2KGIDKSj2GloxbzI3G9YE/6jHzAAAAZAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACAizOZppOTMeW1lfqCDVBGq0xVkr2l4QE50/02npujpLwAAACEA03xo7bXJpim9UjSmrallhjtBAJ93wpAK7dYeYWkAix0= kien@host"
+let fixtureNow = Date(timeIntervalSince1970: 1767225600 + 600)
+
+func srv(_ name: String = "web1", host: String = "10.0.0.5", port: Int = 22, env: String = "dev",
+         accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {
+    MyServer(id: "id-" + name, name: name, hostname: host, port: port, env: env, description: "", accounts: accounts)
+}
+
+func acct(_ n: String, sensitive: Bool = false, expires: Date? = nil, hw: Bool = false) -> MyAccount {
+    MyAccount(account: n, principal: "web1:" + n, via: "user", expiresAt: expires, sensitive: sensitive, hardwareKeyRequired: hw)
+}
+
+func device(_ id: String, _ status: String) -> DeviceResponse {
+    try! JSONDecoder.api.decode(DeviceResponse.self, from: Data("""
+    {"id":"\(id)","name":"mac","platform":"macos","key_protection":"software","attested":false,"status":"\(status)",
+     "created_at":"2026-01-01T00:00:00Z","last_seen_at":"2026-01-01T00:00:00Z"}
+    """.utf8))
+}
+
+extension JSONDecoder { static var api: JSONDecoder { APICoding.makeDecoder() } }
+
+func tempDir() -> StateDir {
+    let u = FileManager.default.temporaryDirectory.appendingPathComponent("sshtrust-test-" + UUID().uuidString, isDirectory: true)
+    return StateDir(url: u)
+}
+
+final class FakeBackend: Backend, @unchecked Sendable {
+    var session = true
+    var deviceList: [DeviceResponse] = []
+    var serverList: [MyServer] = []
+    var enrolledID = "dev-1"
+    var signCalls: [String] = []
+    var signError: Error?
+    var loginError: Error?
+    var devicesError: Error?
+    var cert: String = fixtureCert
+    var issuedPrincipals: [String]?
+    var loggedOut = false, keysDeleted = false, enrolled = 0
+    var pub = try! SSHPublicKey(x963: try! SSHCertificate(authorizedKey: fixtureCert).ecdsaPoint!)
+
+    func hasSession() async -> Bool { session }
+    func login() async throws { if let e = loginError { throw e }; session = true }
+    func logout() async throws { session = false; loggedOut = true }
+    func enroll(name: String) async throws -> DeviceResponse { enrolled += 1; return device(enrolledID, "pending") }
+    func devices() async throws -> [DeviceResponse] { if let e = devicesError { throw e }; return deviceList }
+    func servers() async throws -> [MyServer] { serverList }
+    func sign(deviceID: String, principal: String) async throws -> IssuedCert {
+        signCalls.append(principal)
+        if let e = signError { throw e }
+        let c = try SSHCertificate(authorizedKey: cert)
+        return IssuedCert(authorizedKey: cert, cert: c, hostCA: "ecdsa-sha2-nistp256 AAAAHOSTCA")
+    }
+    func audit(_ q: AuditQuery) async throws -> AuditPage { try JSONDecoder.api.decode(AuditPage.self, from: Data(#"{"events":[],"next_cursor":null}"#.utf8)) }
+    func userPublicKey() throws -> SSHPublicKey { pub }
+    func userKeyPEM() throws -> String? { "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n" }
+    func deleteKeys() throws { keysDeleted = true }
+}
+
+final class FakeLauncher: TerminalLauncher, @unchecked Sendable {
+    var opened: [URL] = []
+    var scripts: [String] = []
+    func open(script: URL) async throws {
+        opened.append(script)
+        scripts.append((try? String(contentsOf: script, encoding: .utf8)) ?? "")
+    }
+}

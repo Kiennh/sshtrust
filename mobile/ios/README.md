@@ -6,3 +6,16 @@
 - Đăng nhập: `ASWebAuthenticationSession`, Authorization Code + PKCE, redirect `sshtrust://callback`.
 - Proof-of-possession: ký `EnrollMessage` / `SignMessage` (xem `internal/api/types.go`), chữ ký định dạng SSH wire (`ecdsa-sha2-nistp256`).
 - Chế độ tương thích (tùy chọn): xuất khóa phần mềm + cert sang ứng dụng SSH khác hỗ trợ OpenSSH certificate; CA tự giới hạn TTL 1h và loại principal `prod-*`.
+
+## Trạng thái hiện tại
+
+Bản đầu của app nằm ở `apple/ios` (SwiftUI, iOS 16+, dùng chung `apple/SSHTrustKit`): đăng nhập PKCE, enroll `platform=ios`,
+chờ duyệt, danh sách server, xin cert `<server>:<account>`, xuất khóa/cert/known_hosts (chế độ tương thích, mặc định tắt), nhật ký, cài đặt.
+Khóa: Secure Enclave (`SecureEnclaveKeyStore`, `key_protection=secure_enclave`) trên máy thật, khóa phần mềm trong Keychain trên Simulator hoặc khi tắt ưu tiên SE. Chế độ tương thích bị vô hiệu khi dùng SE.
+
+## Việc tiếp theo
+
+- Secure Enclave đã cài (CryptoKit, chạy được với Personal Team); cần chạy thử trên iPhone thật theo checklist ở `apple/ios/README.md`.
+- App Attest: cần Apple Developer trả phí, chưa làm (`attestation` hiện nil).
+- Terminal nhúng: SwiftNIO SSH + SwiftTerm.
+- Chạy thử trên simulator/thiết bị thật.

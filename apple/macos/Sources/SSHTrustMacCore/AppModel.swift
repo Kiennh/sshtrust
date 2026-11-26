@@ -1,0 +1,294 @@
+import Foundation
+import SSHTrustKit
+
+public struct Banner: Equatable, Sendable {
+    public enum Kind: Sendable { case info, error }
+    public var text: String
+    public var kind: Kind
+}
+
+/// View-model của toàn app (menu bar + cửa sổ chính). Không phụ thuộc SwiftUI nên test được.
+@MainActor
+public final class AppModel: ObservableObject {
+    @Published public var settings: AppSettings
+    @Published public private(set) var stage: Stage = .signedOut
+    @Published public private(set) var servers: [MyServer] = []
+    @Published public private(set) var lastFetch: Date?
+    @Published public var query = ""
+    @Published public private(set) var devices: [DeviceResponse] = []
+    @Published public private(set) var auditEvents: [AuditEvent] = []
+    @Published public private(set) var auditNextCursor: String?
+    @Published public private(set) var banner: Banner?
+    /// Mô tả thao tác đang chạy (hiện spinner); nil = rảnh.
+    @Published public private(set) var busy: String?
+    @Published public private(set) var tray: TrayStatus = .signedOut
+    @Published public private(set) var certs: [SSHCertificate] = []
+
+    private let makeBackend: (AppSettings) throws -> Backend
+    private let dir: StateDir
+    private let launcher: TerminalLauncher
+    private let defaults: UserDefaults
+    private let now: @Sendable () -> Date
+    private var backend: Backend?
+    private var loop: Task<Void, Never>?
+
+    public init(makeBackend: @escaping (AppSettings) throws -> Backend, dir: StateDir, launcher: TerminalLauncher,
+                defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.makeBackend = makeBackend; self.dir = dir; self.launcher = launcher
+        self.defaults = defaults; self.now = now
+        self.settings = AppSettings.load(defaults)
+    }
+
+    deinit { loop?.cancel() }
+
+    // MARK: Khởi động
+
+    public func start(runLoop: Bool = true) async {
+        if let c = dir.loadServerCache(caURL: settings.caURL) { servers = c.servers; lastFetch = c.fetchedAt }
+        do { backend = try makeBackend(settings) } catch {
+            backend = nil; fail(error); return
+        }
+        await refreshStatus()
+        if stage.isReady { await refreshServers(force: false) }
+        if runLoop { startLoop() }
+    }
+
+    private func startLoop() {
+        loop?.cancel()
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                let pending = self?.stage.isPending ?? false
+                try? await Task.sleep(nanoseconds: pending ? 5_000_000_000 : 60_000_000_000)
+                if Task.isCancelled { return }
+                await self?.tick()
+            }
+        }
+    }
+
+    /// Một nhịp nền: poll trạng thái duyệt, làm mới server khi cache cũ, cập nhật icon.
+    public func tick() async {
+        switch stage {
+        case .pending: await refreshStatus()
+        case .ready:
+            if lastFetch.map({ now().timeIntervalSince($0) >= ServerCache.ttl }) ?? true { await refreshServers(force: true, quiet: true) }
+        default: break
+        }
+        recomputeTray()
+    }
+
+    // MARK: Trạng thái
+
+    public func recomputeTray() {
+        certs = dir.allCerts()
+        tray = TrayStatus.compute(stage: stage, certs: certs, now: now())
+    }
+
+    public func refreshStatus() async {
+        guard let b = backend else { return }
+        let signedIn = await b.hasSession()
+        guard signedIn else { setStage(.signedOut); return }
+        do {
+            let list = try await b.devices()
+            devices = list
+            setStage(Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: list, previous: stage))
+        } catch {
+            if isLoginRequired(error) { await sessionExpired(error); return }
+            // Mất mạng: giữ giai đoạn cũ, chỉ báo lỗi.
+            setStage(Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: nil, previous: stage))
+            fail(error)
+        }
+    }
+
+    private func setStage(_ s: Stage) {
+        stage = s
+        recomputeTray()
+    }
+
+    // MARK: Onboarding
+
+    public func signIn() async {
+        guard let b = backend else { return fail(ConnectError(message: "Cấu hình chưa hợp lệ, mở Cài đặt để sửa.")) }
+        busy = "Đang đăng nhập qua trình duyệt…"
+        defer { busy = nil }
+        do {
+            try await b.login()
+            banner = nil
+            await refreshStatus()
+            if stage.isReady { await refreshServers(force: true) }
+        } catch let e as OIDCError where e == .cancelled {
+            info("Đã hủy đăng nhập.")
+        } catch {
+            fail(error)
+        }
+    }
+
+    public var defaultDeviceName: String { settings.deviceName.isEmpty ? HostInfo.defaultDeviceName() : settings.deviceName }
+
+    public func enroll(name: String) async {
+        guard let b = backend else { return }
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n.count <= 100 else { return fail(ConnectError(message: "Tên thiết bị không được để trống (tối đa 100 ký tự).")) }
+        busy = "Đang đăng ký thiết bị…"
+        defer { busy = nil }
+        do {
+            let d = try await b.enroll(name: n)
+            settings.deviceID = d.id
+            settings.deviceName = n
+            settings.save(defaults)
+            banner = nil
+            await refreshStatus()
+            if stage.isPending { info("Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi vài giây.") }
+        } catch {
+            if isLoginRequired(error) { await sessionExpired(error) } else { fail(error) }
+        }
+    }
+
+    // MARK: Server
+
+    public func refreshServers(force: Bool, quiet: Bool = false) async {
+        guard let b = backend, stage.isReady else { return }
+        if !force, let f = lastFetch, now().timeIntervalSince(f) < ServerCache.ttl { return }
+        if !quiet { busy = "Đang tải danh sách server…" }
+        defer { if !quiet { busy = nil } }
+        do {
+            let list = try await b.servers()
+            servers = list
+            lastFetch = now()
+            try? dir.saveServerCache(ServerCache(caURL: settings.caURL, fetchedAt: now(), servers: list))
+        } catch {
+            if isLoginRequired(error) { await sessionExpired(error) } else if !quiet { fail(error) }
+        }
+    }
+
+    /// Server hợp lệ (qua `SSHCommand.validate`) khớp ô tìm kiếm.
+    public var visibleServers: [MyServer] {
+        ServerLogic.filterServers(servers.filter { (try? SSHCommand.validate($0)) != nil }, query: query)
+    }
+
+    /// Số server bị loại vì dữ liệu CA không an toàn.
+    public var rejectedServerCount: Int { servers.filter { (try? SSHCommand.validate($0)) == nil }.count }
+
+    public func usableAccounts(_ s: MyServer) -> [MyAccount] { ServerLogic.usableAccounts(s, now: now()) }
+    public func needsMFA(_ s: MyServer) -> Bool { ServerLogic.needsMFA(s, now: now()) }
+
+    public func connect(server: MyServer, account: String) async {
+        guard let b = backend else { return }
+        guard stage.isReady else { return fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")) }
+        busy = "Đang chuẩn bị kết nối \(SSHCommand.clean(server.name))…"
+        defer { busy = nil }
+        let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, now: now)
+        do {
+            let plan = try await c.connect(server: server, account: account, deviceID: settings.deviceID, launcher: launcher)
+            banner = nil
+            if plan.issuedNewCert { recomputeTray() }
+        } catch {
+            if isLoginRequired(error) { await sessionExpired(error) }
+            else if let e = error as? CAError, e.code == "step_up_required", server.accounts.contains(where: { $0.sensitive }) {
+                fail(error, extra: " Đăng xuất rồi đăng nhập lại và hoàn tất MFA trong trình duyệt.")
+            } else { fail(error) }
+        }
+    }
+
+    /// Xin chứng chỉ nếu cần rồi trả về lệnh ssh đầy đủ (đã trích dẫn nháy đơn) để dán vào terminal khác.
+    /// Trả nil và hiện banner lỗi nếu không chuẩn bị được. Không mở Terminal.
+    public func sshCommandLine(server: MyServer, account: String) async -> String? {
+        guard let b = backend else { return nil }
+        guard stage.isReady else { fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")); return nil }
+        busy = "Đang chuẩn bị lệnh ssh cho \(SSHCommand.clean(server.name))…"
+        defer { busy = nil }
+        let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, now: now)
+        do {
+            let plan = try await c.prepare(server: server, account: account, deviceID: settings.deviceID)
+            banner = nil
+            if plan.issuedNewCert { recomputeTray() }
+            return SSHCommand.displayCommand(args: plan.args)
+        } catch {
+            if isLoginRequired(error) { await sessionExpired(error) }
+            else if let e = error as? CAError, e.code == "step_up_required", server.accounts.contains(where: { $0.sensitive }) {
+                fail(error, extra: " Đăng xuất rồi đăng nhập lại và hoàn tất MFA trong trình duyệt.")
+            } else { fail(error) }
+            return nil
+        }
+    }
+
+    // MARK: Nhật ký, thiết bị
+
+    public func loadAudit(more: Bool = false) async {
+        guard let b = backend, stage != .signedOut else { return }
+        var q = AuditQuery(); q.limit = 50
+        if more { guard let c = auditNextCursor else { return }; q.cursor = c }
+        busy = "Đang tải nhật ký…"
+        defer { busy = nil }
+        do {
+            let p = try await b.audit(q)
+            auditEvents = more ? auditEvents + p.events : p.events
+            auditNextCursor = p.nextCursor
+        } catch {
+            if isLoginRequired(error) { await sessionExpired(error) } else { fail(error) }
+        }
+    }
+
+    // MARK: Đăng xuất
+
+    /// Xóa token, cache, chứng chỉ, known_hosts và khóa ghi ra đĩa. Khóa trong Keychain và id thiết bị
+    /// được giữ nguyên để đăng nhập lại dùng lại thiết bị đã duyệt (xem `forgetDevice`).
+    public func signOut() async {
+        loop?.cancel()
+        try? await backend?.logout()
+        dir.wipe()
+        servers = []; lastFetch = nil; devices = []; auditEvents = []; auditNextCursor = nil; query = ""
+        banner = nil
+        setStage(.signedOut)
+        startLoop()
+    }
+
+    /// Quên thiết bị: xóa khóa trong Keychain và id đã lưu; lần sau phải enroll lại và chờ duyệt.
+    public func forgetDevice() async {
+        await signOut()
+        do { try backend?.deleteKeys() } catch { fail(error); return }
+        settings.deviceID = ""; settings.deviceName = ""
+        settings.save(defaults)
+        info("Đã xóa khóa và thông tin thiết bị trên máy này.")
+    }
+
+    // MARK: Cài đặt
+
+    /// Lưu cấu hình mới (đã kiểm tra). Đổi CA/Keycloak thì phải đăng nhập lại vì token thuộc môi trường cũ.
+    public func apply(settings new: AppSettings) async throws {
+        try new.validate()
+        let changedEnv = new.caURL != settings.caURL || new.issuer != settings.issuer || new.clientID != settings.clientID
+        var s = new
+        if changedEnv { s.deviceID = ""; s.deviceName = "" }
+        if changedEnv { await signOut() }
+        settings = s
+        settings.save(defaults)
+        backend = try makeBackend(settings)
+        await refreshStatus()
+    }
+
+    // MARK: Lỗi
+
+    func isLoginRequired(_ e: Error) -> Bool {
+        if let c = e as? CAError { return c.requiresLogin }
+        if let o = e as? OIDCError, case .loginRequired = o { return true }
+        return false
+    }
+
+    private func sessionExpired(_ e: Error) async {
+        setStage(.signedOut)
+        fail(e, extra: nil)
+    }
+
+    public static func message(for e: Error) -> String {
+        switch e {
+        case let c as CAError: return c.userMessage
+        case let o as OIDCError: return o.userMessage
+        case let l as LocalizedError: return l.errorDescription ?? "\(e)"
+        default: return e.localizedDescription
+        }
+    }
+
+    private func fail(_ e: Error, extra: String? = nil) { banner = Banner(text: Self.message(for: e) + (extra ?? ""), kind: .error) }
+    private func info(_ t: String) { banner = Banner(text: t, kind: .info) }
+    public func dismissBanner() { banner = nil }
+}

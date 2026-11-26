@@ -1,0 +1,83 @@
+import Foundation
+import SSHTrustKit
+
+/// Chứng chỉ vừa được CA cấp.
+public struct IssuedCert: Sendable {
+    public let authorizedKey: String
+    public let cert: SSHCertificate
+    public let hostCA: String?
+    public init(authorizedKey: String, cert: SSHCertificate, hostCA: String?) {
+        self.authorizedKey = authorizedKey; self.cert = cert; self.hostCA = hostCA
+    }
+}
+
+/// Thông tin máy gửi khi enroll. Do app cung cấp (UIDevice) để lõi không phụ thuộc UIKit.
+public struct DeviceProfile: Sendable, Equatable {
+    public var defaultName: String
+    /// Dạng "iOS 17.4". Không gửi serial (iOS không cho đọc).
+    public var osVersion: String
+    public init(defaultName: String, osVersion: String) { self.defaultName = defaultName; self.osVersion = osVersion }
+}
+
+/// Mọi thứ app cần từ CA/Keycloak/Keychain; tách thành protocol để test không cần mạng.
+public protocol Backend: Sendable {
+    func hasSession() async -> Bool
+    func login() async throws
+    func logout() async throws
+    func enroll(name: String) async throws -> DeviceResponse
+    func devices() async throws -> [DeviceResponse]
+    func servers() async throws -> [MyServer]
+    func sign(deviceID: String, principal: String) async throws -> IssuedCert
+    func audit(_ q: AuditQuery) async throws -> AuditPage
+    func userPublicKey() throws -> SSHPublicKey
+    /// Khóa riêng OpenSSH PEM; nil nếu khóa nằm trong phần cứng. Chỉ gọi khi người dùng chủ động xuất.
+    func userKeyPEM() throws -> String?
+    func deleteKeys() throws
+    /// Loại khóa đang dùng. Khóa `.secureEnclave` không xuất được nên chế độ tương thích bị vô hiệu.
+    var keyProtection: KeyProtection { get }
+}
+
+public extension Backend {
+    var keyProtection: KeyProtection { .software }
+}
+
+/// Cài đặt thật: Keycloak (OIDC + PKCE qua ASWebAuthenticationSession) + CA + khóa trong Keychain (phần mềm) hoặc Secure Enclave.
+public final class LiveBackend: Backend, @unchecked Sendable {
+    private let ca: CAClient
+    private let oidc: OIDCClient
+    private let tokens: TokenStore
+    private let keys: any KeyStore
+    private let browser: BrowserAuthenticating
+    private let profile: DeviceProfile
+
+    public init(settings: AppSettings, profile: DeviceProfile, browser: BrowserAuthenticating,
+                tokens: TokenStore = KeychainTokenStore(), keys: any KeyStore? = nil) throws {
+        let cfg = OIDCConfig(issuer: try settings.issuerURL(), clientID: settings.clientID.trimmingCharacters(in: .whitespaces))
+        self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: tokens)
+        self.ca = CAClient(baseURL: try settings.caBaseURL())
+        self.tokens = tokens; self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings); self.browser = browser; self.profile = profile
+    }
+
+    public func hasSession() async -> Bool { ((try? tokens.load()) ?? nil) != nil }
+    public func login() async throws { _ = try await oidc.login(browser: browser) }
+    public func logout() async throws { try await oidc.logout() }
+
+    public func enroll(name: String) async throws -> DeviceResponse {
+        let info = DeviceInfo(name: name, platform: "ios", osVersion: profile.osVersion, serial: nil)
+        return try await ca.enroll(token: try await oidc.validAccessToken(), keyStore: keys, info: info)
+    }
+
+    public func devices() async throws -> [DeviceResponse] { try await ca.devices(token: try await oidc.validAccessToken()) }
+    public func servers() async throws -> [MyServer] { try await ca.servers(token: try await oidc.validAccessToken()) }
+    public func audit(_ q: AuditQuery) async throws -> AuditPage { try await ca.auditMe(token: try await oidc.validAccessToken(), query: q) }
+
+    public func sign(deviceID: String, principal: String) async throws -> IssuedCert {
+        let r = try await ca.sign(token: try await oidc.validAccessToken(), keyStore: keys, deviceID: deviceID, principals: [principal])
+        return IssuedCert(authorizedKey: r.response.certificate, cert: r.certificate, hostCA: r.response.hostCA)
+    }
+
+    public func userPublicKey() throws -> SSHPublicKey { try keys.userKey().publicKey }
+    public func userKeyPEM() throws -> String? { try keys.userKey().exportOpenSSHPrivateKey(comment: "sshtrust") }
+    public func deleteKeys() throws { try keys.deleteAll() }
+    public var keyProtection: KeyProtection { keys.protection }
+}
