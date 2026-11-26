@@ -17,11 +17,17 @@ import (
 type fakeOIDC struct {
 	*httptest.Server
 
-	mu         sync.Mutex
-	challenge  string // PKCE challenge seen at /auth
-	refreshes  int
-	revoked    bool // refresh tokens are rejected
-	tokenCalls []url.Values
+	mu        sync.Mutex
+	challenge string // PKCE challenge seen at /auth
+	refreshes int
+	revoked   bool // refresh tokens are rejected
+	// denyOffline emulates Keycloak refusing the offline_access scope: the
+	// first code/device exchange fails with not_allowed, and (as in Keycloak,
+	// where the code is single-use) any further attempt with the same code
+	// fails with invalid_code. A client that retries masks the real error.
+	denyOffline bool
+	denied      bool
+	tokenCalls  []url.Values
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
@@ -65,6 +71,7 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 		defer f.mu.Unlock()
 		f.tokenCalls = append(f.tokenCalls, r.PostForm)
 		fail := func(code, desc string) {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": desc})
 		}
@@ -73,6 +80,15 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 			json.NewEncoder(w).Encode(map[string]any{
 				"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300,
 			})
+		}
+		if f.denyOffline && r.PostForm.Get("grant_type") != "refresh_token" {
+			if f.denied {
+				fail("invalid_code", "Code not valid")
+				return
+			}
+			f.denied = true
+			fail("not_allowed", "Offline tokens not allowed for the user or client")
+			return
 		}
 		switch r.PostForm.Get("grant_type") {
 		case "authorization_code":

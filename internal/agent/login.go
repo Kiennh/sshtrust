@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -41,7 +42,32 @@ func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, err
 		return nil, err
 	}
 	scopes := append([]string{oidc.ScopeOpenID, "offline_access"}, l.Scopes...)
-	return &oauth2.Config{ClientID: l.ClientID, Endpoint: p.Endpoint(), RedirectURL: redirect, Scopes: scopes}, nil
+	ep := p.Endpoint()
+	// sshtrust-client is a public client (no secret). Pin the style: with
+	// AuthStyleAutoDetect oauth2 retries a failed token request with the other
+	// style, and since an authorization code is single-use the retry turns the
+	// real error (e.g. not_allowed for offline_access) into a bogus
+	// invalid_code.
+	ep.AuthStyle = oauth2.AuthStyleInParams
+	return &oauth2.Config{ClientID: l.ClientID, Endpoint: ep, RedirectURL: redirect, Scopes: scopes}, nil
+}
+
+// offlineHint is appended to login errors that look like Keycloak refusing the
+// offline_access scope (we always request it: the design needs a refresh token).
+const offlineHint = "\ngợi ý: Keycloak không cấp quyền offline_access cho người dùng/client này — " +
+	"nhờ quản trị viên gán role `offline_access` cho người dùng (hoặc realm) rồi đăng nhập lại."
+
+// explainLoginError keeps the original error (wrapped, so errors.As still
+// works) and adds a Vietnamese hint when it is about offline tokens.
+func explainLoginError(err error) error {
+	if err == nil {
+		return nil
+	}
+	m := strings.ToLower(err.Error())
+	if strings.Contains(m, "offline") || strings.Contains(m, "not_allowed") {
+		return fmt.Errorf("%w%s", err, offlineHint)
+	}
+	return err
 }
 
 // Browser runs Authorization Code + PKCE with a loopback redirect.
@@ -74,7 +100,11 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 		}
 		if e := r.URL.Query().Get("error"); e != "" {
 			http.Error(w, e, http.StatusBadRequest)
-			trySend(errCh, fmt.Errorf("keycloak: %s", e))
+			msg := e
+			if d := r.URL.Query().Get("error_description"); d != "" {
+				msg += ": " + d
+			}
+			trySend(errCh, explainLoginError(fmt.Errorf("keycloak: %s", msg)))
 			return
 		}
 		code := r.URL.Query().Get("code")
@@ -97,7 +127,8 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 
 	select {
 	case code := <-codeCh:
-		return cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		tok, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		return tok, explainLoginError(err)
 	case err := <-errCh:
 		return nil, err
 	case <-time.After(5 * time.Minute):
@@ -117,13 +148,14 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 	// go-oidc maps it into Endpoint.DeviceAuthURL.
 	da, err := cfg.DeviceAuth(ctx)
 	if err != nil {
-		return nil, err
+		return nil, explainLoginError(err)
 	}
 	l.Out("Truy cập %s và nhập mã: %s\n", da.VerificationURI, da.UserCode)
 	if da.VerificationURIComplete != "" {
 		l.Out("(hoặc mở thẳng: %s)\n", da.VerificationURIComplete)
 	}
-	return cfg.DeviceAccessToken(ctx, da)
+	tok, err := cfg.DeviceAccessToken(ctx, da)
+	return tok, explainLoginError(err)
 }
 
 // Token returns a valid access token, refreshing from the cache when possible.

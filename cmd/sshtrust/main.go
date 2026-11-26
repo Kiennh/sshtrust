@@ -139,13 +139,19 @@ func cmdCert(ctx context.Context, dir string, cfg *clientConfig, l *agent.Login,
 		return err
 	}
 	loaded, err := agent.InstallCert(ks.UserKeyPath(), raw, cert)
+	untrustedAgent := errors.Is(err, agent.ErrUntrustedAgent)
+	if untrustedAgent {
+		// The cert file is already on disk; only the agent load was refused.
+		fmt.Fprintf(os.Stderr, "cảnh báo: %v\n%s\n", err, agent.UntrustedAgentHint(ks.UserKeyPath()))
+		loaded, err = false, nil
+	}
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Chứng chỉ %s, principals %v, hết hạn %s\n", cert.KeyId, resp.Principals, resp.ValidUntil.Local().Format(time.DateTime))
 	if loaded {
 		fmt.Println("Đã nạp vào ssh-agent.")
-	} else {
+	} else if !untrustedAgent { // the warning above already explained `ssh -i`
 		fmt.Printf("Dùng: ssh -i %s user@host\n", ks.UserKeyPath())
 	}
 	if kh, _ := agent.WriteKnownHosts(dir, cfg.HostPattern, resp.HostCA); kh != "" {

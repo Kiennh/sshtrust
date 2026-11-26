@@ -3,8 +3,11 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"golang.org/x/oauth2"
 )
@@ -77,9 +80,29 @@ func (s FallbackTokenStore) Load() (*oauth2.Token, error) {
 	return s.Secondary.Load()
 }
 
+// fallbackWarnOut / fallbackWarnOnce: the "token fell back to a plain file"
+// warning goes to stderr at most once per process (variables so tests can
+// capture and reset them).
+var (
+	fallbackWarnOut  io.Writer = os.Stderr
+	fallbackWarnOnce sync.Once
+)
+
+func warnFileFallback(primary error) {
+	fallbackWarnOnce.Do(func() {
+		fmt.Fprintf(fallbackWarnOut, "cảnh báo: không lưu được token vào kho bảo mật của hệ điều hành (%v); "+
+			"tạm lưu dạng tệp token.json (quyền 0600, không mã hóa). "+
+			"Hãy mở khóa/sửa kho bảo mật rồi chạy lại `sshtrust login`.\n", primary)
+	})
+}
+
 func (s FallbackTokenStore) Save(t *oauth2.Token) error {
-	if err := s.Primary.Save(t); err != nil {
-		return s.Secondary.Save(t)
+	if perr := s.Primary.Save(t); perr != nil {
+		if serr := s.Secondary.Save(t); serr != nil {
+			return errors.Join(perr, serr)
+		}
+		warnFileFallback(perr)
+		return nil
 	}
 	// Do not leave a stale (possibly longer-lived) copy on disk.
 	return s.Secondary.Delete()

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -114,20 +113,26 @@ func (c *CAClient) Sign(ctx context.Context, token string, ks KeyStore, deviceID
 }
 
 // InstallCert writes <key>-cert.pub next to the user key (works with `ssh -i`
-// and on Windows without an agent) and loads key+cert into ssh-agent when
-// SSH_AUTH_SOCK is set.
+// and on Windows without an agent) and loads key+cert into ssh-agent: the unix
+// socket in SSH_AUTH_SOCK, or on Windows that named pipe / the OpenSSH default
+// pipe `\\.\pipe\openssh-ssh-agent` (see dialAgent). On Windows the pipe
+// server must belong to the current user or LocalSystem, or be the genuine
+// ssh-agent service per the SCM (anything unverifiable is refused); otherwise
+// nothing is sent and the returned error satisfies errors.Is(err, ErrUntrustedAgent) (the
+// certificate file has still been written, so `ssh -i` keeps working).
 func InstallCert(keyPath string, raw any, cert *ssh.Certificate) (agentLoaded bool, err error) {
 	if err := os.WriteFile(keyPath+"-cert.pub", ssh.MarshalAuthorizedKey(cert), 0o644); err != nil {
 		return false, err
 	}
-	sock := os.Getenv("SSH_AUTH_SOCK")
-	if sock == "" || raw == nil {
-		// TODO(windows): connect to \\.\pipe\openssh-ssh-agent via go-winio.
-		return false, nil
+	if raw == nil {
+		return false, nil // hardware-backed key: nothing exportable to load
 	}
-	conn, err := net.Dial("unix", sock)
+	conn, err := dialAgentFn(os.Getenv("SSH_AUTH_SOCK"))
+	if errors.Is(err, ErrUntrustedAgent) {
+		return false, err
+	}
 	if err != nil {
-		return false, nil
+		return false, nil // no agent is not an error: cert is on disk for `ssh -i`
 	}
 	defer conn.Close()
 	remaining := time.Until(time.Unix(int64(cert.ValidBefore), 0))
@@ -140,6 +145,10 @@ func InstallCert(keyPath string, raw any, cert *ssh.Certificate) (agentLoaded bo
 	})
 	return err == nil, err
 }
+
+// dialAgentFn is dialAgent; a variable so tests can simulate an untrusted
+// pipe server on every platform.
+var dialAgentFn = dialAgent
 
 // WriteKnownHosts stores the host CA so clients trust host certificates.
 func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {

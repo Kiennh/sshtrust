@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -106,7 +108,62 @@ func (brokenStore) Load() (*oauth2.Token, error) { return nil, errors.New("keych
 func (brokenStore) Save(*oauth2.Token) error     { return errors.New("keychain locked") }
 func (brokenStore) Delete() error                { return errors.New("keychain locked") }
 
+func captureFallbackWarning(t *testing.T) *strings.Builder {
+	t.Helper()
+	var buf strings.Builder
+	oldOut := fallbackWarnOut
+	fallbackWarnOut = &buf
+	fallbackWarnOnce = sync.Once{}
+	t.Cleanup(func() { fallbackWarnOut = oldOut; fallbackWarnOnce = sync.Once{} })
+	return &buf
+}
+
+func TestFallbackTokenStoreWarnsOncePerProcess(t *testing.T) {
+	buf := captureFallbackWarning(t)
+	file := FileTokenStore{Dir: t.TempDir()}
+
+	// Healthy primary: silent, and no file left behind.
+	if err := (FallbackTokenStore{Primary: &memStore{}, Secondary: file}).Save(testToken()); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected warning with healthy primary: %q", buf)
+	}
+
+	s := FallbackTokenStore{Primary: brokenStore{}, Secondary: file}
+	for i := 0; i < 3; i++ {
+		if err := s.Save(testToken()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := buf.String()
+	if strings.Count(out, "cảnh báo") != 1 {
+		t.Fatalf("want exactly one warning, got %q", out)
+	}
+	for _, want := range []string{"token.json", "keychain locked"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("warning lacks %q: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "access") || strings.Contains(out, `"a"`) {
+		t.Errorf("warning must not leak token contents: %q", out)
+	}
+}
+
+func TestFallbackTokenStoreBothFail(t *testing.T) {
+	captureFallbackWarning(t)
+	// Secondary dir is a regular file, so the file store cannot write.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	os.WriteFile(blocker, nil, 0o600)
+	s := FallbackTokenStore{Primary: brokenStore{}, Secondary: FileTokenStore{Dir: blocker}}
+	err := s.Save(testToken())
+	if err == nil || !strings.Contains(err.Error(), "keychain locked") {
+		t.Fatalf("want joined error including primary failure, got %v", err)
+	}
+}
+
 func TestFallbackTokenStore(t *testing.T) {
+	captureFallbackWarning(t)
 	file := FileTokenStore{Dir: t.TempDir()}
 	s := FallbackTokenStore{Primary: brokenStore{}, Secondary: file}
 	if err := s.Save(testToken()); err != nil {
