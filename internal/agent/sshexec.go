@@ -1,0 +1,240 @@
+package agent
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+	"unicode"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+)
+
+// MinCertLife is how much validity a certificate must have left to be reused
+// for a new connection (a handshake must not race the expiry).
+const MinCertLife = 3 * time.Minute
+
+// ---- per-(server, account) certificate files ----
+
+// ServerCertPath is where the certificate for `<server>:<account>` is kept.
+// Server names cannot contain "__" or '/', so the name is unambiguous and
+// cannot escape the directory (api.ServerNameRe / api.AccountRe are enforced
+// by callers via ValidServer and StoreServerCerts).
+func ServerCertPath(dir, server, account string) string {
+	return filepath.Join(dir, "certs", server+"__"+account+"-cert.pub")
+}
+
+// StoreServerCerts writes cert for every `<server>:<account>` principal it
+// carries (a cert issued for several principals is valid for each, so one copy
+// per principal is fine). Principals that do not look like server principals
+// are ignored.
+func StoreServerCerts(dir string, cert *ssh.Certificate) error {
+	data := ssh.MarshalAuthorizedKey(cert)
+	for _, p := range cert.ValidPrincipals {
+		srv, acc, ok := strings.Cut(p, api.PrincipalSeparator)
+		if !ok || !api.ServerNameRe.MatchString(srv) || !api.AccountRe.MatchString(acc) {
+			continue
+		}
+		if err := WriteFileAtomic(ServerCertPath(dir, srv, acc), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadCert parses a *-cert.pub file.
+func ReadCert(path string) (*ssh.Certificate, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	pk, _, _, _, err := ssh.ParseAuthorizedKey(b)
+	if err != nil {
+		return nil, err
+	}
+	c, ok := pk.(*ssh.Certificate)
+	if !ok {
+		return nil, errors.New("không phải chứng chỉ SSH")
+	}
+	return c, nil
+}
+
+// CertCovers reports whether cert can be used right now to log in with
+// principal: it is a user cert for pub (the current key), it names principal,
+// it is already valid and has at least minLeft of validity left.
+func CertCovers(cert *ssh.Certificate, pub ssh.PublicKey, principal string, now time.Time, minLeft time.Duration) bool {
+	if cert == nil || cert.CertType != ssh.UserCert {
+		return false
+	}
+	if pub != nil && string(cert.Key.Marshal()) != string(pub.Marshal()) {
+		return false
+	}
+	if now.Before(time.Unix(int64(cert.ValidAfter), 0)) {
+		return false
+	}
+	if cert.ValidBefore != ssh.CertTimeInfinity && time.Unix(int64(cert.ValidBefore), 0).Sub(now) < minLeft {
+		return false
+	}
+	for _, p := range cert.ValidPrincipals {
+		if p == principal {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- building the ssh command line ----
+
+// SSHParams describes one connection. Everything is passed to ssh as separate
+// argv entries (never through a shell), but ssh itself also parses option
+// values, so every field is validated first.
+type SSHParams struct {
+	Server     api.MyServer
+	Account    string
+	KeyPath    string // private key (IdentityFile)
+	CertPath   string // certificate for <server>:<account>
+	KnownHosts string // sshtrust known_hosts (host CA); empty = not configured
+	Extra      []string
+}
+
+// sshValueOptions are the ssh(1) options that take a separate value argument
+// (from the getopt string in ssh.c).
+const sshValueOptions = "bcegilmopwBDEFIJLOPQRSW"
+
+// SplitSSHArgs splits the user's extra arguments (those after `--`) into ssh
+// options and a remote command, so options can be placed before the
+// destination and the command after it: `-v -L 1:h:2 uptime` becomes options
+// [-v -L 1:h:2] and command [uptime]. A literal `--` also ends the options.
+func SplitSSHArgs(extra []string) (opts, cmd []string) {
+	i := 0
+	for i < len(extra) {
+		a := extra[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if len(a) < 2 || a[0] != '-' {
+			break
+		}
+		opts = append(opts, a)
+		i++
+		// "-L" alone takes the next argument; "-L8080:x:y" and flag clusters
+		// like "-vN" do not. A cluster ends at its first value option letter.
+		for j := 1; j < len(a); j++ {
+			if strings.IndexByte(sshValueOptions, a[j]) >= 0 {
+				if j == len(a)-1 && i < len(extra) {
+					opts = append(opts, extra[i])
+					i++
+				}
+				break
+			}
+		}
+	}
+	if i >= len(extra) {
+		return opts, nil
+	}
+	return opts, extra[i:]
+}
+
+// sshValue quotes a path for use inside `-o Key=value`: ssh_config tokenizing
+// splits on spaces, and '%' starts a token expansion.
+func sshValue(p string) (string, error) {
+	if runtime.GOOS == "windows" {
+		p = filepath.ToSlash(p)
+	}
+	for _, r := range p {
+		if r == '"' || unicode.IsControl(r) {
+			return "", fmt.Errorf("đường dẫn chứa ký tự không an toàn: %q", p)
+		}
+	}
+	p = strings.ReplaceAll(p, "%", "%%")
+	if strings.ContainsAny(p, " \t") {
+		p = `"` + p + `"`
+	}
+	return p, nil
+}
+
+// SSHArgs builds the argument vector (without the program name):
+//
+//	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
+//	[-o UserKnownHostsFile=...] <ssh options> -- HOSTNAME [remote command]
+func SSHArgs(p SSHParams) ([]string, error) {
+	if err := ValidServer(p.Server); err != nil {
+		return nil, err
+	}
+	if !api.AccountRe.MatchString(p.Account) {
+		return nil, fmt.Errorf("account không hợp lệ: %q", Clean(p.Account))
+	}
+	key, err := sshValue(p.KeyPath)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := sshValue(p.CertPath)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"-p", fmt.Sprint(p.Server.Port),
+		"-l", p.Account,
+		"-o", "IdentitiesOnly=yes",
+		"-o", "IdentityFile=" + key,
+		"-o", "CertificateFile=" + cert,
+	}
+	if p.KnownHosts != "" {
+		kh, err := sshValue(p.KnownHosts)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-o", "UserKnownHostsFile=~/.ssh/known_hosts "+kh)
+	}
+	opts, cmd := SplitSSHArgs(p.Extra)
+	args = append(args, opts...)
+	args = append(args, "--", p.Server.Hostname)
+	return append(args, cmd...), nil
+}
+
+// FindSSH locates the OpenSSH client or explains how to install it.
+func FindSSH() (string, error) {
+	path, err := exec.LookPath("ssh")
+	if err == nil {
+		return path, nil
+	}
+	var hint string
+	switch runtime.GOOS {
+	case "windows":
+		hint = "Windows: bật tính năng \"OpenSSH Client\" (Settings > System > Optional features), hoặc chạy `winget install Microsoft.OpenSSH.Beta`, rồi mở lại terminal."
+	case "darwin":
+		hint = "macOS thường có sẵn /usr/bin/ssh — kiểm tra biến PATH."
+	default:
+		hint = "Cài gói OpenSSH client, ví dụ: `sudo apt install openssh-client`."
+	}
+	return "", fmt.Errorf("không tìm thấy lệnh `ssh` trong PATH.\n  %s", hint)
+}
+
+// DisplayCommand formats a command for humans (`--print`). It is only for
+// display: the real execution never goes through a shell.
+func DisplayCommand(prog string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	for _, a := range append([]string{prog}, args...) {
+		parts = append(parts, displayQuote(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+func displayQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@%+,~", r))
+	}) < 0 {
+		return s
+	}
+	if runtime.GOOS == "windows" {
+		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

@@ -163,7 +163,7 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	tok, err := l.store().Load()
 	if err != nil {
 		if errors.Is(err, ErrNoToken) {
-			return "", errors.New("chưa đăng nhập — chạy `sshtrust login`")
+			return "", &loginRequiredError{msg: "chưa đăng nhập — chạy `sshtrust login`", err: err}
 		}
 		return "", fmt.Errorf("đọc token đã lưu: %w", err)
 	}
@@ -173,7 +173,7 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	}
 	fresh, err := cfg.TokenSource(ctx, tok).Token()
 	if err != nil {
-		return "", fmt.Errorf("phiên hết hạn, chạy lại `sshtrust login`: %w", err)
+		return "", &loginRequiredError{msg: fmt.Sprintf("phiên hết hạn, chạy lại `sshtrust login`: %v", err), err: err}
 	}
 	if fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken {
 		if err := l.Save(fresh); err != nil {
@@ -182,6 +182,21 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 		}
 	}
 	return fresh.AccessToken, nil
+}
+
+// CachedToken returns the stored access token only if it is still valid. It
+// never touches the network (no refresh, no OIDC discovery), so shell
+// completion can call it without delay; the caller just gets nothing when the
+// token has expired.
+func (l *Login) CachedToken() (string, error) {
+	tok, err := l.store().Load()
+	if err != nil {
+		return "", err
+	}
+	if !tok.Valid() {
+		return "", errors.New("access token đã hết hạn")
+	}
+	return tok.AccessToken, nil
 }
 
 // Save caches the token in the configured store (Keychain on macOS).

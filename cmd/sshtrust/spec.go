@@ -1,0 +1,140 @@
+package main
+
+import "github.com/evgcorp/sshtrust/internal/agent"
+
+// commandTree is the single source of truth for argument parsing, --help and
+// shell completion. Handlers are looked up by command path in app.dispatch.
+func commandTree() *agent.CmdSpec {
+	return &agent.CmdSpec{Subs: []agent.CmdSpec{
+		{Name: "ssh", Desc: "Kết nối SSH tới server theo tên (tự xin chứng chỉ nếu cần)",
+			Usage: "[account@]server [--print] [-- tham số ssh]",
+			Long: `Tìm server theo tên (khớp chính xác, rồi tiền tố, rồi chứa), chọn account,
+đảm bảo có chứng chỉ còn hạn cho đúng principal <server>:<account> rồi chạy ssh thật.
+Không có đối số và đang ở terminal: mở bộ chọn tương tác (như "sshtrust connect").
+
+Tham số sau "--" được chuyển nguyên cho ssh: các tùy chọn (-L, -v, ...) đặt trước
+đích, phần còn lại là lệnh chạy trên server. Ví dụ:
+  sshtrust ssh sshd-1
+  sshtrust ssh root@sshd-1 -- -L 8080:localhost:80
+  sshtrust ssh sshd-1 -- uptime`,
+			Args: []agent.ArgKind{agent.ArgTarget},
+			Flags: []agent.FlagSpec{
+				{Name: "print", Desc: "chỉ in lệnh ssh sẽ chạy, không chạy"},
+				{Name: "refresh", Desc: "làm mới danh sách server từ CA trước khi tìm"},
+			}},
+		{Name: "connect", Desc: "Chọn server (và account) từ danh sách tương tác rồi SSH",
+			Long: "Mũi tên lên/xuống chọn, gõ để lọc theo tên/mô tả/môi trường, Enter xác nhận, Esc hoặc Ctrl-C thoát.",
+			Flags: []agent.FlagSpec{
+				{Name: "print", Desc: "chỉ in lệnh ssh sẽ chạy, không chạy"},
+				{Name: "refresh", Desc: "làm mới danh sách server từ CA"},
+			}},
+		{Name: "servers", Desc: "Liệt kê server bạn được vào",
+			Usage: "[lọc] [--json] [--refresh]",
+			Long:  "Dùng cache cục bộ (~/.sshtrust/servers.json); cache quá 10 phút hoặc --refresh thì hỏi lại CA.",
+			Args:  []agent.ArgKind{agent.ArgServer},
+			Flags: []agent.FlagSpec{
+				{Name: "json", Desc: "xuất JSON"},
+				{Name: "refresh", Desc: "bỏ qua cache, hỏi lại CA"},
+			}},
+		{Name: "cert", Desc: "Xin chứng chỉ SSH và nạp vào ssh-agent",
+			Usage: "[-s server[:account]]... [-p principal]...",
+			Long:  "Không có -s/-p: xin mọi principal bạn được phép. -s server chọn mọi account của server, -s server:account chọn một account.",
+			Flags: []agent.FlagSpec{
+				{Name: "server", Short: "s", Desc: "server[:account] cần xin (thay cho nhớ principal)", Takes: true, Meta: "SERVER[:ACCOUNT]", Value: agent.ArgServerAccount, Multi: true},
+				{Name: "principal", Short: "p", Desc: "principal cần xin, ví dụ sshd-1:ubuntu", Takes: true, Meta: "PRINCIPAL", Multi: true},
+			}},
+		{Name: "sync-config", Desc: "Sinh ~/.sshtrust/ssh_config để dùng `ssh <server>` thuần OpenSSH",
+			Long: `Tạo một khối "Host <server>" cho mỗi server bạn được vào. Thêm dòng sau vào đầu ~/.ssh/config
+(hoặc chạy với --install để lệnh này làm giúp, có hỏi xác nhận và sao lưu):
+  Include ~/.sshtrust/ssh_config
+Chứng chỉ hết hạn thì chạy "sshtrust cert -s <server>"; "sshtrust ssh <server>" tự làm việc đó.`,
+			Flags: []agent.FlagSpec{
+				{Name: "install", Desc: "thêm dòng Include vào ~/.ssh/config (hỏi xác nhận, có sao lưu)"},
+				{Name: "yes", Short: "y", Desc: "không hỏi xác nhận"},
+				{Name: "refresh", Desc: "làm mới danh sách server từ CA"},
+			}},
+		{Name: "log", Desc: "Nhật ký của chính bạn (xin chứng chỉ, đăng nhập SSH, thiết bị)",
+			Flags: []agent.FlagSpec{
+				{Name: "limit", Desc: "số dòng tối đa (mặc định 20, tối đa 500)", Takes: true, Meta: "N"},
+				{Name: "since", Desc: "chỉ lấy trong khoảng này, ví dụ 24h, 7d", Takes: true, Meta: "THỜI_LƯỢNG"},
+			}},
+		{Name: "status", Desc: "Xem thiết bị, chứng chỉ hiện tại và số server truy cập được"},
+		{Name: "login", Desc: "Đăng nhập Keycloak",
+			Flags: []agent.FlagSpec{{Name: "device", Desc: "dùng Device Authorization Grant (máy không có trình duyệt)"}}},
+		{Name: "enroll", Desc: "Đăng ký thiết bị này với CA",
+			Flags: []agent.FlagSpec{{Name: "name", Desc: "tên thiết bị (mặc định: hostname)", Takes: true, Meta: "TÊN"}}},
+		{Name: "logout", Desc: "Đăng xuất và xóa token/cache cục bộ"},
+		{Name: "completion", Desc: "In script tự động hoàn thành cho bash|zsh|fish|powershell",
+			Usage: "bash|zsh|fish|powershell", Long: agent.CompletionInstallHelp,
+			Args: []agent.ArgKind{agent.ArgShell}},
+		adminSpec(),
+		{Name: "version", Desc: "In phiên bản"},
+		{Name: "__complete", Hidden: true, Variadic: true, Args: []agent.ArgKind{agent.ArgFree}},
+		{Name: "__refresh", Hidden: true},
+	}}
+}
+
+func adminSpec() agent.CmdSpec {
+	yes := agent.FlagSpec{Name: "yes", Short: "y", Desc: "không hỏi xác nhận"}
+	return agent.CmdSpec{Name: "admin", Desc: "Quản trị: thiết bị, server, grant, người dùng, audit (cần nhóm admin)",
+		Subs: []agent.CmdSpec{
+			{Name: "devices", Desc: "Liệt kê thiết bị của mọi người dùng; approve/revoke <id>",
+				Flags: []agent.FlagSpec{
+					{Name: "status", Desc: "lọc theo trạng thái", Takes: true, Enum: []string{"pending", "active", "revoked"}},
+					{Name: "owner", Desc: "lọc theo username/sub của chủ thiết bị", Takes: true, Value: agent.ArgUsername},
+				},
+				Subs: []agent.CmdSpec{
+					{Name: "approve", Desc: "Duyệt thiết bị đang chờ", Usage: "<id>", Args: []agent.ArgKind{agent.ArgDevicePending}},
+					{Name: "revoke", Desc: "Thu hồi thiết bị (chứng chỉ đang chạy bị đưa vào KRL)", Usage: "<id> [--yes]", Args: []agent.ArgKind{agent.ArgDeviceActive}, Flags: []agent.FlagSpec{yes}},
+				}},
+			{Name: "servers", Desc: "Liệt kê server; add/rm",
+				Subs: []agent.CmdSpec{
+					{Name: "add", Desc: "Tạo server", Usage: "--name N --host H [--port 22] --env dev|staging|prod --account A [--account B] [--desc ...] [--node-client C]",
+						Flags: []agent.FlagSpec{
+							{Name: "name", Desc: "tên server (a-z, 0-9, '.', '-')", Takes: true},
+							{Name: "host", Desc: "hostname hoặc IP", Takes: true},
+							{Name: "port", Desc: "cổng SSH (mặc định 22)", Takes: true},
+							{Name: "env", Desc: "môi trường", Takes: true, Enum: []string{"dev", "staging", "prod"}},
+							{Name: "account", Desc: "account đăng nhập", Takes: true, Multi: true},
+							{Name: "desc", Desc: "mô tả", Takes: true},
+							{Name: "node-client", Desc: "client Keycloak của sshtrust-node phục vụ server này", Takes: true},
+						}},
+					{Name: "rm", Desc: "Xóa server (xóa grant và thu hồi chứng chỉ đang chạy)", Usage: "<name> [--yes]", Args: []agent.ArgKind{agent.ArgAdminServer}, Flags: []agent.FlagSpec{yes}},
+				}},
+			{Name: "accounts", Desc: "Thêm/bớt account của server",
+				Subs: []agent.CmdSpec{
+					{Name: "add", Desc: "Thêm account vào server", Usage: "<server> <account>", Args: []agent.ArgKind{agent.ArgAdminServer, agent.ArgFree}},
+					{Name: "rm", Desc: "Bớt account khỏi server (thu hồi chứng chỉ mang principal đó)", Usage: "<server> <account> [--yes]", Args: []agent.ArgKind{agent.ArgAdminServer, agent.ArgAdminAccount}, Flags: []agent.FlagSpec{yes}},
+				}},
+			{Name: "grants", Desc: "Liệt kê grant",
+				Flags: []agent.FlagSpec{
+					{Name: "server", Desc: "lọc theo server", Takes: true, Value: agent.ArgAdminServer},
+					{Name: "user", Desc: "lọc theo username", Takes: true, Value: agent.ArgUsername},
+					{Name: "group", Desc: "lọc theo role/nhóm", Takes: true},
+				}},
+			{Name: "grant", Desc: "Tạo/xóa grant",
+				Subs: []agent.CmdSpec{
+					{Name: "add", Desc: "Cho user/nhóm vào server bằng một account", Usage: "--server S --account A (--user U | --group G) [--expires 8h] [--reason ...]",
+						Flags: []agent.FlagSpec{
+							{Name: "server", Desc: "tên server", Takes: true, Value: agent.ArgAdminServer},
+							{Name: "account", Desc: "account đăng nhập", Takes: true, Value: agent.ArgAdminAccount},
+							{Name: "user", Desc: "username được cấp", Takes: true, Value: agent.ArgUsername},
+							{Name: "group", Desc: "role/nhóm được cấp", Takes: true},
+							{Name: "expires", Desc: "hết hạn sau thời lượng (90m, 8h, 7d) hoặc tại thời điểm RFC3339", Takes: true, Meta: "THỜI_LƯỢNG"},
+							{Name: "reason", Desc: "lý do (ghi vào audit)", Takes: true},
+						}},
+					{Name: "rm", Desc: "Xóa grant (thu hồi chứng chỉ còn hạn mang principal đó)", Usage: "<id> [--yes]", Args: []agent.ArgKind{agent.ArgGrantID}, Flags: []agent.FlagSpec{yes}},
+				}},
+			{Name: "users", Desc: "Người dùng đã biết (đã đăng ký thiết bị)"},
+			{Name: "access", Desc: "Quyền hiệu lực của một người dùng", Usage: "<username>", Args: []agent.ArgKind{agent.ArgUsername}},
+			{Name: "audit", Desc: "Tra cứu audit",
+				Flags: []agent.FlagSpec{
+					{Name: "user", Desc: "người dùng bị ảnh hưởng", Takes: true, Value: agent.ArgUsername},
+					{Name: "server", Desc: "tên server", Takes: true, Value: agent.ArgAdminServer},
+					{Name: "action", Desc: "hành động (vd. cert.issue, grant.; kết thúc bằng '.' = tiền tố)", Takes: true, Multi: true},
+					{Name: "since", Desc: "chỉ lấy trong khoảng này, ví dụ 24h, 7d", Takes: true, Meta: "THỜI_LƯỢNG"},
+					{Name: "limit", Desc: "số dòng tối đa (mặc định 50, tối đa 500)", Takes: true, Meta: "N"},
+					{Name: "csv", Desc: "xuất CSV (tối đa 10000 dòng) ra stdout"},
+				}},
+		}}
+}

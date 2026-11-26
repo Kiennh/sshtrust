@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,6 +26,20 @@ type CAClient struct {
 }
 
 func (c *CAClient) do(ctx context.Context, method, path, token string, in, out any) error {
+	resp, err := c.request(ctx, method, path, token, in, "application/json")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+// request sends one authenticated call and returns the response for 2xx; any
+// other status becomes an *HTTPError carrying the CA message.
+func (c *CAClient) request(ctx context.Context, method, path, token string, in any, accept string) (*http.Response, error) {
 	if c.HTTP == nil {
 		c.HTTP = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -34,24 +49,24 @@ func (c *CAClient) do(ctx context.Context, method, path, token string, in, out a
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, &body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return nil, &NetworkError{URL: c.BaseURL, Err: err}
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
+		defer resp.Body.Close()
 		var e api.ErrorResponse
-		_ = json.NewDecoder(resp.Body).Decode(&e)
-		return fmt.Errorf("%s %s: %s (%s)", method, path, resp.Status, e.Error)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
+		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: resp.Status, Message: e.Error}
 	}
-	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+	return resp, nil
 }
 
 func (c *CAClient) Enroll(ctx context.Context, token string, ks KeyStore, name string) (*api.DeviceResponse, error) {

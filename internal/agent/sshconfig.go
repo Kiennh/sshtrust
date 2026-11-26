@@ -1,0 +1,100 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+)
+
+// SSHConfigParams are the inputs of RenderSSHConfig.
+type SSHConfigParams struct {
+	Servers    []api.MyServer
+	Dir        string // state dir: certificates live under Dir/certs
+	KeyPath    string
+	KnownHosts string // sshtrust known_hosts; empty = host CA not stored yet
+	Now        time.Time
+}
+
+// SkippedServer is a server left out of the generated config and why.
+type SkippedServer struct {
+	Name   string // sanitized for display
+	Reason string
+}
+
+// RenderSSHConfig produces the content of ~/.sshtrust/ssh_config: one
+// `Host <name>` block per server so that plain `ssh <name>` (and the shell's
+// own ssh autocomplete) works.
+//
+// The data comes from the CA, which is trusted for what the user may access
+// but not for the bytes that end up in a config file that ssh executes
+// (ProxyCommand, Match exec, ...). A server whose name, hostname, port or any
+// account fails strict validation is skipped entirely, and every value that is
+// written has been matched against a conservative regexp, so no value can
+// contain a newline, a space or a quote.
+func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
+	var b strings.Builder
+	var skipped []SkippedServer
+	b.WriteString("# Tạo bởi `sshtrust sync-config` — đừng sửa tay, lệnh sẽ ghi đè file này.\n")
+	b.WriteString("# Chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).\n")
+	key, err := sshValue(p.KeyPath)
+	if err != nil {
+		return "", nil, err
+	}
+	kh := ""
+	if p.KnownHosts != "" {
+		v, err := sshValue(p.KnownHosts)
+		if err != nil {
+			return "", nil, err
+		}
+		kh = "~/.ssh/known_hosts " + v
+	}
+	for _, s := range p.Servers {
+		if err := ValidServer(s); err != nil {
+			skipped = append(skipped, SkippedServer{Name: Clean(s.Name), Reason: err.Error()})
+			continue
+		}
+		accounts := UsableAccounts(s, p.Now)
+		if len(accounts) == 0 {
+			skipped = append(skipped, SkippedServer{Name: s.Name, Reason: "không còn account nào dùng được"})
+			continue
+		}
+		certs := make([]string, len(accounts))
+		bad := false
+		for i, a := range accounts {
+			if certs[i], err = sshValue(ServerCertPath(p.Dir, s.Name, a.Account)); err != nil {
+				bad = true
+				break
+			}
+		}
+		if bad {
+			return "", nil, err
+		}
+		fmt.Fprintf(&b, "\nHost %s\n    HostName %s\n    Port %d\n", s.Name, s.Hostname, s.Port)
+		if len(accounts) == 1 {
+			fmt.Fprintf(&b, "    User %s\n    CertificateFile %s\n", accounts[0].Account, certs[0])
+		}
+		fmt.Fprintf(&b, "    IdentityFile %s\n    IdentitiesOnly yes\n", key)
+		if kh != "" {
+			fmt.Fprintf(&b, "    UserKnownHostsFile %s\n", kh)
+		}
+		if len(accounts) > 1 {
+			// One certificate per account; Match picks the right one from the
+			// user given as `account@server` or -l, without offering the others.
+			for i, a := range accounts {
+				fmt.Fprintf(&b, "\nMatch originalhost %s user %s\n    CertificateFile %s\n", s.Name, a.Account, certs[i])
+			}
+		}
+	}
+	return b.String(), skipped, nil
+}
+
+// IncludeLine is the line to add to ~/.ssh/config for the generated file.
+func IncludeLine(path string) (string, error) {
+	v, err := sshValue(path)
+	if err != nil {
+		return "", err
+	}
+	return "Include " + v, nil
+}

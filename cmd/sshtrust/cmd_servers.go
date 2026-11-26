@@ -1,0 +1,243 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/agent"
+	"github.com/evgcorp/sshtrust/internal/api"
+)
+
+// tokenInteractive is a.token, but when the session is gone and we are on a
+// terminal it offers to log in right away instead of just failing.
+func (a *app) tokenInteractive(ctx context.Context) (string, error) {
+	tok, err := a.token(ctx)
+	if err == nil || !errors.Is(err, agent.ErrLoginRequired) {
+		return tok, err
+	}
+	if !a.interactive() {
+		return "", err
+	}
+	if err := a.relogin(ctx, err); err != nil {
+		return "", err
+	}
+	return a.token(ctx)
+}
+
+// relogin asks whether to log in now (default yes) and does it.
+func (a *app) relogin(ctx context.Context, cause error) error {
+	fmt.Fprintf(a.errw, "%s\n", agent.Explain(cause))
+	if !a.confirm("Đăng nhập lại ngay bây giờ?", true) {
+		return cause
+	}
+	return a.cmdLogin(ctx, false)
+}
+
+// confirm asks a yes/no question on stdin; def is the answer for an empty line.
+// EOF (no input) answers no, so scripts never confirm by accident.
+func (a *app) confirm(prompt string, def bool) bool {
+	hint := " [y/N] "
+	if def {
+		hint = " [Y/n] "
+	}
+	fmt.Fprint(a.errw, prompt+hint)
+	line, err := a.in.ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(a.errw)
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "":
+		return def
+	case "y", "yes", "c", "co", "có":
+		return true
+	}
+	return false
+}
+
+// loadServers returns the user's servers: from the cache while it is fresh,
+// otherwise from the CA (and the cache is rewritten). When the CA cannot be
+// reached but a cache exists, the stale cache is used with a warning.
+func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, error) {
+	cache, _ := agent.LoadServerCache(a.dir, a.cfg.CAURL)
+	if !refresh && cache.Fresh(a.now(), agent.CacheTTL) {
+		return cache.Servers, nil
+	}
+	tok, err := a.tokenInteractive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	servers, err := a.ca.Servers(ctx, tok, "")
+	if err != nil {
+		var ne *agent.NetworkError
+		if cache != nil && errors.As(err, &ne) {
+			fmt.Fprintf(a.errw, "cảnh báo: %v — dùng danh sách đã lưu lúc %s\n", ne, cache.FetchedAt.Local().Format(time.DateTime))
+			return cache.Servers, nil
+		}
+		return nil, err
+	}
+	a.saveServers(servers)
+	return servers, nil
+}
+
+func (a *app) saveServers(servers []api.MyServer) {
+	err := agent.SaveServerCache(a.dir, &agent.ServerCache{CAURL: a.cfg.CAURL, FetchedAt: a.now(), Servers: servers})
+	if err != nil {
+		fmt.Fprintf(a.errw, "cảnh báo: không ghi được cache server: %v\n", err)
+	}
+}
+
+// refreshServersQuiet updates the cache after login and never prints.
+func (a *app) refreshServersQuiet(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if tok, err := a.token(ctx); err == nil {
+		a.refreshServersQuietWith(ctx, tok)
+	}
+}
+
+func (a *app) refreshServersQuietWith(ctx context.Context, tok string) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if servers, err := a.ca.Servers(ctx, tok, ""); err == nil {
+		_ = agent.SaveServerCache(a.dir, &agent.ServerCache{CAURL: a.cfg.CAURL, FetchedAt: a.now(), Servers: servers})
+	}
+}
+
+// cmdRefresh is the hidden `__refresh`: started in the background by shell
+// completion when the cache is stale. It prints nothing, whatever happens.
+func (a *app) cmdRefresh() {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	a.refreshServersQuiet(ctx)
+}
+
+func (a *app) cmdServers(ctx context.Context, p *agent.Parsed) error {
+	servers, err := a.loadServers(ctx, p.Bool("refresh"))
+	if err != nil {
+		return err
+	}
+	if len(p.Pos) > 0 {
+		servers = agent.FilterServers(servers, strings.Join(p.Pos, " "))
+	}
+	if p.Bool("json") {
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		if servers == nil {
+			servers = []api.MyServer{}
+		}
+		return enc.Encode(servers)
+	}
+	if len(servers) == 0 {
+		if len(p.Pos) > 0 {
+			fmt.Fprintln(a.out, "Không có server nào khớp.")
+		} else {
+			fmt.Fprintln(a.out, "Bạn chưa được cấp quyền vào server nào. Nhờ quản trị viên cấp quyền (grant).")
+		}
+		return nil
+	}
+	renderServers(a.out, servers, a.now())
+	return nil
+}
+
+func renderServers(w interface{ Write([]byte) (int, error) }, servers []api.MyServer, now time.Time) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "TÊN\tENV\tHOST:PORT\tACCOUNT\tCỜ\tHẠN\tMÔ TẢ")
+	for _, s := range servers {
+		var accs, flags []string
+		mfa, hw := false, false
+		for _, ac := range agent.UsableAccounts(s, now) {
+			label := agent.Clean(ac.Account)
+			if ac.Sensitive {
+				label += "[MFA]"
+				mfa = true
+			}
+			if ac.HardwareKeyRequired {
+				hw = true
+			}
+			accs = append(accs, label)
+		}
+		if mfa {
+			flags = append(flags, "MFA")
+		}
+		if hw {
+			flags = append(flags, "HW")
+		}
+		expiry := "-"
+		if t := agent.EarliestExpiry(s, now); t != nil {
+			expiry = "còn " + agent.HumanDuration(t.Sub(now))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s:%d\t%s\t%s\t%s\t%s\n", agent.Clean(s.Name), strings.ToUpper(agent.Clean(s.Env)),
+			agent.Clean(s.Hostname), s.Port, strings.Join(accs, ", "), strings.Join(flags, ","), expiry, agent.Clean(s.Description))
+	}
+	tw.Flush()
+}
+
+// principalsFor expands `server[:account]` specs (cert -s) into principals.
+// A spec naming only a server yields every usable account on it.
+func principalsFor(servers []api.MyServer, specs []string, now time.Time) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, spec := range specs {
+		t, err := agent.ParseTarget(spec)
+		if err != nil {
+			return nil, err
+		}
+		srv, err := uniqueServer(servers, t.Server)
+		if err != nil {
+			return nil, err
+		}
+		accounts := agent.UsableAccounts(*srv, now)
+		if t.Account != "" {
+			acc, err := agent.PickAccount(*srv, t.Account, now)
+			if err != nil {
+				return nil, err
+			}
+			accounts = []api.MyAccount{acc}
+		}
+		if len(accounts) == 0 {
+			return nil, fmt.Errorf("bạn không còn quyền nào trên server %s", agent.Clean(srv.Name))
+		}
+		for _, ac := range accounts {
+			pr := api.ServerPrincipal(srv.Name, ac.Account)
+			if !seen[pr] {
+				seen[pr] = true
+				out = append(out, pr)
+			}
+		}
+	}
+	return out, nil
+}
+
+// uniqueServer resolves a typed name to exactly one server or explains why not.
+func uniqueServer(servers []api.MyServer, q string) (*api.MyServer, error) {
+	_, m := agent.MatchServers(servers, q)
+	switch len(m) {
+	case 0:
+		return nil, fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(q))
+	case 1:
+		return &m[0], nil
+	}
+	return nil, fmt.Errorf("%q khớp nhiều server: %s — gõ rõ hơn", agent.Clean(q), nameList(m))
+}
+
+func nameList(m []api.MyServer) string {
+	names := make([]string, len(m))
+	for i, s := range m {
+		names[i] = agent.Clean(s.Name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+func userHome() string {
+	h, _ := os.UserHomeDir()
+	return h
+}

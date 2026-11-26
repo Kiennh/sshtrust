@@ -1,0 +1,250 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/evgcorp/sshtrust/internal/agent"
+	"github.com/evgcorp/sshtrust/internal/api"
+)
+
+// cmdSSH implements `ssh` and `connect`: choose server and account, make sure
+// a certificate for exactly <server>:<account> is valid, then run the real ssh.
+func (a *app) cmdSSH(ctx context.Context, name string, p *agent.Parsed) error {
+	target := ""
+	if name == "ssh" && len(p.Pos) > 0 {
+		target = p.Pos[0]
+	}
+	if target == "" && !a.interactive() {
+		return errUsage{"không có terminal tương tác để chọn server. Dùng tên cụ thể: `sshtrust ssh [account@]server` (xem danh sách bằng `sshtrust servers`)"}
+	}
+	servers, err := a.loadServers(ctx, p.Bool("refresh"))
+	if err != nil {
+		return err
+	}
+	if len(servers) == 0 {
+		return errors.New("bạn chưa được cấp quyền vào server nào — nhờ quản trị viên cấp quyền (grant)")
+	}
+	srv, account, err := a.chooseTarget(servers, target)
+	if err != nil {
+		return err
+	}
+	return a.connect(ctx, srv, account, p.Rest, p.Bool("print"))
+}
+
+// chooseTarget turns what the user typed (possibly nothing) into one server
+// and one account, asking interactively where the answer is ambiguous.
+func (a *app) chooseTarget(servers []api.MyServer, target string) (api.MyServer, string, error) {
+	now := a.now()
+	var t agent.Target
+	if target != "" {
+		var err error
+		if t, err = agent.ParseTarget(target); err != nil {
+			return api.MyServer{}, "", errUsage{err.Error()}
+		}
+	}
+	var srv api.MyServer
+	switch {
+	case target == "":
+		i, err := a.pick("Chọn server", serverItems(servers, now), "")
+		if err != nil {
+			return srv, "", err
+		}
+		srv = servers[i]
+	default:
+		_, m := agent.MatchServers(servers, t.Server)
+		switch len(m) {
+		case 0:
+			return srv, "", fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(t.Server))
+		case 1:
+			srv = m[0]
+		default:
+			if !a.interactive() {
+				return srv, "", fmt.Errorf("%q khớp nhiều server: %s — gõ rõ hơn", agent.Clean(t.Server), nameList(m))
+			}
+			fmt.Fprintf(a.errw, "%q khớp %d server, hãy chọn:\n", agent.Clean(t.Server), len(m))
+			i, err := a.pick("Chọn server", serverItems(m, now), "")
+			if err != nil {
+				return srv, "", err
+			}
+			srv = m[i]
+		}
+	}
+	acc, err := agent.PickAccount(srv, t.Account, now)
+	if errors.Is(err, agent.ErrNeedAccountChoice) {
+		if !a.interactive() {
+			return srv, "", fmt.Errorf("server %s có nhiều account (%s) — chỉ rõ bằng `sshtrust ssh <account>@%s`",
+				agent.Clean(srv.Name), accountNames(srv, now), agent.Clean(srv.Name))
+		}
+		accs := agent.UsableAccounts(srv, now)
+		i, perr := a.pick("Chọn account trên "+agent.Clean(srv.Name), accountItems(srv, accs, now), "")
+		if perr != nil {
+			return srv, "", perr
+		}
+		acc = accs[i]
+		err = nil
+	}
+	if err != nil {
+		return srv, "", err
+	}
+	return srv, acc.Account, nil
+}
+
+func accountNames(s api.MyServer, now time.Time) string {
+	var names []string
+	for _, ac := range agent.UsableAccounts(s, now) {
+		names = append(names, ac.Account)
+	}
+	return strings.Join(names, ", ")
+}
+
+func serverItems(servers []api.MyServer, now time.Time) []agent.PickItem {
+	items := make([]agent.PickItem, len(servers))
+	for i, s := range servers {
+		detail := fmt.Sprintf("%s:%d", s.Hostname, s.Port)
+		if s.Description != "" {
+			detail += " — " + s.Description
+		}
+		var names []string
+		for _, ac := range agent.UsableAccounts(s, now) {
+			names = append(names, ac.Account)
+		}
+		warn := ""
+		if agent.NeedsMFA(s, now) {
+			warn = "cần MFA"
+		}
+		items[i] = agent.PickItem{Label: s.Name, Env: s.Env, Detail: detail, Warn: warn,
+			Search: strings.Join([]string{s.Name, s.Hostname, s.Description, s.Env, strings.Join(names, " ")}, " ")}
+	}
+	return items
+}
+
+func accountItems(s api.MyServer, accs []api.MyAccount, now time.Time) []agent.PickItem {
+	items := make([]agent.PickItem, len(accs))
+	for i, ac := range accs {
+		detail := ""
+		if ac.ExpiresAt != nil {
+			detail = "grant còn " + agent.HumanDuration(ac.ExpiresAt.Sub(now))
+		}
+		warn := ""
+		if ac.Sensitive {
+			warn = "cần MFA"
+		}
+		items[i] = agent.PickItem{Label: ac.Account, Env: s.Env, Detail: detail, Warn: warn, Search: ac.Account}
+	}
+	return items
+}
+
+// connect makes sure a valid certificate exists and runs (or prints) ssh.
+func (a *app) connect(ctx context.Context, srv api.MyServer, account string, extra []string, printOnly bool) error {
+	if err := agent.ValidServer(srv); err != nil {
+		return fmt.Errorf("CA trả dữ liệu server không an toàn, từ chối kết nối: %w", err)
+	}
+	certPath := agent.ServerCertPath(a.dir, srv.Name, account)
+	if err := a.ensureCert(ctx, srv, account); err != nil {
+		return err
+	}
+	kh := filepath.Join(a.dir, "known_hosts")
+	if _, err := os.Stat(kh); err != nil {
+		kh = ""
+	}
+	args, err := agent.SSHArgs(agent.SSHParams{Server: srv, Account: account, KeyPath: a.ks.UserKeyPath(), CertPath: certPath, KnownHosts: kh, Extra: extra})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s:%d)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), srv.Hostname, srv.Port)
+	if printOnly {
+		fmt.Fprintln(a.out, agent.DisplayCommand("ssh", args))
+		return nil
+	}
+	prog, err := a.findSSH()
+	if err != nil {
+		return err
+	}
+	return a.execSSH(prog, args)
+}
+
+// ensureCert guarantees certs/<server>__<account>-cert.pub holds a certificate
+// for the current key with exactly the principal <server>:<account> and at
+// least agent.MinCertLife left; otherwise it asks the CA for a new one.
+func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string) error {
+	principal := api.ServerPrincipal(srv.Name, account)
+	signer, _, err := a.ks.UserKey()
+	if err != nil {
+		return err
+	}
+	if c, err := agent.ReadCert(agent.ServerCertPath(a.dir, srv.Name, account)); err == nil &&
+		agent.CertCovers(c, signer.PublicKey(), principal, a.now(), agent.MinCertLife) {
+		return nil
+	}
+	if a.cfg.DeviceID == "" {
+		return errors.New("thiết bị chưa đăng ký — chạy `sshtrust enroll`")
+	}
+	for _, ac := range srv.Accounts {
+		if ac.Account == account && ac.Sensitive {
+			fmt.Fprintln(a.errw, "Lưu ý: account này cần xác thực MFA; nếu CA từ chối, chạy `sshtrust login` và hoàn tất MFA.")
+		}
+	}
+	resp, cert, _, err := a.signRetry(ctx, []string{principal})
+	if err != nil {
+		return err
+	}
+	if !hasPrincipal(cert, principal) {
+		return fmt.Errorf("CA không cấp principal %s (chỉ cấp: %v) — quyền có thể vừa thay đổi hoặc server prod không cấp cho khóa phần mềm; chạy `sshtrust servers --refresh`", principal, cert.ValidPrincipals)
+	}
+	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
+		return fmt.Errorf("không lưu được chứng chỉ: %w", err)
+	}
+	_, _ = agent.WriteKnownHosts(a.dir, a.cfg.HostPattern, resp.HostCA) // best effort: host verification file
+	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", principal, resp.ValidUntil.Local().Format("15:04:05 02/01"))
+	return nil
+}
+
+func hasPrincipal(c *ssh.Certificate, p string) bool {
+	for _, v := range c.ValidPrincipals {
+		if v == p {
+			return true
+		}
+	}
+	return false
+}
+
+// signRetry requests a certificate. A 409 (access changed while issuing) is
+// retried once; an expired/rejected session offers a login on a terminal and
+// retries once more. It returns the token used.
+func (a *app) signRetry(ctx context.Context, principals []string) (*api.SignResponse, *ssh.Certificate, string, error) {
+	tok, err := a.tokenInteractive(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	conflictRetried, loginRetried := false, false
+	for {
+		resp, cert, err := a.sign(ctx, tok, principals)
+		if err == nil {
+			return resp, cert, tok, nil
+		}
+		var he *agent.HTTPError
+		switch {
+		case errors.As(err, &he) && he.Status == 409 && !conflictRetried:
+			conflictRetried = true
+			continue
+		case errors.Is(err, agent.ErrLoginRequired) && !loginRetried && a.interactive():
+			loginRetried = true
+			if rerr := a.relogin(ctx, err); rerr != nil {
+				return nil, nil, "", rerr
+			}
+			if tok, err = a.token(ctx); err != nil {
+				return nil, nil, "", err
+			}
+			continue
+		}
+		return nil, nil, "", err
+	}
+}
