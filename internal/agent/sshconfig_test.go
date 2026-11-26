@@ -25,18 +25,18 @@ func TestRenderSSHConfigBlocks(t *testing.T) {
 	}
 	// Single account: User + CertificateFile inside the Host block.
 	for _, want := range []string{
-		"Host sshd-1\n    HostName 10.0.0.5\n    Port 22\n    User deploy\n    CertificateFile /h/.sshtrust/certs/sshd-1__deploy-cert.pub\n",
+		"Host sshd-1.sshtrust\n    HostName 10.0.0.5\n    Port 22\n    User deploy\n    CertificateFile /h/.sshtrust/certs/sshd-1__deploy-cert.pub\n",
 		"IdentityFile /h/.sshtrust/id_ecdsa\n    IdentitiesOnly yes\n    UserKnownHostsFile ~/.ssh/known_hosts /h/.sshtrust/known_hosts\n",
-		"Host db-prod\n    HostName db1.prod.internal\n    Port 2222\n",
+		"Host db-prod.sshtrust\n    HostName db1.prod.internal\n    Port 2222\n",
 		// Several accounts: one Match block per account, no User in the Host block.
-		"Match originalhost db-prod user root\n    CertificateFile /h/.sshtrust/certs/db-prod__root-cert.pub\n",
-		"Match originalhost db-prod user ubuntu\n    CertificateFile /h/.sshtrust/certs/db-prod__ubuntu-cert.pub\n",
+		"Match originalhost db-prod.sshtrust user root\n    CertificateFile /h/.sshtrust/certs/db-prod__root-cert.pub\n",
+		"Match originalhost db-prod.sshtrust user ubuntu\n    CertificateFile /h/.sshtrust/certs/db-prod__ubuntu-cert.pub\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing:\n%s\nin:\n%s", want, out)
 		}
 	}
-	hostDB := out[strings.Index(out, "Host db-prod"):]
+	hostDB := out[strings.Index(out, "Host db-prod.sshtrust"):]
 	hostDB = hostDB[:strings.Index(hostDB, "Match")]
 	if strings.Contains(hostDB, "User ") {
 		t.Errorf("multi-account host must not fix User:\n%s", hostDB)
@@ -71,7 +71,7 @@ func TestRenderSSHConfigSkipsHostileServers(t *testing.T) {
 	if strings.Contains(out, "ProxyCommand") || strings.Contains(out, "pwned") || strings.Contains(out, "evil") {
 		t.Fatalf("hostile data reached the file:\n%s", out)
 	}
-	if !strings.Contains(out, "Host sshd-1") {
+	if !strings.Contains(out, "Host sshd-1.sshtrust") {
 		t.Fatal("valid server must still be written")
 	}
 	for _, s := range skipped {
@@ -101,7 +101,7 @@ func TestRenderSSHConfigDropsExpiredAccounts(t *testing.T) {
 		t.Fatalf("expired account must be omitted, single account becomes User:\n%s", out)
 	}
 	gone := api.MyServer{Name: "y", Hostname: "h", Port: 22, Accounts: []api.MyAccount{{Account: "old", ExpiresAt: &past}}}
-	if out, skipped := renderFor(t, []api.MyServer{gone}); len(skipped) != 1 || strings.Contains(out, "Host y") {
+	if out, skipped := renderFor(t, []api.MyServer{gone}); len(skipped) != 1 || strings.Contains(out, "Host y.sshtrust") {
 		t.Fatalf("server without usable accounts is skipped: %v", skipped)
 	}
 }
@@ -115,5 +115,36 @@ func TestIncludeLine(t *testing.T) {
 	}
 	if _, err := IncludeLine("/x\ny"); err == nil {
 		t.Fatal("newline in path must be refused")
+	}
+}
+
+// A CA-chosen server name that is a real domain must never become a Host
+// pattern of its own: `ssh github.com` / git must keep going to GitHub.
+func TestRenderSSHConfigNeverUsesBareServerNameAsHost(t *testing.T) {
+	for _, name := range []string{"github.com", "gitlab.com", "example.org", "a.b.c"} {
+		s := api.MyServer{Name: name, Hostname: "10.9.9.9", Port: 22, Env: "dev", Accounts: []api.MyAccount{acc("u"), acc("v")}}
+		out, skipped := renderFor(t, []api.MyServer{s})
+		if len(skipped) != 0 {
+			t.Fatalf("%s skipped: %+v", name, skipped)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 && (f[0] == "Host" || (f[0] == "Match" && f[1] == "originalhost")) {
+				if pat := f[1]; f[0] == "Match" {
+					pat = f[2]
+					if pat != name+AliasSuffix {
+						t.Errorf("%s: Match pattern %q", name, pat)
+					}
+				} else if pat != name+AliasSuffix {
+					t.Errorf("%s: Host pattern %q must be the alias", name, pat)
+				}
+			}
+		}
+		if strings.Contains(out, "Host "+name+"\n") || strings.Contains(out, "originalhost "+name+" ") {
+			t.Errorf("%s: bare name used as pattern:\n%s", name, out)
+		}
+	}
+	if SSHAlias("sshd-1") != "sshd-1.sshtrust" || StripAlias("sshd-1.sshtrust") != "sshd-1" || StripAlias("sshd-1") != "sshd-1" {
+		t.Fatal("alias helpers")
 	}
 }

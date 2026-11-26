@@ -59,7 +59,7 @@ func (a *app) chooseTarget(servers []api.MyServer, target string) (api.MyServer,
 		}
 		srv = servers[i]
 	default:
-		_, m := agent.MatchServers(servers, t.Server)
+		m := matchTyped(servers, t.Server)
 		switch len(m) {
 		case 0:
 			return srv, "", fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(t.Server))

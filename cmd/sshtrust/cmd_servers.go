@@ -216,9 +216,22 @@ func principalsFor(servers []api.MyServer, specs []string, now time.Time) ([]str
 	return out, nil
 }
 
+// matchTyped is agent.MatchServers that also accepts the ssh_config alias
+// (`<name>.sshtrust`) in place of the plain name.
+func matchTyped(servers []api.MyServer, q string) []api.MyServer {
+	if _, m := agent.MatchServers(servers, q); len(m) > 0 {
+		return m
+	}
+	if stripped := agent.StripAlias(q); stripped != q {
+		_, m := agent.MatchServers(servers, stripped)
+		return m
+	}
+	return nil
+}
+
 // uniqueServer resolves a typed name to exactly one server or explains why not.
 func uniqueServer(servers []api.MyServer, q string) (*api.MyServer, error) {
-	_, m := agent.MatchServers(servers, q)
+	m := matchTyped(servers, q)
 	switch len(m) {
 	case 0:
 		return nil, fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(q))

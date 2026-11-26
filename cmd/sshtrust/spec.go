@@ -44,9 +44,11 @@ Tham số sau "--" được chuyển nguyên cho ssh: các tùy chọn (-L, -v, 
 				{Name: "principal", Short: "p", Desc: "principal cần xin, ví dụ sshd-1:ubuntu", Takes: true, Meta: "PRINCIPAL", Multi: true},
 			}},
 		{Name: "sync-config", Desc: "Sinh ~/.sshtrust/ssh_config để dùng `ssh <server>` thuần OpenSSH",
-			Long: `Tạo một khối "Host <server>" cho mỗi server bạn được vào. Thêm dòng sau vào đầu ~/.ssh/config
+			Long: `Tạo một khối "Host <server>.sshtrust" cho mỗi server bạn được vào (alias có hậu tố .sshtrust, để
+tên do CA đặt, ví dụ github.com, không bao giờ trở thành Host thật; "sshtrust ssh" nhận cả tên gốc lẫn alias). Thêm dòng sau vào đầu ~/.ssh/config
 (hoặc chạy với --install để lệnh này làm giúp, có hỏi xác nhận và sao lưu):
   Include ~/.sshtrust/ssh_config
+Lệnh --install từ chối nếu ~/.ssh/config đã có khối Host trùng alias. Sau đó: ssh <server>.sshtrust
 Chứng chỉ hết hạn thì chạy "sshtrust cert -s <server>"; "sshtrust ssh <server>" tự làm việc đó.`,
 			Flags: []agent.FlagSpec{
 				{Name: "install", Desc: "thêm dòng Include vào ~/.ssh/config (hỏi xác nhận, có sao lưu)"},

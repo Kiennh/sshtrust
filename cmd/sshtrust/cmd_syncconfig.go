@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -43,11 +44,18 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	if err != nil {
 		return err
 	}
+	var aliases []string
+	for _, s := range servers {
+		if agent.ValidServer(s) == nil && len(agent.UsableAccounts(s, a.now())) > 0 {
+			aliases = append(aliases, agent.SSHAlias(s.Name))
+		}
+	}
 	if p.Bool("install") {
-		return a.installInclude(line, p.Bool("yes"))
+		return a.installInclude(line, aliases, p.Bool("yes"))
 	}
 	fmt.Fprintf(a.out, "\nThêm dòng sau vào ĐẦU ~/.ssh/config (hoặc chạy lại với --install):\n  %s\n", line)
-	fmt.Fprintln(a.out, "Sau đó `ssh <server>` chạy được; chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>`.")
+	fmt.Fprintf(a.out, "Sau đó dùng alias có hậu tố %s, ví dụ `ssh %s` (tên server gốc không được dùng làm Host nên không thể đè lên host thật như github.com);\n", agent.AliasSuffix, agent.SSHAlias("<server>"))
+	fmt.Fprintln(a.out, "chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).")
 	return nil
 }
 
@@ -73,7 +81,7 @@ func hasInclude(config []byte, line string) bool {
 
 // installInclude prepends line to ~/.ssh/config after confirmation, keeping a
 // timestamped backup of the previous file.
-func (a *app) installInclude(line string, yes bool) error {
+func (a *app) installInclude(line string, aliases []string, yes bool) error {
 	home := userHome()
 	if home == "" {
 		return fmt.Errorf("không xác định được thư mục home")
@@ -96,6 +104,16 @@ func (a *app) installInclude(line string, yes bool) error {
 		fmt.Fprintf(a.out, "%s đã có dòng Include, không cần làm gì.\n", cfgPath)
 		return nil
 	}
+	sc := conflictingHosts(old, sshDir, aliases)
+	if len(sc.exact) > 0 {
+		return fmt.Errorf("%s (kể cả các file Include) đã có Host/Match trùng alias của sshtrust (%s): từ chối chèn Include để không đổi hướng kết nối đang dùng — đổi tên khối đó hoặc server rồi thử lại", cfgPath, strings.Join(sc.exact, ", "))
+	}
+	if len(sc.wild) > 0 {
+		fmt.Fprintf(a.errw, "cảnh báo: %s có mẫu Host/Match khớp alias sshtrust (%s); kiểm tra rằng chúng không đổi hướng kết nối ngoài ý muốn.\n", cfgPath, strings.Join(sc.wild, ", "))
+	}
+	for _, w := range sc.warn {
+		fmt.Fprintf(a.errw, "cảnh báo: %s\n", w)
+	}
 	if !yes && !a.confirm(fmt.Sprintf("Thêm `%s` vào đầu %s (bản cũ được sao lưu)?", line, cfgPath), false) {
 		fmt.Fprintln(a.out, "Không thay đổi ~/.ssh/config.")
 		return nil
@@ -116,4 +134,137 @@ func (a *app) installInclude(line string, yes bool) error {
 	}
 	fmt.Fprintf(a.out, "Đã thêm Include vào %s.\n", cfgPath)
 	return nil
+}
+
+// Limits for following Include directives while looking for alias clashes.
+const (
+	maxIncludeDepth = 5
+	maxIncludeFiles = 64
+)
+
+// hostScan is the outcome of looking through an ssh config (and the files it
+// includes) for patterns that could capture an sshtrust alias.
+type hostScan struct {
+	exact []string // aliases that some Host/Match pattern equals exactly
+	wild  []string // wildcard patterns that match an alias (bare `*` ignored)
+	warn  []string // things we could not read or follow
+	files int
+	seenE map[string]bool
+	seenW map[string]bool
+}
+
+// conflictingHosts scans config (the content of ~/.ssh/config, located in
+// sshDir) for `Host` and `Match host|originalhost` patterns, following
+// `Include` recursively (globs, `~/`, paths relative to sshDir; depth and file
+// count are bounded). Both `Host foo` and `Host=foo` / `Host = foo` spellings
+// are understood. Negated patterns and a bare `*` are ignored.
+func conflictingHosts(config []byte, sshDir string, aliases []string) hostScan {
+	sc := hostScan{seenE: map[string]bool{}, seenW: map[string]bool{}}
+	sc.scan(config, sshDir, aliases, 0)
+	return sc
+}
+
+// splitDirective splits a config line into keyword and arguments; keyword and
+// arguments may be separated by whitespace and/or '='.
+func splitDirective(line string) (kw, args string) {
+	line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	if line == "" || line[0] == '#' {
+		return "", ""
+	}
+	i := strings.IndexAny(line, " \t=")
+	if i < 0 {
+		return strings.ToLower(line), ""
+	}
+	return strings.ToLower(line[:i]), strings.TrimLeft(line[i:], " \t=")
+}
+
+func unquoteAll(fields []string) []string {
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f = strings.Trim(f, `"`); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (sc *hostScan) check(pat string, aliases []string) {
+	if pat == "" || pat[0] == '!' || pat == "*" {
+		return
+	}
+	for _, al := range aliases {
+		switch {
+		case strings.EqualFold(pat, al):
+			if !sc.seenE[al] {
+				sc.seenE[al] = true
+				sc.exact = append(sc.exact, al)
+			}
+		case strings.ContainsAny(pat, "*?"):
+			if ok, _ := path.Match(strings.ToLower(pat), strings.ToLower(al)); ok && !sc.seenW[pat] {
+				sc.seenW[pat] = true
+				sc.wild = append(sc.wild, pat)
+			}
+		}
+	}
+}
+
+func (sc *hostScan) scan(config []byte, sshDir string, aliases []string, depth int) {
+	for _, l := range strings.Split(string(config), "\n") {
+		kw, args := splitDirective(l)
+		switch kw {
+		case "host":
+			for _, pat := range unquoteAll(strings.Fields(args)) {
+				sc.check(pat, aliases)
+			}
+		case "match":
+			toks := unquoteAll(strings.Fields(strings.ReplaceAll(args, "=", " ")))
+			for i := 0; i+1 < len(toks); i++ {
+				if c := strings.ToLower(toks[i]); c == "host" || c == "originalhost" {
+					for _, pat := range strings.Split(toks[i+1], ",") {
+						sc.check(pat, aliases)
+					}
+				}
+			}
+		case "include":
+			for _, ref := range unquoteAll(strings.Fields(args)) {
+				sc.include(ref, sshDir, aliases, depth)
+			}
+		}
+	}
+}
+
+func (sc *hostScan) include(ref, sshDir string, aliases []string, depth int) {
+	if depth >= maxIncludeDepth {
+		sc.warn = append(sc.warn, "Include lồng quá sâu, không đọc tiếp: "+ref)
+		return
+	}
+	if strings.ContainsAny(ref, "$%") {
+		sc.warn = append(sc.warn, "Include dùng biến/token, không kiểm tra được: "+ref)
+		return
+	}
+	p := ref
+	switch {
+	case p == "~" || strings.HasPrefix(p, "~/"):
+		p = filepath.Join(userHome(), strings.TrimPrefix(p, "~"))
+	case !filepath.IsAbs(p):
+		p = filepath.Join(sshDir, p)
+	}
+	matches, err := filepath.Glob(p)
+	if err != nil {
+		sc.warn = append(sc.warn, "Include có mẫu không hợp lệ: "+ref)
+		return
+	}
+	for _, f := range matches {
+		if sc.files >= maxIncludeFiles {
+			sc.warn = append(sc.warn, "quá nhiều file Include, không đọc tiếp")
+			return
+		}
+		sc.files++
+		b, err := os.ReadFile(f)
+		if err != nil {
+			sc.warn = append(sc.warn, "không đọc được file Include "+f)
+			continue
+		}
+		sc.scan(b, sshDir, aliases, depth+1)
+	}
 }

@@ -23,6 +23,19 @@ type SkippedServer struct {
 	Reason string
 }
 
+// AliasSuffix is appended to a server name to form its ssh_config Host alias
+// (`sshd-1` -> `sshd-1.sshtrust`). Server names are chosen by the CA and may
+// be real domain names (`github.com`); using them as Host patterns would let
+// the CA steer `ssh github.com` / git to its own host. ".sshtrust" is not a
+// real TLD, so the alias can never equal a genuine hostname.
+const AliasSuffix = ".sshtrust"
+
+// SSHAlias is the Host alias of a server name.
+func SSHAlias(name string) string { return name + AliasSuffix }
+
+// StripAlias removes AliasSuffix when present (accepts alias or plain name).
+func StripAlias(s string) string { return strings.TrimSuffix(s, AliasSuffix) }
+
 // RenderSSHConfig produces the content of ~/.sshtrust/ssh_config: one
 // `Host <name>` block per server so that plain `ssh <name>` (and the shell's
 // own ssh autocomplete) works.
@@ -71,7 +84,7 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 		if bad {
 			return "", nil, err
 		}
-		fmt.Fprintf(&b, "\nHost %s\n    HostName %s\n    Port %d\n", s.Name, s.Hostname, s.Port)
+		fmt.Fprintf(&b, "\nHost %s\n    HostName %s\n    Port %d\n", SSHAlias(s.Name), s.Hostname, s.Port)
 		if len(accounts) == 1 {
 			fmt.Fprintf(&b, "    User %s\n    CertificateFile %s\n", accounts[0].Account, certs[0])
 		}
@@ -83,7 +96,7 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 			// One certificate per account; Match picks the right one from the
 			// user given as `account@server` or -l, without offering the others.
 			for i, a := range accounts {
-				fmt.Fprintf(&b, "\nMatch originalhost %s user %s\n    CertificateFile %s\n", s.Name, a.Account, certs[i])
+				fmt.Fprintf(&b, "\nMatch originalhost %s user %s\n    CertificateFile %s\n", SSHAlias(s.Name), a.Account, certs[i])
 			}
 		}
 	}
