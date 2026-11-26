@@ -6,9 +6,9 @@ import SSHTrustKit
 final class CoreTests: XCTestCase {
     let profile = DeviceProfile(defaultName: "iPhone của Kien", osVersion: "iOS 17.4")
 
-    func makeModel(_ b: FakeBackend, compat: Bool = false) -> AppModel {
+    func makeModel(_ b: FakeBackend, compat: Bool = false, pattern: String = "*.corp.example") -> AppModel {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
-        var s = AppSettings(); s.deviceID = "dev-1"; s.compatMode = compat; s.save(d)
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"; s.deviceID = "dev-1"; s.compatMode = compat; s.hostPattern = pattern; s.save(d)
         return AppModel(profile: profile, makeBackend: { _ in b }, defaults: d, now: { fixtureNow })
     }
 
@@ -27,7 +27,8 @@ final class CoreTests: XCTestCase {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
         var s = AppSettings.load(d)
         XCTAssertFalse(s.compatMode, "chế độ tương thích phải mặc định TẮT")
-        XCTAssertEqual(s.caURL, "http://localhost:8443")
+        XCTAssertEqual(s.hostPattern, "", "mẫu host mặc định phải rỗng, không còn *")
+        s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"
         XCTAssertNoThrow(try s.validate())
         s.compatMode = true; s.save(d)
         XCTAssertTrue(AppSettings.load(d).compatMode)
@@ -97,24 +98,26 @@ final class CoreTests: XCTestCase {
         let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
         let off = makeModel(b)
         await off.start(runLoop: false)
-        let h = await off.requestCert(server: b.serverList[0], account: "deploy")!
-        XCTAssertNil(off.compatBundle(for: h))
-        XCTAssertEqual(b.pemCalls, 0, "tắt thì không được đọc khóa riêng")
+        let offBundle = await off.exportBundle(server: b.serverList[0], account: "deploy")
+        XCTAssertNil(offBundle)
+        XCTAssertTrue(b.exportCalls.isEmpty, "tắt thì không được sinh khóa")
 
         let on = makeModel(b, compat: true)
         await on.start(runLoop: false)
-        let h2 = await on.requestCert(server: b.serverList[0], account: "deploy")!
-        let bundle = try XCTUnwrap(on.compatBundle(for: h2))
+        let got = await on.exportBundle(server: b.serverList[0], account: "deploy")
+        let bundle = try XCTUnwrap(got)
         XCTAssertTrue(bundle.privateKeyPEM.hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----"))
         XCTAssertTrue(bundle.certificate.hasPrefix("ecdsa-sha2-nistp256-cert-v01@openssh.com "))
-        XCTAssertEqual(bundle.knownHosts, "@cert-authority * ecdsa-sha2-nistp256 AAAAHOSTCA")
+        XCTAssertEqual(bundle.knownHosts, "@cert-authority *.corp.example " + fixtureHostCA)
+        XCTAssertNil(bundle.knownHostsIssue)
         XCTAssertEqual(bundle.stem, "sshtrust_web1_deploy")
     }
 
     func testKnownHostsLineRejectsInjection() {
-        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: "ecdsa AAAA\n@cert-authority * x", pattern: "*"))
-        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: "ecdsa AAAA", pattern: "a b"))
-        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: nil, pattern: "*"))
+        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: fixtureHostCA + "\n@cert-authority * x", pattern: "*.corp"))
+        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: fixtureHostCA, pattern: "a b"))
+        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: nil, pattern: "*.corp"))
+        XCTAssertNil(CompatBundle.knownHostsLine(hostCA: fixtureHostCA, pattern: "*"))
     }
 
     func testSignOutClearsMemory() async {

@@ -31,6 +31,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Sources/SSHTrust/Info.plist
+        SSHTRUST_CA_URL: ""
+        SSHTRUST_ISSUER: ""
+        SSHTRUST_CLIENT_ID: ""
+        SSHTRUST_HOST_PATTERN: ""
+        SSHTRUST_HOST_CA_FINGERPRINT: ""
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
     info:
       path: Sources/SSHTrust/Info.plist
       properties:
@@ -40,9 +46,25 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: vn.evgcorp.sshtrust.callback
             CFBundleURLSchemes: [sshtrust]
-        # Stack dev dùng http://localhost và http://keycloak: chỉ cho phép mạng local, không tắt ATS.
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
+        # Cấu hình cấp sẵn lúc build (rỗng = không cấp). Giá trị có thì ô tương ứng trong Cài đặt chỉ đọc.
+        # Có thể đẩy thêm qua Managed App Config (com.apple.configuration.managed: ca_url, issuer, client_id,
+        # host_pattern, host_ca_fingerprint), giá trị managed thắng.
+        SSHTrustCAURL: $(SSHTRUST_CA_URL)
+        SSHTrustIssuer: $(SSHTRUST_ISSUER)
+        SSHTrustClientID: $(SSHTRUST_CLIENT_ID)
+        SSHTrustHostPattern: $(SSHTRUST_HOST_PATTERN)
+        SSHTrustHostCAFingerprint: $(SSHTRUST_HOST_CA_FINGERPRINT)
+        # KHÔNG có NSAppTransportSecurity ở đây: ATS mặc định (chỉ https) cho Release. Bản Debug được thêm
+        # NSAllowsLocalNetworking bằng script bên dưới.
+    postBuildScripts:
+      - name: "ATS chỉ cho Debug"
+        basedOnDependencyAnalysis: false
+        script: |
+          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          if [ "${CONFIGURATION}" = "Debug" ]; then
+            /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+          fi
 schemes:
   SSHTrust:
     build:

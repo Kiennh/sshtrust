@@ -104,6 +104,25 @@ final class CAClientTests: XCTestCase {
         XCTAssertEqual(s.certificate.keyID, "kien@d-7f3a")
     }
 
+    func testSignWithEphemeralKeyCertifiesThatKeyNotStoredOne() async throws {
+        let ks = SoftwareKeychainKeyStore(storage: InMemoryStorage(), service: "t")
+        let eph = SoftwareSigningKey.ephemeral()
+        XCTAssertNotEqual(eph.publicKey, try ks.userKey().publicKey)
+        XCTAssertNotEqual(eph.publicKey, SoftwareSigningKey.ephemeral().publicKey)
+        let c = client { _, body in
+            let r = try! JSONDecoder().decode(SignRequest.self, from: body!)
+            let user = try! SSHPublicKey(authorizedKey: r.sshPublicKey)
+            XCTAssertEqual(user, eph.publicKey)
+            let dev = try! ks.deviceKey().publicKey
+            let msg = PoP.signMessage(timestamp: r.timestamp, deviceID: "d-1", sshPublicKey: user)
+            XCTAssertTrue(PoP.verify(publicKey: dev, message: msg, proof: r.proof), "khóa thiết bị phải ký đúng khóa tạm")
+            let out: [String: Any] = ["certificate": fixtureCert, "serial": "1", "principals": ["web1:deploy"],
+                                      "valid_until": "2026-01-01T01:00:00Z", "user_ca": "ecdsa-sha2-nistp256 AAAA"]
+            return (200, [:], try! JSONSerialization.data(withJSONObject: out))
+        }
+        _ = try await c.sign(token: "TOK", keyStore: ks, deviceID: "d-1", userKey: eph, principals: ["web1:deploy"])
+    }
+
     func testListsAndNull() async throws {
         let c = client { req, _ in
             if req.url?.path == "/v1/servers" {

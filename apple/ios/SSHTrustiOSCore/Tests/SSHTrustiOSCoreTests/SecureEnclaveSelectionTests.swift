@@ -46,7 +46,7 @@ final class SecureEnclaveSelectionTests: XCTestCase {
 
     func makeModel(_ b: FakeBackend, compat: Bool = false, enrolled: Bool = true) -> AppModel {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
-        var s = AppSettings(); s.deviceID = enrolled ? "dev-1" : ""; s.compatMode = compat; s.save(d)
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"; s.deviceID = enrolled ? "dev-1" : ""; s.compatMode = compat; s.save(d)
         return AppModel(profile: DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17"), makeBackend: { _ in b },
                         defaults: d, now: { fixtureNow })
     }
@@ -58,9 +58,10 @@ final class SecureEnclaveSelectionTests: XCTestCase {
         await m.start(runLoop: false)
         XCTAssertFalse(m.compatAvailable)
         let got = await m.requestCert(server: b.serverList[0], account: "deploy")
-        let h = try XCTUnwrap(got)
-        XCTAssertNil(m.compatBundle(for: h))
-        XCTAssertEqual(b.pemCalls, 0, "không được đụng khóa khi dùng Secure Enclave")
+        _ = try XCTUnwrap(got)
+        let x = await m.exportBundle(server: b.serverList[0], account: "deploy")
+        XCTAssertNil(x)
+        XCTAssertTrue(b.exportCalls.isEmpty, "không được sinh/xuất khóa khi dùng Secure Enclave")
         XCTAssertTrue(m.banner?.text.contains("Secure Enclave") ?? false)
         XCTAssertTrue(m.banner?.text.contains("terminal nhúng") ?? false)
     }

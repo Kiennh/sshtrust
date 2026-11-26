@@ -40,6 +40,28 @@ func copyLocally(_ s: String, expiresIn seconds: TimeInterval = 60) {
                                   options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(seconds)])
 }
 
+/// Share sheet tự dựng để loại các đích rủi ro (thư, tin nhắn, AirDrop, mạng xã hội, lưu ảnh/sách...).
+/// excludedActivityTypes là danh sách chặn nên KHÔNG đầy đủ (extension của app bên thứ ba vẫn có thể hiện ra);
+/// vì vậy chỉ dùng cho dữ liệu công khai (chứng chỉ, known_hosts), còn khóa riêng không có nút chia sẻ.
+struct ActivityView: UIViewControllerRepresentable {
+    let text: String
+    static var excluded: [UIActivity.ActivityType] {
+        var t: [UIActivity.ActivityType] = [
+            .mail, .message, .airDrop, .addToReadingList, .saveToCameraRoll, .openInIBooks, .markupAsPDF,
+            .assignToContact, .print, .postToFacebook, .postToTwitter, .postToWeibo, .postToVimeo,
+            .postToFlickr, .postToTencentWeibo, .sharePlay,
+        ]
+        t.append(UIActivity.ActivityType(rawValue: "com.apple.CloudSharingUI.Collaborate"))
+        return t
+    }
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let c = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        c.excludedActivityTypes = Self.excluded
+        return c
+    }
+    func updateUIViewController(_ c: UIActivityViewController, context: Context) {}
+}
+
 // MARK: - Gốc
 
 struct RootView: View {
@@ -177,6 +199,7 @@ struct CertDetailView: View {
     @State private var bundle: CompatBundle?
     @State private var confirmExport = false
     @State private var copied: String?
+    @State private var sharing: String?
 
     var held: HeldCert? { model.heldCert(server: server.name, account: account.account) }
 
@@ -209,8 +232,8 @@ struct CertDetailView: View {
         .overlay { if let b = model.busy { BusyView(text: b) } }
         .task { if held == nil { await model.requestCert(server: server, account: account.account) } }
         .confirmationDialog(CompatWarning.title, isPresented: $confirmExport, titleVisibility: .visible) {
-            Button("Tôi hiểu rủi ro, xuất khóa", role: .destructive) {
-                if let h = held { bundle = model.compatBundle(for: h) }
+            Button("Tôi hiểu rủi ro, tạo khóa tạm", role: .destructive) {
+                Task { bundle = await model.exportBundle(server: server, account: account.account) }
             }
             Button("Hủy", role: .cancel) {}
         } message: { Text(CompatWarning.body) }
@@ -248,15 +271,17 @@ struct CertDetailView: View {
         Section {
             Label(CompatWarning.title, systemImage: "exclamationmark.triangle.fill").foregroundColor(.orange)
             if let b = bundle {
-                exportRow("Khóa riêng (OpenSSH PEM)", "id_ecdsa", b.privateKeyPEM, secret: true)
+                exportRow("Khóa tạm (OpenSSH PEM)", "id_ecdsa", b.privateKeyPEM, secret: true)
                 exportRow("Chứng chỉ", "id_ecdsa-cert.pub", b.certificate + "\n", secret: false)
                 if let kh = b.knownHosts { exportRow("known_hosts (host CA)", "known_hosts", kh + "\n", secret: false) }
+                else if let why = b.knownHostsIssue { Text(why).font(.callout).foregroundColor(.red) }
                 Button("Xóa bản xuất khỏi màn hình", role: .destructive) { bundle = nil }
             } else {
-                Button("Xuất khóa + chứng chỉ để dùng app khác…") { confirmExport = true }
+                Button("Tạo khóa tạm + chứng chỉ để dùng app khác…") { confirmExport = true }
+                    .disabled(model.busy != nil)
             }
         } header: { Text("Chế độ tương thích") } footer: {
-            Text("Sao chép: chỉ trên máy này, tự xóa sau 60 giây. Chia sẻ: chọn ứng dụng nhận cẩn thận.")
+            Text("Mỗi lần xuất là một khóa tạm mới, chỉ hợp lệ tới khi chứng chỉ hết hạn và không lưu trong app. Sao chép: chỉ trên máy này, tự xóa sau 60 giây. Khóa riêng không có nút chia sẻ; chỉ chứng chỉ và known_hosts (công khai) mới chia sẻ được.")
         }
     }
 
@@ -268,8 +293,13 @@ struct CertDetailView: View {
                 copyLocally(text); copied = file
             } label: { Image(systemName: copied == file ? "checkmark" : "doc.on.doc") }
                 .buttonStyle(.borderless)
-            ShareLink(item: text, subject: Text(file)) { Image(systemName: "square.and.arrow.up") }
-                .buttonStyle(.borderless)
+            if !secret {
+                Button { sharing = file } label: { Image(systemName: "square.and.arrow.up") }
+                    .buttonStyle(.borderless)
+                    .sheet(isPresented: Binding(get: { sharing == file }, set: { if !$0 { sharing = nil } })) {
+                        ActivityView(text: text).ignoresSafeArea()
+                    }
+            }
         }
     }
 }
@@ -326,18 +356,44 @@ struct SettingsTab: View {
     @State private var error: String?
     @State private var saved = false
     @State private var confirmForget = false
+    @State private var confirmEndpoints = false
+    @State private var confirmResetPin = false
+
+    func field(_ title: String, _ text: Binding<String>, locked: Bool) -> some View {
+        HStack {
+            if locked {
+                LabeledContent(title, value: text.wrappedValue)
+                Image(systemName: "lock.fill").foregroundColor(.secondary)
+            } else {
+                TextField(title, text: text).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+        }
+    }
+
+    func save(confirmed: Bool) {
+        Task {
+            do { try await model.apply(settings: draft, confirmedEndpoints: confirmed); error = nil; saved = true; draft = model.settings }
+            catch { self.error = AppModel.message(for: error); saved = false }
+        }
+    }
 
     var body: some View {
         NavigationView {
             Form {
-                Section("Kết nối") {
-                    TextField("Địa chỉ CA", text: $draft.caURL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Issuer Keycloak", text: $draft.issuer).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Client ID", text: $draft.clientID).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Mẫu host CA (known_hosts)", text: $draft.hostPattern).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if draft.isInsecureRemote {
-                        Text("Cảnh báo: đang dùng http không mã hóa tới máy ngoài. Chỉ dùng cho dev.").foregroundColor(.orange)
+                Section {
+                    field("Địa chỉ CA", $draft.caURL, locked: draft.caLocked)
+                    field("Issuer Keycloak", $draft.issuer, locked: draft.issuerLocked)
+                    field("Client ID", $draft.clientID, locked: draft.clientIDLocked)
+                    field("Mẫu host CA (known_hosts), ví dụ *.corp.example", $draft.hostPattern, locked: draft.hostPatternLocked)
+                    if let p = draft.problem() { Text(p).font(.callout).foregroundColor(draft.hasInsecureEndpoint() ? .red : .orange) }
+                    if draft.hostPattern.isEmpty && draft.problem() == nil {
+                        Text("Chưa đặt mẫu host: chế độ tương thích sẽ không xuất known_hosts cho tới khi bạn đặt mẫu cụ thể.")
+                            .font(.callout).foregroundColor(.orange)
                     }
+                } header: { Text("Kết nối") } footer: {
+                    Text(draft.caLocked || draft.issuerLocked || draft.clientIDLocked || draft.hostPatternLocked
+                         ? "Ô có biểu tượng khóa do tổ chức cấp sẵn, không sửa được."
+                         : "Bản phát hành chỉ chấp nhận https. Đổi CA/Issuer sẽ hỏi xác nhận host đích.")
                 }
                 Section {
                     Toggle("Chế độ tương thích (Termius...)", isOn: $draft.compatMode)
@@ -354,13 +410,22 @@ struct SettingsTab: View {
                 }
                 Section {
                     Button("Lưu cài đặt") {
-                        Task {
-                            do { try await model.apply(settings: draft); error = nil; saved = true }
-                            catch { self.error = AppModel.message(for: error); saved = false }
-                        }
+                        if model.needsEndpointConfirmation(draft), draft.problem() == nil { confirmEndpoints = true }
+                        else { save(confirmed: false) }
                     }
+                    .disabled(draft.problem() != nil)
                     if let e = error { Text(e).foregroundColor(.red) }
                     if saved { Text("Đã lưu.").foregroundColor(.green) }
+                }
+                Section {
+                    LabeledContent("Host CA đã ghim", value: model.hostCAPin ?? "chưa có")
+                    if model.settings.managed.hostCAFingerprint != nil {
+                        Text("Dùng fingerprint host CA cấp sẵn của tổ chức.").font(.callout).foregroundColor(.secondary)
+                    }
+                    Button("Xóa ghim host CA…", role: .destructive) { confirmResetPin = true }
+                        .disabled(model.hostCAPin == nil)
+                } header: { Text("Host CA") } footer: {
+                    Text("Lần xuất known_hosts đầu tiên ghim fingerprint host CA. Nếu sau đó khác, app từ chối xuất. Chỉ xóa ghim khi quản trị viên xác nhận đã đổi CA.")
                 }
                 Section("Trạng thái") {
                     LabeledContent("Giai đoạn", value: model.stage.title)
@@ -375,6 +440,14 @@ struct SettingsTab: View {
             }
             .navigationTitle("Cài đặt")
             .onAppear { draft = model.settings }
+            .confirmationDialog("Đổi máy chủ đích? Từ nay app gửi token và yêu cầu chứng chỉ tới CA \(draft.endpointHosts.ca) và đăng nhập tại \(draft.endpointHosts.issuer). Bạn sẽ phải đăng nhập và đăng ký lại thiết bị.",
+                                isPresented: $confirmEndpoints, titleVisibility: .visible) {
+                Button("Đúng, đổi sang máy chủ này", role: .destructive) { save(confirmed: true) }
+            }
+            .confirmationDialog("Xóa ghim host CA? Chỉ làm khi quản trị viên xác nhận đã đổi CA.",
+                                isPresented: $confirmResetPin, titleVisibility: .visible) {
+                Button("Xóa ghim", role: .destructive) { model.resetHostCAPin() }
+            }
             .confirmationDialog("Xóa khóa và thông tin thiết bị trên máy này? Bạn phải đăng ký lại và chờ admin duyệt.",
                                 isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("Quên thiết bị", role: .destructive) { Task { await model.forgetDevice() } }

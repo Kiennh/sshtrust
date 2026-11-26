@@ -21,15 +21,16 @@ Sources/SSHTrust/           # SwiftUI: tab Máy chủ (+ onboarding, chi tiết 
 ```sh
 cd apple/ios
 xcodegen generate                       # cần /opt/homebrew/bin/xcodegen
-xcodebuild -project SSHTrust.xcodeproj -scheme SSHTrust \
+xcodebuild -project SSHTrust.xcodeproj -scheme SSHTrust -configuration Debug   # hoặc Release
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 cd SSHTrustiOSCore && swift test        # unit test logic
 ```
 
 Thông số: iOS 16+, bundle id `vn.evgcorp.sshtrust.ios`, URL scheme `sshtrust` (redirect `sshtrust://callback`),
-ATS chỉ cho phép mạng local (`NSAllowsLocalNetworking`). Chạy với stack dev (`make up`): trên iOS Simulator
-`localhost` là máy host nhưng `keycloak` thì không phân giải; đặt Issuer/CA trong tab Cài đặt về địa chỉ tới được,
-hoặc thêm `keycloak` vào hosts của host (simulator dùng DNS của host). Trên thiết bị thật phải dùng IP/hostname của máy dev.
+ATS chỉ cho phép http local ở bản Debug (`NSAllowsLocalNetworking`), Release chỉ https (xem mục Mạng). Chạy bản Debug
+với stack dev (`make up`): trên iOS Simulator `localhost` là máy host nhưng `keycloak` thì không phân giải; thêm `keycloak`
+vào hosts của host (simulator dùng DNS của host). Trên thiết bị thật bản Debug chỉ http tới localhost/keycloak, nên cần
+dựng CA/Keycloak qua https (hoặc truyền cấu hình cấp sẵn).
 
 ## Luồng
 
@@ -37,15 +38,42 @@ hoặc thêm `keycloak` vào hosts của host (simulator dùng DNS của host). 
 `os_version="iOS x.y"`, không serial, `key_protection=secure_enclave` trên máy thật, `software` trên Simulator) -> chờ admin duyệt (poll 5 giây) -> danh sách
 `account@server` từ CA (tìm kiếm) -> chọn một dòng thì xin cert principal `<server>:<account>` -> màn chi tiết
 (KeyID, principals, thời hạn còn lại). Tab Nhật ký (`/v1/audit/me`), Cài đặt (CA URL, issuer, client id, mẫu host,
-chế độ tương thích, đăng xuất, quên thiết bị). Token và khóa nằm trong Keychain của Kit; token không được log.
+chế độ tương thích, ghim host CA, đăng xuất, quên thiết bị). Token và khóa nằm trong Keychain của Kit; token không được log.
 Chứng chỉ chỉ giữ trong bộ nhớ, không ghi đĩa.
 
 ## Chế độ tương thích Termius/JuiceSSH
 
-Mặc định TẮT (Cài đặt). Khi bật, màn chi tiết cert cho xuất khóa riêng OpenSSH PEM, chứng chỉ và dòng
-`@cert-authority <mẫu> <host CA>` (known_hosts) qua clipboard (chỉ local, hết hạn sau 60 giây) hoặc ShareSheet,
-sau một hộp thoại cảnh báo rủi ro khóa phần mềm. Khi tắt, khóa riêng không bao giờ được đọc ra khỏi Keychain.
-Giới hạn TTL 1 giờ và loại `prod-*` do CA áp dụng cho khóa phần mềm (app không tự quyết).
+Mặc định TẮT (Cài đặt). Khi bật, màn chi tiết cert có nút "Tạo khóa tạm + chứng chỉ": MỖI LẦN xuất app sinh một khóa
+user P-256 TẠM (không phải `id_ecdsa` của thiết bị), khóa thiết bị ký PoP (`SignMessage`) gắn với khóa tạm rồi CA cấp cert
+cho khóa đó (`CAClient.sign(..., userKey:)` trong Kit, `EphemeralExport` trong Core). Khóa tạm chỉ ở bộ nhớ màn hình,
+không ghi Keychain/đĩa, hợp lệ tới khi cert hết hạn (CA giới hạn 1 giờ, loại `prod-*`). Lộ cả khóa lẫn cert = người khác SSH
+được tới đúng `server:account` đó cho tới khi hết hạn; hộp cảnh báo nói đúng điều này.
+
+- Khóa riêng: chỉ có nút Sao chép (clipboard `localOnly`, hết hạn 60 giây), KHÔNG có chia sẻ. Chứng chỉ và known_hosts (công
+  khai) có share sheet `UIActivityViewController` với `excludedActivityTypes` (thư, tin nhắn, AirDrop, mạng xã hội, lưu ảnh,
+  Books, PDF, in, danh bạ...). Đây là danh sách chặn nên không đầy đủ (extension bên thứ ba vẫn hiện), vì thế khóa riêng không đi qua nó.
+- Khi khóa thiết bị là Secure Enclave thì không xuất (nếu cho khóa tạm phần mềm đi cùng device key SE, CA sẽ coi là
+  thiết bị phần cứng và nới TTL/prod).
+- known_hosts: dòng `@cert-authority <mẫu> <host CA>` chỉ xuất khi (1) mẫu host đã đặt và cụ thể (mặc định RỖNG, `*` trần bị
+  từ chối), (2) host CA parse được như đúng một khóa `ecdsa-sha2-nistp256` (một dòng, base64 chuẩn tắc, không ký tự điều
+  khiển; dòng xuất dựng lại từ khóa đã parse, bỏ comment), (3) fingerprint khớp bản ghim: TOFU lần đầu theo từng CA URL, hoặc
+  `host_ca_fingerprint` cấp sẵn (khi có thì không TOFU). Khác ghim -> từ chối known_hosts + cảnh báo; Cài đặt có "Xóa ghim host CA".
+  Khóa + cert vẫn xuất được khi known_hosts bị từ chối (kèm lý do trên màn hình).
+
+## Mạng, ATS và cấu hình cấp sẵn
+
+- Release: chỉ `https` (ATS mặc định, không có exception); CA URL/Issuer mặc định TRỐNG cho tới khi cấu hình. Không còn
+  `http`. Debug (`#if DEBUG` trong `TransportPolicy`): cho `http` tới `localhost`, `127.0.0.1`, `::1` và `keycloak` (liệt kê
+  rõ vì stack dev đặt `KC_HOSTNAME=http://keycloak:8080` và OIDC so issuer tuyệt đối; host một nhãn khác KHÔNG còn được coi là
+  local). Mặc định Debug vẫn là stack dev. Info.plist: Release không có `NSAppTransportSecurity`; Debug được thêm
+  `NSAllowsLocalNetworking` bởi script postBuild trong `project.yml` (PlistBuddy trên Info.plist đã build).
+- Cấp sẵn (khi có thì ô CA/Issuer/Client ID/mẫu host chỉ đọc, ghi đè mọi chỉnh sửa, không ghi xuống UserDefaults):
+  Managed App Config `com.apple.configuration.managed` với khóa `ca_url`, `issuer`, `client_id`, `host_pattern`,
+  `host_ca_fingerprint`; hoặc build setting `SSHTRUST_CA_URL`, `SSHTRUST_ISSUER`, `SSHTRUST_CLIENT_ID`, `SSHTRUST_HOST_PATTERN`,
+  `SSHTRUST_HOST_CA_FINGERPRINT` (truyền `xcodebuild ... SSHTRUST_CA_URL=https://ca.corp`) -> khóa Info.plist `SSHTrustCAURL`...
+  Managed thắng build setting.
+- Đổi CA/Issuer thủ công: hộp xác nhận hiện host đích (và phải đăng nhập/đăng ký lại); `AppModel.apply` từ chối nếu thiếu
+  `confirmedEndpoints`. Ô cấu hình sai (http ở Release, mẫu `*`...) hiện lỗi đỏ và nút Lưu bị khóa.
 
 ## Khóa: Secure Enclave hay phần mềm
 
@@ -80,7 +108,7 @@ Dùng Apple ID thường (Personal Team), không cần trả phí:
 4. Vẫn dùng được: URL scheme `sshtrust://` (khai trong Info.plist, không cần entitlement), `ASWebAuthenticationSession`,
    Keychain của app, và Secure Enclave qua CryptoKit (không cần entitlement).
 5. Mạng: iPhone phải tới được CA và Keycloak. Đặt Địa chỉ CA/Issuer về IP/hostname của máy dev trong tab Cài đặt (xem mục Dựng);
-   ATS chỉ cho phép http trong mạng local.
+   (Release chỉ https; Debug chỉ http tới localhost/keycloak.)
 
 Checklist kiểm tra Secure Enclave thật (làm thủ công, chưa ai chạy trong repo này):
 
@@ -97,9 +125,10 @@ Checklist kiểm tra Secure Enclave thật (làm thủ công, chưa ai chạy tr
 
 ## Đã kiểm chứng / chưa
 
-- Đã chạy: `swift test` trong `SSHTrustiOSCore` (macOS), `xcodebuild ... build` cho `generic/platform=iOS Simulator`.
+- Đã chạy: `swift test` trong `SSHTrustKit` và `SSHTrustiOSCore` (macOS; Debug và `-c release`), `xcodebuild ... build` cho
+  `generic/platform=iOS Simulator` ở cả Debug và Release; kiểm tra Info.plist đã build (Debug có ATS local, Release không có).
 - Chưa chạy: app trên simulator/thiết bị (runtime simulator đang unavailable, chưa ký được); chưa thử đăng nhập
-  Keycloak thật, ShareSheet và clipboard trên iOS.
+  Keycloak thật, share sheet (xem danh sách loại trừ thực tế hiện gì), clipboard, hộp xác nhận, và hành vi ATS/Managed App Config trên máy thật.
 
 ## Hạn chế và việc tiếp theo
 

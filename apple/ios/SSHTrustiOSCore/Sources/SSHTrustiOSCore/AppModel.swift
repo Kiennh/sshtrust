@@ -32,13 +32,15 @@ public final class AppModel: ObservableObject {
     private let makeBackend: (AppSettings) throws -> Backend
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
+    private let pinStore: HostCAPinStore
     private var backend: Backend?
     private var loop: Task<Void, Never>?
 
     public init(profile: DeviceProfile, makeBackend: @escaping (AppSettings) throws -> Backend,
-                defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() }) {
+                defaults: UserDefaults = .standard, managed: ManagedConfig? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.profile = profile; self.makeBackend = makeBackend; self.defaults = defaults; self.now = now
-        self.settings = AppSettings.load(defaults)
+        self.pinStore = HostCAPinStore(defaults: defaults)
+        self.settings = AppSettings.load(defaults, managed: managed)
     }
 
     deinit { loop?.cancel() }
@@ -206,8 +208,9 @@ public final class AppModel: ObservableObject {
         return nil
     }
 
-    /// Xuất khóa + chứng chỉ + known_hosts. Chỉ khi chế độ tương thích đang bật và khóa xuất được.
-    public func compatBundle(for h: HeldCert) -> CompatBundle? {
+    /// Xuất khóa TẠM + chứng chỉ + known_hosts. Chỉ khi chế độ tương thích đang bật và khóa thiết bị là khóa phần mềm.
+    /// Mỗi lần gọi sinh một khóa mới và xin một chứng chỉ mới cho khóa đó; khóa không được lưu ở đâu cả.
+    public func exportBundle(server: MyServer, account: String) async -> CompatBundle? {
         if keyProtection == .secureEnclave {
             fail(ConnectError(message: CompatWarning.secureEnclaveBody))
             return nil
@@ -217,14 +220,47 @@ public final class AppModel: ObservableObject {
             return nil
         }
         guard let b = backend else { return nil }
+        guard stage.isReady, !settings.deviceID.isEmpty else { fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")); return nil }
+        busy = "Đang tạo khóa tạm và xin chứng chỉ…"
+        defer { busy = nil }
         do {
-            guard let pem = try b.userKeyPEM() else {
-                fail(ConnectError(message: "Khóa nằm trong phần cứng nên không xuất được."))
-                return nil
+            try Validation.validate(server)
+            let acc = try ServerLogic.pickAccount(server, want: account, now: now())
+            let principal = Validation.principal(server: server.name, account: acc.account)
+            let x = try await b.issueExportKey(deviceID: settings.deviceID, principal: principal)
+            guard x.issued.cert.principals.contains(principal) else {
+                throw ConnectError(message: "CA không cấp principal \(principal) cho khóa tạm (chỉ cấp: \(Validation.clean(x.issued.cert.principals.joined(separator: ", ")))).")
             }
-            return CompatBundle.make(held: h, pem: pem, hostPattern: settings.hostPattern)
-        } catch { fail(error); return nil }
+            guard x.issued.cert.covers(key: x.publicKey, principal: principal, now: now(), minLeft: 1) else {
+                throw ConnectError(message: "Chứng chỉ CA trả về không khớp khóa tạm hoặc đã hết hạn; không xuất.")
+            }
+            let kh = KnownHostsDecision.evaluate(hostCA: x.issued.hostCA, pattern: settings.hostPattern, caURL: settings.caURL,
+                                                 managedFingerprint: settings.managed.hostCAFingerprint, pins: pinStore)
+            switch kh {
+            case .refuse(let m): fail(ConnectError(message: m))
+            case .allow(_, let fp, let first):
+                if first { info("Đã ghim host CA lần đầu: \(fp). Lần sau host CA khác sẽ bị từ chối.") } else { banner = nil }
+            }
+            return CompatBundle(privateKeyPEM: x.privateKeyPEM,
+                                certificate: x.issued.authorizedKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                                knownHosts: kh.line, knownHostsIssue: kh.refusal,
+                                stem: "sshtrust_\(server.name)_\(acc.account)")
+        } catch ServerLogic.PickError.noAccess {
+            fail(ConnectError(message: "Bạn không còn quyền nào trên \(Validation.clean(server.name)). Hãy làm mới danh sách."))
+        } catch ServerLogic.PickError.noSuchAccount {
+            fail(ConnectError(message: "Bạn không có quyền dùng account \(Validation.clean(account)) trên \(Validation.clean(server.name))."))
+        } catch {
+            if isLoginRequired(error) { sessionExpired(error) } else { fail(error) }
+        }
+        return nil
     }
+
+    /// Xóa ghim host CA của CA hiện tại (chỉ khi quản trị viên xác nhận đã đổi CA).
+    public func resetHostCAPin() {
+        pinStore.clear(forCA: settings.caURL)
+        info("Đã xóa ghim host CA; lần xuất kế tiếp sẽ ghim lại.")
+    }
+    public var hostCAPin: String? { pinStore.pin(forCA: settings.caURL) }
 
     // MARK: Nhật ký
 
@@ -267,8 +303,22 @@ public final class AppModel: ObservableObject {
     // MARK: Cài đặt
 
     /// Lưu cấu hình đã kiểm tra. Đổi CA/Keycloak thì phải đăng nhập lại vì token thuộc môi trường cũ.
-    public func apply(settings new: AppSettings) async throws {
+    /// true khi lưu `new` sẽ đổi CA/Issuer (UI phải hiện hộp xác nhận host đích trước).
+    public func needsEndpointConfirmation(_ new: AppSettings) -> Bool {
+        var n = new; n.applyManaged(settings.managed)
+        return !n.sameEndpoints(as: settings)
+    }
+
+    /// Đổi CA/Issuer thủ công (không phải giá trị cấp sẵn) phải kèm `confirmedEndpoints: true`, nghĩa là UI đã hiện
+    /// host đích và người dùng đồng ý. Trường cấp sẵn luôn bị ghi đè về giá trị cấp sẵn, bất kể `new` chứa gì.
+    public func apply(settings new0: AppSettings, confirmedEndpoints: Bool = false) async throws {
+        var new = new0
+        new.applyManaged(settings.managed)
         try new.validate()
+        if !new.sameEndpoints(as: settings) && !confirmedEndpoints {
+            let h = new.endpointHosts
+            throw AppSettings.Invalid(message: "Đổi CA/Issuer cần xác nhận: CA = \(h.ca), Issuer = \(h.issuer).")
+        }
         let changedEnv = new.caURL != settings.caURL || new.issuer != settings.issuer || new.clientID != settings.clientID
         var s = new
         if changedEnv { s.deviceID = ""; s.deviceName = ""; s.keyProtection = "" }

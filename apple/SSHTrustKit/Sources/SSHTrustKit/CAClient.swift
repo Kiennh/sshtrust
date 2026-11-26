@@ -66,8 +66,14 @@ public struct CAClient: Sendable {
 
     /// POST /v1/ssh/sign. Ký SignMessage bằng khóa thiết bị cho khóa người dùng.
     public func sign(token: String, keyStore: any KeyStore, deviceID: String, principals: [String] = []) async throws -> SignedCertificate {
+        try await sign(token: token, keyStore: keyStore, deviceID: deviceID, userKey: try keyStore.userKey(), principals: principals)
+    }
+
+    /// POST /v1/ssh/sign cho một khóa người dùng do bên gọi cung cấp (ví dụ khóa tạm, chỉ trong bộ nhớ).
+    /// Khóa thiết bị của `keyStore` ký SignMessage gắn với đúng khóa công khai đó.
+    public func sign(token: String, keyStore: any KeyStore, deviceID: String, userKey user: any SigningKey,
+                     principals: [String] = []) async throws -> SignedCertificate {
         let dev = try keyStore.deviceKey()
-        let user = try keyStore.userKey()
         let ts = Int64(now().timeIntervalSince1970)
         let proof = try await dev.proof(for: PoP.signMessage(timestamp: ts, deviceID: deviceID, sshPublicKey: user.publicKey))
         let req = SignRequest(deviceID: deviceID, sshPublicKey: user.publicKey.authorizedKey,

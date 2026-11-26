@@ -30,8 +30,9 @@ public protocol Backend: Sendable {
     func sign(deviceID: String, principal: String) async throws -> IssuedCert
     func audit(_ q: AuditQuery) async throws -> AuditPage
     func userPublicKey() throws -> SSHPublicKey
-    /// Khóa riêng OpenSSH PEM; nil nếu khóa nằm trong phần cứng. Chỉ gọi khi người dùng chủ động xuất.
-    func userKeyPEM() throws -> String?
+    /// Chế độ tương thích: sinh khóa user TẠM (chỉ trong bộ nhớ, khác `id_ecdsa`) và xin cert cho khóa đó.
+    /// Chỉ gọi khi người dùng chủ động xuất; ném lỗi nếu khóa thiết bị nằm trong phần cứng.
+    func issueExportKey(deviceID: String, principal: String) async throws -> ExportedKey
     func deleteKeys() throws
     /// Loại khóa đang dùng. Khóa `.secureEnclave` không xuất được nên chế độ tương thích bị vô hiệu.
     var keyProtection: KeyProtection { get }
@@ -77,7 +78,9 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     }
 
     public func userPublicKey() throws -> SSHPublicKey { try keys.userKey().publicKey }
-    public func userKeyPEM() throws -> String? { try keys.userKey().exportOpenSSHPrivateKey(comment: "sshtrust") }
+    public func issueExportKey(deviceID: String, principal: String) async throws -> ExportedKey {
+        try await EphemeralExport.issue(ca: ca, token: try await oidc.validAccessToken(), keyStore: keys, deviceID: deviceID, principal: principal)
+    }
     public func deleteKeys() throws { try keys.deleteAll() }
     public var keyProtection: KeyProtection { keys.protection }
 }
