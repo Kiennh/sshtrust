@@ -2,7 +2,7 @@
 # Thử Cloudflare Tunnel của CA dev: kiểm tra token, chạy cloudflared tạm, đối chiếu hostname công khai
 # và gọi GET /healthz qua HTTPS. Không in token. Dùng: make test-tunnel   (hoặc bash deploy/test-tunnel.sh [--keep])
 #
-# Yêu cầu: `make up-real` đã chạy (CA nghe ở 127.0.0.1:8443, network docker `sshtrust_default`),
+# Yêu cầu: `make up` đã chạy (CA nghe ở 127.0.0.1:8443, network docker `sshtrust_default`),
 # .env có CLOUDFLARE_TUNNEL_TOKEN; Public Hostname trên Cloudflare trỏ tới http://ca:8443.
 set -u
 set +x
@@ -69,7 +69,7 @@ command -v docker >/dev/null || die "Không có docker."
 if [ "$(curl -s --max-time 5 http://127.0.0.1:8443/healthz)" = "ok" ]; then
   ok "CA trả ok ở http://127.0.0.1:8443/healthz"
 else
-  die "CA không trả ok ở 127.0.0.1:8443 — chạy \`make up-real\` trước."
+  die "CA không trả ok ở 127.0.0.1:8443 — chạy \`make up\` trước."
 fi
 docker network inspect "$NET" >/dev/null 2>&1 || die "Không thấy network docker '$NET' (đặt COMPOSE_NETWORK nếu khác)."
 

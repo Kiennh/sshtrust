@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
-import { Badge, Empty, ErrorBox, Loading, TableWrap } from '../components/ui';
+import { Badge, Check, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime, shorten } from '../lib/format';
 import { usePaged } from '../lib/useAsync';
 
@@ -32,34 +32,31 @@ export function CertsPage() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Chứng chỉ đã cấp</h1>
-      </div>
-      <form
-        className="filters"
+      <PageHeader title="Chứng chỉ đã cấp" />
+      <FilterCard
         onSubmit={(e) => {
           e.preventDefault();
           apply({ user: userDraft.trim(), server: serverDraft.trim(), active });
         }}
       >
-        <label className="field">
-          <span>Người dùng (chính xác)</span>
-          <input value={userDraft} onChange={(e) => setUserDraft(e.target.value)} spellCheck={false} />
-        </label>
-        <label className="field">
-          <span>Server (tên)</span>
-          <input value={serverDraft} onChange={(e) => setServerDraft(e.target.value)} spellCheck={false} />
-        </label>
-        <label className="inline">
-          <input type="checkbox" checked={active} onChange={(e) => apply({ user, server, active: e.target.checked })} /> Chỉ cert đang hiệu lực
-        </label>
-        <button className="btn">Lọc</button>
-      </form>
+        <Field label="Người dùng (chính xác)" className="col-md-4">
+          <input className="form-control" value={userDraft} onChange={(e) => setUserDraft(e.target.value)} spellCheck={false} />
+        </Field>
+        <Field label="Server (tên)" className="col-md-4">
+          <input className="form-control" value={serverDraft} onChange={(e) => setServerDraft(e.target.value)} spellCheck={false} />
+        </Field>
+        <div className="col-md-4 d-flex align-items-center justify-content-between gap-3">
+          <Check checked={active} onChange={(c) => apply({ user, server, active: c })}>
+            Chỉ cert đang hiệu lực
+          </Check>
+          <button className="btn btn-primary">Lọc</button>
+        </div>
+      </FilterCard>
       <ErrorBox message={list.error} onRetry={list.reload} />
       {list.loading && <Loading />}
       {!list.loading && (
         <TableWrap>
-          <table>
+          <table className={TABLE_CLASS}>
             <thead>
               <tr>
                 <th>Serial</th>
@@ -83,7 +80,7 @@ export function CertsPage() {
                     </td>
                     <td>
                       <Link to={`/users/${encodeURIComponent(u)}`}>{u}</Link>
-                      <div className="muted small">cấp {fmtTime(c.created_at)}</div>
+                      <div className="text-secondary small">cấp {fmtTime(c.created_at)}</div>
                     </td>
                     <td>
                       {c.principals.map((p) => (
@@ -92,7 +89,7 @@ export function CertsPage() {
                     </td>
                     <td>
                       {fmtTime(c.valid_after)}
-                      <div className="muted small">đến {fmtTime(c.valid_until)}</div>
+                      <div className="text-secondary small">đến {fmtTime(c.valid_until)}</div>
                     </td>
                     <td>
                       {c.revoked ? <Badge kind="bad">đã thu hồi</Badge> : expired ? <Badge>hết hạn</Badge> : <Badge kind="ok">hiệu lực</Badge>}
@@ -101,7 +98,7 @@ export function CertsPage() {
                       <Link to={`/audit?device_id=${encodeURIComponent(c.device_id)}&range=all`}>
                         <code>{shorten(c.device_id, 10)}</code>
                       </Link>
-                      <div className="muted small">{c.remote_addr}</div>
+                      <div className="text-secondary small">{c.remote_addr}</div>
                     </td>
                   </tr>
                 );
@@ -112,7 +109,7 @@ export function CertsPage() {
         </TableWrap>
       )}
       {list.hasMore && (
-        <button className="btn" disabled={list.loadingMore} onClick={list.loadMore}>
+        <button className="btn mb-3" disabled={list.loadingMore} onClick={list.loadMore}>
           {list.loadingMore ? 'Đang tải…' : 'Tải thêm'}
         </button>
       )}

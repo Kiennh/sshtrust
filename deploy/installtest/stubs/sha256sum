@@ -1,0 +1,4 @@
+#!/bin/bash
+# Logs the paths that get checksummed, then runs the real sha256sum.
+echo "$*" >>/var/log/sha256sum.log
+exec /usr/bin/sha256sum "$@"

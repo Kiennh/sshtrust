@@ -4,7 +4,7 @@ import type { Grant, SubjectType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog, RevokedCerts } from '../components/ConfirmDialog';
 import { GrantForm, type GrantDraft } from '../components/GrantForm';
-import { Alert, Badge, Empty, EnvBadge, ErrorBox, Loading, TableWrap } from '../components/ui';
+import { Alert, Badge, Empty, EnvBadge, ErrorBox, Field, ctl, FilterCard, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime } from '../lib/format';
 import { buildMatrix } from '../lib/grantMatrix';
 import { useAsync } from '../lib/useAsync';
@@ -24,25 +24,32 @@ export function GrantsPage() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Quyền (Grants)</h1>
-        <button className="btn btn-primary" disabled={!servers.data} onClick={() => setAdding({ serverId: sp.get('server') ?? undefined })}>
-          Thêm quyền
-        </button>
-      </div>
-      <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={view === 'server'} className={view === 'server' ? 'active' : ''} onClick={() => setParams({})}>
-          Theo server
-        </button>
-        <button
-          role="tab"
-          aria-selected={view === 'subject'}
-          className={view === 'subject' ? 'active' : ''}
-          onClick={() => setParams({ view: 'subject' })}
-        >
-          Theo người dùng / nhóm
-        </button>
-      </div>
+      <PageHeader
+        title="Quyền (Grants)"
+        actions={
+          <button className="btn btn-primary" disabled={!servers.data} onClick={() => setAdding({ serverId: sp.get('server') ?? undefined })}>
+            <Icon name="plus" />
+            <span className="ms-1">Thêm quyền</span>
+          </button>
+        }
+      />
+      <ul className="nav nav-tabs mb-3" role="tablist">
+        <li className="nav-item" role="presentation">
+          <button role="tab" aria-selected={view === 'server'} className={`nav-link${view === 'server' ? ' active' : ''}`} onClick={() => setParams({})}>
+            Theo server
+          </button>
+        </li>
+        <li className="nav-item" role="presentation">
+          <button
+            role="tab"
+            aria-selected={view === 'subject'}
+            className={`nav-link${view === 'subject' ? ' active' : ''}`}
+            onClick={() => setParams({ view: 'subject' })}
+          >
+            Theo người dùng / nhóm
+          </button>
+        </li>
+      </ul>
       <ErrorBox message={servers.error} onRetry={servers.reload} />
       {servers.loading && !servers.data && <Loading />}
       {servers.data &&
@@ -128,17 +135,18 @@ function ByServer({
 
   return (
     <>
-      <label className="field">
-        <span>Server</span>
-        <select value={serverId} onChange={(e) => onSelect(e.target.value)}>
-          <option value="">- chọn server -</option>
-          {servers.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name} ({s.env})
-            </option>
-          ))}
-        </select>
-      </label>
+      <FilterCard>
+        <Field label="Server" className="col-md-6">
+          <select className="form-select" value={serverId} onChange={(e) => onSelect(e.target.value)}>
+            <option value="">- chọn server -</option>
+            {servers.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name} ({s.env})
+              </option>
+            ))}
+          </select>
+        </Field>
+      </FilterCard>
       {!server && <Empty>Chọn một server để xem ma trận quyền (account x chủ thể).</Empty>}
       <ErrorBox message={grants.error} onRetry={grants.reload} />
       {server && grants.loading && !grants.data && <Loading />}
@@ -146,7 +154,7 @@ function ByServer({
         <>
           <p>
             <Link to={`/servers/${server.id}`}>{server.name}</Link> <EnvBadge env={server.env} />{' '}
-            <span className="muted">
+            <span className="text-secondary">
               {server.hostname}:{server.port}
             </span>
           </p>
@@ -159,7 +167,7 @@ function ByServer({
             </>
           ) : (
             <TableWrap>
-              <table className="matrix">
+              <table className={`${TABLE_CLASS} matrix`}>
                 <thead>
                   <tr>
                     <th>Account</th>
@@ -170,7 +178,7 @@ function ByServer({
                         ) : (
                           <>nhóm {s.subject}</>
                         )}
-                        <div className="muted small">{s.type === 'user' ? 'người dùng' : 'nhóm'}</div>
+                        <div className="text-secondary small">{s.type === 'user' ? 'người dùng' : 'nhóm'}</div>
                       </th>
                     ))}
                   </tr>
@@ -187,7 +195,7 @@ function ByServer({
                           <td key={s.key} className={g?.expired ? 'dim' : undefined}>
                             {g ? (
                               <button
-                                className="cell cell-on"
+                                className="btn btn-sm cell cell-on"
                                 title={`${g.reason || 'không có lý do'} - cấp bởi ${g.created_by} lúc ${fmtTime(g.created_at)}. Bấm để xóa.`}
                                 onClick={() => onDelete(g)}
                               >
@@ -195,7 +203,7 @@ function ByServer({
                               </button>
                             ) : (
                               <button
-                                className="cell cell-off"
+                                className="btn btn-sm btn-outline-secondary cell cell-off"
                                 aria-label={`Cấp ${s.subject} vào ${r.account}`}
                                 title="Cấp quyền"
                                 onClick={() => onAdd({ serverId: server.id, account: r.account, subjectType: s.type, subject: s.subject })}
@@ -212,7 +220,7 @@ function ByServer({
               </table>
             </TableWrap>
           )}
-          <p className="muted small">✓ = có quyền (bấm để xóa); + = chưa có (bấm để cấp). Quyền hết hạn bị làm mờ.</p>
+          <p className="text-secondary small">✓ = có quyền (bấm để xóa); + = chưa có (bấm để cấp). Quyền hết hạn bị làm mờ.</p>
         </>
       )}
     </>
@@ -250,8 +258,7 @@ function BySubject({
 
   return (
     <>
-      <form
-        className="filters"
+      <FilterCard
         onSubmit={(e) => {
           e.preventDefault();
           const msg = validateSubject(draftType, draft.trim());
@@ -259,23 +266,28 @@ function BySubject({
           if (!msg) onChange(draftType, draft.trim());
         }}
       >
-        <label className="field">
-          <span>Loại</span>
-          <select value={draftType} onChange={(e) => setDraftType(e.target.value as SubjectType)}>
+        <Field label="Loại" className="col-md-3">
+          <select className="form-select" value={draftType} onChange={(e) => setDraftType(e.target.value as SubjectType)}>
             <option value="user">Người dùng</option>
             <option value="group">Nhóm (role)</option>
           </select>
-        </label>
-        <label className="field grow">
-          <span>{draftType === 'user' ? 'Username' : 'Tên role/nhóm'}</span>
-          <input value={draft} onChange={(e) => setDraft(e.target.value)} list={draftType === 'user' ? 'subj-users' : undefined} spellCheck={false} />
+        </Field>
+        <Field label={draftType === 'user' ? 'Username' : 'Tên role/nhóm'} error={err} className="col-md-7">
+          <input
+            className={ctl(err)}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            list={draftType === 'user' ? 'subj-users' : undefined}
+            spellCheck={false}
+          />
           <datalist id="subj-users">{users.data?.map((u) => <option key={u.sub} value={u.username} />)}</datalist>
-          {err && <small className="field-error">{err}</small>}
-        </label>
-        <button className="btn btn-primary">Xem</button>
-      </form>
+        </Field>
+        <div className="col-md-2">
+          <button className="btn btn-primary w-100">Xem</button>
+        </div>
+      </FilterCard>
       {type === 'user' && valid && (
-        <p className="muted small">
+        <p className="text-secondary small">
           Chỉ gồm quyền cấp trực tiếp cho username này. Quyền theo nhóm Keycloak xem ở{' '}
           <Link to={`/users/${encodeURIComponent(subject)}`}>trang người dùng</Link> (cert còn hạn) hoặc tìm theo nhóm.
         </p>
@@ -284,7 +296,7 @@ function BySubject({
       {valid && grants.loading && !grants.data && <Loading />}
       {valid && grants.data && (
         <TableWrap>
-          <table>
+          <table className={TABLE_CLASS}>
             <thead>
               <tr>
                 <th>Server</th>
@@ -310,10 +322,10 @@ function BySubject({
                   <td>{g.reason}</td>
                   <td>
                     {g.created_by}
-                    <div className="muted small">{fmtTime(g.created_at)}</div>
+                    <div className="text-secondary small">{fmtTime(g.created_at)}</div>
                   </td>
                   <td>
-                    <button className="btn btn-small btn-danger" onClick={() => onDelete(g)}>
+                    <button className="btn btn-sm btn-outline-danger" onClick={() => onDelete(g)}>
                       Xóa
                     </button>
                   </td>

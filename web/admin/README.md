@@ -4,15 +4,18 @@ Giao diện quản trị (tiếng Việt) cho `sshtrust-ca`: quản lý server v
 người dùng, thiết bị, chứng chỉ và tra cứu log truy cập. Chỉ gọi các endpoint có trong `api/openapi.yaml`
 (`/v1/admin/*` và `/v1/devices/{id}/revoke`); không có mock.
 
-Stack: React 19 + Vite + TypeScript, `react-router-dom`, `oidc-client-ts`; CSS thuần (`src/styles.css`, tự
-theo chế độ sáng/tối của hệ điều hành, dùng được trên màn hình hẹp).
+Stack: React 19 + Vite + TypeScript, `react-router-dom`, `oidc-client-ts`; giao diện theme admin Bootstrap 5
+[Tabler](https://tabler.io) (`@tabler/core`) + `@tabler/icons-webfont`, cài qua npm và tự host (không CDN, không nạp
+JS của Bootstrap; sidebar, hamburger và hộp thoại do React/`<dialog>` native quản lý). Chế độ sáng/tối: `src/lib/theme.ts`
+đặt `data-bs-theme` trên `<html>` theo `prefers-color-scheme` và cập nhật khi hệ điều hành đổi; `src/styles.css` chỉ là
+phần bổ sung nhỏ (ma trận quyền, màu hàng log, hộp thoại). Dùng được trên màn hình hẹp (sidebar thu thành menu hamburger).
 
 ## Chạy dev
 
 ```sh
 cd web/admin
 npm install
-cp .env.example .env.local     # tùy chọn: .env.development đã có mặc định dev
+cp .env.example .env.development.local   # tùy chọn: ghi đè mặc định dev (.env.development). Lưu ý: .env.local KHÔNG ghi đè được .env.development
 npm run dev                    # http://localhost:5173 (cổng cố định, strictPort)
 ```
 
@@ -73,6 +76,9 @@ npm run build    # tsc --noEmit + vite build => dist/
 
 Ghi chú:
 
+- `/servers/:id` có khối "Cài đặt trên server": lệnh `curl -fsSL <VITE_CA_URL>/install.sh | sudo SSHTRUST_CLIENT_ID=<node_client> SSHTRUST_SERVER=<tên> SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret bash`
+  (kèm dry-run và gỡ cài đặt), dựng bởi `src/lib/installCommand.ts`. Giá trị chỉ nhận `[A-Za-z0-9._:-]`, lạ thì
+  không hiện lệnh; chưa có `node_client` thì báo cần đặt trước. Secret không qua portal (đặt vào file trên server).
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
@@ -88,5 +94,5 @@ src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
 src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
 src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền
 src/pages/      các màn hình
-src/components/ hộp thoại xác nhận, form server/grant, thành phần UI nhỏ
+src/components/ hộp thoại xác nhận, form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
 ```

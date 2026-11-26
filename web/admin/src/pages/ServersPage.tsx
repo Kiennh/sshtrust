@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { ServerForm } from '../components/ServerForm';
-import { Badge, Empty, EnvBadge, ErrorBox, Loading, TableWrap } from '../components/ui';
+import { Badge, Empty, EnvBadge, ErrorBox, Field, FilterCard, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import { useAsync } from '../lib/useAsync';
 
 export function ServersPage() {
@@ -24,32 +24,33 @@ export function ServersPage() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Servers</h1>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>
-          Tạo server
-        </button>
-      </div>
-      <div className="filters">
-        <label className="field grow">
-          <span>Tìm kiếm</span>
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="tên, hostname, mô tả, account…" />
-        </label>
-        <label className="field">
-          <span>Môi trường</span>
-          <select value={env} onChange={(e) => setEnv(e.target.value)}>
+      <PageHeader
+        title="Servers"
+        actions={
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Icon name="plus" />
+            <span className="ms-1">Tạo server</span>
+          </button>
+        }
+      />
+      <FilterCard>
+        <Field label="Tìm kiếm" className="col-md-8">
+          <input type="search" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder="tên, hostname, mô tả, account…" />
+        </Field>
+        <Field label="Môi trường" className="col-md-4">
+          <select className="form-select" value={env} onChange={(e) => setEnv(e.target.value)}>
             <option value="">Tất cả</option>
             <option value="dev">dev</option>
             <option value="staging">staging</option>
             <option value="prod">prod</option>
           </select>
-        </label>
-      </div>
+        </Field>
+      </FilterCard>
       <ErrorBox message={servers.error} onRetry={servers.reload} />
       {servers.loading && !servers.data && <Loading />}
       {servers.data && (
         <TableWrap>
-          <table>
+          <table className={TABLE_CLASS}>
             <thead>
               <tr>
                 <th>Tên</th>
@@ -64,7 +65,7 @@ export function ServersPage() {
                 <tr key={s.id}>
                   <td>
                     <Link to={`/servers/${s.id}`}>{s.name}</Link>
-                    {s.description && <div className="muted small">{s.description}</div>}
+                    {s.description && <div className="text-secondary small">{s.description}</div>}
                   </td>
                   <td>
                     {s.hostname}:{s.port}
@@ -74,7 +75,7 @@ export function ServersPage() {
                   </td>
                   <td>
                     {s.accounts.length === 0 ? (
-                      <span className="muted">chưa có</span>
+                      <span className="text-secondary">chưa có</span>
                     ) : (
                       s.accounts.map((a) => (
                         <Badge key={a} kind={a === 'root' ? 'bad' : undefined}>
@@ -83,7 +84,7 @@ export function ServersPage() {
                       ))
                     )}
                   </td>
-                  <td>{s.node_client || <span className="muted">chưa gán</span>}</td>
+                  <td>{s.node_client || <span className="text-secondary">chưa gán</span>}</td>
                 </tr>
               ))}
             </tbody>

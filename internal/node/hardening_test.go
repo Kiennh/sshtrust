@@ -94,35 +94,157 @@ func pubLine(t *testing.T) ([]byte, string) {
 	return ssh.MarshalAuthorizedKey(pub), ssh.FingerprintSHA256(pub)
 }
 
-func TestUserCAPin(t *testing.T) {
-	a, fpA := pubLine(t)
-	b, fpB := pubLine(t)
-
-	v, err := UserCAPinValidator(fpA)
+// certLine returns a user certificate line (not a plain key) and the fingerprint of the certificate.
+func certLine(t *testing.T) (string, []byte) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := v(a); err != nil {
-		t.Errorf("pinned key rejected: %v", err)
+	signer, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := v(append(append([]byte{}, b...), a...)); err != nil {
-		t.Errorf("rotation file containing the pinned key rejected: %v", err)
+	userKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := v(b); err == nil || !strings.Contains(err.Error(), "pinned") {
-		t.Errorf("foreign CA accepted: %v", err)
+	upub, err := ssh.NewPublicKey(&userKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := v([]byte("garbage")); err == nil {
-		t.Error("garbage accepted")
+	c := &ssh.Certificate{Key: upub, CertType: ssh.UserCert, ValidBefore: ssh.CertTimeInfinity, ValidPrincipals: []string{"x"}}
+	if err := c.SignCert(rand.Reader, signer); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := UserCAPinValidator("SHA256:!!!"); err == nil {
-		t.Error("bad fingerprint accepted")
+	return ssh.FingerprintSHA256(c), ssh.MarshalAuthorizedKey(c)
+}
+
+func TestUserCAPin(t *testing.T) {
+	a, fpA := pubLine(t)
+	b, fpB := pubLine(t)
+	c, _ := pubLine(t)
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	withComments := cat([]byte("# CA keys\n\n"), a, []byte("\n   # rotated in\n"), b, []byte("\n"))
+
+	tests := []struct {
+		name    string
+		pins    string
+		file    []byte
+		wantErr string // substring; "" = must be accepted
+		want    []byte // expected output when accepted
+	}{
+		{"single key", fpA, a, "", a},
+		{"foreign key appended is rejected", fpA, cat(a, c), "does not match any pinned", nil},
+		{"foreign key first is rejected", fpA, cat(c, a), "does not match any pinned", nil},
+		{"only foreign key", fpA, c, "does not match any pinned", nil},
+		{"two pins, both keys present", fpA + "," + fpB, cat(a, b), "", cat(a, b)},
+		{"two pins, only the new key served", fpA + "," + fpB, b, "", b},
+		{"two pins separated by space", fpA + " " + fpB, cat(b, a), "", cat(b, a)},
+		{"two pins with comma and spaces", " " + fpA + " , " + fpB + " ", cat(a, b), "", cat(a, b)},
+		{"two pins, third key rejected", fpA + "," + fpB, cat(a, b, c), "does not match any pinned", nil},
+		{"comments and blank lines allowed, dropped on output", fpA + "," + fpB, withComments, "", cat(a, b)},
+		{"key comment and options are dropped", fpA, []byte(strings.TrimSpace(string(a)) + " some comment\n"), "", a},
+		{"garbage", fpA, []byte("garbage"), "user CA", nil},
+		{"empty file", fpA, []byte(" \n"), "no public key", nil},
 	}
-	if _, err := UserCAPinValidator("MD5:aa:bb"); err == nil {
-		t.Error("non-SHA256 fingerprint accepted")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, err := UserCAPinFilter(tt.pins)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := f(tt.file)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want substring %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("rejected: %v", err)
+			}
+			if !bytes.Equal(got, tt.want) {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+			v, err := UserCAPinValidator(tt.pins)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := v(tt.file); err != nil {
+				t.Errorf("validator rejected: %v", err)
+			}
+		})
 	}
-	if _, err := UserCAPinValidator(fpB + "=="); err != nil {
-		t.Errorf("padded base64 should be tolerated: %v", err)
-	}
+
+	t.Run("strict line-by-line parsing under a pin", func(t *testing.T) {
+		f, err := UserCAPinFilter(fpA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Garbage mixed with the pinned key: ssh.ParseAuthorizedKey would skip it; the pin must refuse.
+		for name, file := range map[string][]byte{
+			"garbage before key": cat([]byte("this is not a key\n"), a),
+			"garbage after key":  cat(a, []byte("garbage line\n")),
+			"options line":       cat([]byte("command=\"x\" "), a),
+		} {
+			if _, err := f(file); err == nil {
+				t.Errorf("%s: accepted", name)
+			}
+		}
+		// A certificate (even of the pinned key) is not a CA public key.
+		fpCert, cert := certLine(t)
+		fc, err := UserCAPinFilter(fpCert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fc(cert); err == nil {
+			t.Error("certificate accepted under a pin")
+		}
+		// Duplicate key lines: accepted, written once.
+		got, err := f(cat(a, []byte("# again\n"), a))
+		if err != nil || !bytes.Equal(got, a) {
+			t.Errorf("duplicate key: got %q err %v, want the key once", got, err)
+		}
+		// Key-count ceiling: 20 lines pass, 21 are refused (even if all are the pinned key).
+		var many20, many21 []byte
+		for i := 0; i < 21; i++ {
+			if i < 20 {
+				many20 = append(many20, a...)
+			}
+			many21 = append(many21, a...)
+		}
+		if _, err := f(many20); err != nil {
+			t.Errorf("20 key lines refused: %v", err)
+		}
+		if _, err := f(many21); err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("21 key lines accepted: %v", err)
+		}
+	})
+
+	t.Run("pin list syntax", func(t *testing.T) {
+		for _, bad := range []string{"", "  ,  ", "SHA256:!!!", "MD5:aa:bb", fpA + ",MD5:aa", fpA + ",SHA256:short", fpA + ",nonsense"} {
+			if _, err := UserCAPinFilter(bad); err == nil {
+				t.Errorf("bad pin list %q accepted", bad)
+			}
+		}
+		if _, err := UserCAPinFilter(fpB + "=="); err != nil {
+			t.Errorf("padded base64 should be tolerated: %v", err)
+		}
+		if _, err := UserCAPinFilter(fpA + ","); err != nil {
+			t.Errorf("trailing comma should be tolerated: %v", err)
+		}
+	})
+
+	t.Run("no pin keeps the old behaviour", func(t *testing.T) {
+		// Without a pin the syncer validates only (ValidateUserCA): any valid key file passes.
+		if err := ValidateUserCA(cat(a, c)); err != nil {
+			t.Errorf("unpinned multi-key file rejected: %v", err)
+		}
+		if err := ValidateUserCA([]byte("garbage")); err == nil {
+			t.Error("unpinned garbage accepted")
+		}
+	})
 }
 
 func TestSyncerPinKeepsOldFile(t *testing.T) {
@@ -149,6 +271,32 @@ func TestSyncerPinKeepsOldFile(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(caF); !bytes.Equal(got, good) {
 		t.Fatal("old user CA file replaced despite pin mismatch")
+	}
+	// A foreign key appended after the pinned one must not be installed either.
+	fake.pub.Store(append(append([]byte{}, good...), evil...))
+	if f := s.Run(context.Background()); f != 1 {
+		t.Fatalf("pinned key + foreign key must fail the user-ca target, failed=%d", f)
+	}
+	if got, _ := os.ReadFile(caF); !bytes.Equal(got, good) {
+		t.Fatal("old user CA file replaced by a file with an appended foreign key")
+	}
+}
+
+func TestSyncerPinWritesOnlyPinnedKeys(t *testing.T) {
+	a, fpA := pubLine(t)
+	srv := httptest.NewServer(newCAFake(append([]byte("# comment\n"), a...), validKRL(false)))
+	defer srv.Close()
+	dir := t.TempDir()
+	caF, krlF := filepath.Join(dir, "ca.pub"), filepath.Join(dir, "krl")
+	s := NewSyncer(NewHTTPClient(time.Second), slog.New(slog.NewTextHandler(io.Discard, nil)), srv.URL, caF, krlF)
+	if err := s.PinUserCA(fpA); err != nil {
+		t.Fatal(err)
+	}
+	if f := s.Run(context.Background()); f != 0 {
+		t.Fatalf("failed=%d", f)
+	}
+	if got, _ := os.ReadFile(caF); !bytes.Equal(got, a) {
+		t.Fatalf("written file = %q, want only the canonical pinned key %q", got, a)
 	}
 }
 

@@ -27,6 +27,21 @@ auto_approve: false
 # Origin chính xác của admin portal, không wildcard; rỗng = tắt CORS.
 # Ví dụ: ["https://sshtrust-admin.evgcorp.net"]
 cors_origins: []
+
+# Cài node bằng `curl -fsSL https://<ca>/install.sh | sudo bash`. Rỗng = tắt /install.sh và /dl/* (404).
+# URL https công khai của CA (không '/' cuối, không ?, #, dấu nháy, khoảng trắng: được nhúng vào script).
+# Script chỉ dùng giá trị này, không dùng header Host/X-Forwarded-* của request.
+# Khi bật, keycloak.issuer cũng được nhúng vào script nên chỉ được chứa [A-Za-z0-9:/._+=-]
+# (thay <company-realm> ở trên bằng tên realm thật trước khi bỏ comment).
+# public_url: "https://ca.evgcorp.net"
+# Thư mục tuyệt đối chứa sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS (make node-dist).
+# node_dist_dir: /opt/sshtrust/dist
+# Giới hạn tần suất mỗi IP (IPv6: mỗi /64), đếm riêng ở từng bản CA; 0/bỏ trống = mặc định, số âm = tắt.
+# Khóa theo địa chỉ TCP (không tin X-Forwarded-For): sau proxy/tunnel không giữ IP thật thì mọi
+# client dùng chung một ngân sách — khi đó đặt giới hạn ở Cloudflare/LB.
+# rate_limits:
+#   install_per_minute: 120      # /install.sh và /dl/SHA256SUMS
+#   node_binary_per_minute: 10   # /dl/sshtrust-node-linux-{amd64,arm64}
 # Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
 
 audit:

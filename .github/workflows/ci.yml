@@ -12,3 +12,4 @@ jobs:
       - run: sudo apt-get install -y openssh-client
       - run: make lint test
       - run: make clients
+      - run: make node-dist

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, type CsvExport } from '../api/client';
 import type { AuditEvent, AuditResult } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
-import { Alert, Badge, Empty, ErrorBox, Loading, TableWrap } from '../components/ui';
+import { Alert, Badge, Check, Datagrid, DataItem, Empty, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import {
   ACTION_GROUPS,
   ACTION_LABELS,
@@ -21,6 +21,8 @@ import {
 import { CSV_MAX_ROWS } from '../lib/csv';
 import { fmtTime, shorten } from '../lib/format';
 import { usePaged } from '../lib/useAsync';
+
+const COL = 'col-sm-6 col-lg-3';
 
 const RESULT_LABELS: Record<AuditResult, string> = { ok: 'Thành công', denied: 'Từ chối', error: 'Lỗi' };
 
@@ -71,21 +73,30 @@ export function AuditPage() {
       return { ...d, action: next };
     });
 
+  const exp = useExport(filter);
   const customActions = (draft.action ?? []).filter((a) => !ACTION_GROUPS.some((g) => g.prefix === a));
 
   return (
     <>
-      <div className="page-head">
-        <h1>Log truy cập (Audit)</h1>
-        <div className="actions">
-          <button className="btn" onClick={() => setRefreshKey((k) => k + 1)}>
-            Làm mới
-          </button>
-          <ExportButton filter={filter} />
-        </div>
-      </div>
-      <form className="panel" onSubmit={apply}>
-        <div className="grid">
+      <PageHeader
+        title="Log truy cập (Audit)"
+        actions={
+          <>
+            <button className="btn" onClick={() => setRefreshKey((k) => k + 1)}>
+              <Icon name="refresh" />
+              <span className="ms-1">Làm mới</span>
+            </button>
+            <button className="btn" disabled={exp.busy} onClick={() => exp.run()}>
+              <Icon name="download" />
+              <span className="ms-1">{exp.busy ? 'Đang xuất…' : 'Xuất CSV'}</span>
+            </button>
+          </>
+        }
+      />
+      <ExportNotice exp={exp} />
+      <form className="card mb-3" onSubmit={apply}>
+        <div className="card-body">
+        <div className="row g-3">
           <TextField label="Người dùng" value={draft.user} onChange={(v) => setText('user', v)} />
           <TextField label="Người thực hiện" value={draft.actor} onChange={(v) => setText('actor', v)} />
           <TextField label="Server" value={draft.server} onChange={(v) => setText('server', v)} />
@@ -93,54 +104,55 @@ export function AuditPage() {
           <TextField label="Thiết bị (ID)" value={draft.device_id} onChange={(v) => setText('device_id', v)} />
           <TextField label="Serial" value={draft.serial} onChange={(v) => setText('serial', v)} />
           <TextField label="Nguồn (ca hoặc node:<client>)" value={draft.source} onChange={(v) => setText('source', v)} />
-          <label className="field">
-            <span>Kết quả</span>
-            <select value={draft.result ?? ''} onChange={(e) => setDraft((d) => ({ ...d, result: e.target.value as AuditResult | '' }))}>
+          <Field label="Kết quả" className={COL}>
+            <select className="form-select" value={draft.result ?? ''} onChange={(e) => setDraft((d) => ({ ...d, result: e.target.value as AuditResult | '' }))}>
               <option value="">Tất cả</option>
               <option value="ok">Thành công</option>
               <option value="denied">Từ chối</option>
               <option value="error">Lỗi</option>
             </select>
-          </label>
-          <label className="field">
-            <span>Khoảng thời gian</span>
-            <select value={draft.range} onChange={(e) => setDraft((d) => ({ ...d, range: e.target.value as Range }))}>
+          </Field>
+          <Field label="Khoảng thời gian" className={COL}>
+            <select className="form-select" value={draft.range} onChange={(e) => setDraft((d) => ({ ...d, range: e.target.value as Range }))}>
               {RANGES.map((r) => (
                 <option key={r} value={r}>
                   {RANGE_LABELS[r]}
                 </option>
               ))}
             </select>
-          </label>
+          </Field>
           {draft.range === 'custom' && (
             <>
-              <label className="field">
-                <span>Từ</span>
-                <input type="datetime-local" value={isoToLocalInput(draft.from)} onChange={(e) => setDraft((d) => ({ ...d, from: localInputToISO(e.target.value) || undefined }))} />
-              </label>
-              <label className="field">
-                <span>Đến (không gồm)</span>
-                <input type="datetime-local" value={isoToLocalInput(draft.to)} onChange={(e) => setDraft((d) => ({ ...d, to: localInputToISO(e.target.value) || undefined }))} />
-              </label>
+              <Field label="Từ" className={COL}>
+                <input type="datetime-local" className="form-control" value={isoToLocalInput(draft.from)} onChange={(e) => setDraft((d) => ({ ...d, from: localInputToISO(e.target.value) || undefined }))} />
+              </Field>
+              <Field label="Đến (không gồm)" className={COL}>
+                <input type="datetime-local" className="form-control" value={isoToLocalInput(draft.to)} onChange={(e) => setDraft((d) => ({ ...d, to: localInputToISO(e.target.value) || undefined }))} />
+              </Field>
             </>
           )}
         </div>
-        <fieldset className="field">
-          <legend>Nhóm hành động (không chọn = tất cả)</legend>
+        <fieldset className="mt-3">
+          <legend className="form-label float-none">Nhóm hành động (không chọn = tất cả)</legend>
           {ACTION_GROUPS.map((g) => (
-            <label key={g.prefix} className="inline">
-              <input type="checkbox" checked={(draft.action ?? []).includes(g.prefix)} onChange={() => toggleGroup(g.prefix)} /> {g.label}{' '}
-              <code>{g.prefix}</code>
-            </label>
+            <Check key={g.prefix} inline checked={(draft.action ?? []).includes(g.prefix)} onChange={() => toggleGroup(g.prefix)}>
+              {g.label} <code>{g.prefix}</code>
+            </Check>
           ))}
-          {customActions.length > 0 && <span className="muted small"> + hành động khác từ URL: {customActions.join(', ')}</span>}
+          {customActions.length > 0 && <span className="text-secondary small"> + hành động khác từ URL: {customActions.join(', ')}</span>}
         </fieldset>
-        {formError && <small className="field-error">{formError}</small>}
-        <div className="actions">
-          <button className="btn btn-primary">Tra cứu</button>
-          <button type="button" className="btn" onClick={reset}>
-            Xóa bộ lọc
-          </button>
+        {formError && <div className="text-danger small mt-2">{formError}</div>}
+        </div>
+        <div className="card-footer">
+          <div className="btn-list">
+            <button className="btn btn-primary">
+              <Icon name="search" />
+              <span className="ms-1">Tra cứu</span>
+            </button>
+            <button type="button" className="btn" onClick={reset}>
+              Xóa bộ lọc
+            </button>
+          </div>
         </div>
       </form>
 
@@ -148,7 +160,7 @@ export function AuditPage() {
       {list.loading && <Loading />}
       {!list.loading && (
         <TableWrap>
-          <table className="audit">
+          <table className={`${TABLE_CLASS} audit`}>
             <thead>
               <tr>
                 <th />
@@ -170,11 +182,11 @@ export function AuditPage() {
           {list.items.length === 0 && !list.error && <Empty>Không có sự kiện khớp bộ lọc.</Empty>}
         </TableWrap>
       )}
-      <p className="muted small">
+      <p className="text-secondary small">
         {list.items.length} sự kiện đã tải{list.hasMore ? ' (còn nữa)' : ''}.
       </p>
       {list.hasMore && (
-        <button className="btn" disabled={list.loadingMore} onClick={list.loadMore}>
+        <button className="btn mb-3" disabled={list.loadingMore} onClick={list.loadMore}>
           {list.loadingMore ? 'Đang tải…' : 'Tải thêm'}
         </button>
       )}
@@ -184,10 +196,9 @@ export function AuditPage() {
 
 function TextField({ label, value, onChange }: { label: string; value: string | undefined; onChange: (v: string) => void }) {
   return (
-    <label className="field">
-      <span>{label}</span>
-      <input value={value ?? ''} onChange={(e) => onChange(e.target.value)} spellCheck={false} autoComplete="off" />
-    </label>
+    <Field label={label} className={COL}>
+      <input className="form-control" value={value ?? ''} onChange={(e) => onChange(e.target.value)} spellCheck={false} autoComplete="off" />
+    </Field>
   );
 }
 
@@ -199,14 +210,20 @@ function AuditRow({ e }: { e: AuditEvent }) {
     <Fragment>
       <tr className={`result-${e.result}`}>
         <td>
-          <button className="chip-x" aria-expanded={open} aria-label={open ? 'Thu gọn chi tiết' : 'Xem chi tiết'} onClick={() => setOpen((o) => !o)}>
-            {open ? '▾' : '▸'}
+          <button
+            type="button"
+            className="btn btn-sm btn-icon btn-ghost-secondary"
+            aria-expanded={open}
+            aria-label={open ? 'Thu gọn chi tiết' : 'Xem chi tiết'}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} />
           </button>
         </td>
-        <td className="nowrap">{fmtTime(e.at)}</td>
+        <td className="text-nowrap">{fmtTime(e.at)}</td>
         <td>
           {ACTION_LABELS[e.action] ?? e.action}
-          <div className="muted small">
+          <div className="text-secondary small">
             <code>{e.action}</code>
           </div>
         </td>
@@ -219,11 +236,11 @@ function AuditRow({ e }: { e: AuditEvent }) {
           )}
         </td>
         <td>
-          {e.user ? <Link to={`/users/${enc(e.user)}`}>{e.user}</Link> : <span className="muted">-</span>}
-          {e.actor_username && e.actor_username !== e.user && <div className="muted small">bởi {e.actor_username}</div>}
+          {e.user ? <Link to={`/users/${enc(e.user)}`}>{e.user}</Link> : <span className="text-secondary">-</span>}
+          {e.actor_username && e.actor_username !== e.user && <div className="text-secondary small">bởi {e.actor_username}</div>}
         </td>
         <td>
-          {e.server ? <Link to={`/servers/by-name/${enc(e.server)}`}>{e.server}</Link> : <span className="muted">-</span>}
+          {e.server ? <Link to={`/servers/by-name/${enc(e.server)}`}>{e.server}</Link> : <span className="text-secondary">-</span>}
           {e.account && <span>:{e.account}</span>}
         </td>
         <td>
@@ -242,33 +259,27 @@ function AuditRow({ e }: { e: AuditEvent }) {
         </td>
         <td>
           {e.source}
-          <div className="muted small">{e.remote_addr}</div>
+          <div className="text-secondary small">{e.remote_addr}</div>
         </td>
       </tr>
       {open && (
         <tr className="detail-row">
           <td />
           <td colSpan={7}>
-            <dl className="kv">
-              <dt>ID sự kiện</dt>
-              <dd>{e.id}</dd>
-              <dt>Đối tượng</dt>
-              <dd>
+            <Datagrid>
+              <DataItem title="ID sự kiện">{e.id}</DataItem>
+              <DataItem title="Đối tượng">
                 {e.target_type} <code>{e.target_id}</code>
-              </dd>
-              <dt>Người thực hiện</dt>
-              <dd>
+              </DataItem>
+              <DataItem title="Người thực hiện">
                 {e.actor_username || '-'} <code>{e.actor_sub}</code>
-              </dd>
+              </DataItem>
               {e.user_sub && (
-                <>
-                  <dt>Sub người dùng</dt>
-                  <dd>
-                    <code>{e.user_sub}</code>
-                  </dd>
-                </>
+                <DataItem title="Sub người dùng">
+                  <code>{e.user_sub}</code>
+                </DataItem>
               )}
-            </dl>
+            </Datagrid>
             <pre>{JSON.stringify(e.detail, null, 2)}</pre>
           </td>
         </tr>
@@ -277,7 +288,14 @@ function AuditRow({ e }: { e: AuditEvent }) {
   );
 }
 
-function ExportButton({ filter }: { filter: ReturnType<typeof resolveAuditFilter> }) {
+interface Exporter {
+  busy: boolean;
+  error?: string;
+  last: CsvExport | null;
+  run: (cursor?: string) => Promise<void>;
+}
+
+function useExport(filter: ReturnType<typeof resolveAuditFilter>): Exporter {
   const { api } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -304,39 +322,38 @@ function ExportButton({ filter }: { filter: ReturnType<typeof resolveAuditFilter
     }
   }
 
+  return { busy, error, last, run };
+}
+
+function ExportNotice({ exp }: { exp: Exporter }) {
+  const { busy, error, last, run } = exp;
+  if (!error && !last) return null;
   return (
-    <>
-      <button className="btn" disabled={busy} onClick={() => run()}>
-        {busy ? 'Đang xuất…' : 'Xuất CSV'}
-      </button>
-      {(error || last) && (
-        <div className="export-notice">
-          <ErrorBox message={error} />
-          {last && !error && (
-            <Alert kind={last.truncated ? 'warn' : 'ok'}>
-              Đã xuất {last.rows} dòng.
-              {last.truncated && (
+    <div>
+      <ErrorBox message={error} />
+      {last && !error && (
+        <Alert kind={last.truncated ? 'warn' : 'ok'}>
+          Đã xuất {last.rows} dòng.
+          {last.truncated && (
+            <>
+              {' '}
+              <strong>Kết quả bị cắt</strong> (CA chỉ xuất tối đa {CSV_MAX_ROWS.toLocaleString('vi-VN')} dòng mỗi lần): file chưa gồm
+              toàn bộ sự kiện khớp bộ lọc.{' '}
+              {last.nextCursor ? (
+                <button className="btn btn-sm" disabled={busy} onClick={() => run(last.nextCursor)}>
+                  Xuất tiếp phần sau
+                </button>
+              ) : (
                 <>
-                  {' '}
-                  <strong>Kết quả bị cắt</strong> (CA chỉ xuất tối đa {CSV_MAX_ROWS.toLocaleString('vi-VN')} dòng mỗi lần): file chưa gồm
-                  toàn bộ sự kiện khớp bộ lọc.{' '}
-                  {last.nextCursor ? (
-                    <button className="btn btn-small" disabled={busy} onClick={() => run(last.nextCursor)}>
-                      Xuất tiếp phần sau
-                    </button>
-                  ) : (
-                    <>
-                      Hãy thu hẹp khoảng thời gian rồi xuất lại, hoặc gọi API với <code>format=csv</code> và{' '}
-                      <code>cursor</code> lấy từ header <code>X-SSHTrust-Next-Cursor</code> (trình duyệt không đọc được header này
-                      khi CA chưa khai <code>Access-Control-Expose-Headers</code>).
-                    </>
-                  )}
+                  Hãy thu hẹp khoảng thời gian rồi xuất lại, hoặc gọi API với <code>format=csv</code> và <code>cursor</code> lấy từ
+                  header <code>X-SSHTrust-Next-Cursor</code> (trình duyệt không đọc được header này khi CA chưa khai{' '}
+                  <code>Access-Control-Expose-Headers</code>).
                 </>
               )}
-            </Alert>
+            </>
           )}
-        </div>
+        </Alert>
       )}
-    </>
+    </div>
   );
 }

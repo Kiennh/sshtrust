@@ -422,8 +422,13 @@ components:
     Conflict: { description: Trùng, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     TooManyRequests:
       description: >
-        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút). Giới hạn đếm
+        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút) hoặc theo IP
+        (IPv6: theo /64; /install.sh và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
+        bằng rate_limits.install_per_minute và rate_limits.node_binary_per_minute). Giới hạn đếm
         trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
+        IP lấy từ kết nối TCP, không tin X-Forwarded-For: sau proxy TLS/tunnel không giữ IP thật, mọi client
+        dùng chung một ngân sách (một client ẩn danh có thể làm người khác nhận 429) — khi đó hãy giới hạn ở
+        proxy/LB (vd. Cloudflare). Khi quá nhiều IP khác nhau, IP mới dùng chung một ngân sách tới khi khóa cũ hết hạn.
       headers: { Retry-After: { schema: { type: integer } } }
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 paths:
@@ -433,6 +438,41 @@ paths:
     get:
       summary: User CA public key (TrustedUserCAKeys)
       responses: { "200": { description: authorized_keys line, content: { text/plain: {} } } }
+  /install.sh:
+    get:
+      summary: Script cài sshtrust-node (curl -fsSL https://<ca>/install.sh | sudo bash)
+      description: >
+        Công khai, không cần token (không chứa bí mật). CA thay @@CA_URL@@ = public_url,
+        @@TOKEN_URL@@ = <keycloak.issuer>/protocol/openid-connect/token, @@USER_CA_FP@@ = fingerprint
+        SHA256 của User CA. URL chỉ lấy từ cấu hình, không bao giờ từ header Host/X-Forwarded-*.
+        Header Cache-Control no-store, X-Content-Type-Options nosniff.
+        Tắt (404) khi cấu hình không có public_url. Giới hạn tần suất theo IP (mặc định 120/phút, chung với /dl/SHA256SUMS).
+      responses:
+        "200": { description: script bash, content: { text/x-shellscript: { schema: { type: string } } } }
+        "404": { description: Tính năng cài node bị tắt (không có public_url) }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { description: Cấu hình/template không an toàn để nhúng vào script; không phục vụ }
+  /dl/{name}:
+    get:
+      summary: Tải binary sshtrust-node hoặc SHA256SUMS (từ node_dist_dir)
+      description: >
+        Công khai, không cần token. Chỉ phục vụ đúng các tên trong danh sách cho phép; tên khác,
+        đường dẫn con, symlink ra ngoài node_dist_dir hoặc file thiếu đều trả 404. Hỗ trợ Range/If-Modified-Since.
+        Tắt (404) khi cấu hình không có public_url. Giới hạn tần suất theo IP: SHA256SUMS chung với /install.sh
+        (mặc định 120/phút), hai binary sshtrust-node-linux-* dùng chung một ngân sách riêng, thấp hơn nhiều (mặc định 10/phút).
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS] }
+      responses:
+        "200":
+          description: Nội dung file (SHA256SUMS dạng text, định dạng sha256sum)
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+            text/plain: { schema: { type: string } }
+        "404": { description: Tên không hợp lệ, file thiếu hoặc tính năng bị tắt }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/krl:
     get:
       summary: OpenSSH KRL of revoked, unexpired certificates

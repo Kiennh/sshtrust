@@ -1,6 +1,9 @@
 package server
 
 import (
+	"net"
+	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -25,6 +28,19 @@ type Limits struct {
 	NodeEventsPerHour   int
 	NodeFailedPerMinute int // ssh.login_failed
 	NodeFailedPerHour   int
+	// Public node bootstrap routes, per client IP (IPv6: per /64, see
+	// ipKey). The key is the TCP peer address: there is no trusted-proxy
+	// support, so behind a TLS proxy/tunnel that does not preserve client
+	// IPs every request shares one key and one anonymous client can use up
+	// the budget for everyone. In that setup limit these paths at the
+	// proxy/LB (e.g. Cloudflare rate limiting rules) and keep these as a
+	// backstop, or disable them (negative).
+	//
+	// InstallPerMinute: GET /install.sh and /dl/SHA256SUMS (small text).
+	InstallPerMinute int
+	// BinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (several MB
+	// each); far lower so one IP cannot drain bandwidth.
+	BinaryPerMinute int
 }
 
 const (
@@ -35,6 +51,19 @@ const (
 	defaultNodeEventsPerHour   = 20000
 	defaultNodeFailedPerMinute = 120
 	defaultNodeFailedPerHour   = 2000
+	defaultInstallPerMinute    = 120
+	defaultBinaryPerMinute     = 10
+
+	// defaultMaxKeys caps the buckets held by one limiter. Authenticated
+	// limiters are keyed by Keycloak sub / node client, so real deployments
+	// stay far below it; it only bounds memory against key churn.
+	defaultMaxKeys = 100_000
+	// publicMaxKeys caps limiters keyed by client IP on unauthenticated
+	// routes, where an attacker controls key churn (IPv6 addresses).
+	publicMaxKeys = 10_000
+	// overflowKey is the shared bucket for new keys while a limiter is full.
+	// It cannot collide with a real key: those are subs, client IDs or IPs.
+	overflowKey = "\x00overflow"
 )
 
 func (l *Limits) applyDefaults() {
@@ -50,16 +79,27 @@ func (l *Limits) applyDefaults() {
 	set(&l.NodeEventsPerHour, defaultNodeEventsPerHour)
 	set(&l.NodeFailedPerMinute, defaultNodeFailedPerMinute)
 	set(&l.NodeFailedPerHour, defaultNodeFailedPerHour)
+	set(&l.InstallPerMinute, defaultInstallPerMinute)
+	set(&l.BinaryPerMinute, defaultBinaryPerMinute)
 }
 
-// windowLimiter is a fixed-window counter per key.
+// windowLimiter is a fixed-window counter per key, holding at most maxKeys
+// buckets. When full, expired buckets are dropped first; if it is still
+// full, every key without a bucket shares overflowKey's bucket (same max).
+// Keys already tracked keep their own budget, so key churn (e.g. rotating
+// IPv6 addresses) cannot grow memory or evict honest clients; new clients
+// may be limited together with the churn until buckets expire (<= window).
 type windowLimiter struct {
-	max    int // <= 0: unlimited
-	window time.Duration
+	max     int // <= 0: unlimited
+	window  time.Duration
+	maxKeys int // > 0
 
 	mu        sync.Mutex
 	buckets   map[string]*bucket
 	lastSweep time.Time
+	// oldest is <= the start of every bucket in buckets (exact after a
+	// sweep), so a full limiter with nothing expired skips the O(n) scan.
+	oldest time.Time
 }
 
 type bucket struct {
@@ -68,7 +108,52 @@ type bucket struct {
 }
 
 func newWindowLimiter(max int, window time.Duration) *windowLimiter {
-	return &windowLimiter{max: max, window: window, buckets: map[string]*bucket{}}
+	return newWindowLimiterCap(max, window, defaultMaxKeys)
+}
+
+func newWindowLimiterCap(limit int, window time.Duration, maxKeys int) *windowLimiter {
+	return &windowLimiter{max: limit, window: window, maxKeys: max(1, maxKeys), buckets: map[string]*bucket{}}
+}
+
+// sweep drops expired buckets and recomputes oldest. Caller holds mu.
+func (l *windowLimiter) sweep(now time.Time) {
+	l.oldest = now
+	for k, b := range l.buckets {
+		if now.Sub(b.start) >= l.window {
+			delete(l.buckets, k)
+		} else if b.start.Before(l.oldest) {
+			l.oldest = b.start
+		}
+	}
+	l.lastSweep = now
+}
+
+// full reports whether no new key fits. overflowKey does not count.
+func (l *windowLimiter) full() bool {
+	n := len(l.buckets)
+	if _, ok := l.buckets[overflowKey]; ok {
+		n--
+	}
+	return n >= l.maxKeys
+}
+
+// slot returns the key whose bucket accounts for key: key itself, or
+// overflowKey when key is untracked and the limiter is full even after
+// dropping expired buckets. Caller holds mu.
+func (l *windowLimiter) slot(key string, now time.Time) string {
+	if now.Sub(l.lastSweep) > l.window {
+		l.sweep(now)
+	}
+	if _, ok := l.buckets[key]; ok || !l.full() {
+		return key
+	}
+	if now.Sub(l.oldest) >= l.window {
+		l.sweep(now)
+		if !l.full() {
+			return key
+		}
+	}
+	return overflowKey
 }
 
 // allowN consumes up to n units for key at now and returns how many were
@@ -80,16 +165,12 @@ func (l *windowLimiter) allowN(key string, n int, now time.Time) (granted int, f
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if now.Sub(l.lastSweep) > l.window {
-		for k, b := range l.buckets {
-			if now.Sub(b.start) >= l.window {
-				delete(l.buckets, k)
-			}
-		}
-		l.lastSweep = now
-	}
+	key = l.slot(key, now)
 	b := l.buckets[key]
 	if b == nil || now.Sub(b.start) >= l.window {
+		if len(l.buckets) == 0 {
+			l.oldest = now
+		}
 		b = &bucket{start: now}
 		l.buckets[key] = b
 	}
@@ -106,7 +187,7 @@ func (l *windowLimiter) hasRoom(key string, now time.Time) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := l.buckets[key]
+	b := l.buckets[l.slot(key, now)]
 	return b == nil || now.Sub(b.start) >= l.window || b.n < l.max
 }
 
@@ -117,6 +198,9 @@ func (l *windowLimiter) allow(key string, now time.Time) (ok, first bool) {
 
 type limiters struct {
 	sign, hostSign, denyAudit *windowLimiter
+	// install: /install.sh + /dl/SHA256SUMS; binary: /dl/sshtrust-node-*.
+	// Keyed by ipKey, capped at publicMaxKeys.
+	install, binary *windowLimiter
 	// node event budgets: [0] ssh.login, [1] ssh.login_failed
 	nodeMinute, nodeHour [2]*windowLimiter
 }
@@ -146,7 +230,31 @@ func newLimiters(l Limits) *limiters {
 		sign:       newWindowLimiter(l.SignPerMinute, time.Minute),
 		hostSign:   newWindowLimiter(l.HostSignPerMinute, time.Minute),
 		denyAudit:  newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
+		install:    newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
+		binary:     newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
 		nodeMinute: [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
 		nodeHour:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}
+}
+
+// ipKey is the rate-limit key for unauthenticated per-IP limits: the TCP
+// peer address (r.RemoteAddr; X-Forwarded-For is never trusted, it is
+// client-controlled). IPv4 and IPv4-mapped IPv6 use the address; other IPv6
+// addresses are grouped by /64, the smallest prefix normally assigned to one
+// subscriber, so rotating addresses inside it gains nothing.
+func ipKey(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a.String()
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
 }

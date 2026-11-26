@@ -11,6 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tabler/core": "1.7.5",
+    "@tabler/icons-webfont": "3.53.0",
     "oidc-client-ts": "^3.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

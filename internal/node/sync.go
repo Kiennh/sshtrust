@@ -25,6 +25,9 @@ type Target struct {
 	Path     string
 	Mode     os.FileMode
 	Validate func([]byte) error
+	// Transform, if set, runs after Validate and returns the bytes that are
+	// actually written (for example the user CA file reduced to pinned keys).
+	Transform func([]byte) ([]byte, error)
 	// Gate, if set, runs after Validate and decides whether the content may
 	// replace the current file (anti-rollback). It returns a commit func that
 	// is called right before the file is replaced; if commit fails the file is
@@ -59,16 +62,19 @@ func NewSyncer(c *http.Client, log *slog.Logger, caURL, userCAPath, krlPath stri
 	}
 }
 
-// PinUserCA makes the user CA target require a key with this SHA256
-// fingerprint in every downloaded file (see UserCAPinValidator).
-func (s *Syncer) PinUserCA(fp string) error {
-	v, err := UserCAPinValidator(fp)
+// PinUserCA pins the user CA target: every key in each downloaded file must
+// match one of the SHA256 fingerprints in pins (comma/space separated, several
+// for a rotation), else the file is rejected and the old one stays; only the
+// pinned keys are written (see UserCAPinFilter).
+func (s *Syncer) PinUserCA(pins string) error {
+	f, err := UserCAPinFilter(pins)
 	if err != nil {
 		return err
 	}
 	for i := range s.Targets {
 		if s.Targets[i].Name == "user-ca" {
-			s.Targets[i].Validate = v
+			s.Targets[i].Validate = func(b []byte) error { _, err := f(b); return err }
+			s.Targets[i].Transform = f
 			return nil
 		}
 	}
@@ -104,6 +110,11 @@ func (s *Syncer) syncOne(ctx context.Context, t Target) (bool, error) {
 	}
 	if t.Validate != nil {
 		if err := t.Validate(b); err != nil {
+			return false, fmt.Errorf("invalid content: %w", err)
+		}
+	}
+	if t.Transform != nil {
+		if b, err = t.Transform(b); err != nil {
 			return false, fmt.Errorf("invalid content: %w", err)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -65,6 +66,28 @@ type CA struct {
 	// CORSOrigins: exact browser origins (scheme://host[:port]) allowed to call
 	// the API, e.g. the admin portal. Empty = CORS disabled. No wildcards.
 	CORSOrigins []string `yaml:"cors_origins"`
+
+	// PublicURL: public base URL of the CA (https, no trailing '/'), e.g.
+	// "https://ca.evgcorp.net". It is embedded into the node install script
+	// served at GET /install.sh. Empty = /install.sh and /dl/* are disabled
+	// (404). http is accepted only for localhost/127.0.0.1 (dev).
+	PublicURL string `yaml:"public_url"`
+	// NodeDistDir: absolute directory holding the files served at
+	// GET /dl/{name} (sshtrust-node-linux-amd64, sshtrust-node-linux-arm64,
+	// SHA256SUMS). Required when public_url is set.
+	NodeDistDir string `yaml:"node_dist_dir"`
+
+	// RateLimits: per-replica, per-client-IP limits (IPv6: per /64) of the
+	// public node install routes. 0 = default, negative = disabled, else
+	// 1..MaxRateLimitPerMinute. Keyed by the TCP peer address (no
+	// X-Forwarded-For): behind a proxy that hides client IPs all clients
+	// share one budget, so limit at the proxy/LB instead.
+	RateLimits struct {
+		// InstallPerMinute: GET /install.sh and /dl/SHA256SUMS (default 120).
+		InstallPerMinute int `yaml:"install_per_minute"`
+		// NodeBinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (default 10).
+		NodeBinaryPerMinute int `yaml:"node_binary_per_minute"`
+	} `yaml:"rate_limits"`
 
 	// Seed: servers and grants created at startup if missing (dev only).
 	Seed Seed `yaml:"seed"`
@@ -152,6 +175,8 @@ func (c *CA) expandEnv() error {
 		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
 		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
 		{"signer.vault.addr", &c.Signer.Vault.Addr},
+		{"public_url", &c.PublicURL},
+		{"node_dist_dir", &c.NodeDistDir},
 	}
 	for _, f := range fields {
 		var missing []string
@@ -177,7 +202,53 @@ func (c *CA) AuditRetention() time.Duration {
 
 // Warnings lists risky but permitted settings; the CA logs them at startup.
 func (c *CA) Warnings() []string {
-	return c.Policy.HostWarnings()
+	w := c.Policy.HostWarnings()
+	if c.PublicURL != "" {
+		if u, err := url.Parse(c.Keycloak.Issuer); err == nil && u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
+			w = append(w, "keycloak.issuer dùng http: script /install.sh sẽ cho node gửi client secret tới token URL không mã hóa — chỉ chấp nhận ở dev")
+		}
+		if c.RateLimits.InstallPerMinute < 0 || c.RateLimits.NodeBinaryPerMinute < 0 {
+			w = append(w, "rate_limits: đã tắt giới hạn tần suất của /install.sh hoặc /dl/* — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
+		}
+	}
+	return w
+}
+
+// TokenURL is the Keycloak token endpoint derived from keycloak.issuer.
+func (c *CA) TokenURL() string {
+	return strings.TrimSuffix(c.Keycloak.Issuer, "/") + "/protocol/openid-connect/token"
+}
+
+// ScriptSafe matches values that may be embedded into the install shell
+// script verbatim: no quotes, '$', backticks, ';', '?', '#', whitespace or
+// newlines. internal/server re-checks with the same pattern before serving.
+var ScriptSafe = regexp.MustCompile(`^[A-Za-z0-9:/._+=-]+$`)
+
+// validatePublicURL accepts "scheme://host[:port][/path]" without a trailing
+// '/', only https (http for loopback hosts), and only ScriptSafe characters
+// (so IPv6 literals such as [::1] are rejected: '[' is a shell glob char).
+func validatePublicURL(raw string) error {
+	if !ScriptSafe.MatchString(raw) {
+		return fmt.Errorf("chỉ được chứa ký tự [A-Za-z0-9:/._+=-] (giá trị được nhúng vào script shell; không ?, #, khoảng trắng, dấu nháy, $, ;)")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("phải là URL tuyệt đối dạng https://host[:port]")
+	}
+	if strings.HasSuffix(raw, "/") {
+		return fmt.Errorf("không được kết thúc bằng '/'")
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+	default:
+		return fmt.Errorf("phải dùng https (http chỉ được phép với localhost/127.0.0.1 khi dev)")
+	}
+	return nil
+}
+
+func isLoopbackHost(h string) bool {
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }
 
 // LogWarnings writes every Warnings entry at WARN level.
@@ -193,6 +264,9 @@ const (
 	MinAuditRetentionDays = 90
 	// MaxAuditRetentionDays: ~100 years; larger values are almost certainly typos.
 	MaxAuditRetentionDays = 36500
+	// MaxRateLimitPerMinute: larger rate_limits values are almost certainly
+	// typos (use a negative value to disable a limit).
+	MaxRateLimitPerMinute = 100_000
 )
 
 // Validate checks semantic constraints after defaults are applied.
@@ -206,6 +280,29 @@ func (c *CA) Validate() error {
 	}
 	if !c.Seed.Enabled && (len(c.Seed.Servers) > 0 || len(c.Seed.Grants) > 0) {
 		return fmt.Errorf("seed: có servers/grants nhưng thiếu seed.enabled: true — seed chỉ dành cho dev; xóa mục seed hoặc bật rõ ràng")
+	}
+	// public_url empty = node install feature off; node_dist_dir is then ignored.
+	if c.PublicURL != "" {
+		if err := validatePublicURL(c.PublicURL); err != nil {
+			return fmt.Errorf("public_url %q: %w", c.PublicURL, err)
+		}
+		if !ScriptSafe.MatchString(c.TokenURL()) {
+			return fmt.Errorf("keycloak.issuer %q: khi bật public_url, issuer được nhúng vào script cài node nên chỉ được chứa ký tự [A-Za-z0-9:/._+=-]", c.Keycloak.Issuer)
+		}
+		if c.NodeDistDir == "" || !filepath.IsAbs(c.NodeDistDir) {
+			return fmt.Errorf("node_dist_dir phải là đường dẫn tuyệt đối tới thư mục chứa sshtrust-node-linux-{amd64,arm64} và SHA256SUMS khi đặt public_url")
+		}
+	}
+	for _, l := range []struct {
+		name string
+		v    int
+	}{
+		{"rate_limits.install_per_minute", c.RateLimits.InstallPerMinute},
+		{"rate_limits.node_binary_per_minute", c.RateLimits.NodeBinaryPerMinute},
+	} {
+		if l.v > MaxRateLimitPerMinute {
+			return fmt.Errorf("%s phải ≤ %d (0 = mặc định, số âm = tắt giới hạn), nhận %d", l.name, MaxRateLimitPerMinute, l.v)
+		}
 	}
 	for i, o := range c.CORSOrigins {
 		if err := validateOrigin(o); err != nil {

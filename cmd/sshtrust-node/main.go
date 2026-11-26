@@ -35,7 +35,7 @@ func main() {
 	krlPath := flag.String("krl", "", "RevokedKeys path (default <dir>/revoked.krl; version state in <path>.state)")
 	caPath := flag.String("user-ca", "", "TrustedUserCAKeys path (default <dir>/user_ca.pub)")
 	pin := flag.String("user-ca-fingerprint", os.Getenv("SSHTRUST_USER_CA_FINGERPRINT"),
-		"pin: the downloaded user CA file must contain a key with this fingerprint, SHA256:... (env SSHTRUST_USER_CA_FINGERPRINT)")
+		"pin: every key in the downloaded user CA file must match one of these SHA256:... fingerprints (comma/space separated, several for CA rotation), else the file is rejected (env SSHTRUST_USER_CA_FINGERPRINT)")
 	insecure := flag.Bool("insecure-dev", envBool("SSHTRUST_INSECURE_DEV"), "DEV ONLY: allow an http:// CA URL (env SSHTRUST_INSECURE_DEV=1)")
 	every := flag.Duration("interval", time.Minute, "sync interval")
 	once := flag.Bool("once", false, "sync once and exit (non-zero if any sync failed)")

@@ -1,0 +1,14 @@
+#!/bin/bash
+# Fake systemd-run: records the sandbox properties and runs the command (no real sandbox).
+echo "systemd-run $*" >>/var/log/fake-systemd-run.log
+env_args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --setenv=*) env_args+=("${1#--setenv=}") ;;
+    -p) shift ;;
+    --*) ;;
+    *) break ;;
+  esac
+  shift
+done
+exec env -i PATH="$PATH" "${env_args[@]}" "$@"

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../api/client';
-import { Alert, ErrorBox, Modal } from './ui';
+import { Alert, ErrorBox, Field, Modal } from './ui';
 
 interface Props {
   title: string;
@@ -40,8 +40,10 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
   if (result) {
     return (
       <Modal title="Hoàn tất" onClose={() => onClose(true)}>
-        <Alert kind="ok">{result.node ?? 'Thao tác đã thực hiện thành công.'}</Alert>
-        <div className="modal-actions">
+        <div className="modal-body">
+          <Alert kind="ok">{result.node ?? 'Thao tác đã thực hiện thành công.'}</Alert>
+        </div>
+        <div className="modal-footer">
           <button type="button" className="btn btn-primary" autoFocus onClick={() => onClose(true)}>
             Đóng
           </button>
@@ -51,18 +53,17 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
   }
 
   return (
-    <Modal title={title} onClose={() => !busy && onClose(false)}>
-      <div className="confirm-body">{children}</div>
-      {confirmText && (
-        <label className="field">
-          <span>
-            Gõ <code>{confirmText}</code> để xác nhận
-          </span>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
-        </label>
-      )}
-      <ErrorBox message={error} />
-      <div className="modal-actions">
+    <Modal title={title} status={danger ? 'danger' : undefined} onClose={() => !busy && onClose(false)}>
+      <div className="modal-body">
+        <div className="mb-3">{children}</div>
+        {confirmText && (
+          <Field label={<>Gõ <code>{confirmText}</code> để xác nhận</>}>
+            <input className="form-control" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
+        <ErrorBox message={error} />
+      </div>
+      <div className="modal-footer">
         <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
           Hủy
         </button>

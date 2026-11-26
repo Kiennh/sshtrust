@@ -1,0 +1,4 @@
+#!/bin/bash
+# Fake journalctl: prints /srv/journal.txt when it exists.
+[ -f /srv/journal.txt ] && cat /srv/journal.txt
+exit 0

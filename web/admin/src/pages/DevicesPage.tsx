@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { Device, DeviceStatus } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { Badge, Empty, ErrorBox, Loading, StatusBadge, TableWrap } from '../components/ui';
+import { Alert, Badge, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime, shorten } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
 
@@ -29,36 +29,33 @@ export function DevicesPage() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Thiết bị</h1>
-      </div>
-      <form
-        className="filters"
+      <PageHeader title="Thiết bị" />
+      <FilterCard
         onSubmit={(e) => {
           e.preventDefault();
           update({ owner: ownerDraft.trim() });
         }}
       >
-        <label className="field">
-          <span>Trạng thái</span>
-          <select value={status} onChange={(e) => update({ status: e.target.value })}>
+        <Field label="Trạng thái" className="col-md-3">
+          <select className="form-select" value={status} onChange={(e) => update({ status: e.target.value })}>
             <option value="">Tất cả</option>
             <option value="pending">Chờ duyệt</option>
             <option value="active">Hoạt động</option>
             <option value="revoked">Đã thu hồi</option>
           </select>
-        </label>
-        <label className="field grow">
-          <span>Chủ sở hữu (username hoặc sub, khớp chính xác)</span>
-          <input value={ownerDraft} onChange={(e) => setOwnerDraft(e.target.value)} spellCheck={false} />
-        </label>
-        <button className="btn">Lọc</button>
-      </form>
+        </Field>
+        <Field label="Chủ sở hữu (username hoặc sub, khớp chính xác)" className="col-md-7">
+          <input className="form-control" value={ownerDraft} onChange={(e) => setOwnerDraft(e.target.value)} spellCheck={false} />
+        </Field>
+        <div className="col-md-2">
+          <button className="btn btn-primary w-100">Lọc</button>
+        </div>
+      </FilterCard>
       <ErrorBox message={devices.error} onRetry={devices.reload} />
       {devices.loading && !devices.data && <Loading />}
       {devices.data && (
         <TableWrap>
-          <table>
+          <table className={TABLE_CLASS}>
             <thead>
               <tr>
                 <th>Thiết bị</th>
@@ -75,7 +72,7 @@ export function DevicesPage() {
                 <tr key={d.id}>
                   <td>
                     {d.name}
-                    <div className="muted small">
+                    <div className="text-secondary small">
                       <Link to={`/audit?device_id=${encodeURIComponent(d.id)}&range=all`} title="Xem log của thiết bị">
                         <code>{shorten(d.id, 10)}</code>
                       </Link>
@@ -94,7 +91,7 @@ export function DevicesPage() {
                   </td>
                   <td>
                     {fmtTime(d.created_at)}
-                    <div className="muted small">{fmtTime(d.last_seen_at)}</div>
+                    <div className="text-secondary small">{fmtTime(d.last_seen_at)}</div>
                   </td>
                   <td>
                     <DeviceActions device={d} onChanged={devices.reload} />
@@ -116,14 +113,14 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
   const label = `${device.name} (${device.owner_username ?? 'không rõ chủ'}, ${device.platform})`;
   return (
     <>
-      <div className="actions">
+      <div className="btn-list flex-nowrap">
         {device.status === 'pending' && (
-          <button className="btn btn-small btn-primary" onClick={() => setMode('approve')}>
+          <button className="btn btn-sm btn-primary" onClick={() => setMode('approve')}>
             Duyệt
           </button>
         )}
         {device.status !== 'revoked' && (
-          <button className="btn btn-small btn-danger" onClick={() => setMode('revoke')}>
+          <button className="btn btn-sm btn-outline-danger" onClick={() => setMode('revoke')}>
             Thu hồi
           </button>
         )}
@@ -146,9 +143,9 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
             hữu.
           </p>
           {device.key_protection === 'software' && (
-            <p className="alert alert-warn">Thiết bị dùng khóa phần mềm: không được cấp cert vào server prod.</p>
+            <Alert kind="warn">Thiết bị dùng khóa phần mềm: không được cấp cert vào server prod.</Alert>
           )}
-          {!device.attested && <p className="muted small">Thiết bị chưa có attestation.</p>}
+          {!device.attested && <p className="text-secondary small">Thiết bị chưa có attestation.</p>}
         </ConfirmDialog>
       )}
       {mode === 'revoke' && (

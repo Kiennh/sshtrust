@@ -68,27 +68,98 @@ func ParseFingerprint(s string) (string, error) {
 	return prefix + base64.RawStdEncoding.EncodeToString(raw), nil
 }
 
-// UserCAPinValidator returns a validator that, on top of ValidateUserCA,
-// requires the downloaded file to CONTAIN a key whose SHA256 fingerprint is fp
-// (other keys are allowed, so a CA rotation can ship old and new keys
-// together). This protects against a compromised or impersonated endpoint
-// handing the node a different CA.
-func UserCAPinValidator(fp string) (func([]byte) error, error) {
-	want, err := ParseFingerprint(fp)
+// ParseFingerprints parses a pin list: one or more SHA256 fingerprints
+// separated by commas and/or whitespace (several pins allow a CA key rotation:
+// old and new fingerprint together). An empty list is an error.
+func ParseFingerprints(s string) ([]string, error) {
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	if len(parts) == 0 {
+		return nil, errors.New("fingerprint: empty list")
+	}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		fp, err := ParseFingerprint(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fp)
+	}
+	return out, nil
+}
+
+// maxPinnedUserCAKeys bounds the number of key lines in a pinned user CA file
+// (same limit as deploy/install-node.sh).
+const maxPinnedUserCAKeys = 20
+
+// UserCAPinFilter returns a function that enforces a pin on a downloaded user
+// CA file and returns the content to install. pins is a list as accepted by
+// ParseFingerprints. The file is parsed LINE BY LINE and strictly: blank lines
+// and "#" comments are allowed, every other line must be a plain public key
+// (garbage, options and certificates are rejected, at most 20 key lines), and
+// EVERY key must match one of the pinned fingerprints; otherwise the whole
+// file is rejected (so a foreign key appended next to the pinned one never
+// reaches TrustedUserCAKeys). The returned content holds each distinct key
+// once as a canonical "<type> <base64>" line: comments, key comments and
+// options are dropped.
+func UserCAPinFilter(pins string) (func([]byte) ([]byte, error), error) {
+	want, err := ParseFingerprints(pins)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]struct{}, len(want))
+	for _, fp := range want {
+		set[fp] = struct{}{}
+	}
+	return func(b []byte) ([]byte, error) {
+		var out bytes.Buffer
+		seen := make(map[string]struct{})
+		n := 0
+		for _, line := range bytes.Split(b, []byte("\n")) {
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 || line[0] == '#' {
+				continue
+			}
+			if n++; n > maxPinnedUserCAKeys {
+				return nil, fmt.Errorf("user CA: more than %d key lines", maxPinnedUserCAKeys)
+			}
+			k, _, opts, _, err := ssh.ParseAuthorizedKey(line)
+			if err != nil {
+				return nil, fmt.Errorf("user CA: line %d is not a public key: %w", n, err)
+			}
+			if len(opts) > 0 {
+				return nil, fmt.Errorf("user CA: key line %d has options", n)
+			}
+			if _, isCert := k.(*ssh.Certificate); isCert {
+				return nil, errors.New("user CA: got a certificate, expected a public key")
+			}
+			fp := ssh.FingerprintSHA256(k)
+			if _, ok := set[fp]; !ok {
+				return nil, fmt.Errorf("user CA: key %s does not match any pinned fingerprint; whole file rejected", fp)
+			}
+			if _, dup := seen[fp]; dup {
+				continue
+			}
+			seen[fp] = struct{}{}
+			out.Write(ssh.MarshalAuthorizedKey(k))
+		}
+		if out.Len() == 0 {
+			return nil, errors.New("user CA: no public key in response")
+		}
+		return out.Bytes(), nil
+	}, nil
+}
+
+// UserCAPinValidator is UserCAPinFilter as a plain validator.
+func UserCAPinValidator(pins string) (func([]byte) error, error) {
+	f, err := UserCAPinFilter(pins)
 	if err != nil {
 		return nil, err
 	}
 	return func(b []byte) error {
-		keys, err := parseUserCAKeys(b)
-		if err != nil {
-			return err
-		}
-		for _, k := range keys {
-			if ssh.FingerprintSHA256(k) == want {
-				return nil
-			}
-		}
-		return fmt.Errorf("user CA: no key matches pinned fingerprint %s", want)
+		_, err := f(b)
+		return err
 	}, nil
 }
 

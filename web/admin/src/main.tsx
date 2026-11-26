@@ -2,8 +2,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
+import { CenterCard } from './components/ui';
 import { loadConfig, type AppConfig } from './config';
+import { followColorScheme } from './lib/theme';
+import '@tabler/core/dist/css/tabler.min.css';
+import '@tabler/icons-webfont/dist/tabler-icons.min.css';
 import './styles.css';
+
+followColorScheme(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 
 let config: AppConfig | null = null;
 let configError = '';
@@ -20,10 +26,9 @@ createRoot(document.getElementById('root')!).render(
         <App config={config} />
       </BrowserRouter>
     ) : (
-      <main className="center-card">
-        <h1>Cấu hình chưa hợp lệ</h1>
-        <p>{configError}</p>
-      </main>
+      <CenterCard title="Cấu hình chưa hợp lệ">
+        <p className="mb-0">{configError}</p>
+      </CenterCard>
     )}
   </StrictMode>,
 );

@@ -76,6 +76,17 @@ func main() {
 		Tokens: tokens, Issuer: issuer, Store: store, Policy: &cfg.Policy,
 		AdminGroup: cfg.AdminGroup, AutoApprove: cfg.AutoApprove, CORSOrigins: cfg.CORSOrigins, Log: log,
 		AuditRetention: cfg.AuditRetention(),
+		Limits: server.Limits{
+			InstallPerMinute: cfg.RateLimits.InstallPerMinute,
+			BinaryPerMinute:  cfg.RateLimits.NodeBinaryPerMinute,
+		},
+	}
+	if cfg.PublicURL != "" {
+		srv.NodeInstall = server.NodeInstall{PublicURL: cfg.PublicURL, TokenURL: cfg.TokenURL(), DistDir: cfg.NodeDistDir}
+		if st, err := os.Stat(cfg.NodeDistDir); err != nil || !st.IsDir() {
+			log.Warn("node_dist_dir unavailable: /dl/* will answer 404 until it exists", "dir", cfg.NodeDistDir)
+		}
+		log.Info("node install enabled", "script", cfg.PublicURL+"/install.sh")
 	}
 	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
 		fatal(log, "seed", err)

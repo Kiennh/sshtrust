@@ -1,5 +1,12 @@
-# Môi trường dev đầy đủ: Keycloak, Postgres, Vault, sshtrust-ca, sshtrust-node, sshd thử nghiệm.
-# Chạy: make up
+# Môi trường dev dùng Keycloak THẬT: Postgres, sshtrust-ca, admin portal (mặc định); sshd thử nghiệm
+# (profile `sshd`), Cloudflare Tunnel (profile `tunnel`/`tunnel-quick`) và Vault (không tự chạy) là tùy chọn.
+#
+# Biến ${...} đọc từ .env ở gốc repo (cp .env.example .env rồi điền; .env bị .gitignore).
+#   make up          # đúng cách: sinh khóa dev + deploy/.generated/ca.yaml rồi `up` với --env-file
+# Chạy compose bằng tay thì PHẢI truyền --env-file (compose chỉ tự đọc .env ở thư mục của file này):
+#   docker compose --env-file .env -f deploy/docker-compose.yml up -d --build postgres ca admin
+# CA đọc deploy/.generated/ca.yaml (sinh bởi `make real-config` từ configs/ca.dev.yaml + .env).
+# deploy/keycloak/evg-dev-realm.json không còn được compose dùng (giữ làm mẫu realm để import tay).
 name: sshtrust
 
 services:
@@ -21,17 +28,7 @@ services:
       interval: 3s
       retries: 20
 
-  keycloak:
-    image: quay.io/keycloak/keycloak:26.0
-    command: ["start-dev", "--import-realm"]
-    environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
-      KC_HOSTNAME: http://keycloak:8080   # thêm "127.0.0.1 keycloak" vào /etc/hosts
-    volumes:
-      - ./keycloak/evg-dev-realm.json:/opt/keycloak/data/import/evg-dev-realm.json:ro
-    ports: ["127.0.0.1:8080:8080"]
-
+  # Không chạy mặc định (make up chỉ nêu postgres ca admin); bật tay: ... up -d vault
   vault:
     image: hashicorp/vault:1.18
     cap_add: [IPC_LOCK]
@@ -44,30 +41,53 @@ services:
     build: { context: .., dockerfile: Dockerfile }
     depends_on:
       postgres: { condition: service_healthy }
-      keycloak: { condition: service_started }
     restart: on-failure
     volumes:
-      - ../configs/ca.dev.yaml:/etc/sshtrust/ca.yaml:ro
+      # Sinh bởi `make real-config` (configs/ca.dev.yaml + .env: issuer, audience, nhóm; bỏ mục seed dev).
+      - ./.generated/ca.yaml:/etc/sshtrust/ca.yaml:ro
       - ./dev-secrets:/secrets:ro
+      # sshtrust-node + SHA256SUMS cho GET /dl/... (make node-dist; khóa cấu hình node_dist_dir).
+      - ../bin/dist:/dist:ro
     ports: ["127.0.0.1:8443:8443"]
 
-  # Máy chủ SSH thử nghiệm: đăng nhập bằng chứng chỉ, không có authorized_keys.
+  # Admin portal (web/admin) build tĩnh + nginx, http://localhost:5174. Origin cố định: redirect URI
+  # của client Keycloak (http://localhost:5174/*) và cors_origins của CA dựa vào nó. Chỉ truyền giá trị
+  # CÔNG KHAI vào build args (nhúng vào bundle); client OIDC là public nên không có secret.
+  # Đổi biến VITE_* thì phải build lại: `make up` đã có --build.
+  admin:
+    build:
+      context: ../web/admin
+      dockerfile: ../../deploy/admin/Dockerfile
+      args:
+        VITE_OIDC_ISSUER: "${KEYCLOAK_ISSUER:?Thiếu KEYCLOAK_ISSUER - chạy qua make up hoặc thêm --env-file .env}"
+        VITE_OIDC_CLIENT_ID: ${ADMIN_CLIENT_ID:-sshtrust-admin}
+        VITE_ADMIN_GROUP: ${ADMIN_GROUP:-/sshtrust/admins}
+        VITE_CA_URL: ${ADMIN_CA_URL:-http://localhost:8443}
+    depends_on: [ca]
+    restart: unless-stopped
+    ports: ["127.0.0.1:5174:8080"]
+
+  # Máy chủ SSH thử nghiệm (TÙY CHỌN, không chạy mặc định): đăng nhập bằng chứng chỉ, không có
+  # authorized_keys. Bật: docker compose --env-file .env -f deploy/docker-compose.yml --profile sshd up -d --build sshd
+  # Cần trên Keycloak/CA THẬT: client node (confidential, Service accounts, mapper audience
+  # sshtrust-ca) và server tương ứng trong CA (node_client = NODE_CLIENT_ID, name = NODE_SERVER).
   sshd:
+    profiles: ["sshd"]
     build: { context: .., dockerfile: deploy/sshd/Dockerfile }
-    # Hostname khớp mẫu policy.hosts "*.dev.evg.internal" (configs/ca.dev.yaml) cho client
-    # sshtrust-node-dev; dùng khi node xin host cert (POST /v1/hosts/sign).
+    # Hostname khớp mẫu policy.hosts "*.dev.evg.internal" (configs/ca.dev.yaml); dùng khi node xin
+    # host cert (POST /v1/hosts/sign).
     hostname: sshd-1.dev.evg.internal
     environment:
       SSHTRUST_CA_URL: http://ca:8443   # DEV ONLY: http, cần SSHTRUST_INSECURE_DEV
       SSHTRUST_INSECURE_DEV: "1"
-      # Service account của node (client credentials). DEV ONLY: secret dev trong realm JSON;
-      # prod dùng -client-secret-file (xem deploy/README-node.md).
-      SSHTRUST_TOKEN_URL: http://keycloak:8080/realms/evg-dev/protocol/openid-connect/token
-      SSHTRUST_CLIENT_ID: sshtrust-node-dev
-      SSHTRUST_CLIENT_SECRET: dev-only-node-secret
-      SSHTRUST_SERVER: sshd-1           # trùng seed.servers[].name trong configs/ca.dev.yaml
+      # Service account của node (client credentials) trên Keycloak thật; thông tin lấy từ .env.
+      # DEV ONLY: secret qua biến môi trường; prod dùng -client-secret-file (deploy/README-node.md).
+      SSHTRUST_TOKEN_URL: ${KEYCLOAK_ISSUER}/protocol/openid-connect/token
+      SSHTRUST_CLIENT_ID: ${NODE_CLIENT_ID:-}
+      SSHTRUST_CLIENT_SECRET: ${NODE_CLIENT_SECRET:-}
+      SSHTRUST_SERVER: ${NODE_SERVER:-sshd-1}
       SSHTRUST_AUTH_LOG: /var/log/auth.log
-    depends_on: [ca, keycloak]
+    depends_on: [ca]
     ports: ["127.0.0.1:2222:22"]
 
   # Cloudflare Tunnel (named tunnel): phơi CA ra internet qua HTTPS. Chỉ chạy khi có --profile tunnel.

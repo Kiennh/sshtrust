@@ -11,7 +11,7 @@ Phương án kỹ thuật: [SSHTrust – Phương án kỹ thuật](https://clau
 | --- | --- |
 | `cmd/sshtrust-ca` | SSH CA + Device Registry API |
 | `cmd/sshtrust` | Client desktop (Windows/macOS/Linux): `login`, `enroll`, `cert`, `status` |
-| `cmd/sshtrust-node` | Agent trên server: đồng bộ User CA + KRL cho `sshd` |
+| `cmd/sshtrust-node` | Agent trên server: đồng bộ User CA, KRL (thu hồi) và principals cho `sshd`; tùy chọn gửi log đăng nhập về CA (xem `deploy/README-node.md`) |
 | `internal/ca` | Ký chứng chỉ (LocalIssuer dev, VaultIssuer prod), sinh KRL |
 | `internal/authn` | Xác minh access token Keycloak |
 | `internal/policy` | Nhóm Keycloak → principal, TTL, step-up MFA, giới hạn khóa phần mềm |
@@ -29,29 +29,40 @@ Phương án kỹ thuật: [SSHTrust – Phương án kỹ thuật](https://clau
 
 ## Chạy thử (dev)
 
-Yêu cầu: Go 1.26+, Docker, `ssh-keygen`.
+Yêu cầu: Go 1.26+, Docker (Compose v2, BuildKit), `ssh-keygen`, và một **Keycloak thật** (stack dev không còn chạy Keycloak local).
 
 ```bash
-echo "127.0.0.1 keycloak" | sudo tee -a /etc/hosts
-make up                       # Keycloak :8080, CA :8443, sshd :2222
+cp .env.example .env          # điền KEYCLOAK_ISSUER, IOS_CLIENT_ID (xem bên dưới); .env bị .gitignore
+make up                       # postgres, CA :8443, admin portal http://localhost:5174
 
 go build -o bin/sshtrust ./cmd/sshtrust
+set -a; . ./.env; set +a      # nạp KEYCLOAK_ISSUER
 export SSHTRUST_CA_URL=http://localhost:8443
-export SSHTRUST_ISSUER=http://keycloak:8080/realms/evg-dev
+export SSHTRUST_ISSUER=$KEYCLOAK_ISSUER
 
-bin/sshtrust login            # user: kien / kien
+bin/sshtrust login            # tài khoản Keycloak của bạn
 bin/sshtrust enroll           # thiết bị ở trạng thái pending
-# duyệt thiết bị (kien thuộc nhóm /sshtrust/admins):
+# duyệt thiết bị (người dùng thuộc nhóm ADMIN_GROUP, mặc định /sshtrust/admins):
 bin/sshtrust admin devices --status pending
 bin/sshtrust admin devices approve <device-id>
-bin/sshtrust connect          # chọn server; hoặc: bin/sshtrust ssh sshd-1
+bin/sshtrust connect          # chọn server
 ```
+
+`make up` sinh khóa CA dev, sinh `deploy/.generated/ca.yaml` từ `configs/ca.dev.yaml` + `.env` (issuer, audience, nhóm; bỏ dữ liệu seed dev) rồi chạy compose với `--env-file .env`. Chạy compose bằng tay thì phải truyền `--env-file`: `docker compose --env-file .env -f deploy/docker-compose.yml ...`. `make down` dừng và xóa dữ liệu. `make up TUNNEL=quick` hoặc `CLOUDFLARE_TUNNEL_TOKEN` trong `.env` bật Cloudflare Tunnel (`deploy/README-tunnel.md`). `make up-real` là bí danh cũ của `make up`.
+
+Điều kiện trên Keycloak thật (không có gì được tạo tự động; `deploy/keycloak/evg-dev-realm.json` không còn được compose dùng, chỉ giữ làm mẫu realm để import tay):
+
+- Client **public `sshtrust-admin`** cho admin portal (đổi bằng `ADMIN_CLIENT_ID`): Authorization Code + PKCE S256, redirect URI `http://localhost:5174/*`, web origin `http://localhost:5174`.
+- Client dùng để đăng nhập (admin portal, CLI, app iOS) có mapper **`groups`** (claim nhóm vào access token) và mapper **audience `sshtrust-ca`** (khớp `CA_AUDIENCE`).
+- Origin `http://localhost:5174` của portal đã có trong `cors_origins` của `configs/ca.dev.yaml`; portal gọi CA ở `ADMIN_CA_URL` (mặc định `http://localhost:8443`).
+- Đổi biến `VITE_*`/`ADMIN_*` thì build lại portal: chạy lại `make up` (đã có `--build`).
 
 Lưu ý stack dev:
 
 - Migration trong `migrations/`: volume Postgres trống thì tự áp lúc khởi tạo; DB dev **đã có sẵn** thì chạy `make migrate` (áp các file chưa áp, ghi bảng `schema_migrations`, chạy lại an toàn, không cần `make down`). Nếu 0005 báo `node_client` dùng chung cho nhiều server, đặt `node_client = ''` cho các server thừa (`UPDATE servers SET node_client = '' WHERE name = '...'`) rồi chạy lại.
-- Realm Keycloak cũng chỉ được import khi khởi tạo: client mới trong `deploy/keycloak/evg-dev-realm.json` (ví dụ `sshtrust-admin` cho admin portal ở `http://localhost:5173`) cần `make down` rồi `make up`.
-- `sshtrust-node` trong container sshd đăng nhập Keycloak bằng service account `sshtrust-node-dev` (secret dev trong realm), tự sinh `/etc/ssh/sshtrust/principals/ubuntu-dev` (nội dung `sshd-1:ubuntu-dev`) và gửi log đăng nhập về CA (`docker compose -f deploy/docker-compose.yml logs sshd`). Cấu hình prod: `deploy/README-node.md`.
+- Không có dữ liệu mẫu: với Keycloak thật, server và quyền (grant) được tạo qua admin portal hoặc `sshtrust admin ...`.
+- **sshd dev (tùy chọn, profile `sshd`, mặc định không chạy):** cần client node (confidential, chỉ bật Service accounts, mapper audience `sshtrust-ca`) trên Keycloak thật và server tương ứng trong CA (`node_client` = `NODE_CLIENT_ID`, tên = `NODE_SERVER`); điền `NODE_CLIENT_ID`, `NODE_CLIENT_SECRET` (chỉ dev), `NODE_SERVER` trong `.env`, rồi `docker compose --env-file .env -f deploy/docker-compose.yml --profile sshd up -d --build sshd` (SSH ở `localhost:2222`). `sshtrust-node` trong container đăng nhập bằng service account đó, đồng bộ principals (`/etc/ssh/sshtrust/principals/<account>`) và gửi log đăng nhập về CA (`docker compose --env-file .env -f deploy/docker-compose.yml logs sshd`). Cấu hình prod: `deploy/README-node.md`.
+- Cài node trên server mới bằng một lệnh: `curl -fsSL https://<ca>/install.sh | sudo SSHTRUST_CLIENT_ID=<node_client> SSHTRUST_CLIENT_SECRET_FILE=<file> bash` (lệnh có sẵn ở trang chi tiết server trong admin portal). CA chỉ phục vụ khi cấu hình `public_url` và `node_dist_dir`; chạy `make node-dist` để build binary node. Chi tiết, `--dry-run` và `--uninstall`: `deploy/README-node.md`.
 
 ## Quản lý server, tài khoản và quyền truy cập
 
@@ -69,7 +80,7 @@ Admin (nhóm `/sshtrust/admins`) quản lý ở hai nơi:
 | Admin portal (`web/admin`) | `cd web/admin && npm install && npm run dev` → http://localhost:5173. Màn hình: Servers, Quyền, Người dùng, Thiết bị, Chứng chỉ, **Log truy cập**. Xem `web/admin/README.md`. |
 | CLI | `sshtrust admin servers add --name sshd-1 --host localhost --port 2222 --env dev --account ubuntu-dev`<br>`sshtrust admin grant add --server sshd-1 --account ubuntu-dev --user kien --expires 8h`<br>`sshtrust admin grant rm <id>`, `sshtrust admin devices approve <id>`, `sshtrust admin access <user>` |
 
-Dev có sẵn server `sshd-1` và quyền nhóm `dev-team` → `sshd-1:ubuntu-dev` (seed trong `configs/ca.dev.yaml`).
+Ví dụ trong tài liệu dùng server `sshd-1` (profile `sshd` tùy chọn) và account `ubuntu-dev`: tạo chúng và quyền tương ứng qua portal/CLI vì stack dev với Keycloak thật không có seed.
 
 ### Log truy cập
 
@@ -106,26 +117,23 @@ sshtrust completion powershell | Out-String | Invoke-Expression   # PowerShell
 
 ### Chạy thử từng bước
 
-Đã kiểm chứng trên macOS arm64 với stack dev ở trên (`make up`, Docker Desktop đang chạy).
+Đã kiểm chứng trên macOS arm64 với stack dev cũ (Keycloak local); luồng hiện tại dùng Keycloak thật (xem "Chạy thử (dev)").
 
-1. Thêm `keycloak` vào `/etc/hosts` (một lần, cần sudo). Issuer của realm dev là `http://keycloak:8080/...` nên cả client lẫn trình duyệt phải phân giải được tên này:
-
-   ```bash
-   echo "127.0.0.1 keycloak" | sudo tee -a /etc/hosts
-   ```
+1. Chuẩn bị `.env` (`cp .env.example .env`, điền `KEYCLOAK_ISSUER`, `IOS_CLIENT_ID`) và đảm bảo client đăng nhập trên Keycloak có mapper `groups` và audience `sshtrust-ca`. Không cần sửa `/etc/hosts`.
 
 2. Dựng stack dev và build client:
 
    ```bash
-   make up                       # sinh khóa CA dev, chạy Keycloak :8080, CA :8443, sshd :2222
+   make up                       # sinh khóa CA dev, chạy postgres, CA :8443, admin portal :5174
    go build -o bin/sshtrust ./cmd/sshtrust
+   set -a; . ./.env; set +a
    export SSHTRUST_CA_URL=http://localhost:8443
-   export SSHTRUST_ISSUER=http://keycloak:8080/realms/evg-dev
+   export SSHTRUST_ISSUER=$KEYCLOAK_ISSUER
    ```
 
    Có thể ghi hai biến trên vào `~/.sshtrust/config.json` (`ca_url`, `issuer`) thay cho `export`.
 
-3. Đăng nhập — trình duyệt mở trang Keycloak, dùng tài khoản dev `kien` / `kien` (seed trong `deploy/keycloak/evg-dev-realm.json`). Máy không có trình duyệt thì dùng `bin/sshtrust login --device`:
+3. Đăng nhập — trình duyệt mở trang Keycloak, dùng tài khoản Keycloak của bạn. Máy không có trình duyệt thì dùng `bin/sshtrust login --device`:
 
    ```bash
    bin/sshtrust login
@@ -138,7 +146,7 @@ sshtrust completion powershell | Out-String | Invoke-Expression   # PowerShell
    bin/sshtrust status           # lấy device-id của dòng pending
    ```
 
-5. Duyệt thiết bị. `kien` thuộc nhóm `/sshtrust/admins` nên dùng chính token của `kien` trong Keychain (token lưu dạng base64 của JSON). Lệnh trả `http=204` là thành công:
+5. Duyệt thiết bị (cần tài khoản thuộc nhóm `ADMIN_GROUP`): dùng admin portal (http://localhost:5174) hoặc chính token trong Keychain. Lệnh trả `http=204` là thành công:
 
    ```bash
    DEVICE=<device-id>
@@ -148,17 +156,17 @@ sshtrust completion powershell | Out-String | Invoke-Expression   # PowerShell
 
    Nếu có nhiều item `sshtrust` trong Keychain (nhiều thư mục trạng thái) thì thêm `-a <account>`; token hết hạn (`http=401`) thì chạy lại `bin/sshtrust login`.
 
-6. Xin chứng chỉ rồi SSH. Chứng chỉ được nạp vào ssh-agent nên không cần `-i`:
+6. Xin chứng chỉ rồi SSH (cần server và quyền đã tạo trong CA; với sshd dev tùy chọn xem "Chạy thử (dev)"). Chứng chỉ được nạp vào ssh-agent nên không cần `-i`:
 
    ```bash
    bin/sshtrust cert
-   ssh -p 2222 ubuntu-dev@localhost
+   ssh -p 2222 ubuntu-dev@localhost                  # chỉ khi bật profile sshd
    ssh-keygen -L -f ~/.sshtrust/id_ecdsa-cert.pub    # xem KeyID, principal, hạn
    ```
 
-   Kết quả mong đợi: `KeyID` là `kien@<device-id>`, principal `dev-team`, hạn 1 giờ (khóa phần mềm bị giới hạn TTL). Hết hạn thì chạy lại `bin/sshtrust cert`.
+   Kết quả mong đợi: `KeyID` là `<username>@<device-id>`, hạn 1 giờ (khóa phần mềm bị giới hạn TTL). Hết hạn thì chạy lại `bin/sshtrust cert`.
 
-Lỗi thường gặp: `cannot resolve keycloak` hoặc trình duyệt không mở được trang đăng nhập → thiếu bước 1; `cert` bị từ chối, `status` vẫn hiện `pending` → chưa làm bước 5.
+Lỗi thường gặp: trình duyệt không mở được trang đăng nhập → kiểm tra `KEYCLOAK_ISSUER` (https, trình duyệt phân giải được); CA trả 401 → thiếu mapper audience `sshtrust-ca` (xem `deploy/README-tunnel.md`, mục xử lý sự cố); `cert` bị từ chối, `status` vẫn hiện `pending` → chưa làm bước 5.
 
 ### Chi tiết
 

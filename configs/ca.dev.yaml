@@ -24,7 +24,15 @@ admin_group: "/sshtrust/admins"
 auto_approve: false      # chưa có MDM: admin duyệt thiết bị
 
 # Origin chính xác của admin portal (scheme://host[:port]); rỗng = tắt CORS.
-cors_origins: ["http://localhost:5173"]   # admin portal (vite dev)
+cors_origins: ["http://localhost:5173", "http://localhost:5174"]   # admin portal (vite dev; 5174 khi 5173 bận)
+
+# Cài node bằng `curl -fsSL <public_url>/install.sh | sudo bash`. Rỗng = tắt /install.sh và /dl/* (404).
+# URL công khai của CA, không '/' cuối; bắt buộc https, riêng localhost/127.0.0.1 được dùng http (dev).
+# Dev: CA publish ở 127.0.0.1:8443 (deploy/docker-compose.yml) nên chỉ cài được trên chính máy dev;
+# thử từ máy khác: qua tunnel, đặt public_url = https://<hostname tunnel>.
+public_url: "http://localhost:8443"
+# Thư mục (tuyệt đối, trong container CA) chứa sshtrust-node-linux-{amd64,arm64} và SHA256SUMS (make node-dist).
+node_dist_dir: /dist
 
 audit:
   retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày

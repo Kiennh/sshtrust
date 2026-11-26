@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { Alert, Badge, Empty, EnvBadge, ErrorBox, Loading, StatusBadge, TableWrap } from '../components/ui';
+import { Alert, Badge, Crumbs, Empty, EnvBadge, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime, shorten } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
 import type { Device } from '../api/types';
@@ -18,22 +18,21 @@ export function UsersPage() {
   }, [users.data, q]);
   return (
     <>
-      <div className="page-head">
-        <h1>Người dùng</h1>
-      </div>
-      <p className="muted small">
+      <PageHeader title="Người dùng" />
+      <Alert>
         Danh sách suy ra từ các thiết bị đã đăng ký. Người dùng chưa từng đăng ký thiết bị sẽ không xuất hiện ở đây, nhưng vẫn
         mở được trang chi tiết bằng cách nhập trực tiếp username trên URL.
-      </p>
-      <label className="field">
-        <span>Tìm kiếm</span>
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="username hoặc sub" />
-      </label>
+      </Alert>
+      <FilterCard>
+        <Field label="Tìm kiếm" className="col-12">
+          <input type="search" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder="username hoặc sub" />
+        </Field>
+      </FilterCard>
       <ErrorBox message={users.error} onRetry={users.reload} />
       {users.loading && !users.data && <Loading />}
       {users.data && (
         <TableWrap>
-          <table>
+          <table className={TABLE_CLASS}>
             <thead>
               <tr>
                 <th>Username</th>
@@ -81,23 +80,23 @@ export function UserDetailPage() {
 
   return (
     <>
-      <p className="crumbs">
-        <Link to="/users">Người dùng</Link> / {username}
-      </p>
-      <div className="page-head">
-        <h1>{username}</h1>
-        <div className="actions">
-          <Link className="btn" to={`/audit?user=${encodeURIComponent(username)}`}>
-            Log truy cập
-          </Link>
-          <Link className="btn" to={`/certs?user=${encodeURIComponent(username)}`}>
-            Mọi chứng chỉ
-          </Link>
-          <button className="btn btn-danger" disabled={!a || a.subs.length === 0} onClick={() => setRevoking(true)}>
-            Thu hồi người dùng
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        pretitle={<Crumbs parent={{ to: '/users', label: 'Người dùng' }} current={username} />}
+        title={username}
+        actions={
+          <>
+            <Link className="btn" to={`/audit?user=${encodeURIComponent(username)}`}>
+              Log truy cập
+            </Link>
+            <Link className="btn" to={`/certs?user=${encodeURIComponent(username)}`}>
+              Mọi chứng chỉ
+            </Link>
+            <button className="btn btn-outline-danger" disabled={!a || a.subs.length === 0} onClick={() => setRevoking(true)}>
+              Thu hồi người dùng
+            </button>
+          </>
+        }
+      />
       <Alert>
         Chỉ hiện quyền cấp <strong>trực tiếp</strong> cho username. Quyền cấp theo nhóm Keycloak không hiện ở bảng quyền vì CA
         không biết thành viên nhóm trước khi người dùng trình token; xem các cert còn hạn bên dưới để biết quyền thực tế đang
@@ -107,12 +106,12 @@ export function UserDetailPage() {
       {access.loading && !a && <Loading />}
       {a && (
         <>
-          <p className="muted small">
+          <p className="text-secondary small">
             Sub: {a.subs.length ? a.subs.map((s) => <code key={s}>{s} </code>) : 'chưa biết (người dùng chưa đăng ký thiết bị)'}
           </p>
-          <h2>Quyền trực tiếp</h2>
+          <h2 className="h3 mt-4 mb-3">Quyền trực tiếp</h2>
           <TableWrap>
-            <table>
+            <table className={TABLE_CLASS}>
               <thead>
                 <tr>
                   <th>Server</th>
@@ -128,7 +127,7 @@ export function UserDetailPage() {
                   <tr key={g.grant_id} className={g.expired ? 'dim' : undefined}>
                     <td>
                       <Link to={`/servers/${g.server_id}`}>{g.server}</Link> <EnvBadge env={g.env} />
-                      <div className="muted small">
+                      <div className="text-secondary small">
                         {g.hostname}:{g.port}
                       </div>
                     </td>
@@ -156,9 +155,9 @@ export function UserDetailPage() {
             <Link to={`/grants?view=subject&type=user&subject=${encodeURIComponent(username)}`}>Quản lý quyền của người dùng này</Link>
           </p>
 
-          <h2>Chứng chỉ còn hạn</h2>
+          <h2 className="h3 mt-4 mb-3">Chứng chỉ còn hạn</h2>
           <TableWrap>
-            <table>
+            <table className={TABLE_CLASS}>
               <thead>
                 <tr>
                   <th>Serial</th>
@@ -191,7 +190,7 @@ export function UserDetailPage() {
         </>
       )}
 
-      <h2>Thiết bị</h2>
+      <h2 className="h3 mt-4 mb-3">Thiết bị</h2>
       <ErrorBox message={devices.error} onRetry={devices.reload} />
       {devices.data && <DeviceTable devices={devices.data} onChanged={reloadAll} />}
 
@@ -227,7 +226,7 @@ export function UserDetailPage() {
 function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () => void }) {
   return (
     <TableWrap>
-      <table>
+      <table className={TABLE_CLASS}>
         <thead>
           <tr>
             <th>Tên</th>
@@ -243,7 +242,7 @@ function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () 
             <tr key={d.id}>
               <td>
                 {d.name}
-                <div className="muted small">
+                <div className="text-secondary small">
                   <Link to={`/audit?device_id=${encodeURIComponent(d.id)}&range=all`}>
                     <code>{shorten(d.id, 10)}</code>
                   </Link>

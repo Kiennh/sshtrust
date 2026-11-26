@@ -2,8 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog, RevokedCerts } from '../components/ConfirmDialog';
+import { InstallCard } from '../components/InstallCard';
 import { ServerForm } from '../components/ServerForm';
-import { Alert, Badge, Empty, EnvBadge, ErrorBox, Loading, TableWrap } from '../components/ui';
+import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
 import { fmtTime } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
 import { serverToRequest, validateAccount } from '../lib/validate';
@@ -32,7 +33,7 @@ export function ServerByName() {
 
 export function ServerDetailPage() {
   const { id = '' } = useParams();
-  const { api } = useAuth();
+  const { api, caUrl } = useAuth();
   const navigate = useNavigate();
   const srv = useAsync(() => api.getServer(id), [api, id]);
   const grants = useAsync(() => api.listGrants({ server_id: id }), [api, id]);
@@ -71,84 +72,96 @@ export function ServerDetailPage() {
 
   return (
     <>
-      <p className="crumbs">
-        <Link to="/servers">Servers</Link> / {s.name}
-      </p>
-      <div className="page-head">
-        <h1>
-          {s.name} <EnvBadge env={s.env} />
-        </h1>
-        <div className="actions">
-          <Link className="btn" to={`/grants?server=${s.id}`}>
-            Quản lý quyền
-          </Link>
-          <Link className="btn" to={`/audit?server=${encodeURIComponent(s.name)}`}>
-            Log truy cập
-          </Link>
-          <Link className="btn" to={`/certs?server=${encodeURIComponent(s.name)}`}>
-            Chứng chỉ
-          </Link>
-          <button className="btn" onClick={() => setEditing(true)}>
-            Sửa
-          </button>
-          <button className="btn btn-danger" onClick={() => setDeleting(true)}>
-            Xóa server
-          </button>
+      <PageHeader
+        pretitle={<Crumbs parent={{ to: '/servers', label: 'Servers' }} current={s.name} />}
+        title={
+          <>
+            {s.name} <EnvBadge env={s.env} />
+          </>
+        }
+        actions={
+          <>
+            <Link className="btn" to={`/grants?server=${s.id}`}>
+              Quản lý quyền
+            </Link>
+            <Link className="btn" to={`/audit?server=${encodeURIComponent(s.name)}`}>
+              Log truy cập
+            </Link>
+            <Link className="btn" to={`/certs?server=${encodeURIComponent(s.name)}`}>
+              Chứng chỉ
+            </Link>
+            <button className="btn" onClick={() => setEditing(true)}>
+              Sửa
+            </button>
+            <button className="btn btn-outline-danger" onClick={() => setDeleting(true)}>
+              Xóa server
+            </button>
+          </>
+        }
+      />
+      {notice && <Alert kind="ok">{notice}</Alert>}
+      <div className="card mb-3">
+        <div className="card-body">
+          <Datagrid>
+            <DataItem title="Hostname">
+              {s.hostname}:{s.port}
+            </DataItem>
+            <DataItem title="Mô tả">{s.description || <span className="text-secondary">-</span>}</DataItem>
+            <DataItem title="Node client">{s.node_client || <span className="text-secondary">chưa gán</span>}</DataItem>
+            <DataItem title="ID">
+              <code>{s.id}</code>
+            </DataItem>
+            <DataItem title="Tạo / cập nhật">
+              {fmtTime(s.created_at)} / {fmtTime(s.updated_at)}
+            </DataItem>
+          </Datagrid>
         </div>
       </div>
-      {notice && <Alert kind="ok">{notice}</Alert>}
-      <dl className="kv">
-        <dt>Hostname</dt>
-        <dd>
-          {s.hostname}:{s.port}
-        </dd>
-        <dt>Mô tả</dt>
-        <dd>{s.description || <span className="muted">-</span>}</dd>
-        <dt>Node client</dt>
-        <dd>{s.node_client || <span className="muted">chưa gán</span>}</dd>
-        <dt>ID</dt>
-        <dd>
-          <code>{s.id}</code>
-        </dd>
-        <dt>Tạo / cập nhật</dt>
-        <dd>
-          {fmtTime(s.created_at)} / {fmtTime(s.updated_at)}
-        </dd>
-      </dl>
 
-      <h2>Account đăng nhập</h2>
-      <p className="muted small">
-        Principal của mỗi account là <code>{s.name}:&lt;account&gt;</code>. Bớt account sẽ xóa quyền của account đó và thu hồi
-        cert đang chạy mang principal này.
-      </p>
-      <ul className="chips">
-        {s.accounts.map((a) => (
-          <li key={a} className="chip">
-            <code>{a}</code>
-            {a === 'root' && <Badge kind="bad">root</Badge>}
-            <button className="chip-x" aria-label={`Bớt account ${a}`} title="Bớt account" onClick={() => setRemoving(a)}>
-              ×
-            </button>
-          </li>
-        ))}
-        {s.accounts.length === 0 && <li className="muted">Chưa có account.</li>}
-      </ul>
-      <form className="inline-form" onSubmit={addAccount} noValidate>
-        <label className="field">
-          <span>Thêm account</span>
-          <input value={newAccount} onChange={(e) => setNewAccount(e.target.value)} spellCheck={false} placeholder="ubuntu" />
-        </label>
-        <button className="btn btn-primary" disabled={adding || !newAccount.trim()}>
-          {adding ? 'Đang thêm…' : 'Thêm'}
-        </button>
-      </form>
-      {accountErr && <small className="field-error">{accountErr}</small>}
+      <InstallCard caUrl={caUrl} nodeClient={s.node_client} serverName={s.name} onEdit={() => setEditing(true)} />
 
-      <h2>Quyền trên server này</h2>
+      <h2 className="h3 mt-4 mb-3">Account đăng nhập</h2>
+      <div className="card mb-3">
+        <div className="card-body">
+          <p className="text-secondary small">
+            Principal của mỗi account là <code>{s.name}:&lt;account&gt;</code>. Bớt account sẽ xóa quyền của account đó và thu
+            hồi cert đang chạy mang principal này.
+          </p>
+          <ul className="tags-list list-unstyled mb-3 p-0">
+            {s.accounts.map((a) => (
+              <li key={a} className="tag">
+                <code>{a}</code>
+                {a === 'root' && <Badge kind="bad">root</Badge>}
+                <button type="button" className="btn-close" aria-label={`Bớt account ${a}`} title="Bớt account" onClick={() => setRemoving(a)} />
+              </li>
+            ))}
+            {s.accounts.length === 0 && <li className="text-secondary">Chưa có account.</li>}
+          </ul>
+          <form className="row g-2 align-items-end" onSubmit={addAccount} noValidate>
+            <Field label="Thêm account" error={accountErr} className="col-sm-6 col-md-4">
+              <input
+                className={ctl(accountErr)}
+                value={newAccount}
+                onChange={(e) => setNewAccount(e.target.value)}
+                spellCheck={false}
+                placeholder="ubuntu"
+              />
+            </Field>
+            <div className="col-auto">
+              <button className="btn btn-primary" disabled={adding || !newAccount.trim()}>
+                <Icon name="plus" />
+                <span className="ms-1">{adding ? 'Đang thêm…' : 'Thêm'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <h2 className="h3 mt-4 mb-3">Quyền trên server này</h2>
       <ErrorBox message={grants.error} onRetry={grants.reload} />
       {grants.data && (
         <TableWrap>
-          <table>
+          <table className={TABLE_CLASS}>
             <thead>
               <tr>
                 <th>Account</th>

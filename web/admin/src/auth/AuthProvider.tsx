@@ -16,6 +16,8 @@ interface AuthContextValue {
   isAdmin: boolean;
   error?: string;
   api: Api;
+  /** URL gốc của CA (VITE_CA_URL, đã bỏ `/` cuối). */
+  caUrl: string;
   login: (returnTo?: string) => void;
   logout: () => void;
 }
@@ -160,7 +162,7 @@ export function AuthProvider({ config, children }: { config: AppConfig; children
     // Chỉ chạy lúc mount: pathname đổi sau đó do router, không phải do xác thực.
   }, []);
 
-  const value: AuthContextValue = { ...state, api, login, logout };
+  const value: AuthContextValue = { ...state, api, caUrl: config.caUrl, login, logout };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

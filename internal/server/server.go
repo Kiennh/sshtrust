@@ -53,6 +53,8 @@ type Server struct {
 	CORSOrigins []string
 	// AuditRetention: node events older than this are dropped (0 = keep all).
 	AuditRetention time.Duration
+	// NodeInstall: GET /install.sh and /dl/{name}; zero value = disabled (404).
+	NodeInstall NodeInstall
 	// Limits: per-replica rate limits (see Limits); zero value = defaults.
 	Limits Limits
 	Log    *slog.Logger
@@ -112,6 +114,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/ca/user.pub", s.userCA)
 	mux.HandleFunc("GET /v1/krl", s.krl)
+	// Public, unauthenticated: node bootstrap (no secrets; see NodeInstall).
+	mux.HandleFunc("GET /install.sh", s.installScript)
+	mux.HandleFunc("GET /dl/{name}", s.download)
 
 	mux.Handle("POST /v1/devices", s.auth(s.enroll))
 	mux.Handle("GET /v1/devices", s.auth(s.listDevices))

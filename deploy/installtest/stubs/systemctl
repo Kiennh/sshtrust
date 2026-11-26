@@ -1,0 +1,12 @@
+#!/bin/bash
+# Fake systemctl: logs every call to /var/log/fake-systemctl.log.
+echo "systemctl $*" >>/var/log/fake-systemctl.log
+case $1 in
+  reload) [ ! -e /srv/reload_fail ] || { echo "Job for ssh.service failed." >&2; exit 1; } ;;
+  --version) echo "systemd 252 (252.22-1)"; exit 0 ;;
+  cat) exit 0 ;;
+  is-active)
+    [ ! -e /srv/inactive ] || { echo inactive; exit 3; }
+    exit 0 ;;
+esac
+exit 0
