@@ -23,7 +23,7 @@ systemctl daemon-reload && systemctl enable --now sshtrust-node
 | `SSHTRUST_CLIENT_ID` | `-client-id` | Client ID của node, ví dụ `sshtrust-node-db1-prod` |
 | `SSHTRUST_CLIENT_SECRET_FILE` | `-client-secret-file` | File chứa secret (đọc lại mỗi lần xin token nên xoay secret không cần restart) |
 | `SSHTRUST_CLIENT_SECRET` | (không có cờ) | Secret trực tiếp; chỉ cho dev/container. Không có cờ dòng lệnh vì lộ qua `ps` |
-| `SSHTRUST_SERVER` | `-server` | Tên server trong CA; bắt buộc nếu client phục vụ nhiều server |
+| `SSHTRUST_SERVER` | `-server` | Tên server trong CA mà host này là. Bắt buộc nếu CA liệt kê hơn một server cho client (bình thường CA ràng buộc `node_client` 1-1 nên chỉ có một) |
 | `SSHTRUST_SHIP_LOGINS` | `-ship-logins` | `1` = gửi log đăng nhập về CA (mặc định tắt) |
 | `SSHTRUST_JOURNAL_UNIT` | `-journal-unit` | Unit sshd trong journald (mặc định `ssh`; RHEL: `sshd`) |
 | `SSHTRUST_AUTH_LOG` | `-auth-log` | Đọc file syslog thay vì journald, ví dụ `/var/log/auth.log` |
@@ -50,6 +50,12 @@ mục `policy.hosts` ghim `subject`. Node nhận principal từ `GET /v1/node/pr
 | `.../ship.state` | `0600` | Vị trí đã gửi tới đâu (khởi động lại không gửi lặp/không mất) |
 | `.../revoked.krl.state` | `0600` | Phiên bản KRL đã áp dụng (chống lùi) |
 
+**Principal không bao giờ được gộp giữa các server** (một principal `<server>:<account>` là thứ gắn cert với server; gộp thì cert của server dev đăng nhập được server prod). Quy tắc:
+
+- CA trả hơn một server mà `-server` rỗng: node báo lỗi, **giữ nguyên mọi file** (với `-once` thoát mã 1).
+- `-server` đặt mà CA có liệt kê server khác nhưng không có tên đó (gõ sai hoặc CA đổi gán): lỗi, giữ nguyên file. CA trả danh sách server **rỗng** thì coi là "node không phục vụ server nào": file do node tạo bị xóa (thu hồi có hiệu lực).
+- Cùng một tên server xuất hiện hai lần: lỗi. Principal không bắt đầu bằng `<tên server>:` bị bỏ và ghi log lỗi.
+
 Hành vi principals: tên account phải khớp `^[a-z_][a-z0-9_-]{0,31}$` và principal `<server>:<account>` ký tự an toàn, nếu
 không bị bỏ qua và ghi log lỗi. Lỗi mạng, HTTP hoặc JSON hỏng thì **giữ nguyên** file hiện có. Khi CA trả thành công mà account
 không còn principal nào thì file của account đó bị xóa (thu hồi quyền có hiệu lực ở lần đồng bộ kế tiếp, tối đa ~1 phút).
@@ -68,7 +74,25 @@ Node đọc:
 
 Chỉ đăng nhập bằng **chứng chỉ** được báo là `login`; khóa thường/mật khẩu bị bỏ qua. Đăng nhập thất bại được báo là `login_failed`. Sự kiện được gửi
 theo lô ≤ 200; CA không với tới được thì node giữ lô và thử lại với backoff (2 giây tăng tới 5 phút), hàng đợi tối đa 10 000 sự kiện trong bộ nhớ (đầy thì
-dừng đọc log, log vẫn là nguồn gốc nên không mất). Việc này chạy tách biệt: không bao giờ chặn sshd hay đồng bộ KRL/principals.
+dừng đọc log, log vẫn là nguồn gốc nên không mất). Đăng nhập thất bại **không kèm chứng chỉ** (nhiễu từ máy quét) được gộp: lặp lại cùng (account, IP) trong 1 phút chỉ gửi một sự kiện (schema không có trường đếm nên số lần lặp chỉ ghi vào log của node), và tối đa 60 sự kiện loại này mỗi phút. Đăng nhập thành công và thất bại có chứng chỉ không bao giờ bị giới hạn. Việc này chạy tách biệt: không bao giờ chặn sshd hay đồng bộ KRL/principals.
 Lần chạy đầu chỉ gửi từ thời điểm bật, không gửi lại lịch sử.
 
 Kiểm tra: `journalctl -u sshtrust-node -f` (log JSON: `login events sent`, `principals updated`, ...).
+
+## Giới hạn login_failed: chỉ miễn cho CA tin cậy
+
+Đăng nhập thất bại chỉ không bị gộp/giới hạn khi `ca_fingerprint` của chứng chỉ nằm trong `user_ca.pub` mà node đã đồng bộ (đọc lại khi file đổi, ví dụ khi xoay CA). Kẻ tấn công tự ký chứng chỉ bằng CA lạ (mỗi lần một serial/key_id mới) bị xử lý như thất bại thường: gộp theo (account, IP), tối đa 60 sự kiện/phút, và node **bỏ** `key_id`, `serial`, `ca_fingerprint` khỏi sự kiện đó (giá trị do kẻ tấn công chọn).
+
+## Xử lý sự cố: `-server` không khớp CA
+
+Log ERROR mỗi chu kỳ (mặc định mỗi phút), ví dụ:
+
+```
+principals sync failed: principals: -server / SSHTRUST_SERVER is "prod-1" but the CA lists only [dev-1] for this client ...
+```
+
+Nghĩa là CA đang gắn client của node này với server khác (admin đã gán lại `node_client`) hoặc `-server` gõ sai. Trong lúc đó node **không cập nhật principals**: file hiện có giữ nguyên, nên thu hồi quyền ở CA chưa tới được host này. Xử lý: (1) sửa `SSHTRUST_SERVER` cho đúng tên server trong CA rồi `systemctl restart sshtrust-node`; hoặc (2) nhờ admin gán lại `node_client` về đúng server (`PUT /v1/admin/servers/<id>`). Nếu host này thực sự không còn phục vụ server nào, CA trả danh sách rỗng và node tự xóa file principals do nó tạo.
+
+## Nâng cấp DB CA (dev)
+
+DB dev có sẵn từ trước không nhận migration mới (Postgres chỉ chạy `initdb` khi volume trống). Chạy `make migrate`: áp các `migrations/*.sql` chưa áp, ghi bảng `schema_migrations`, chạy lại an toàn; DB cũ chưa có bảng này được nhận diện qua bảng/index của 0001-0005. Migration 0005 (unique `node_client`) dừng và liệt kê các server trùng `node_client`; sửa bằng `UPDATE servers SET node_client = '' WHERE name = '<server>';` rồi chạy lại. Prod: áp bằng công cụ migrate của bạn theo đúng thứ tự file.

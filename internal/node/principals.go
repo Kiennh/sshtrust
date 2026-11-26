@@ -48,15 +48,27 @@ type principalsResponse struct {
 }
 
 // BuildPrincipals turns a GET /v1/node/principals body into account ->
-// sorted, de-duplicated principals. Accounts that several servers share are
-// merged (union). If server is not empty only that server is used.
+// sorted, de-duplicated principals for ONE server. Principals of different
+// servers are never merged: a principal "<server>:<account>" is what binds a
+// certificate to a server, and a file that accepted several servers' principals
+// would let a cert for one server log in on another.
+//
+//   - server != "": only the entry with that name is used. If the answer lists
+//     other servers but not this one, that is a configuration mistake or a
+//     CA-side surprise: error, files stay as they are. An answer with no
+//     servers at all is a legitimate "this node serves nothing" and yields an
+//     empty result (all managed files are removed: revocation must take effect).
+//   - server == "": exactly one server is accepted. Several servers are an
+//     error (set -server), and so are duplicate entries for one name. An empty
+//     answer yields an empty result.
 //
 // Invalid input never reaches the file system: an invalid account name skips
-// the account, an invalid principal skips that line. Such problems are
-// returned in problems; the valid remainder is still returned (a skipped
-// entry can only mean less access than the CA granted, never more). A body
-// that is not the expected document at all returns an error and no result.
-// Accounts with an empty list are omitted from the result.
+// the account, an invalid principal (bad characters, or not prefixed with the
+// server's own name) skips that line. Such problems are returned in problems;
+// the valid remainder is still returned (a skipped entry can only mean less
+// access than the CA granted, never more). A body that is not the expected
+// document at all returns an error and no result. Accounts with an empty list
+// are omitted from the result.
 func BuildPrincipals(body []byte, server string) (want map[string][]string, problems []error, err error) {
 	var resp principalsResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
@@ -65,45 +77,77 @@ func BuildPrincipals(body []byte, server string) (want map[string][]string, prob
 	if resp.Servers == nil {
 		return nil, nil, errors.New("principals: response has no \"servers\" field")
 	}
-	sets := map[string]map[string]struct{}{}
-	total := 0
-	for _, s := range *resp.Servers {
-		if server != "" && s.Name != server {
-			continue
+	servers := *resp.Servers
+	want = map[string][]string{}
+	if len(servers) == 0 {
+		return want, nil, nil
+	}
+	idx := -1
+	switch {
+	case server == "":
+		if len(servers) > 1 {
+			names := make([]string, 0, len(servers))
+			for _, s := range servers {
+				names = append(names, trunc(s.Name, 40))
+			}
+			return nil, nil, fmt.Errorf("principals: the CA lists %d servers for this node (%s) but -server / SSHTRUST_SERVER is not set; principals of different servers are never merged, set it to the server this host is. Existing files left untouched", len(servers), strings.Join(names, ", "))
 		}
-		for acct, list := range s.Accounts {
-			if !ValidAccount(acct) {
-				problems = append(problems, fmt.Errorf("server %q: skipping invalid account name %q", s.Name, trunc(acct, 40)))
+		idx = 0
+	default:
+		for i, s := range servers {
+			if s.Name != server {
 				continue
 			}
-			if len(list) > maxPrincipalsPerAccount {
-				problems = append(problems, fmt.Errorf("server %q account %q: %d principals (max %d), skipped", s.Name, acct, len(list), maxPrincipalsPerAccount))
-				continue
+			if idx >= 0 {
+				return nil, nil, fmt.Errorf("principals: server %q listed twice, refusing to merge. Existing files left untouched", server)
 			}
-			for _, p := range list {
-				if !ValidPrincipal(p) {
-					problems = append(problems, fmt.Errorf("server %q account %q: skipping invalid principal %q", s.Name, acct, trunc(p, 80)))
-					continue
-				}
-				if sets[acct] == nil {
-					sets[acct] = map[string]struct{}{}
-				}
-				sets[acct][p] = struct{}{}
+			idx = i
+		}
+		if idx < 0 {
+			names := make([]string, 0, len(servers))
+			for _, s := range servers {
+				names = append(names, trunc(s.Name, 40))
 			}
-			total++
-			if total > maxPrincipalAccounts {
-				return nil, nil, fmt.Errorf("principals: more than %d accounts", maxPrincipalAccounts)
-			}
+			return nil, nil, fmt.Errorf("principals: -server / SSHTRUST_SERVER is %q but the CA lists only [%s] for this client (typo, or an admin reassigned node_client to another server). "+
+				"Principals are NOT being updated and revocations at the CA do NOT reach this host until this is fixed: set -server to the right name, or have an admin put node_client back on this server. Existing principals files are left untouched",
+				server, strings.Join(names, ", "))
 		}
 	}
-	want = make(map[string][]string, len(sets))
-	for acct, set := range sets {
-		list := make([]string, 0, len(set))
-		for p := range set {
-			list = append(list, p)
+	s := servers[idx]
+	if len(s.Accounts) > maxPrincipalAccounts {
+		return nil, nil, fmt.Errorf("principals: more than %d accounts", maxPrincipalAccounts)
+	}
+	prefix := s.Name + ":"
+	for acct, list := range s.Accounts {
+		if !ValidAccount(acct) {
+			problems = append(problems, fmt.Errorf("server %q: skipping invalid account name %q", s.Name, trunc(acct, 40)))
+			continue
 		}
-		sort.Strings(list)
-		want[acct] = list
+		if len(list) > maxPrincipalsPerAccount {
+			problems = append(problems, fmt.Errorf("server %q account %q: %d principals (max %d), skipped", s.Name, acct, len(list), maxPrincipalsPerAccount))
+			continue
+		}
+		set := map[string]struct{}{}
+		for _, p := range list {
+			if !ValidPrincipal(p) {
+				problems = append(problems, fmt.Errorf("server %q account %q: skipping invalid principal %q", s.Name, acct, trunc(p, 80)))
+				continue
+			}
+			if !strings.HasPrefix(p, prefix) {
+				problems = append(problems, fmt.Errorf("server %q account %q: skipping principal %q of another server", s.Name, acct, trunc(p, 80)))
+				continue
+			}
+			set[p] = struct{}{}
+		}
+		if len(set) == 0 {
+			continue
+		}
+		out := make([]string, 0, len(set))
+		for p := range set {
+			out = append(out, p)
+		}
+		sort.Strings(out)
+		want[acct] = out
 	}
 	return want, problems, nil
 }

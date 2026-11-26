@@ -82,6 +82,12 @@ func item(acct string, off int64) Item {
 	return Item{Ev: e, Pos: Pos{Kind: "file", Inode: 1, Offset: off}}
 }
 
+func loginItem(acct string, off int64) Item {
+	it := item(acct, off)
+	it.Ev.Kind = "login"
+	return it
+}
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	for i := 0; i < 400; i++ {
@@ -177,7 +183,7 @@ func TestShipperBatchesAtMost200(t *testing.T) {
 	stop := runShipper(t, sh)
 	<-src.from
 	for i := 1; i <= 450; i++ {
-		src.feed <- item(fmt.Sprintf("u%d", i), int64(i))
+		src.feed <- loginItem(fmt.Sprintf("u%d", i), int64(i))
 	}
 	waitFor(t, "all events", func() bool { return len(p.accounts()) == 450 })
 	stop()
@@ -233,7 +239,7 @@ func TestShipperQueueIsBounded(t *testing.T) {
 	accepted := 0
 	for i := 0; i < 1000; i++ {
 		select {
-		case src.feed <- item("x", int64(i)):
+		case src.feed <- loginItem("x", int64(i)): // logins are never coalesced
 			accepted++
 		case <-time.After(150 * time.Millisecond):
 			i = 1000

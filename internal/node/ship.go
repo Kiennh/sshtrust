@@ -102,8 +102,18 @@ type Shipper struct {
 
 	QueueSize int           // default DefaultQueueSize
 	BatchWait time.Duration // how long to wait for more events to fill a batch; default 500ms
-	MinBack   time.Duration // retry backoff, default 2s doubling up to MaxBack (default 5m)
-	MaxBack   time.Duration
+	// FailedPerMinute caps login_failed events without certificate (identical
+	// (account, address) repeats are also coalesced); default DefaultFailedPerWindow,
+	// <0 = unlimited. See FailedLimiter.
+	FailedPerMinute int
+	MinBack         time.Duration // retry backoff, default 2s doubling up to MaxBack (default 5m)
+	MaxBack         time.Duration
+
+	// TrustedCAs reports whether a CA fingerprint is a trusted user CA (see
+	// CAKeyring); failures with a cert of any other CA are rate limited.
+	TrustedCAs func(fp string) bool
+
+	limiter *FailedLimiter
 }
 
 func (s *Shipper) defaults() {
@@ -142,6 +152,7 @@ func (s *Shipper) Run(ctx context.Context) error {
 		s.Log.Info("login shipper: first run, shipping events from now on")
 	}
 
+	s.limiter = &FailedLimiter{PerWindow: s.FailedPerMinute, Log: s.Log, Trusted: s.TrustedCAs}
 	out := make(chan Item, s.QueueSize)
 	srcErr := make(chan error, 1)
 	go func() { srcErr <- s.Src.Run(ctx, pos, out) }()
@@ -149,6 +160,9 @@ func (s *Shipper) Run(ctx context.Context) error {
 	back := s.MinBack
 	for {
 		batch, err := s.collect(ctx, out, srcErr)
+		if errors.Is(err, errSkipped) {
+			continue // a suppressed failure; wait for the next item
+		}
 		if err != nil {
 			return err
 		}
@@ -167,6 +181,8 @@ func (s *Shipper) Run(ctx context.Context) error {
 	}
 }
 
+var errSkipped = errors.New("event suppressed")
+
 // collect waits for the first item, then gathers more for up to BatchWait.
 func (s *Shipper) collect(ctx context.Context, out <-chan Item, srcErr <-chan error) ([]Item, error) {
 	var batch []Item
@@ -179,14 +195,20 @@ func (s *Shipper) collect(ctx context.Context, out <-chan Item, srcErr <-chan er
 		}
 		return nil, fmt.Errorf("log source stopped: %w", err)
 	case it := <-out:
-		batch = append(batch, it)
+		if s.limiter.Admit(&it.Ev) {
+			batch = append(batch, it)
+		} else {
+			return nil, errSkipped
+		}
 	}
 	timer := time.NewTimer(s.BatchWait)
 	defer timer.Stop()
 	for len(batch) < MaxBatch {
 		select {
 		case it := <-out:
-			batch = append(batch, it)
+			if s.limiter.Admit(&it.Ev) {
+				batch = append(batch, it)
+			}
 		case <-timer.C:
 			return batch, nil
 		case <-ctx.Done():

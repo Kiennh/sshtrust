@@ -46,7 +46,7 @@ func main() {
 	secretFile := flag.String("client-secret-file", os.Getenv("SSHTRUST_CLIENT_SECRET_FILE"),
 		"file holding the client secret (env SSHTRUST_CLIENT_SECRET_FILE); alternatively env SSHTRUST_CLIENT_SECRET. There is deliberately no flag for the secret itself")
 	principalsDir := flag.String("principals-dir", "", "directory for AuthorizedPrincipalsFile files (default <dir>/principals); synced only when the client credentials are configured")
-	server := flag.String("server", os.Getenv("SSHTRUST_SERVER"), "name of the server this node serves (env SSHTRUST_SERVER); required if the client serves several servers")
+	server := flag.String("server", os.Getenv("SSHTRUST_SERVER"), "name of the server this host is (env SSHTRUST_SERVER). Principals of different servers are never merged: if the CA lists several servers for this client this flag is required (the CA normally binds a client to one server); a name the CA does not list is an error and leaves the files untouched")
 	ship := flag.Bool("ship-logins", envBool("SSHTRUST_SHIP_LOGINS"), "send sshd login events to the CA (env SSHTRUST_SHIP_LOGINS=1); needs the client credentials and sshd LogLevel VERBOSE")
 	authLog := flag.String("auth-log", os.Getenv("SSHTRUST_AUTH_LOG"), "read login events from this syslog file, e.g. /var/log/auth.log (env SSHTRUST_AUTH_LOG); default: journald")
 	journalUnit := flag.String("journal-unit", envDefault("SSHTRUST_JOURNAL_UNIT", "ssh"), "systemd unit of sshd for journald (ssh on Debian/Ubuntu, sshd on RHEL; env SSHTRUST_JOURNAL_UNIT)")
@@ -162,7 +162,7 @@ func main() {
 		return
 	}
 	if *ship {
-		go runShipper(ctx, log, ca, strings.TrimRight(*caURL, "/")+"/v1/node/events", *server, *authLog, *journalUnit, *shipState)
+		go runShipper(ctx, log, ca, strings.TrimRight(*caURL, "/")+"/v1/node/events", *server, *authLog, *journalUnit, *shipState, *caPath)
 	}
 	t := time.NewTicker(*every)
 	defer t.Stop()
@@ -179,7 +179,7 @@ func main() {
 // runShipper delivers sshd login events. It is independent of the sync loop:
 // whatever happens here (CA down, journalctl missing) never blocks sshd, the
 // KRL or the principals.
-func runShipper(ctx context.Context, log *slog.Logger, ca *node.CAClient, url, server, authLog, unit, statePath string) {
+func runShipper(ctx context.Context, log *slog.Logger, ca *node.CAClient, url, server, authLog, unit, statePath, userCAPath string) {
 	var src node.Source
 	if authLog != "" {
 		src = &node.FileSource{Path: authLog, Log: log}
@@ -188,7 +188,9 @@ func runShipper(ctx context.Context, log *slog.Logger, ca *node.CAClient, url, s
 		src = &node.JournalSource{Unit: unit, Log: log}
 		log.Info("shipping logins from journald", "unit", unit)
 	}
-	sh := &node.Shipper{Src: src, Poster: &node.EventPoster{CA: ca, URL: url, Log: log}, StatePath: statePath, Server: server, Log: log}
+	sh := &node.Shipper{Src: src, Poster: &node.EventPoster{CA: ca, URL: url, Log: log}, StatePath: statePath, Server: server, Log: log,
+		// Failures with a cert of a CA in this file are never rate limited (see node.FailedLimiter).
+		TrustedCAs: node.NewCAKeyring(userCAPath).Trusted}
 	for ctx.Err() == nil {
 		if err := sh.Run(ctx); err != nil && ctx.Err() == nil {
 			log.Error("login shipper stopped, restarting in 30s", "err", err)

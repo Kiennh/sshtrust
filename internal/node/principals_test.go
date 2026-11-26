@@ -18,28 +18,80 @@ import (
 )
 
 func TestBuildPrincipals(t *testing.T) {
-	body := `{"servers":[
-	  {"name":"sshd-1","accounts":{"ubuntu-dev":["sshd-1:ubuntu-dev"],"deploy":["sshd-1:deploy"]}},
-	  {"name":"sshd-2","accounts":{"ubuntu-dev":["sshd-2:ubuntu-dev","sshd-1:ubuntu-dev"],"empty":[]}}
-	]}`
+	body := `{"servers":[{"name":"sshd-1","accounts":{"ubuntu-dev":["sshd-1:ubuntu-dev","sshd-1:ubuntu-dev"],"deploy":["sshd-1:deploy"],"empty":[]}}]}`
 	want, problems, err := BuildPrincipals([]byte(body), "")
 	if err != nil || len(problems) != 0 {
 		t.Fatalf("err=%v problems=%v", err, problems)
 	}
-	exp := map[string][]string{
-		"ubuntu-dev": {"sshd-1:ubuntu-dev", "sshd-2:ubuntu-dev"}, // merged, de-duplicated, sorted
-		"deploy":     {"sshd-1:deploy"},
-	}
+	exp := map[string][]string{"ubuntu-dev": {"sshd-1:ubuntu-dev"}, "deploy": {"sshd-1:deploy"}}
 	if !reflect.DeepEqual(want, exp) {
 		t.Fatalf("got %v", want)
 	}
 	if _, ok := want["empty"]; ok {
 		t.Fatal("account with no principals must be omitted")
 	}
-	// Server filter.
-	want, _, _ = BuildPrincipals([]byte(body), "sshd-2")
-	if !reflect.DeepEqual(want, map[string][]string{"ubuntu-dev": {"sshd-1:ubuntu-dev", "sshd-2:ubuntu-dev"}}) {
-		t.Fatalf("filter: %v", want)
+	// A single server is also fine when named explicitly.
+	if w, _, err := BuildPrincipals([]byte(body), "sshd-1"); err != nil || !reflect.DeepEqual(w, exp) {
+		t.Fatalf("named: %v %v", w, err)
+	}
+}
+
+const twoServers = `{"servers":[
+  {"name":"dev-1","accounts":{"ubuntu":["dev-1:ubuntu"],"onlydev":["dev-1:onlydev"]}},
+  {"name":"prod-1","accounts":{"ubuntu":["prod-1:ubuntu"]}}
+]}`
+
+// H1: principals of different servers are never merged.
+func TestBuildPrincipalsNeverMergesServers(t *testing.T) {
+	// Several servers and no -server: error, nothing returned.
+	want, _, err := BuildPrincipals([]byte(twoServers), "")
+	if err == nil || want != nil || !strings.Contains(err.Error(), "-server") {
+		t.Fatalf("want an error asking for -server, got %v %v", want, err)
+	}
+	// With -server: only that server's principals, never the other's.
+	want, problems, err := BuildPrincipals([]byte(twoServers), "prod-1")
+	if err != nil || len(problems) != 0 {
+		t.Fatal(err, problems)
+	}
+	if !reflect.DeepEqual(want, map[string][]string{"ubuntu": {"prod-1:ubuntu"}}) {
+		t.Fatalf("prod-1: %v", want)
+	}
+	want, _, _ = BuildPrincipals([]byte(twoServers), "dev-1")
+	if !reflect.DeepEqual(want, map[string][]string{"ubuntu": {"dev-1:ubuntu"}, "onlydev": {"dev-1:onlydev"}}) {
+		t.Fatalf("dev-1: %v", want)
+	}
+	// -server not among the listed servers: error (typo / surprise), not "empty".
+	if _, _, err := BuildPrincipals([]byte(twoServers), "prod-2"); err == nil {
+		t.Fatal("unknown -server accepted")
+	}
+	one := `{"servers":[{"name":"dev-1","accounts":{"a":["dev-1:a"]}}]}`
+	if _, _, err := BuildPrincipals([]byte(one), "prod-1"); err == nil {
+		t.Fatal("-server naming another server accepted")
+	}
+	// The same name listed twice is not merged either.
+	dup := `{"servers":[{"name":"dev-1","accounts":{"a":["dev-1:a"]}},{"name":"dev-1","accounts":{"a":["dev-1:b"]}}]}`
+	for _, srv := range []string{"", "dev-1"} {
+		if _, _, err := BuildPrincipals([]byte(dup), srv); err == nil {
+			t.Fatalf("duplicate server entries accepted (server=%q)", srv)
+		}
+	}
+	// An empty list is a legitimate "nothing assigned" with or without -server.
+	for _, srv := range []string{"", "dev-1"} {
+		w, _, err := BuildPrincipals([]byte(`{"servers":[]}`), srv)
+		if err != nil || len(w) != 0 {
+			t.Fatalf("empty answer (server=%q): %v %v", srv, w, err)
+		}
+	}
+}
+
+func TestBuildPrincipalsRejectsForeignServerPrincipal(t *testing.T) {
+	body := `{"servers":[{"name":"dev-1","accounts":{"ubuntu":["dev-1:ubuntu","prod-1:ubuntu"],"other":["prod-1:other"]}}]}`
+	want, problems, err := BuildPrincipals([]byte(body), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(want, map[string][]string{"ubuntu": {"dev-1:ubuntu"}}) || len(problems) != 2 {
+		t.Fatalf("want=%v problems=%v", want, problems)
 	}
 }
 
@@ -298,3 +350,61 @@ type atomicString struct{ v atomic.Value }
 
 func (a *atomicString) Store(s string) { a.v.Store(s) }
 func (a *atomicString) Load() string   { return a.v.Load().(string) }
+
+func TestPrincipalsSyncerMultiServerKeepsFiles(t *testing.T) {
+	var body atomicString
+	body.Store(`{"servers":[{"name":"dev-1","accounts":{"ubuntu":["dev-1:ubuntu"]}}]}`)
+	ca, url := nodeCA(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body.Load())) })
+	dir := filepath.Join(t.TempDir(), "principals")
+	f := filepath.Join(dir, "ubuntu")
+
+	ps := &PrincipalsSyncer{CA: ca, Log: quiet(), URL: url, Dir: dir}
+	if err := ps.Run(context.Background()); err != nil || readFile(t, f) != "dev-1:ubuntu\n" {
+		t.Fatalf("setup: %v", err)
+	}
+	// The CA now answers with two servers while -server is unset: error, files unchanged.
+	body.Store(twoServers)
+	if err := ps.Run(context.Background()); err == nil {
+		t.Fatal("expected an error")
+	}
+	if readFile(t, f) != "dev-1:ubuntu\n" {
+		t.Fatalf("file changed: %q", readFile(t, f))
+	}
+	// -server set to a name that is not listed: error, files unchanged.
+	ps.Server = "nope"
+	if err := ps.Run(context.Background()); err == nil || readFile(t, f) != "dev-1:ubuntu\n" {
+		t.Fatalf("unknown server: err=%v", err)
+	}
+	// -server set properly: only that server's principals.
+	ps.Server = "prod-1"
+	if err := ps.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, f) != "prod-1:ubuntu\n" {
+		t.Fatalf("got %q", readFile(t, f))
+	}
+	if exists(filepath.Join(dir, "onlydev")) {
+		t.Fatal("dev-1 account leaked into a prod-1 node")
+	}
+}
+
+// Low-9: the mismatch is loud on every cycle (ERROR with the listed names and the fix).
+func TestPrincipalsSyncerServerMismatchIsLoudEveryCycle(t *testing.T) {
+	ca, url := nodeCA(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"servers":[{"name":"dev-1","accounts":{"a":["dev-1:a"]}}]}`))
+	})
+	dir := filepath.Join(t.TempDir(), "principals")
+	if _, err := ApplyPrincipals(dir, map[string][]string{"a": {"prod-1:a"}}); err != nil {
+		t.Fatal(err)
+	}
+	ps := &PrincipalsSyncer{CA: ca, Log: quiet(), URL: url, Dir: dir, Server: "prod-1"}
+	for i := 0; i < 3; i++ {
+		err := ps.Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "dev-1") || !strings.Contains(err.Error(), "node_client") || !strings.Contains(err.Error(), "prod-1") {
+			t.Fatalf("cycle %d: %v", i, err)
+		}
+		if readFile(t, filepath.Join(dir, "a")) != "prod-1:a\n" {
+			t.Fatal("files must stay untouched")
+		}
+	}
+}
