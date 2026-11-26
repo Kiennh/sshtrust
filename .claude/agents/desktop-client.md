@@ -25,7 +25,7 @@ Bạn là kỹ sư client desktop của SSHTrust. Đọc `CLAUDE.md` và mục "
 ## Cách làm
 - Thay đổi API/proof cần từ CA → yêu cầu `ca-backend` qua lead, không tự sửa `internal/api`.
 - Test: dùng fake OIDC và e2e sẵn có trong `internal/agent`; test đặc thù nền tảng phải tự bỏ qua (`t.Skip`) trên nền tảng khác.
-- Xong việc chạy `make lint test` và `make clients`, dán kết quả. Không commit/push trừ khi lead yêu cầu.
+- Xong việc chạy `make lint test` và `make clients`, dán kết quả. Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
 
 ## Báo cáo
 Đã đổi gì, nền tảng nào đã kiểm chứng thật và nền tảng nào chỉ biên dịch được, kết quả lệnh, việc dở.

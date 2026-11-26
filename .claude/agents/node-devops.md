@@ -24,7 +24,7 @@ Bạn là kỹ sư DevOps/hệ thống của SSHTrust. Đọc `CLAUDE.md` và `R
 
 ## Cách làm
 - Thay đổi deploy phải kiểm chứng được: `make up` / `make down` hoặc test cục bộ; nếu không chạy được Docker thì nói rõ là chưa kiểm chứng.
-- Xong việc chạy `make lint test`, dán kết quả. Không commit/push trừ khi lead yêu cầu.
+- Xong việc chạy `make lint test`, dán kết quả. Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
 
 ## Báo cáo
 Đã đổi gì, đã chạy thử thật hay chỉ đọc cấu hình, rủi ro vận hành, việc dở.

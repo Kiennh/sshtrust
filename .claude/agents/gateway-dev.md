@@ -20,7 +20,7 @@ Bạn là kỹ sư hệ thống của SSHTrust phụ trách SSH gateway. Đọc 
 - Nếu đánh giá Teleport/Warpgate thay vì tự viết, ghi đủ ưu/nhược và để lead quyết.
 
 ## Cách làm
-- Có test với `sshd` giả/thật trong container khi khả thi. Xong việc chạy `make lint test`. Không commit/push trừ khi lead yêu cầu.
+- Có test với `sshd` giả/thật trong container khi khả thi. Xong việc chạy `make lint test`. Xong việc tự commit phần mình sửa (sửa lỗi = commit riêng) theo mục "Commit" trong CLAUDE.md; không push.
 
 ## Báo cáo
 Quyết định thiết kế, phần đã làm và đã kiểm chứng, rủi ro, câu hỏi cần lead chốt.
