@@ -214,3 +214,43 @@ func TestHostWarnings(t *testing.T) {
 		t.Fatalf("exact pinned rule warned: %q", w)
 	}
 }
+
+func TestCheckHumanIdentity(t *testing.T) {
+	for _, id := range []*authn.Identity{
+		nil,
+		{Subject: "sa", PreferredUsername: "service-account-sshtrust-node-dev", AuthorizedParty: "sshtrust-node-dev"},
+		{Subject: "sa", PreferredUsername: "service-account-sshtrust-admin", AuthorizedParty: "sshtrust-admin", ClientID: "sshtrust-admin"},
+	} {
+		if err := CheckHumanIdentity(id); !errors.Is(err, ErrServiceAccountToken) {
+			t.Errorf("%+v: err = %v, want ErrServiceAccountToken", id, err)
+		}
+	}
+	for _, id := range []*authn.Identity{
+		{Subject: "u1", PreferredUsername: "kien", AuthorizedParty: "sshtrust-client"},
+		// client_id claim mismatching azp: not a service account of azp.
+		{Subject: "u2", PreferredUsername: "service-account-x", AuthorizedParty: "y"},
+	} {
+		if err := CheckHumanIdentity(id); err != nil {
+			t.Errorf("%+v: %v", id, err)
+		}
+	}
+}
+
+func TestCheckProvisionableNodeClient(t *testing.T) {
+	c := &Config{Hosts: []HostRule{
+		{Client: "sshtrust-node-prod", Hostnames: []string{"*.prod.evg.internal"}},
+		{Client: "sshtrust-node-db1", Subject: "sa-db1", Hostnames: []string{"db1.prod.evg.internal"}},
+		{Client: "mixed", Subject: "s", Hostnames: []string{"a.evg.internal"}},
+		{Client: "mixed", Hostnames: []string{"b.evg.internal"}},
+	}}
+	for _, bad := range []string{"sshtrust-node-prod", "SSHTrust-Node-Prod", "mixed"} {
+		if err := c.CheckProvisionableNodeClient(bad); !errors.Is(err, ErrNodeClientHostRule) {
+			t.Errorf("%s: err = %v", bad, err)
+		}
+	}
+	for _, ok := range []string{"sshtrust-node-db1", "sshtrust-node-new", "sshtrust-node-prod2"} {
+		if err := c.CheckProvisionableNodeClient(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/ca"
 	"github.com/evgcorp/sshtrust/internal/config"
+	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 	"github.com/evgcorp/sshtrust/internal/registry"
 	"github.com/evgcorp/sshtrust/internal/server"
 )
@@ -87,6 +88,25 @@ func main() {
 			log.Warn("node_dist_dir unavailable: /dl/* will answer 404 until it exists", "dir", cfg.NodeDistDir)
 		}
 		log.Info("node install enabled", "script", cfg.PublicURL+"/install.sh")
+	}
+	if cfg.NodeClientProvisioning() {
+		p := cfg.Keycloak.Provisioner
+		kc, err := keycloakadmin.New(keycloakadmin.Config{
+			Issuer: cfg.Keycloak.Issuer, TokenURL: cfg.TokenURL(), ClientID: p.ClientID,
+			ClientSecretFile: p.ClientSecretFile, Audience: cfg.Keycloak.Audience, Log: log,
+		})
+		if err != nil {
+			fatal(log, "keycloak provisioner", err)
+		}
+		srv.NodeClients = kc
+		// Loose permissions only warn (also on every token fetch): Kubernetes
+		// secret volumes default to 0644 and Docker bind mounts keep host modes.
+		if warn, err := keycloakadmin.CheckSecretFile(p.ClientSecretFile); err != nil {
+			log.Warn("creating node clients will fail until the provisioner secret file is readable", "file", p.ClientSecretFile, "err", err)
+		} else if warn != "" {
+			log.Warn("keycloak provisioner: "+warn, "file", p.ClientSecretFile)
+		}
+		log.Info("node client provisioning enabled", "provisioner", p.ClientID)
 	}
 	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
 		fatal(log, "seed", err)

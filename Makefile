@@ -95,14 +95,31 @@ real-config:
 	  case "$$ADMIN_PUBLIC_URL" in https://*) ;; *) echo "CẢNH BÁO: ADMIN_PUBLIC_URL không phải https (chỉ nên dùng http cho thử nghiệm cục bộ)." >&2;; esac; \
 	  corsx=", \"$$ADMIN_PUBLIC_URL\""; \
 	fi; \
+	puburl="http://localhost:8443"; \
+	if [ -n "$${CA_PUBLIC_URL:-}" ]; then \
+	  echo "$$CA_PUBLIC_URL" | grep -q -E '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$$' || { echo "CA_PUBLIC_URL phải có dạng https://host[:port] (origin, không có đường dẫn hay '/' cuối)."; exit 1; }; \
+	  case "$$CA_PUBLIC_URL" in \
+	    https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*) puburl="$$CA_PUBLIC_URL";; \
+	    *) echo "Bỏ qua CA_PUBLIC_URL=$$CA_PUBLIC_URL cho ca.yaml (http chỉ hợp lệ với localhost/127.0.0.1); public_url giữ $$puburl." >&2;; \
+	  esac; \
+	fi; \
+	pid="$${PROVISIONER_CLIENT_ID:-}"; psec="$${PROVISIONER_CLIENT_SECRET:-}"; \
+	if [ -n "$$pid" ] || [ -n "$$psec" ]; then \
+	  { [ -n "$$pid" ] && [ -n "$$psec" ]; } || { echo "PROVISIONER_CLIENT_ID và PROVISIONER_CLIENT_SECRET phải đặt cùng nhau (hoặc bỏ trống cả hai)."; exit 1; }; \
+	  echo "$$pid" | grep -q -E '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$$' || { echo "PROVISIONER_CLIENT_ID không hợp lệ (chữ, số, . _ -)."; exit 1; }; \
+	  [ "$$pid" != "$$aud" ] || { echo "PROVISIONER_CLIENT_ID không được trùng audience ($$aud)."; exit 1; }; \
+	  mkdir -p deploy/dev-secrets; \
+	  ( umask 077; printf '%s' "$$psec" > deploy/dev-secrets/keycloak-provisioner.secret ); \
+	fi; \
 	mkdir -p deploy/.generated; \
 	sed -e "s|^  issuer: .*|  issuer: \"$$KEYCLOAK_ISSUER\"|" \
 	    -e "s|^cors_origins: \[\([^]]*\)\].*|cors_origins: [\1$$corsx]|" \
+	    -e "s|^public_url: .*|public_url: \"$$puburl\"|" \
 	    -e "s|^  audience: .*|  audience: \"$$aud\"|" \
 	    -e "s|^admin_group: [^ #]*|admin_group: \"$$adm\"|" \
 	    -e "s|^  group_prefix: .*|  group_prefix: \"$$pfx\"|" \
 	    configs/ca.dev.yaml \
-	  | awk '/^seed:/ { skip = 1; next } skip && /^[^ \t#]/ { skip = 0 } !skip' \
+	  | awk -v pid="$$pid" '/^seed:/ { skip = 1; next } skip && /^[^ \t#]/ { skip = 0 } !skip { print } !skip && pid != "" && /^  audience:/ { print "  provisioner:"; print "    client_id: \"" pid "\""; print "    client_secret_file: /secrets/keycloak-provisioner.secret" }' \
 	  > deploy/.generated/ca.yaml.tmp; \
 	if grep -q -E '^[[:space:]]*(seed:|servers:|grants:|enabled: true)' deploy/.generated/ca.yaml.tmp; then \
 	  echo "ca.yaml sinh ra vẫn còn mục seed dev; dừng (không ghi deploy/.generated/ca.yaml)."; exit 1; fi; \

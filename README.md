@@ -48,7 +48,7 @@ bin/sshtrust admin devices approve <device-id>
 bin/sshtrust connect          # chọn server
 ```
 
-`make up` sinh khóa CA dev, sinh `deploy/.generated/ca.yaml` từ `configs/ca.dev.yaml` + `.env` (issuer, audience, nhóm; bỏ dữ liệu seed dev) rồi chạy compose với `--env-file .env`. Chạy compose bằng tay thì phải truyền `--env-file`: `docker compose --env-file .env -f deploy/docker-compose.yml ...`. `make down` dừng và xóa dữ liệu. `make up TUNNEL=quick` hoặc `CLOUDFLARE_TUNNEL_TOKEN` trong `.env` bật Cloudflare Tunnel (`deploy/README-tunnel.md`). `make up-real` là bí danh cũ của `make up`.
+`make up` sinh khóa CA dev, sinh `deploy/.generated/ca.yaml` từ `configs/ca.dev.yaml` + `.env` (issuer, audience, nhóm, `public_url` từ `CA_PUBLIC_URL` nếu là https hoặc localhost; bỏ dữ liệu seed dev) rồi chạy compose với `--env-file .env`. Chạy compose bằng tay thì phải truyền `--env-file`: `docker compose --env-file .env -f deploy/docker-compose.yml ...`. `make down` dừng và xóa dữ liệu. `make up TUNNEL=quick` hoặc `CLOUDFLARE_TUNNEL_TOKEN` trong `.env` bật Cloudflare Tunnel (`deploy/README-tunnel.md`). `make up-real` là bí danh cũ của `make up`.
 
 Điều kiện trên Keycloak thật (không có gì được tạo tự động; `deploy/keycloak/evg-dev-realm.json` không còn được compose dùng, chỉ giữ làm mẫu realm để import tay):
 
@@ -81,6 +81,10 @@ Admin (nhóm `/sshtrust/admins`) quản lý ở hai nơi:
 | CLI | `sshtrust admin servers add --name sshd-1 --host localhost --port 2222 --env dev --account ubuntu-dev`<br>`sshtrust admin grant add --server sshd-1 --account ubuntu-dev --user kien --expires 8h`<br>`sshtrust admin grant rm <id>`, `sshtrust admin devices approve <id>`, `sshtrust admin access <user>` |
 
 Ví dụ trong tài liệu dùng server `sshd-1` (profile `sshd` tùy chọn) và account `ubuntu-dev`: tạo chúng và quyền tương ứng qua portal/CLI vì stack dev với Keycloak thật không có seed.
+
+### Tự tạo client Keycloak cho node (tùy chọn, mặc định tắt)
+
+Nếu cấu hình `keycloak.provisioner` (`client_id`, `client_secret_file`), tạo server trong portal sẽ khiến CA tạo client Keycloak cho node qua Admin API (và xóa khi xóa server); secret chỉ hiện một lần. Cần một client riêng: confidential, chỉ bật Service accounts, service-account role DUY NHẤT `realm-management/manage-clients`, secret trong file root 0600 mount vào CA. Cảnh báo: `manage-clients` rộng (sửa được mọi client trong realm) nên nên dùng realm riêng hoặc fine-grained admin permissions và theo dõi admin events; proxy không được log response body của `POST /v1/admin/servers`. Client ID đã tồn tại thì 409 (không nhận client có sẵn); xóa server chỉ xóa client do SSHTrust tạo (attribute `sshtrust_server_id`); đổi hoặc xóa `node_client` ở server (PUT) sẽ xóa client cũ nếu nó do SSHTrust tạo cho chính server đó (không bao giờ xóa client tạo tay; Keycloak lỗi thì client cũ còn hiệu lực cho tới khi xóa tay); file secret của provisioner quyền rộng chỉ bị cảnh báo, không bị từ chối. Dev: đặt `PROVISIONER_CLIENT_ID`/`PROVISIONER_CLIENT_SECRET` trong `.env`. Hướng dẫn đầy đủ: `deploy/README-node.md` (mục "Tự tạo client Keycloak cho node").
 
 ### Log truy cập
 

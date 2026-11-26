@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 	"github.com/evgcorp/sshtrust/internal/policy"
 )
 
@@ -26,6 +27,14 @@ type CA struct {
 	Keycloak struct {
 		Issuer   string `yaml:"issuer"`   // https://sso.evgcorp.net/realms/<company-realm>
 		Audience string `yaml:"audience"` // sshtrust-ca
+		// Provisioner: optional dedicated Keycloak client (service account
+		// with only realm-management/manage-clients) the CA uses to create
+		// and delete the clients of sshtrust-node. Both fields empty =
+		// feature off. The secret file is read on every token fetch.
+		Provisioner struct {
+			ClientID         string `yaml:"client_id"`
+			ClientSecretFile string `yaml:"client_secret_file"`
+		} `yaml:"provisioner"`
 	} `yaml:"keycloak"`
 
 	Database struct {
@@ -69,8 +78,10 @@ type CA struct {
 
 	// PublicURL: public base URL of the CA (https, no trailing '/'), e.g.
 	// "https://ca.evgcorp.net". It is embedded into the node install script
-	// served at GET /install.sh. Empty = /install.sh and /dl/* are disabled
-	// (404). http is accepted only for localhost/127.0.0.1 (dev).
+	// served at GET /install.sh and in the one-time install URLs
+	// <public_url>/i/<token> (which also need keycloak.provisioner). Empty =
+	// /install.sh, /i/* and /dl/* are disabled (404). http is accepted only
+	// for localhost/127.0.0.1 (dev).
 	PublicURL string `yaml:"public_url"`
 	// NodeDistDir: absolute directory holding the files served at
 	// GET /dl/{name} (sshtrust-node-linux-amd64, sshtrust-node-linux-arm64,
@@ -83,7 +94,7 @@ type CA struct {
 	// X-Forwarded-For): behind a proxy that hides client IPs all clients
 	// share one budget, so limit at the proxy/LB instead.
 	RateLimits struct {
-		// InstallPerMinute: GET /install.sh and /dl/SHA256SUMS (default 120).
+		// InstallPerMinute: GET /install.sh, /i/{token} and /dl/SHA256SUMS (default 120).
 		InstallPerMinute int `yaml:"install_per_minute"`
 		// NodeBinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (default 10).
 		NodeBinaryPerMinute int `yaml:"node_binary_per_minute"`
@@ -171,6 +182,8 @@ func (c *CA) expandEnv() error {
 		{"tls.key", &c.TLS.Key},
 		{"keycloak.issuer", &c.Keycloak.Issuer},
 		{"keycloak.audience", &c.Keycloak.Audience},
+		{"keycloak.provisioner.client_id", &c.Keycloak.Provisioner.ClientID},
+		{"keycloak.provisioner.client_secret_file", &c.Keycloak.Provisioner.ClientSecretFile},
 		{"database.dsn", &c.Database.DSN},
 		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
 		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
@@ -212,6 +225,37 @@ func (c *CA) Warnings() []string {
 		}
 	}
 	return w
+}
+
+// NodeClientProvisioning reports whether keycloak.provisioner is configured.
+func (c *CA) NodeClientProvisioning() bool {
+	return c.Keycloak.Provisioner.ClientID != "" || c.Keycloak.Provisioner.ClientSecretFile != ""
+}
+
+// provisionerClientRe: Keycloak client ID of the provisioner.
+var provisionerClientRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+func (c *CA) validateProvisioner() error {
+	p := c.Keycloak.Provisioner
+	if !c.NodeClientProvisioning() {
+		return nil
+	}
+	if p.ClientID == "" || p.ClientSecretFile == "" {
+		return fmt.Errorf("keycloak.provisioner: cần cả client_id và client_secret_file (hoặc bỏ cả hai để tắt tính năng tự tạo client cho node)")
+	}
+	if !provisionerClientRe.MatchString(p.ClientID) {
+		return fmt.Errorf("keycloak.provisioner.client_id %q không hợp lệ: cần khớp %s", p.ClientID, provisionerClientRe)
+	}
+	if p.ClientID == c.Keycloak.Audience {
+		return fmt.Errorf("keycloak.provisioner.client_id không được trùng keycloak.audience: dùng một client riêng chỉ có quyền manage-clients")
+	}
+	if !filepath.IsAbs(p.ClientSecretFile) || strings.ContainsAny(p.ClientSecretFile, "\x00\n\r") {
+		return fmt.Errorf("keycloak.provisioner.client_secret_file phải là đường dẫn tuyệt đối")
+	}
+	if _, err := keycloakadmin.AdminBaseURL(c.Keycloak.Issuer); err != nil {
+		return fmt.Errorf("keycloak.issuer %q (bắt buộc hợp lệ khi bật keycloak.provisioner): %w", c.Keycloak.Issuer, err)
+	}
+	return nil
 }
 
 // TokenURL is the Keycloak token endpoint derived from keycloak.issuer.
@@ -276,6 +320,9 @@ func (c *CA) Validate() error {
 			MinAuditRetentionDays, MaxAuditRetentionDays, d)
 	}
 	if err := c.Policy.Validate(); err != nil {
+		return err
+	}
+	if err := c.validateProvisioner(); err != nil {
 		return err
 	}
 	if !c.Seed.Enabled && (len(c.Seed.Servers) > 0 || len(c.Seed.Grants) > 0) {

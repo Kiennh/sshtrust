@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/evgcorp/sshtrust/deploy"
+	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 )
 
 // NodeInstall configures GET /install.sh and GET /dl/{name}, which let an
@@ -23,6 +24,11 @@ import (
 // /v1/ca/user.pub). URLs come from config only, never from Host or
 // X-Forwarded-* headers, so a client cannot make the CA serve a script that
 // points elsewhere.
+//
+// The one-time install session (POST /v1/admin/servers/{id}/install-sessions,
+// GET /i/{token}, see installsession.go) serves the same template with the
+// node client ID, server name and a freshly rotated secret embedded; it also
+// needs PublicURL and keycloak.provisioner (Server.NodeClients).
 type NodeInstall struct {
 	PublicURL string // e.g. https://ca.evgcorp.net (no trailing '/')
 	TokenURL  string // <keycloak.issuer>/protocol/openid-connect/token
@@ -49,16 +55,44 @@ const (
 	phCAURL    = "@@CA_URL@@"
 	phTokenURL = "@@TOKEN_URL@@"
 	phUserCAFP = "@@USER_CA_FP@@"
+	// Filled only by the one-time install session (GET /i/{token}); the
+	// generic /install.sh leaves them in place and the script treats a value
+	// starting with "@@" as unset.
+	phClientID     = "@@CLIENT_ID@@"
+	phServer       = "@@SERVER@@"
+	phClientSecret = "@@CLIENT_SECRET@@"
 )
 
-// renderInstallScript replaces the three placeholders in tmpl. Every value
-// must match scriptSafe and every placeholder must be present; otherwise it
-// returns an error and nothing must be served.
-func renderInstallScript(tmpl, caURL, tokenURL, userCAFP string) (string, error) {
-	pairs := []struct{ ph, v string }{{phCAURL, caURL}, {phTokenURL, tokenURL}, {phUserCAFP, userCAFP}}
-	args := make([]string, 0, 2*len(pairs))
-	for _, p := range pairs {
-		if !scriptSafe.MatchString(p.v) {
+// Strict patterns for the install session values, checked right before
+// embedding (never trust stored data). None allows '@', quotes, '$', '`',
+// '\', whitespace or '/'. The client ID pattern is keycloakadmin's, so a
+// session is refused at creation (409) for any client the rotation would
+// refuse later.
+var (
+	installClientIDRe = regexp.MustCompile(keycloakadmin.ClientIDPattern)
+	installServerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	installSecretRe   = regexp.MustCompile(`^[A-Za-z0-9._~+=-]{16,256}$`)
+)
+
+// scriptValue is one placeholder and the value replacing it. secret values
+// never appear in errors.
+type scriptValue struct {
+	ph, v  string
+	re     *regexp.Regexp
+	secret bool
+}
+
+// renderScript replaces every placeholder of vals in tmpl in a single pass
+// (substituted values are never rescanned). Every value must match its
+// pattern and every placeholder must be present; otherwise it returns an
+// error and nothing must be served.
+func renderScript(tmpl string, vals []scriptValue) (string, error) {
+	args := make([]string, 0, 2*len(vals))
+	for _, p := range vals {
+		if !p.re.MatchString(p.v) {
+			if p.secret {
+				return "", fmt.Errorf("install script: unsafe value for %s (%d bytes)", p.ph, len(p.v))
+			}
 			return "", fmt.Errorf("install script: unsafe value for %s: %q", p.ph, p.v)
 		}
 		if !strings.Contains(tmpl, p.ph) {
@@ -66,8 +100,39 @@ func renderInstallScript(tmpl, caURL, tokenURL, userCAFP string) (string, error)
 		}
 		args = append(args, p.ph, p.v)
 	}
-	// Single pass: substituted values are never rescanned.
 	return strings.NewReplacer(args...).Replace(tmpl), nil
+}
+
+func baseScriptValues(caURL, tokenURL, userCAFP string) []scriptValue {
+	return []scriptValue{
+		{ph: phCAURL, v: caURL, re: scriptSafe},
+		{ph: phTokenURL, v: tokenURL, re: scriptSafe},
+		{ph: phUserCAFP, v: userCAFP, re: scriptSafe},
+	}
+}
+
+// renderInstallScript renders the generic /install.sh: the three public
+// placeholders only; @@CLIENT_ID@@, @@SERVER@@ and @@CLIENT_SECRET@@ stay.
+func renderInstallScript(tmpl, caURL, tokenURL, userCAFP string) (string, error) {
+	return renderScript(tmpl, baseScriptValues(caURL, tokenURL, userCAFP))
+}
+
+// renderSessionScript renders the script of a one-time install session: all
+// six placeholders, with the node client credentials embedded.
+func renderSessionScript(tmpl, caURL, tokenURL, userCAFP, clientID, server, secret string) (string, error) {
+	return renderScript(tmpl, append(baseScriptValues(caURL, tokenURL, userCAFP),
+		scriptValue{ph: phClientID, v: clientID, re: installClientIDRe},
+		scriptValue{ph: phServer, v: server, re: installServerRe},
+		scriptValue{ph: phClientSecret, v: secret, re: installSecretRe, secret: true},
+	))
+}
+
+// installTemplate is the install script template in use.
+func (n NodeInstall) installTemplate() string {
+	if n.Script == "" {
+		return deploy.InstallNodeScript
+	}
+	return n.Script
 }
 
 func (s *Server) installScript(w http.ResponseWriter, r *http.Request) {
@@ -79,11 +144,7 @@ func (s *Server) installScript(w http.ResponseWriter, r *http.Request) {
 	if s.rateLimited(w, s.lim.install, "install.sh", ipKey(r)) {
 		return
 	}
-	tmpl := n.Script
-	if tmpl == "" {
-		tmpl = deploy.InstallNodeScript
-	}
-	body, err := renderInstallScript(tmpl, n.PublicURL, n.TokenURL, ssh.FingerprintSHA256(s.Issuer.UserCAPublicKey()))
+	body, err := renderInstallScript(n.installTemplate(), n.PublicURL, n.TokenURL, ssh.FingerprintSHA256(s.Issuer.UserCAPublicKey()))
 	if err != nil {
 		s.internal(w, err)
 		return

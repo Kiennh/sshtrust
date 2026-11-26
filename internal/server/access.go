@@ -116,6 +116,13 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
+	if err := s.checkProvisionRequest(&req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	// The response may carry a one-time secret; no cache may keep it. Set
+	// before any write so error responses carry it too.
+	w.Header().Set("Cache-Control", "no-store")
 	sv.ID = registry.NewID()
 	sv.CreatedAt, sv.UpdatedAt = s.Now(), s.Now()
 	if err := s.Store.CreateServer(r.Context(), sv); err != nil {
@@ -129,10 +136,20 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Database first (unique name/node_client checks), then Keycloak; a
+	// Keycloak failure rolls the row back.
+	var secret string
+	if req.ProvisionNodeClient {
+		var ok bool
+		if secret, ok = s.provisionNodeClient(w, r, sv); !ok {
+			return
+		}
+	}
+	// Never put the secret in audit detail (it is also logged).
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID,
 		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "port": sv.Port, "env": sv.Env,
-			"accounts": sv.Accounts, "node_client": sv.NodeClient}})
-	writeJSON(w, http.StatusCreated, toServerResponse(sv))
+			"accounts": sv.Accounts, "node_client": sv.NodeClient, "provisioned_node_client": req.ProvisionNodeClient}})
+	writeJSON(w, http.StatusCreated, api.ServerCreateResponse{ServerResponse: toServerResponse(sv), NodeClientSecret: secret})
 }
 
 // pathID returns the {id} path value, or writes 404 if it cannot be an ID.
@@ -169,6 +186,10 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	var req api.ServerRequest
 	if err := decodeStrict(w, r, &req); err != nil {
 		badRequest(w, err)
+		return
+	}
+	if req.ProvisionNodeClient {
+		writeErr(w, http.StatusBadRequest, "provision_node_client chỉ dùng khi tạo server; sửa node_client không tạo client mới trên Keycloak")
 		return
 	}
 	upd, err := serverFromRequest(&req)
@@ -215,9 +236,19 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	ev.Detail["removed_accounts"], ev.Detail["revoked_accounts"], ev.Detail["revoked_certs"] =
 		res.RemovedAccounts, res.RevokedAccounts, res.RevokedCerts
 	addCascade(ev.Detail, res.DeletedGrants)
+	// node_client changed or cleared: best-effort removal of the old client,
+	// only if SSHTrust created it for this server. A new node_client is never
+	// created or adopted here.
+	var removed bool
+	var note string
+	if cur.NodeClient != "" && cur.NodeClient != upd.NodeClient && s.NodeClients != nil {
+		removed, note = s.removeNodeClient(r, cur)
+		ev.Detail["old_node_client_removed"], ev.Detail["old_node_client_note"] = removed, note
+	}
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.ServerUpdateResponse{
 		Server: toServerResponse(upd), RemovedAccounts: res.RemovedAccounts, RevokedCerts: res.RevokedCerts,
+		OldNodeClientRemoved: removed, OldNodeClientNote: note,
 	})
 }
 
@@ -240,8 +271,15 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 	ev.Detail = map[string]any{"hostname": sv.Hostname, "env": sv.Env, "accounts": sv.Accounts,
 		"node_client": sv.NodeClient, "revoked_certs": res.RevokedCerts}
 	addCascade(ev.Detail, res.DeletedGrants)
+	// After the deletion and revocation committed: best-effort cleanup of
+	// the Keycloak client SSHTrust created for this server.
+	removed, note := s.removeNodeClient(r, sv)
+	if s.NodeClients != nil && sv.NodeClient != "" {
+		ev.Detail["node_client_removed"], ev.Detail["node_client_note"] = removed, note
+	}
 	_ = s.audit(r, ev)
-	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: res.RevokedCerts})
+	writeJSON(w, http.StatusOK, api.ServerDeleteResponse{RevokedCerts: res.RevokedCerts,
+		NodeClientRemoved: removed, NodeClientNote: note})
 }
 
 func nodeClientInUseMsg(client string) string {

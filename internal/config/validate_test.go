@@ -74,3 +74,44 @@ func TestShippedConfigsLoad(t *testing.T) {
 		}
 	}
 }
+
+func TestKeycloakProvisioner(t *testing.T) {
+	c, err := loadBody(t, "")
+	if err != nil || c.NodeClientProvisioning() {
+		t.Fatalf("default must be off: %v", err)
+	}
+	t.Setenv("PROV_SECRET_FILE", "/run/secrets/prov")
+	c, err = loadBody(t, "  provisioner:\n    client_id: sshtrust-provisioner\n    client_secret_file: ${PROV_SECRET_FILE}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.NodeClientProvisioning() || c.Keycloak.Provisioner.ClientSecretFile != "/run/secrets/prov" {
+		t.Fatalf("provisioner = %+v", c.Keycloak.Provisioner)
+	}
+	for _, body := range []string{
+		"  provisioner:\n    client_id: sshtrust-provisioner\n",
+		"  provisioner:\n    client_secret_file: /run/secrets/prov\n",
+		"  provisioner:\n    client_id: \"bad id\"\n    client_secret_file: /run/secrets/prov\n",
+		"  provisioner:\n    client_id: \"x;rm\"\n    client_secret_file: /run/secrets/prov\n",
+		"  provisioner:\n    client_id: sshtrust-ca\n    client_secret_file: /run/secrets/prov\n",
+		"  provisioner:\n    client_id: sshtrust-provisioner\n    client_secret_file: relative/prov\n",
+		"  provisioner:\n    client_id: sshtrust-provisioner\n    client_secret_file: ${PROV_UNSET_VAR}\n",
+	} {
+		if _, err := loadBody(t, body); err == nil {
+			t.Errorf("accepted %q", body)
+		}
+	}
+	// The provisioner secret travels to the issuer host: http only for loopback.
+	for issuer, ok := range map[string]bool{
+		"https://sso.example.test/realms/corp": true,
+		"http://localhost:8080/realms/dev":     true,
+		"http://keycloak:8080/realms/dev":      false,
+		"https://sso.example.test/":            false,
+	} {
+		p := filepath.Join(t.TempDir(), "ca.yaml")
+		os.WriteFile(p, []byte("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  provisioner:\n    client_id: p\n    client_secret_file: /s\n"), 0o600)
+		if _, err := Load(p); (err == nil) != ok {
+			t.Errorf("issuer %s: err=%v, want ok=%v", issuer, err, ok)
+		}
+	}
+}

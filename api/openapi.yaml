@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.2.0
+  version: 0.2.3
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -36,7 +36,9 @@ info:
     (đọc được khi xuất CSV audit).
 
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
-    (mọi endpoint `/v1/admin/*`).
+    (mọi endpoint `/v1/admin/*`). Token service account (client_credentials, `preferred_username =
+    service-account-<azp>`) chỉ dùng được ở `/v1/node/*` và `/v1/hosts/sign`; ở `/v1/admin/*`, `/v1/devices*`,
+    `/v1/ssh/sign`, `/v1/servers`, `/v1/audit/me` ⇒ 403.
 servers:
   - url: https://sshtrust.evgcorp.net
 components:
@@ -153,6 +155,19 @@ components:
             Keycloak client ID (azp) của sshtrust-node phục vụ server; rỗng = chưa gán.
             Mỗi node_client chỉ gắn một server (khác rỗng thì duy nhất; trùng ⇒ 409): nếu dùng chung,
             node sẽ gộp principal của nhiều server vào cùng file account.
+            PUT không bao giờ tạo client trên Keycloak. Khi tính năng tự tạo client bật và PUT đổi/xóa node_client,
+            CA xóa (best-effort) client cũ chỉ nếu nó mang sshtrust_server_id = id server này (xem ServerUpdateResponse).
+        provision_node_client:
+          type: boolean
+          default: false
+          description: >
+            Chỉ POST. true ⇒ CA tạo client Keycloak tên node_client cho sshtrust-node (confidential,
+            chỉ service account, có audience mapper tới keycloak.audience, đánh dấu thuộc tính
+            sshtrust_server_id = id server) và trả secret **một lần** trong node_client_secret.
+            Cần tính năng bật (GET /v1/admin/features → node_client_provisioning), node_client khác rỗng, và
+            node_client không trùng (không phân biệt hoa thường) client của mục policy.hosts nào không ghim subject;
+            nếu không ⇒ 400. Client cùng tên đã có trên Keycloak ⇒ 409 (không bao giờ dùng lại/ghi đè).
+            PUT gửi true ⇒ 400.
       example: { name: sshd-1, hostname: localhost, port: 2222, env: dev, description: "sshd dev", accounts: [ubuntu-dev], node_client: sshtrust-node-dev }
     Server:
       type: object
@@ -168,6 +183,64 @@ components:
         node_client: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ServerCreateResponse:
+      description: >
+        Server vừa tạo. node_client_secret chỉ có khi provision_node_client=true: secret của client
+        Keycloak vừa tạo, trả **duy nhất một lần** (CA không lưu, không ghi log/audit; phản hồi có
+        Cache-Control: no-store). Mất secret ⇒ tạo lại secret trên Keycloak (Regenerate).
+      allOf:
+        - $ref: "#/components/schemas/Server"
+        - type: object
+          properties:
+            node_client_secret: { type: string }
+    ServerDeleteResponse:
+      type: object
+      required: [revoked_certs, node_client_removed]
+      properties:
+        revoked_certs: { type: integer, format: int64, description: "Số cert vừa đưa vào KRL" }
+        node_client_removed:
+          type: boolean
+          description: >
+            true ⇒ CA đã xóa client Keycloak của server (chỉ client mang sshtrust_server_id = id server này,
+            tức do SSHTrust tạo cho chính server này; client tạo tay không bao giờ bị xóa). Luôn false khi tính
+            năng tắt hoặc server không có node_client.
+        node_client_note:
+          type: string
+          description: "Giải thích ngắn kết quả xử lý client Keycloak (chỉ có khi tính năng bật và server có node_client)"
+    Features:
+      type: object
+      required: [node_client_provisioning]
+      properties:
+        node_client_provisioning: { type: boolean, description: "keycloak.provisioner đã cấu hình: POST /v1/admin/servers nhận provision_node_client=true" }
+        public_url:
+          type: string
+          description: >-
+            public_url đã cấu hình của CA (origin phục vụ /install.sh, không có '/' cuối), ví dụ
+            https://ca.evgcorp.net. Vắng mặt khi tính năng cài node tắt. Portal dựng lệnh cài node từ URL này,
+            không dùng URL CA phía trình duyệt.
+        install_sessions:
+          type: boolean
+          description: >-
+            true khi dùng được phiên cài một lần (POST /v1/admin/servers/{id}/install-sessions):
+            keycloak.provisioner đã bật VÀ public_url đã cấu hình.
+    InstallSessionRequest:
+      type: object
+      additionalProperties: false
+      description: "Body tùy chọn (bỏ trống hoặc {} = mặc định)."
+      properties:
+        ttl_seconds: { type: integer, minimum: 60, maximum: 3600, default: 900, description: "Thời hạn của URL cài; 0/bỏ trống = 900; ngoài 60..3600 ⇒ 400" }
+    InstallSessionResponse:
+      type: object
+      required: [command, install_url, expires_at, ttl_seconds]
+      description: >
+        Trả **duy nhất một lần** (Cache-Control: no-store). install_url chứa token bí mật dùng một lần
+        (32 byte ngẫu nhiên, base64url 43 ký tự); CA chỉ lưu SHA-256 của token, không ghi token vào log/audit.
+        Ai có URL trước khi hết hạn đều lấy được client secret của node: chỉ dán lệnh lên đúng máy chủ.
+      properties:
+        command: { type: string, description: "curl -fsSL <install_url> | sudo bash", example: "curl -fsSL https://ca.evgcorp.net/i/3q2-7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA | sudo bash" }
+        install_url: { type: string, description: "<public_url>/i/<token>" }
+        expires_at: { type: string, format: date-time }
+        ttl_seconds: { type: integer }
     ServerUpdateResponse:
       type: object
       required: [server, removed_accounts, revoked_certs]
@@ -175,6 +248,12 @@ components:
         server: { $ref: "#/components/schemas/Server" }
         removed_accounts: { type: array, items: { type: string } }
         revoked_certs: { type: integer, format: int64, description: "Số cert vừa đưa vào KRL" }
+        old_node_client_removed:
+          type: boolean
+          description: "true ⇒ CA đã xóa client Keycloak cũ (do SSHTrust tạo cho chính server này) vì PUT đổi/xóa node_client"
+        old_node_client_note:
+          type: string
+          description: "Chỉ có khi tính năng bật và node_client đổi/xóa: giải thích kết quả xử lý client cũ"
     RevocationResponse:
       type: object
       required: [revoked_certs]
@@ -320,7 +399,8 @@ components:
         action:
           type: string
           enum: [device.enroll, device.approve, device.revoke, cert.issue, cert.deny, host_cert.issue, host_cert.deny,
-                 server.create, server.update, server.delete, grant.create, grant.delete, user.revoke, ssh.login, ssh.login_failed]
+                 server.create, server.update, server.delete, grant.create, grant.delete, user.revoke, ssh.login, ssh.login_failed,
+                 install_session.create, install_session.consume]
         result: { type: string, enum: [ok, denied, error] }
         actor_sub: { type: string, description: "Người/service account thực hiện; với node event là service account của node" }
         actor_username: { type: string }
@@ -349,7 +429,10 @@ components:
             revoked_certs; grant.*: subject_type, subject, expires_at, reason, revoked_certs;
             ssh.*: key_id, ca_fingerprint, ca_fingerprint_ok, cert_valid_at_login; khi verified: principal_ok, cert_revoked;
             khi chưa verified: claimed_user, claimed_device. server.update/delete: deleted_grants (số grant bị xóa theo),
-            deleted_grant_ids (khi ≤ 20). Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
+            deleted_grant_ids (khi ≤ 20). install_session.create (target_type server): session_id, node_client, ttl_seconds,
+            expires_at, superseded (số phiên chưa dùng bị thay). install_session.consume (target_type server, không có actor,
+            remote_addr = IP máy lấy script): session_id, node_client; result=error kèm reason/error khi thất bại.
+            Không bao giờ chứa token phiên hay client secret. Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
             Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
             Sự kiện tạo bởi seed có source "seed".
     AuditPage:
@@ -423,7 +506,7 @@ components:
     TooManyRequests:
       description: >
         Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút) hoặc theo IP
-        (IPv6: theo /64; /install.sh và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
+        (IPv6: theo /64; /install.sh, /i/{token} và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
         bằng rate_limits.install_per_minute và rate_limits.node_binary_per_minute). Giới hạn đếm
         trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
         IP lấy từ kết nối TCP, không tin X-Forwarded-For: sau proxy TLS/tunnel không giữ IP thật, mọi client
@@ -452,6 +535,33 @@ paths:
         "404": { description: Tính năng cài node bị tắt (không có public_url) }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "500": { description: Cấu hình/template không an toàn để nhúng vào script; không phục vụ }
+  /i/{token}:
+    get:
+      summary: Script cài sshtrust-node của phiên cài một lần (curl -fsSL <public_url>/i/<token> | sudo bash)
+      description: >
+        Công khai, không cần token Keycloak: token trong đường dẫn (tạo bởi POST /v1/admin/servers/{id}/install-sessions)
+        là bí mật dùng MỘT lần. Token sai định dạng (khác 43 ký tự base64url) ⇒ 404 mà không tra DB. Token hợp lệ: CA đánh
+        dấu phiên đã dùng một cách nguyên tử (hai request đồng thời chỉ một thành công), rồi tạo lại (rotate) client secret
+        của node_client trên Keycloak — chỉ khi client mang sshtrust_server_id = id server — và trả script từ cùng
+        template với /install.sh, thay thêm @@CLIENT_ID@@ = node_client, @@SERVER@@ = tên server, @@CLIENT_SECRET@@ =
+        secret mới (mỗi giá trị được kiểm tra chặt ngay trước khi nhúng; sai ⇒ 502, không phát script).
+        Secret cũ của client hết hiệu lực ngay khi lấy script: node đang chạy bằng secret cũ phải cài lại.
+        Phiên không tồn tại, đã dùng, hết hạn, bị thay bởi phiên mới, server đã bị xóa hoặc đổi node_client ⇒ cùng một 404.
+        Tắt (404) khi thiếu public_url hoặc keycloak.provisioner. Giới hạn tần suất theo IP chung với /install.sh.
+        Chỉ GET mới tiêu thụ phiên: mọi method khác (kể cả HEAD, OPTIONS của bộ quét/xem trước link) ⇒ 405 với
+        Allow: GET, không tra DB, phiên vẫn dùng được. Ngay trước khi rotate, CA kiểm tra lại policy.hosts: nếu có mục
+        không ghim subject tin node_client này ⇒ 502, không rotate.
+        Header: Cache-Control no-store, X-Content-Type-Options nosniff, Referrer-Policy no-referrer. Lỗi trả text/plain
+        tiếng Việt ngắn. Ghi audit install_session.consume (không có token/secret).
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" } }
+      responses:
+        "200": { description: script bash có chứa client secret của node, content: { text/x-shellscript: { schema: { type: string } } } }
+        "404": { description: "Phiên không hợp lệ/đã dùng/hết hạn, hoặc tính năng tắt (không phân biệt lý do)", content: { text/plain: { schema: { type: string } } } }
+        "405": { description: "Method khác GET (HEAD, OPTIONS, POST...); không tiêu thụ phiên", headers: { Allow: { schema: { type: string, enum: [GET] } } }, content: { text/plain: { schema: { type: string } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { description: "Lỗi nội bộ; nếu template thiếu chỗ nhúng thông tin node thì phiên chưa bị dùng", content: { text/plain: { schema: { type: string } } } }
+        "502": { description: "Keycloak lỗi, client không còn do SSHTrust quản lý, policy.hosts tin client mà không ghim subject, hoặc giá trị không nhúng an toàn được; phiên đã bị dùng — admin tạo phiên mới", content: { text/plain: { schema: { type: string } } } }
   /dl/{name}:
     get:
       summary: Tải binary sshtrust-node hoặc SHA256SUMS (từ node_dist_dir)
@@ -626,6 +736,14 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/admin/features:
+    get:
+      summary: Tính năng tùy chọn đang bật trên CA (để admin portal ẩn/hiện điều khiển)
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Features" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/admin/servers:
     get:
       summary: Danh sách server, sắp theo name
@@ -635,15 +753,27 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
-      summary: Tạo server
+      summary: Tạo server (tùy chọn tạo luôn client Keycloak cho node)
+      description: >
+        Với provision_node_client=true: CA ghi server vào DB trước (kiểm tra trùng name/node_client như thường),
+        rồi tạo client trên Keycloak; Keycloak lỗi hoặc client đã tồn tại ⇒ CA hoàn tác bản ghi server
+        (thông điệp lỗi nói rõ nếu hoàn tác thất bại). Lỗi giữa chừng ⇒ CA xóa client đã lỡ tạo (chỉ client mang
+        sshtrust_server_id của server này); không xóa được ⇒ thông điệp báo client có thể còn sót lại, audit ghi
+        orphaned_client=true. Server bị xóa/đổi node_client đồng thời trong lúc tạo ⇒ hủy client, 409.
+        Mọi phản hồi có Cache-Control: no-store.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerRequest" } } } }
       responses:
-        "201": { description: created, content: { application/json: { schema: { $ref: "#/components/schemas/Server" } } } }
+        "201":
+          description: created
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/ServerCreateResponse" } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "Trùng name, hoặc node_client đã gắn với server khác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Trùng name, node_client đã gắn với server khác, hoặc (provision_node_client) Keycloak đã có client cùng tên / server bị xóa hoặc sửa đồng thời", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "provision_node_client: không tạo được client trên Keycloak; server đã được hoàn tác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/servers/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     get:
@@ -660,6 +790,9 @@ paths:
         name trong body phải bằng name hiện tại (400 nếu khác). Account bị bỏ ⇒ xóa grant của nó và thu hồi cert mang
         principal đó. Đổi env (bất kỳ chiều nào) hoặc đổi tính nhạy cảm/yêu cầu khóa phần cứng của account ⇒ thu hồi
         cert còn hạn mang principal của account đó. Cập nhật, xóa grant và thu hồi nằm trong cùng một transaction.
+        Không bao giờ tạo client trên Keycloak; provision_node_client=true ⇒ 400. Đổi/xóa node_client khi tính năng
+        bật ⇒ sau khi cập nhật thành công, CA xóa best-effort client cũ chỉ nếu nó mang sshtrust_server_id = id server
+        này (client tạo tay không bao giờ bị xóa); cập nhật vẫn giữ nguyên nếu Keycloak lỗi.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerRequest" } } } }
       responses:
@@ -671,12 +804,40 @@ paths:
         "409": { description: "node_client đã gắn với server khác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     delete:
       summary: Xóa server, mọi grant của nó, và thu hồi cert mang principal của nó (cùng một transaction)
+      description: >
+        Sau khi xóa và thu hồi thành công, nếu tính năng tự tạo client bật: CA xóa client Keycloak node_client
+        chỉ khi nó tồn tại và mang thuộc tính sshtrust_server_id = id server này. Best-effort: Keycloak lỗi
+        thì server vẫn đã bị xóa (node_client_removed=false, xem node_client_note).
       security: [{ keycloak: [] }]
       responses:
-        "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
+        "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/ServerDeleteResponse" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/servers/{id}/install-sessions:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    post:
+      summary: Tạo phiên cài một lần cho node của server (lệnh curl chứa sẵn client ID + secret khi chạy)
+      description: >
+        Điều kiện: public_url đã cấu hình, keycloak.provisioner bật, server có node_client và client đó trên Keycloak mang
+        sshtrust_server_id = id server (tức do CA tạo qua provision_node_client); node_client khớp
+        ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ và không bị mục policy.hosts nào không ghim subject tin (như provision_node_client). Tạo phiên mới ⇒ xóa mọi phiên chưa dùng trước đó của cùng server (mỗi server
+        chỉ một phiên sống); phiên hết hạn quá 24 giờ bị dọn. Secret KHÔNG đổi ở bước này, chỉ đổi khi máy chủ lấy script
+        (GET /i/{token}). Mọi phản hồi có Cache-Control: no-store. Ghi audit install_session.create.
+      security: [{ keycloak: [] }]
+      requestBody: { required: false, content: { application/json: { schema: { $ref: "#/components/schemas/InstallSessionRequest" } } } }
+      responses:
+        "201":
+          description: created
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/InstallSessionResponse" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Chưa cấu hình public_url / chưa bật keycloak.provisioner / server chưa có node_client / client không tồn tại hoặc không do SSHTrust tạo cho server này / tên chứa ký tự không an toàn cho script / policy.hosts tin node_client mà không ghim subject", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "Không kiểm tra được client trên Keycloak", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/grants:
     get:
       summary: Danh sách grant (cả đã hết hạn, xem trường expired), cũ → mới

@@ -54,11 +54,17 @@ type Server struct {
 	// AuditRetention: node events older than this are dropped (0 = keep all).
 	AuditRetention time.Duration
 	// NodeInstall: GET /install.sh and /dl/{name}; zero value = disabled (404).
+	// With NodeClients also set it enables one-time install sessions
+	// (POST /v1/admin/servers/{id}/install-sessions, GET /i/{token}).
 	NodeInstall NodeInstall
 	// Limits: per-replica rate limits (see Limits); zero value = defaults.
 	Limits Limits
-	Log    *slog.Logger
-	Now    func() time.Time
+	// NodeClients creates/deletes Keycloak clients of sshtrust-node
+	// (keycloak.provisioner). nil = feature off: provision_node_client is
+	// rejected and deleting a server never touches Keycloak.
+	NodeClients NodeClientProvisioner
+	Log         *slog.Logger
+	Now         func() time.Time
 
 	lim *limiters
 }
@@ -117,28 +123,38 @@ func (s *Server) Handler() http.Handler {
 	// Public, unauthenticated: node bootstrap (no secrets; see NodeInstall).
 	mux.HandleFunc("GET /install.sh", s.installScript)
 	mux.HandleFunc("GET /dl/{name}", s.download)
+	// Public, unauthenticated: the one-time install session URL. The 256-bit
+	// single-use token in the path is the credential (see installsession.go).
+	mux.HandleFunc("GET /i/{token}", s.installSessionScript)
+	// Every other method (HEAD included) gets 405 from the same handler and
+	// never touches the session.
+	mux.HandleFunc("/i/{token}", s.installSessionScript)
 
-	mux.Handle("POST /v1/devices", s.auth(s.enroll))
-	mux.Handle("GET /v1/devices", s.auth(s.listDevices))
-	mux.Handle("POST /v1/devices/{id}/revoke", s.auth(s.revokeDevice))
-	mux.Handle("POST /v1/ssh/sign", s.auth(s.sign))
+	// User endpoints refuse service-account tokens (s.human); node
+	// endpoints below require them (policy checks in the handlers).
+	mux.Handle("POST /v1/devices", s.auth(s.human(s.enroll)))
+	mux.Handle("GET /v1/devices", s.auth(s.human(s.listDevices)))
+	mux.Handle("POST /v1/devices/{id}/revoke", s.auth(s.human(s.revokeDevice)))
+	mux.Handle("POST /v1/ssh/sign", s.auth(s.human(s.sign)))
 	mux.Handle("POST /v1/hosts/sign", s.auth(s.hostSign))
 
-	mux.Handle("GET /v1/servers", s.auth(s.myServers))
+	mux.Handle("GET /v1/servers", s.auth(s.human(s.myServers)))
 	mux.Handle("GET /v1/node/principals", s.auth(s.nodePrincipals))
 	mux.Handle("POST /v1/node/events", s.auth(s.nodeEvents))
-	mux.Handle("GET /v1/audit/me", s.auth(s.myAudit))
+	mux.Handle("GET /v1/audit/me", s.auth(s.human(s.myAudit)))
 
 	mux.Handle("POST /v1/admin/devices/{id}/approve", s.auth(s.admin(s.approveDevice)))
 	mux.Handle("POST /v1/admin/users/{sub}/revoke", s.auth(s.admin(s.revokeUser)))
 	mux.Handle("GET /v1/admin/devices", s.auth(s.admin(s.adminListDevices)))
 	mux.Handle("GET /v1/admin/users", s.auth(s.admin(s.adminListUsers)))
 	mux.Handle("GET /v1/admin/users/{username}/access", s.auth(s.admin(s.adminUserAccess)))
+	mux.Handle("GET /v1/admin/features", s.auth(s.admin(s.adminFeatures)))
 	mux.Handle("GET /v1/admin/servers", s.auth(s.admin(s.adminListServers)))
 	mux.Handle("POST /v1/admin/servers", s.auth(s.admin(s.adminCreateServer)))
 	mux.Handle("GET /v1/admin/servers/{id}", s.auth(s.admin(s.adminGetServer)))
 	mux.Handle("PUT /v1/admin/servers/{id}", s.auth(s.admin(s.adminUpdateServer)))
 	mux.Handle("DELETE /v1/admin/servers/{id}", s.auth(s.admin(s.adminDeleteServer)))
+	mux.Handle("POST /v1/admin/servers/{id}/install-sessions", s.auth(s.admin(s.adminCreateInstallSession)))
 	mux.Handle("GET /v1/admin/grants", s.auth(s.admin(s.adminListGrants)))
 	mux.Handle("POST /v1/admin/grants", s.auth(s.admin(s.adminCreateGrant)))
 	mux.Handle("DELETE /v1/admin/grants/{id}", s.auth(s.admin(s.adminDeleteGrant)))
@@ -214,9 +230,27 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// human refuses service-account (client-credentials) tokens: a node
+// credential must never act as a user or admin.
+func (s *Server) human(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := authn.FromContext(r.Context())
+		if err := policy.CheckHumanIdentity(id); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
+		next(w, r)
+	}
+}
+
+// admin requires a human token in AdminGroup.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := authn.FromContext(r.Context())
+		if err := policy.CheckHumanIdentity(id); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
 		if s.AdminGroup == "" || !slices.Contains(id.Groups, s.AdminGroup) {
 			writeErr(w, http.StatusForbidden, "chỉ dành cho admin")
 			return

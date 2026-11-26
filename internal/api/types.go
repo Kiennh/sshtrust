@@ -158,6 +158,14 @@ type ServerRequest struct {
 	Description string   `json:"description,omitempty"`
 	Accounts    []string `json:"accounts"`
 	NodeClient  string   `json:"node_client,omitempty"`
+	// ProvisionNodeClient (POST only): the CA creates Keycloak client
+	// NodeClient for the node and returns its secret once in
+	// ServerCreateResponse.NodeClientSecret. Requires the feature to be
+	// enabled (FeaturesResponse.NodeClientProvisioning), NodeClient set and
+	// not trusted by an unpinned policy.hosts rule. PUT rejects true: PUT
+	// never creates a client (it may delete the old managed one, see
+	// ServerUpdateResponse).
+	ProvisionNodeClient bool `json:"provision_node_client,omitempty"`
 }
 
 type ServerResponse struct {
@@ -173,17 +181,86 @@ type ServerResponse struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// ServerCreateResponse is the body of POST /v1/admin/servers (201): the
+// server plus, only when provision_node_client was true, the secret of the
+// Keycloak client just created. The CA never stores, logs or returns the
+// secret again; the response carries Cache-Control: no-store.
+type ServerCreateResponse struct {
+	ServerResponse
+	NodeClientSecret string `json:"node_client_secret,omitempty"`
+}
+
+// ServerDeleteResponse is the body of DELETE /v1/admin/servers/{id}.
+// NodeClientRemoved reports whether the CA deleted the Keycloak client it had
+// provisioned for this server (only clients marked with this server's ID are
+// ever deleted; failures do not undo the server deletion); NodeClientNote
+// explains the outcome when the server had a node_client.
+type ServerDeleteResponse struct {
+	RevokedCerts      int64  `json:"revoked_certs"`
+	NodeClientRemoved bool   `json:"node_client_removed"`
+	NodeClientNote    string `json:"node_client_note,omitempty"`
+}
+
+// FeaturesResponse is GET /v1/admin/features: optional CA features enabled
+// by configuration, so the admin portal can show or hide their controls.
+type FeaturesResponse struct {
+	// NodeClientProvisioning: keycloak.provisioner is configured, so
+	// POST /v1/admin/servers accepts provision_node_client=true.
+	NodeClientProvisioning bool `json:"node_client_provisioning"`
+	// PublicURL: the configured public_url of the CA, i.e. the origin that
+	// serves /install.sh (no trailing '/'). Empty when node install is
+	// disabled. The portal builds the node install command from it rather
+	// than from its own browser-facing CA URL.
+	PublicURL string `json:"public_url,omitempty"`
+	// InstallSessions: POST /v1/admin/servers/{id}/install-sessions is
+	// usable (node client provisioning on and public_url configured).
+	InstallSessions bool `json:"install_sessions"`
+}
+
+// Install session limits (POST /v1/admin/servers/{id}/install-sessions).
+const (
+	InstallSessionDefaultTTL = 900  // seconds
+	InstallSessionMinTTL     = 60   // seconds
+	InstallSessionMaxTTL     = 3600 // seconds
+)
+
+// InstallSessionRequest is the optional body of
+// POST /v1/admin/servers/{id}/install-sessions. TTLSeconds 0 (or no body) =
+// InstallSessionDefaultTTL; otherwise it must be within
+// [InstallSessionMinTTL, InstallSessionMaxTTL].
+type InstallSessionRequest struct {
+	TTLSeconds int `json:"ttl_seconds,omitempty"`
+}
+
+// InstallSessionResponse is the 201 body of
+// POST /v1/admin/servers/{id}/install-sessions (Cache-Control: no-store).
+// InstallURL = <public_url>/i/<token>; Command = curl -fsSL <InstallURL> |
+// sudo bash. The token is in no other response, log or audit record. The URL
+// works once, until ExpiresAt; fetching it rotates the node client secret.
+type InstallSessionResponse struct {
+	Command    string    `json:"command"`
+	InstallURL string    `json:"install_url"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	TTLSeconds int       `json:"ttl_seconds"`
+}
+
 // RevocationResponse is returned by mutations that may revoke certificates
-// (PUT/DELETE server, DELETE grant).
+// (DELETE grant).
 type RevocationResponse struct {
 	RevokedCerts int64 `json:"revoked_certs"`
 }
 
-// ServerUpdateResponse is the body of PUT /v1/admin/servers/{id}.
+// ServerUpdateResponse is the body of PUT /v1/admin/servers/{id}. When the
+// update changes or clears node_client and node client provisioning is on,
+// the CA deletes the old Keycloak client if (and only if) SSHTrust created it
+// for this server; OldNodeClientRemoved/OldNodeClientNote report the outcome
+// (note absent when nothing was attempted).
 type ServerUpdateResponse struct {
-	Server          ServerResponse `json:"server"`
-	RemovedAccounts []string       `json:"removed_accounts"`
-	RevokedCerts    int64          `json:"revoked_certs"`
+	Server               ServerResponse `json:"server"`
+	RemovedAccounts      []string       `json:"removed_accounts"`
+	RevokedCerts         int64          `json:"revoked_certs"`
+	OldNodeClientRemoved bool           `json:"old_node_client_removed"`
+	OldNodeClientNote    string         `json:"old_node_client_note,omitempty"`
 }
 
 // ---- admin: grants ----
@@ -297,6 +374,10 @@ const (
 	ActionUserRevoke     = "user.revoke"
 	ActionSSHLogin       = "ssh.login"
 	ActionSSHLoginFailed = "ssh.login_failed"
+
+	// Install sessions: create (admin) and consume (GET /i/{token}, public).
+	ActionInstallSessionCreate  = "install_session.create"
+	ActionInstallSessionConsume = "install_session.consume"
 )
 
 // Audit limits.

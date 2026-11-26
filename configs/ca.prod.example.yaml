@@ -7,6 +7,13 @@ tls:
 keycloak:
   issuer: "https://sso.evgcorp.net/realms/<company-realm>"
   audience: "sshtrust-ca"
+  # Tùy chọn: CA tự tạo/xóa client Keycloak cho sshtrust-node khi admin tạo/xóa server
+  # (provision_node_client). Dùng một client riêng (confidential, chỉ Service accounts) có DUY NHẤT
+  # role manage-clients của realm-management. Bỏ trống cả hai = tắt. File secret được đọc lại mỗi
+  # lần lấy token (xoay secret không cần khởi động lại). issuer phải dùng https.
+  # provisioner:
+  #   client_id: "sshtrust-provisioner"
+  #   client_secret_file: /etc/sshtrust/keycloak-provisioner.secret
 
 database:
   dsn: "${SSHTRUST_DB_DSN}"
@@ -28,7 +35,8 @@ auto_approve: false
 # Ví dụ: ["https://sshtrust-admin.evgcorp.net"]
 cors_origins: []
 
-# Cài node bằng `curl -fsSL https://<ca>/install.sh | sudo bash`. Rỗng = tắt /install.sh và /dl/* (404).
+# Cài node bằng `curl -fsSL https://<ca>/install.sh | sudo bash`. Rỗng = tắt /install.sh, /i/* và /dl/* (404).
+# Có thêm keycloak.provisioner thì admin portal tạo được lệnh cài MỘT LẦN (<ca>/i/<token>, chứa sẵn client secret).
 # URL https công khai của CA (không '/' cuối, không ?, #, dấu nháy, khoảng trắng: được nhúng vào script).
 # Script chỉ dùng giá trị này, không dùng header Host/X-Forwarded-* của request.
 # Khi bật, keycloak.issuer cũng được nhúng vào script nên chỉ được chứa [A-Za-z0-9:/._+=-]
@@ -40,7 +48,7 @@ cors_origins: []
 # Khóa theo địa chỉ TCP (không tin X-Forwarded-For): sau proxy/tunnel không giữ IP thật thì mọi
 # client dùng chung một ngân sách — khi đó đặt giới hạn ở Cloudflare/LB.
 # rate_limits:
-#   install_per_minute: 120      # /install.sh và /dl/SHA256SUMS
+#   install_per_minute: 120      # /install.sh, /i/<token> và /dl/SHA256SUMS
 #   node_binary_per_minute: 10   # /dl/sshtrust-node-linux-{amd64,arm64}
 # Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
 

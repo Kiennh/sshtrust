@@ -248,3 +248,38 @@ func (c *Config) HostWarnings() []string {
 	}
 	return out
 }
+
+var (
+	// ErrServiceAccountToken: user and admin endpoints refuse service-account
+	// (client-credentials) tokens; those belong to sshtrust-node only.
+	ErrServiceAccountToken = errors.New("policy: token service account (sshtrust-node) không được dùng endpoint của người dùng/admin")
+	// ErrNodeClientHostRule: provisioning a client whose ID an unpinned
+	// policy.hosts rule trusts would hand the admin a host-cert credential.
+	ErrNodeClientHostRule = errors.New("policy: node_client trùng client của một mục policy.hosts không ghim subject")
+)
+
+// CheckHumanIdentity refuses service-account tokens on user/admin endpoints:
+// a node credential (readable by root on every node) must never act as a
+// user or admin.
+func CheckHumanIdentity(id *authn.Identity) error {
+	if id == nil || IsServiceAccount(id) {
+		return ErrServiceAccountToken
+	}
+	return nil
+}
+
+// CheckProvisionableNodeClient decides whether the CA may create Keycloak
+// client clientID and hand its secret to an admin. Refused when any
+// policy.hosts rule names that client (case-insensitively, as Keycloak
+// service-account usernames are lowercased) without pinning a Subject:
+// DecideHost would then trust the new client's tokens for that rule's
+// hostnames. A rule pinned to a subject is safe: the new client's service
+// account gets a fresh, different sub.
+func (c *Config) CheckProvisionableNodeClient(clientID string) error {
+	for _, r := range c.Hosts {
+		if strings.EqualFold(r.Client, clientID) && r.Subject == "" {
+			return ErrNodeClientHostRule
+		}
+	}
+	return nil
+}

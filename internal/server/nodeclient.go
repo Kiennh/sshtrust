@@ -1,0 +1,154 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
+	"github.com/evgcorp/sshtrust/internal/registry"
+)
+
+// NodeClientProvisioner is satisfied by *keycloakadmin.Client.
+type NodeClientProvisioner interface {
+	// CreateNodeClient returns the new client's secret, or
+	// keycloakadmin.ErrClientExists without touching an existing client.
+	CreateNodeClient(ctx context.Context, clientID, serverID string) (string, error)
+	// DeleteNodeClient deletes the client only if it is marked as created
+	// for serverID.
+	DeleteNodeClient(ctx context.Context, clientID, serverID string) (keycloakadmin.DeleteOutcome, error)
+	// IsManagedNodeClient reports whether the client exists and is marked as
+	// created for serverID (RotateNodeClientSecret would act on it).
+	IsManagedNodeClient(ctx context.Context, clientID, serverID string) (bool, error)
+	// RotateNodeClientSecret regenerates the client's secret and returns it,
+	// only if the client is marked as created for serverID; otherwise
+	// keycloakadmin.ErrNotManaged and nothing changes.
+	RotateNodeClientSecret(ctx context.Context, clientID, serverID string) (string, error)
+}
+
+// keycloakOpTimeout bounds the Keycloak calls of one admin request.
+const keycloakOpTimeout = 30 * time.Second
+
+func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, api.FeaturesResponse{
+		NodeClientProvisioning: s.NodeClients != nil,
+		PublicURL:              s.NodeInstall.PublicURL,
+		InstallSessions:        s.installSessionsEnabled(),
+	})
+}
+
+// checkProvisionRequest validates provision_node_client on create.
+func (s *Server) checkProvisionRequest(req *api.ServerRequest) error {
+	if !req.ProvisionNodeClient {
+		return nil
+	}
+	if s.NodeClients == nil {
+		return bad("CA chưa bật tính năng tự tạo Keycloak client cho node (keycloak.provisioner); bỏ provision_node_client và tạo client thủ công")
+	}
+	if req.NodeClient == "" {
+		return bad("provision_node_client cần node_client: client ID sẽ được tạo trên Keycloak")
+	}
+	if err := s.Policy.CheckProvisionableNodeClient(req.NodeClient); err != nil {
+		return bad("không tự tạo được client %s: policy.hosts tin client này để cấp host certificate mà không ghim subject; chọn tên khác, hoặc tạo client thủ công rồi ghim subject trong policy.hosts", req.NodeClient)
+	}
+	return nil
+}
+
+// errServerChanged: the server row was deleted or its node_client changed
+// while its Keycloak client was being created.
+var errServerChanged = errors.New("server bị xóa hoặc đổi node_client trong lúc tạo Keycloak client")
+
+// provisionNodeClient creates the Keycloak client of a just-inserted server.
+// On failure the server row is rolled back and an error response written;
+// the returned secret is then "" and ok false. The secret is never logged.
+func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv *registry.Server) (secret string, ok bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
+	defer cancel()
+	secret, err := s.NodeClients.CreateNodeClient(ctx, sv.NodeClient, sv.ID)
+	if err == nil {
+		// A concurrent DELETE/PUT may have run between our insert and the
+		// client's creation and found no client to remove. Re-check, and
+		// undo the client if the server no longer owns it.
+		cur, gerr := s.Store.GetServer(ctx, sv.ID)
+		if gerr == nil && cur.NodeClient == sv.NodeClient {
+			return secret, true
+		}
+		secret = ""
+		err = errServerChanged
+		if gerr != nil && !errors.Is(gerr, registry.ErrNotFound) {
+			err = gerr
+		}
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
+		defer ccancel()
+		if _, derr := s.NodeClients.DeleteNodeClient(cctx, sv.NodeClient, sv.ID); derr != nil {
+			err = fmt.Errorf("%w; %w (%v)", err, keycloakadmin.ErrOrphanedClient, derr)
+		}
+	}
+	exists := errors.Is(err, keycloakadmin.ErrClientExists)
+	orphaned := errors.Is(err, keycloakadmin.ErrOrphanedClient)
+	if !exists {
+		s.Log.Error("keycloak: create node client failed", "node_client", sv.NodeClient, "server", sv.Name,
+			"orphaned_client", orphaned, "err", err)
+	}
+	ev := registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID, Server: sv.Name,
+		Detail: map[string]any{"hostname": sv.Hostname, "node_client": sv.NodeClient, "provision_node_client": true}}
+	if orphaned {
+		ev.Detail["orphaned_client"] = true
+	}
+	_, _, rbErr := s.Store.DeleteServer(context.WithoutCancel(r.Context()), sv.ID, s.Now())
+	if errors.Is(rbErr, registry.ErrNotFound) {
+		rbErr = nil // already gone (concurrent delete)
+	}
+	if rbErr != nil {
+		s.Log.Error("rollback of server after keycloak failure failed", "server", sv.Name, "id", sv.ID, "err", rbErr)
+		ev.Detail["rollback_failed"] = true
+	}
+	s.auditMutationError(r, ev, err)
+	var msg string
+	code := http.StatusBadGateway
+	switch {
+	case exists:
+		code = http.StatusConflict
+		msg = "Keycloak đã có client " + sv.NodeClient + "; SSHTrust không dùng lại client có sẵn — chọn node_client khác, hoặc bỏ provision_node_client để gắn client đã có"
+	case errors.Is(err, errServerChanged):
+		code = http.StatusConflict
+		msg = "server vừa bị xóa hoặc sửa node_client trong lúc tạo Keycloak client; hãy thử lại"
+	default:
+		msg = "không tạo được Keycloak client cho node (xem log CA)"
+	}
+	if orphaned {
+		msg += "; client " + sv.NodeClient + " có thể còn sót lại trên Keycloak — hãy kiểm tra và xóa thủ công"
+	}
+	if rbErr != nil {
+		msg += "; không hoàn tác được server " + sv.Name + " vừa tạo — hãy xóa server này rồi thử lại"
+	} else {
+		msg += "; server chưa được tạo"
+	}
+	writeErr(w, code, msg)
+	return "", false
+}
+
+// removeNodeClient deletes the Keycloak client provisioned for a deleted
+// server, best-effort: the server deletion stands whatever happens here.
+func (s *Server) removeNodeClient(r *http.Request, sv *registry.Server) (removed bool, note string) {
+	if sv.NodeClient == "" || s.NodeClients == nil {
+		return false, ""
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
+	defer cancel()
+	out, err := s.NodeClients.DeleteNodeClient(ctx, sv.NodeClient, sv.ID)
+	switch {
+	case err != nil:
+		s.Log.Warn("keycloak: delete node client failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		return false, "không xóa được Keycloak client (lỗi Keycloak); hãy xóa thủ công nếu không còn dùng"
+	case out == keycloakadmin.Removed:
+		return true, "đã xóa Keycloak client do SSHTrust tạo cho server này"
+	case out == keycloakadmin.NotManaged:
+		return false, "Keycloak client không do SSHTrust tạo cho server này; giữ nguyên"
+	default:
+		return false, "Keycloak không có client này"
+	}
+}

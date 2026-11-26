@@ -17,6 +17,8 @@ type MemoryStore struct {
 	servers map[string]*Server
 	grants  map[string]*Grant
 	audit   memAudit
+	// installs: one-time install sessions (memory_install.go).
+	installs []*InstallSession
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -280,6 +282,7 @@ func (m *MemoryStore) DeleteServer(_ context.Context, id string, now time.Time) 
 	}
 	res := &ServerMutation{RemovedAccounts: slices.Clone(s.Accounts), RevokedAccounts: slices.Clone(s.Accounts), DeletedGrants: []string{}}
 	delete(m.servers, id)
+	m.deleteInstallSessionsLocked(id)
 	for gid, g := range m.grants {
 		if g.ServerID == id {
 			res.DeletedGrants = append(res.DeletedGrants, gid)

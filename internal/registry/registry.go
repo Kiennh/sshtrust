@@ -117,6 +117,7 @@ type Store interface {
 	DeviceStore
 	AccessStore
 	AuditStore
+	InstallSessionStore
 }
 
 // DeviceStore holds devices and the audit trail of issued certificates.
