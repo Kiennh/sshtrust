@@ -1,0 +1,550 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/authn"
+	"github.com/evgcorp/sshtrust/internal/policy"
+	"github.com/evgcorp/sshtrust/internal/registry"
+)
+
+// grantEvent builds the audit event of a grant mutation. For user grants the
+// affected user is the subject; group grants record the role in detail.
+func grantEvent(action string, g *registry.Grant, server string, detail map[string]any) registry.AuditEvent {
+	detail["subject_type"], detail["subject"] = g.SubjectType, g.Subject
+	e := registry.AuditEvent{Action: action, TargetType: "grant", TargetID: g.ID, Server: server, Account: g.Account, Detail: detail}
+	if g.SubjectType == registry.SubjectUser {
+		e.User = g.Subject
+	}
+	return e
+}
+
+func badRequest(w http.ResponseWriter, err error) {
+	writeErr(w, http.StatusBadRequest, err.Error())
+}
+
+// ---- user: GET /v1/servers ----
+
+func (s *Server) myServers(w http.ResponseWriter, r *http.Request) {
+	id, _ := authn.FromContext(r.Context())
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if len(q) > api.MaxQueryLen || !validText(q, api.MaxQueryLen) {
+		writeErr(w, http.StatusBadRequest, "q quá dài hoặc chứa ký tự không hợp lệ")
+		return
+	}
+	now := s.Now()
+	acc, err := s.accessOf(r.Context(), id, now)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := []api.MyServer{}
+	idx := map[string]int{}
+	for _, a := range acc {
+		sv := &a.Server
+		if q != "" && !containsFold(sv.Name, q) && !containsFold(sv.Hostname, q) && !containsFold(sv.Description, q) {
+			continue
+		}
+		i, ok := idx[sv.ID]
+		if !ok {
+			i = len(out)
+			idx[sv.ID] = i
+			out = append(out, api.MyServer{
+				ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Port: sv.Port, Env: string(sv.Env),
+				Description: sv.Description, Accounts: []api.MyAccount{},
+			})
+		}
+		out[i].Accounts = append(out[i].Accounts, api.MyAccount{
+			Account: a.Account, Principal: a.Principal, Via: a.Via, ExpiresAt: a.ExpiresAt,
+			Sensitive: a.Sensitive, HardwareKeyRequired: a.HardwareKeyRequired,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// accessOf loads and evaluates the grants of id exactly as sign does.
+func (s *Server) accessOf(ctx context.Context, id *authn.Identity, now time.Time) ([]policy.ServerAccess, error) {
+	grants, err := s.Store.AccessFor(ctx, id.PreferredUsername, s.Policy.Roles(id), now)
+	if err != nil {
+		return nil, err
+	}
+	return s.Policy.ServerAccess(id, grants, now), nil
+}
+
+// ---- admin: servers ----
+
+func toServerResponse(sv *registry.Server) api.ServerResponse {
+	acc := sv.Accounts
+	if acc == nil {
+		acc = []string{}
+	}
+	return api.ServerResponse{
+		ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Port: sv.Port, Env: string(sv.Env),
+		Description: sv.Description, Accounts: acc, NodeClient: sv.NodeClient,
+		CreatedAt: sv.CreatedAt, UpdatedAt: sv.UpdatedAt,
+	}
+}
+
+func (s *Server) adminListServers(w http.ResponseWriter, r *http.Request) {
+	svs, err := s.Store.ListServers(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := make([]api.ServerResponse, 0, len(svs))
+	for _, sv := range svs {
+		out = append(out, toServerResponse(sv))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
+	var req api.ServerRequest
+	if err := decodeStrict(w, r, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	sv, err := serverFromRequest(&req)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	sv.ID = registry.NewID()
+	sv.CreatedAt, sv.UpdatedAt = s.Now(), s.Now()
+	if err := s.Store.CreateServer(r.Context(), sv); err != nil {
+		if errors.Is(err, registry.ErrExists) {
+			writeErr(w, http.StatusConflict, "đã có server tên "+sv.Name)
+			return
+		}
+		s.internal(w, err)
+		return
+	}
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID,
+		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "port": sv.Port, "env": sv.Env,
+			"accounts": sv.Accounts, "node_client": sv.NodeClient}})
+	writeJSON(w, http.StatusCreated, toServerResponse(sv))
+}
+
+// pathID returns the {id} path value, or writes 404 if it cannot be an ID.
+func pathID(w http.ResponseWriter, r *http.Request, what string) (string, bool) {
+	id := r.PathValue("id")
+	if !idRe.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy "+what)
+		return "", false
+	}
+	return id, true
+}
+
+func (s *Server) adminGetServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "server")
+	if !ok {
+		return
+	}
+	sv, err := s.Store.GetServer(r.Context(), id)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toServerResponse(sv))
+}
+
+func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "server")
+	if !ok {
+		return
+	}
+	var req api.ServerRequest
+	if err := decodeStrict(w, r, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	upd, err := serverFromRequest(&req)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	cur, err := s.Store.GetServer(r.Context(), id)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if upd.Name != cur.Name {
+		// The name is part of every principal; renaming would silently
+		// orphan the principals files on nodes. Delete and recreate instead.
+		writeErr(w, http.StatusBadRequest, "không được đổi name của server (name nằm trong principal); hãy xóa và tạo lại")
+		return
+	}
+	upd.ID, upd.CreatedAt, upd.UpdatedAt = cur.ID, cur.CreatedAt, s.Now()
+	removed, err := s.Store.UpdateServer(r.Context(), upd)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	n, err := s.revokePrincipals(r.Context(), cur.Name, removed, "")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if removed == nil {
+		removed = []string{}
+	}
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerUpdate, TargetType: "server", TargetID: id,
+		Server: cur.Name, Detail: map[string]any{"hostname": upd.Hostname, "port": upd.Port, "env": upd.Env,
+			"accounts": upd.Accounts, "node_client": upd.NodeClient, "removed_accounts": removed, "revoked_certs": n,
+			"before": map[string]any{"hostname": cur.Hostname, "port": cur.Port, "env": cur.Env,
+				"accounts": cur.Accounts, "node_client": cur.NodeClient}}})
+	writeJSON(w, http.StatusOK, api.ServerUpdateResponse{
+		Server: toServerResponse(upd), RemovedAccounts: removed, RevokedCerts: n,
+	})
+}
+
+func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "server")
+	if !ok {
+		return
+	}
+	sv, err := s.Store.DeleteServer(r.Context(), id)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	n, err := s.revokePrincipals(r.Context(), sv.Name, sv.Accounts, "")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerDelete, TargetType: "server", TargetID: id,
+		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "env": sv.Env, "accounts": sv.Accounts, "revoked_certs": n}})
+	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: n})
+}
+
+// revokePrincipals puts every live cert carrying "<server>:<account>" for the
+// given accounts on the KRL; username != "" limits it to that user's certs.
+func (s *Server) revokePrincipals(ctx context.Context, server string, accounts []string, username string) (int64, error) {
+	var total int64
+	for _, a := range accounts {
+		n, err := s.Store.RevokeCertsWithPrincipal(ctx, api.ServerPrincipal(server, a), username, s.Now())
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// ---- admin: grants ----
+
+func toGrantResponse(g *registry.Grant, serverName string, now time.Time) api.GrantResponse {
+	return api.GrantResponse{
+		ID: g.ID, ServerID: g.ServerID, Server: serverName, Account: g.Account,
+		Principal: api.ServerPrincipal(serverName, g.Account), SubjectType: string(g.SubjectType),
+		Subject: g.Subject, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now), Reason: g.Reason,
+		CreatedBy: g.CreatedBy, CreatedAt: g.CreatedAt,
+	}
+}
+
+func (s *Server) adminListGrants(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := registry.GrantFilter{ServerID: q.Get("server_id"), SubjectType: registry.SubjectType(q.Get("subject_type")), Subject: q.Get("subject")}
+	if f.ServerID != "" && !idRe.MatchString(f.ServerID) {
+		writeErr(w, http.StatusBadRequest, "server_id không hợp lệ")
+		return
+	}
+	if f.SubjectType != "" && f.SubjectType != registry.SubjectUser && f.SubjectType != registry.SubjectGroup {
+		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group")
+		return
+	}
+	if len(f.Subject) > 128 || !validText(f.Subject, 128) {
+		writeErr(w, http.StatusBadRequest, "subject không hợp lệ")
+		return
+	}
+	gs, err := s.Store.ListGrants(r.Context(), f)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	names, err := s.serverNames(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	now := s.Now()
+	out := make([]api.GrantResponse, 0, len(gs))
+	for _, g := range gs {
+		out = append(out, toGrantResponse(g, names[g.ServerID], now))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) serverNames(ctx context.Context) (map[string]string, error) {
+	svs, err := s.Store.ListServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]string, len(svs))
+	for _, sv := range svs {
+		m[sv.ID] = sv.Name
+	}
+	return m, nil
+}
+
+func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
+	actor, _ := authn.FromContext(r.Context())
+	var req api.GrantRequest
+	if err := decodeStrict(w, r, &req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	now := s.Now()
+	if err := validateGrantRequest(&req, now); err != nil {
+		badRequest(w, err)
+		return
+	}
+	sv, err := s.Store.GetServer(r.Context(), req.ServerID)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if !sv.HasAccount(req.Account) {
+		writeErr(w, http.StatusBadRequest, "account "+req.Account+" không có trên server "+sv.Name)
+		return
+	}
+	g := &registry.Grant{
+		ID: registry.NewID(), ServerID: sv.ID, Account: req.Account,
+		SubjectType: registry.SubjectType(req.SubjectType), Subject: req.Subject,
+		ExpiresAt: req.ExpiresAt, Reason: req.Reason, CreatedBy: actor.PreferredUsername, CreatedAt: now,
+	}
+	if g.ExpiresAt != nil {
+		t := g.ExpiresAt.UTC().Truncate(time.Second)
+		g.ExpiresAt = &t
+	}
+	if err := s.Store.CreateGrant(r.Context(), g); err != nil {
+		switch {
+		case errors.Is(err, registry.ErrExists):
+			writeErr(w, http.StatusConflict, "grant này đã tồn tại")
+		case errors.Is(err, registry.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "server hoặc account vừa bị xóa")
+		default:
+			s.internal(w, err)
+		}
+		return
+	}
+	_ = s.audit(r, grantEvent(api.ActionGrantCreate, g, sv.Name, map[string]any{"expires_at": g.ExpiresAt, "reason": g.Reason}))
+	writeJSON(w, http.StatusCreated, toGrantResponse(g, sv.Name, now))
+}
+
+func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "grant")
+	if !ok {
+		return
+	}
+	g, err := s.Store.DeleteGrant(r.Context(), id)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy grant")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	var n int64
+	serverName := ""
+	sv, err := s.Store.GetServer(r.Context(), g.ServerID)
+	switch {
+	case err == nil:
+		serverName = sv.Name
+		// A user grant only affects that user's certs. A group grant may
+		// affect anyone (membership lives in Keycloak), so revoke them all;
+		// users still entitled through another grant simply re-request.
+		username := ""
+		if g.SubjectType == registry.SubjectUser {
+			username = g.Subject
+		}
+		if n, err = s.revokePrincipals(r.Context(), sv.Name, []string{g.Account}, username); err != nil {
+			s.internal(w, err)
+			return
+		}
+	case errors.Is(err, registry.ErrNotFound):
+		// Server deleted concurrently; DeleteServer revoked its principals.
+	default:
+		s.internal(w, err)
+		return
+	}
+	_ = s.audit(r, grantEvent(api.ActionGrantDelete, g, serverName, map[string]any{"server_id": g.ServerID, "revoked_certs": n}))
+	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: n})
+}
+
+// ---- admin: devices and users ----
+
+func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request) {
+	status, owner := r.URL.Query().Get("status"), r.URL.Query().Get("owner")
+	if status != "" && !validDeviceStatus(status) {
+		writeErr(w, http.StatusBadRequest, "status phải là pending | active | revoked")
+		return
+	}
+	if len(owner) > 255 || !validText(owner, 255) {
+		writeErr(w, http.StatusBadRequest, "owner không hợp lệ")
+		return
+	}
+	ds, err := s.Store.ListDevices(r.Context(), "")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	sort.SliceStable(ds, func(i, j int) bool { return ds[i].CreatedAt.After(ds[j].CreatedAt) })
+	out := []api.DeviceResponse{}
+	for _, d := range ds {
+		if status != "" && string(d.Status) != status {
+			continue
+		}
+		if owner != "" && d.OwnerUsername != owner && d.OwnerSub != owner {
+			continue
+		}
+		resp := toDeviceResponse(d)
+		resp.OwnerUsername, resp.OwnerSub = d.OwnerUsername, d.OwnerSub
+		out = append(out, resp)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
+	ds, err := s.Store.ListDevices(r.Context(), "")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	bySub := map[string]*api.UserSummary{}
+	for _, d := range ds {
+		u, ok := bySub[d.OwnerSub]
+		if !ok {
+			u = &api.UserSummary{Username: d.OwnerUsername, Sub: d.OwnerSub}
+			bySub[d.OwnerSub] = u
+		}
+		u.Devices++
+		if d.Status == registry.StatusActive {
+			u.ActiveDevices++
+		}
+		if d.LastSeenAt.After(u.LastSeenAt) {
+			u.LastSeenAt = d.LastSeenAt
+		}
+	}
+	out := make([]api.UserSummary, 0, len(bySub))
+	for _, u := range bySub {
+		out = append(out, *u)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Username != out[j].Username {
+			return out[i].Username < out[j].Username
+		}
+		return out[i].Sub < out[j].Sub
+	})
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) adminUserAccess(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if !usernameRe.MatchString(username) {
+		writeErr(w, http.StatusBadRequest, "username không hợp lệ")
+		return
+	}
+	ctx, now := r.Context(), s.Now()
+	ds, err := s.Store.ListDevices(ctx, "")
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := api.UserAccessResponse{Username: username, Subs: []string{}, Grants: []api.UserGrant{}, LiveCerts: []api.CertRecord{}}
+	for _, d := range ds {
+		if d.OwnerUsername == username && !slices.Contains(out.Subs, d.OwnerSub) {
+			out.Subs = append(out.Subs, d.OwnerSub)
+		}
+	}
+	slices.Sort(out.Subs)
+	gs, err := s.Store.ListGrants(ctx, registry.GrantFilter{SubjectType: registry.SubjectUser, Subject: username})
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	for _, g := range gs {
+		sv, err := s.Store.GetServer(ctx, g.ServerID)
+		if errors.Is(err, registry.ErrNotFound) {
+			continue
+		} else if err != nil {
+			s.internal(w, err)
+			return
+		}
+		out.Grants = append(out.Grants, api.UserGrant{
+			GrantID: g.ID, ServerID: sv.ID, Server: sv.Name, Hostname: sv.Hostname, Port: sv.Port,
+			Env: string(sv.Env), Account: g.Account, Principal: api.ServerPrincipal(sv.Name, g.Account),
+			Via: "user", ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now),
+			Sensitive:           s.Policy.ServerSensitive(sv, g.Account),
+			HardwareKeyRequired: s.Policy.ServerHardwareKeyRequired(sv, g.Account),
+		})
+	}
+	for _, sub := range out.Subs {
+		cs, err := s.Store.LiveCertsForOwner(ctx, sub, now)
+		if err != nil {
+			s.internal(w, err)
+			return
+		}
+		for _, c := range cs {
+			out.LiveCerts = append(out.LiveCerts, api.CertRecord{
+				Serial: c.Serial, KeyID: c.KeyID, DeviceID: c.DeviceID, Principals: c.Principals,
+				ValidAfter: c.ValidAfter, ValidUntil: c.ValidUntil, Revoked: c.Revoked,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- node: GET /v1/node/principals ----
+
+// nodePrincipals tells an sshtrust-node which principals each login account
+// on its servers accepts. Only servers whose node_client equals the token's
+// azp are returned; the list is static per server (grants decide who gets
+// the principal in a certificate, not the node).
+func (s *Server) nodePrincipals(w http.ResponseWriter, r *http.Request) {
+	id, _ := authn.FromContext(r.Context())
+	if err := s.Policy.CheckNodeIdentity(id); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	svs, err := s.Store.ListServers(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	out := api.NodePrincipalsResponse{Servers: []api.NodeServer{}}
+	for _, sv := range svs {
+		if sv.NodeClient == "" || sv.NodeClient != id.AuthorizedParty {
+			continue
+		}
+		ns := api.NodeServer{Name: sv.Name, Accounts: map[string][]string{}}
+		for _, a := range sv.Accounts {
+			ns.Accounts[a] = []string{api.ServerPrincipal(sv.Name, a)}
+		}
+		out.Servers = append(out.Servers, ns)
+	}
+	writeJSON(w, http.StatusOK, out)
+}

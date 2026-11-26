@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,11 +48,16 @@ type Server struct {
 	Attestation AttestationVerifier
 	AdminGroup  string // Keycloak group allowed to approve/revoke, e.g. "/sshtrust/admins"
 	AutoApprove bool   // dev only: enrolled devices become active immediately
-	Log         *slog.Logger
-	Now         func() time.Time
+	// CORSOrigins: exact browser origins allowed to call the API (admin
+	// portal). Empty = no CORS headers at all.
+	CORSOrigins []string
+	// AuditRetention: node events older than this are dropped (0 = keep all).
+	AuditRetention time.Duration
+	Log            *slog.Logger
+	Now            func() time.Time
 }
 
-func (s *Server) Handler() http.Handler {
+func (s *Server) defaults() {
 	if s.Now == nil {
 		s.Now = time.Now
 	}
@@ -61,6 +67,10 @@ func (s *Server) Handler() http.Handler {
 	if s.Attestation == nil {
 		s.Attestation = NoAttestation{}
 	}
+}
+
+func (s *Server) Handler() http.Handler {
+	s.defaults()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/ca/user.pub", s.userCA)
@@ -72,9 +82,72 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/ssh/sign", s.auth(s.sign))
 	mux.Handle("POST /v1/hosts/sign", s.auth(s.hostSign))
 
+	mux.Handle("GET /v1/servers", s.auth(s.myServers))
+	mux.Handle("GET /v1/node/principals", s.auth(s.nodePrincipals))
+	mux.Handle("POST /v1/node/events", s.auth(s.nodeEvents))
+	mux.Handle("GET /v1/audit/me", s.auth(s.myAudit))
+
 	mux.Handle("POST /v1/admin/devices/{id}/approve", s.auth(s.admin(s.approveDevice)))
 	mux.Handle("POST /v1/admin/users/{sub}/revoke", s.auth(s.admin(s.revokeUser)))
-	return mux
+	mux.Handle("GET /v1/admin/devices", s.auth(s.admin(s.adminListDevices)))
+	mux.Handle("GET /v1/admin/users", s.auth(s.admin(s.adminListUsers)))
+	mux.Handle("GET /v1/admin/users/{username}/access", s.auth(s.admin(s.adminUserAccess)))
+	mux.Handle("GET /v1/admin/servers", s.auth(s.admin(s.adminListServers)))
+	mux.Handle("POST /v1/admin/servers", s.auth(s.admin(s.adminCreateServer)))
+	mux.Handle("GET /v1/admin/servers/{id}", s.auth(s.admin(s.adminGetServer)))
+	mux.Handle("PUT /v1/admin/servers/{id}", s.auth(s.admin(s.adminUpdateServer)))
+	mux.Handle("DELETE /v1/admin/servers/{id}", s.auth(s.admin(s.adminDeleteServer)))
+	mux.Handle("GET /v1/admin/grants", s.auth(s.admin(s.adminListGrants)))
+	mux.Handle("POST /v1/admin/grants", s.auth(s.admin(s.adminCreateGrant)))
+	mux.Handle("DELETE /v1/admin/grants/{id}", s.auth(s.admin(s.adminDeleteGrant)))
+	mux.Handle("GET /v1/admin/audit", s.auth(s.admin(s.adminAudit)))
+	mux.Handle("GET /v1/admin/certs", s.auth(s.admin(s.adminCerts)))
+	return s.cors(mux)
+}
+
+// cors answers preflight requests and adds CORS headers for the exact
+// origins in CORSOrigins. Authentication is by bearer token only (no
+// cookies), so credentials are never allowed. Requests from other origins
+// get no CORS headers and the browser blocks them; their preflights get 403.
+func (s *Server) cors(next http.Handler) http.Handler {
+	if len(s.CORSOrigins) == 0 {
+		return next
+	}
+	allowed := map[string]bool{}
+	for _, o := range s.CORSOrigins {
+		allowed[o] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Add("Vary", "Origin")
+		preflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
+		if !allowed[origin] {
+			if preflight {
+				writeErr(w, http.StatusForbidden, "origin không được phép")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		h.Set("Access-Control-Allow-Origin", origin)
+		// Let the admin portal read pagination headers of the CSV export.
+		h.Set("Access-Control-Expose-Headers", "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor")
+		if preflight {
+			h.Add("Vary", "Access-Control-Request-Method")
+			h.Add("Vary", "Access-Control-Request-Headers")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			h.Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ---- middleware ----
@@ -83,12 +156,12 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := authn.BearerToken(r)
 		if !ok {
-			writeErr(w, http.StatusUnauthorized, "missing bearer token")
+			writeErr(w, http.StatusUnauthorized, "thiếu bearer token")
 			return
 		}
 		id, err := s.Tokens.Verify(r.Context(), raw)
 		if err != nil {
-			writeErr(w, http.StatusUnauthorized, "invalid token")
+			writeErr(w, http.StatusUnauthorized, "token không hợp lệ")
 			return
 		}
 		next(w, r.WithContext(authn.WithIdentity(r.Context(), id)))
@@ -99,7 +172,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := authn.FromContext(r.Context())
 		if s.AdminGroup == "" || !slices.Contains(id.Groups, s.AdminGroup) {
-			writeErr(w, http.StatusForbidden, "admin only")
+			writeErr(w, http.StatusForbidden, "chỉ dành cho admin")
 			return
 		}
 		next(w, r)
@@ -149,10 +222,21 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "unknown platform")
 		return
 	}
+	keyProt := registry.KeyProtection(req.KeyProtection)
+	if !registry.ValidKeyProtection(keyProt) {
+		writeErr(w, http.StatusBadRequest, "key_protection không hợp lệ: cần là software | tpm | secure_enclave | android_keystore | fido2")
+		return
+	}
+	// The declared key_protection is only a claim. Policy grants hardware
+	// privileges solely to attested devices (policy.HardwareBacked).
 	attested, err := s.Attestation.Verify(r.Context(), platform, pub, req.Attestation)
 	if err != nil {
+		attested = false // never trust a verdict that came with an error
 		s.Log.Warn("attestation failed", "user", id.PreferredUsername, "err", err)
 		if s.Policy.RequireAttestation == "enforce" {
+			_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
+				TargetType: "device", TargetID: registry.DeviceID(pub), DeviceID: registry.DeviceID(pub),
+				User: id.PreferredUsername, UserSub: id.Subject, Detail: map[string]any{"reason": "attestation failed", "platform": platform}})
 			writeErr(w, http.StatusForbidden, "attestation failed")
 			return
 		}
@@ -165,7 +249,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		ID: registry.DeviceID(pub), OwnerSub: id.Subject, OwnerUsername: id.PreferredUsername,
 		Name: req.Name, Platform: platform, OSVersion: req.OSVersion, Serial: req.Serial,
 		PublicKey:     strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))),
-		KeyProtection: registry.KeyProtection(req.KeyProtection), Attested: attested,
+		KeyProtection: keyProt, Attested: attested,
 		Status: status, CreatedAt: s.Now(), LastSeenAt: s.Now(),
 	}
 	if err := s.Store.CreateDevice(r.Context(), d); err != nil {
@@ -173,10 +257,16 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, "device already enrolled")
 			return
 		}
+		if errors.Is(err, registry.ErrInvalidDevice) {
+			writeErr(w, http.StatusBadRequest, "thông tin thiết bị không hợp lệ (platform/key_protection)")
+			return
+		}
 		s.internal(w, err)
 		return
 	}
-	s.Log.Info("device enrolled", "user", id.PreferredUsername, "device", d.ID, "platform", d.Platform, "status", d.Status)
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceEnroll, TargetType: "device", TargetID: d.ID, DeviceID: d.ID,
+		User: id.PreferredUsername, UserSub: id.Subject, Detail: map[string]any{"name": d.Name, "platform": d.Platform,
+			"key_protection": d.KeyProtection, "attested": d.Attested, "status": d.Status}})
 	writeJSON(w, http.StatusCreated, toDeviceResponse(d))
 }
 
@@ -214,17 +304,23 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	s.Log.Info("device revoked", "by", id.PreferredUsername, "device", d.ID)
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceRevoke, TargetType: "device", TargetID: d.ID, DeviceID: d.ID,
+		User: d.OwnerUsername, UserSub: d.OwnerSub, Detail: map[string]any{"by_admin": d.OwnerSub != id.Subject}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
-	id, _ := authn.FromContext(r.Context())
-	if err := s.Store.SetDeviceStatus(r.Context(), r.PathValue("id"), registry.StatusActive); err != nil {
+	d, err := s.Store.GetDevice(r.Context(), r.PathValue("id"))
+	if err != nil {
 		writeErr(w, http.StatusNotFound, "device not found")
 		return
 	}
-	s.Log.Info("device approved", "by", id.PreferredUsername, "device", r.PathValue("id"))
+	if err := s.Store.SetDeviceStatus(r.Context(), d.ID, registry.StatusActive); err != nil {
+		writeErr(w, http.StatusNotFound, "device not found")
+		return
+	}
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceApprove, TargetType: "device", TargetID: d.ID, DeviceID: d.ID,
+		User: d.OwnerUsername, UserSub: d.OwnerSub, Detail: map[string]any{"previous_status": d.Status}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -243,7 +339,12 @@ func (s *Server) revokeUser(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	s.Log.Info("user revoked", "sub", sub, "devices", len(ds))
+	username := ""
+	if len(ds) > 0 {
+		username = ds[0].OwnerUsername
+	}
+	_ = s.audit(r, registry.AuditEvent{Action: api.ActionUserRevoke, TargetType: "user", TargetID: sub,
+		User: username, UserSub: sub, Detail: map[string]any{"devices": len(ds)}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -259,8 +360,24 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad ssh_public_key")
 		return
 	}
+	deny := func(deviceID, reason string, detail map[string]any) {
+		if detail == nil {
+			detail = map[string]any{}
+		}
+		detail["reason"] = reason
+		if len(req.Principals) > 0 {
+			detail["requested_principals"] = req.Principals
+		}
+		_ = s.audit(r, registry.AuditEvent{Action: api.ActionCertDeny, Result: registry.ResultDenied, TargetType: "cert",
+			User: id.PreferredUsername, UserSub: id.Subject, DeviceID: deviceID, Detail: detail})
+	}
+	if len(req.DeviceID) > 64 {
+		writeErr(w, http.StatusBadRequest, "bad device_id")
+		return
+	}
 	d, err := s.Store.GetDevice(r.Context(), req.DeviceID)
 	if err != nil {
+		deny("", "unknown device", map[string]any{"device_id": req.DeviceID})
 		writeErr(w, http.StatusForbidden, "unknown device")
 		return
 	}
@@ -270,12 +387,19 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := api.VerifyProof(devPub, api.SignMessage(req.Timestamp, d.ID, sshPub), req.Timestamp, req.Proof, s.Now()); err != nil {
+		deny(d.ID, "proof: "+err.Error(), nil)
 		writeErr(w, http.StatusForbidden, "proof: "+err.Error())
 		return
 	}
-	dec, err := s.Policy.Decide(id, d, req.Principals)
+	now := s.Now()
+	grants, err := s.Store.AccessFor(r.Context(), id.PreferredUsername, s.Policy.Roles(id), now)
 	if err != nil {
-		s.Log.Info("sign denied", "user", id.PreferredUsername, "device", d.ID, "reason", err)
+		s.internal(w, err)
+		return
+	}
+	dec, err := s.Policy.DecideAccess(id, d, req.Principals, grants, now)
+	if err != nil {
+		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": d.Attested, "acr": id.ACR})
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -296,8 +420,40 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	// A grant may have been deleted between AccessFor and RecordCert; its
+	// revocation then ran before this cert was recorded and missed it.
+	// Re-read grants now that the cert is on record: if a server principal
+	// is gone, revoke the cert ourselves. Any deletion committed after this
+	// point finds the recorded cert and revokes it.
+	if stale, err := s.staleServerPrincipals(r.Context(), id, dec.Principals, now); err != nil {
+		s.internal(w, err)
+		return
+	} else if len(stale) > 0 {
+		for _, p := range stale {
+			if _, err := s.Store.RevokeCertsWithPrincipal(r.Context(), p, id.PreferredUsername, s.Now()); err != nil {
+				s.internal(w, err)
+				return
+			}
+		}
+		deny(d.ID, "grant changed during issuance", map[string]any{"serial": strconv.FormatUint(cert.Serial, 10), "stale_principals": stale})
+		writeErr(w, http.StatusConflict, "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ; hãy xin lại")
+		return
+	}
+	// Fail-closed: the certificate is returned only once its audit event is
+	// stored. If that fails, revoke it too (belt and braces: it never left
+	// the CA).
+	if err := s.audit(r, registry.AuditEvent{Action: api.ActionCertIssue, TargetType: "cert",
+		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
+		User: id.PreferredUsername, UserSub: id.Subject, DeviceID: d.ID,
+		Detail: map[string]any{"key_id": keyID, "principals": dec.Principals, "ttl": dec.TTL.String(),
+			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": d.Attested, "hardware_backed": policy.HardwareBacked(d), "acr": id.ACR}}); err != nil {
+		for _, p := range dec.Principals {
+			_, _ = s.Store.RevokeCertsWithPrincipal(r.Context(), p, id.PreferredUsername, s.Now())
+		}
+		s.internal(w, err)
+		return
+	}
 	_ = s.Store.TouchDevice(r.Context(), d.ID, s.Now())
-	s.Log.Info("cert issued", "key_id", keyID, "serial", cert.Serial, "principals", dec.Principals, "ttl", dec.TTL)
 
 	resp := api.SignResponse{
 		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))),
@@ -321,8 +477,17 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 // certificates for other hosts, hence one client per node with exact names.
 func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
+	hostDeny := func(reason string, detail map[string]any) {
+		if detail == nil {
+			detail = map[string]any{}
+		}
+		detail["reason"], detail["node_client"] = reason, id.AuthorizedParty
+		_ = s.audit(r, registry.AuditEvent{Action: api.ActionHostCertDeny, Result: registry.ResultDenied,
+			TargetType: "host_cert", Detail: detail})
+	}
 	if !policy.IsServiceAccount(id) {
 		// Refuse human tokens before touching the body.
+		hostDeny(policy.ErrNotNodeIdentity.Error(), nil)
 		writeErr(w, http.StatusForbidden, policy.ErrNotNodeIdentity.Error())
 		return
 	}
@@ -342,17 +507,18 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Hostnames) > policy.MaxHostnames {
+		hostDeny(policy.ErrTooManyHostnames.Error(), map[string]any{"hostnames_count": len(req.Hostnames)})
 		writeErr(w, http.StatusForbidden, policy.ErrTooManyHostnames.Error())
 		return
 	}
 	if err := api.VerifyProof(hostPub, api.HostSignMessage(req.Timestamp, req.Hostnames, hostPub), req.Timestamp, req.Proof, s.Now()); err != nil {
-		s.Log.Info("host sign denied", "node", id.AuthorizedParty, "reason", "proof", "err", err)
+		hostDeny("proof: "+err.Error(), map[string]any{"hostnames": req.Hostnames, "host_key": ssh.FingerprintSHA256(hostPub)})
 		writeErr(w, http.StatusForbidden, "proof không hợp lệ: "+err.Error())
 		return
 	}
 	dec, err := s.Policy.DecideHost(id, req.Hostnames)
 	if err != nil {
-		s.Log.Info("host sign denied", "node", id.AuthorizedParty, "hostnames", req.Hostnames, "reason", err)
+		hostDeny(err.Error(), map[string]any{"hostnames": req.Hostnames, "host_key": ssh.FingerprintSHA256(hostPub)})
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -374,8 +540,14 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	s.Log.Info("host cert issued", "node", id.AuthorizedParty, "serial", cert.Serial,
-		"hostnames", dec.Hostnames, "host_key", fp, "ttl", dec.TTL)
+	// Fail-closed: no host certificate leaves the CA without its audit event.
+	if err := s.audit(r, registry.AuditEvent{Action: api.ActionHostCertIssue, TargetType: "host_cert",
+		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
+		Detail: map[string]any{"node_client": id.AuthorizedParty, "hostnames": dec.Hostnames, "host_key": fp,
+			"ttl": dec.TTL.String(), "valid_until": validUntil}}); err != nil {
+		s.internal(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, api.HostSignResponse{
 		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))),
 		Serial:      cert.Serial, Hostnames: dec.Hostnames, ValidUntil: validUntil,
@@ -384,13 +556,29 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 
 // ---- helpers ----
 
-func validPlatform(p registry.Platform) bool {
-	switch p {
-	case registry.Windows, registry.MacOS, registry.Linux, registry.Android, registry.IOS:
-		return true
+// staleServerPrincipals returns the "<server>:<account>" principals in
+// issued that id is no longer granted.
+// Expiry is evaluated at the decision time: the cert TTL is already capped
+// to the grant expiry.
+func (s *Server) staleServerPrincipals(ctx context.Context, id *authn.Identity, issued []string, at time.Time) ([]string, error) {
+	acc, err := s.accessOf(ctx, id, at)
+	if err != nil {
+		return nil, err
 	}
-	return false
+	still := map[string]bool{}
+	for _, a := range acc {
+		still[a.Principal] = true
+	}
+	var stale []string
+	for _, p := range issued {
+		if strings.Contains(p, api.PrincipalSeparator) && !still[p] {
+			stale = append(stale, p)
+		}
+	}
+	return stale, nil
 }
+
+func validPlatform(p registry.Platform) bool { return registry.ValidPlatform(p) }
 
 func toDeviceResponse(d *registry.Device) api.DeviceResponse {
 	return api.DeviceResponse{

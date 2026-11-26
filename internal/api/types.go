@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ type DeviceResponse struct {
 	Status        string    `json:"status"`
 	CreatedAt     time.Time `json:"created_at"`
 	LastSeenAt    time.Time `json:"last_seen_at"`
+	// Owner fields are only filled by GET /v1/admin/devices.
+	OwnerUsername string `json:"owner_username,omitempty"`
+	OwnerSub      string `json:"owner_sub,omitempty"`
 }
 
 type SignRequest struct {
@@ -70,6 +74,307 @@ type HostSignResponse struct {
 	Serial      uint64    `json:"serial,string"`
 	Hostnames   []string  `json:"hostnames"` // normalized principals actually signed
 	ValidUntil  time.Time `json:"valid_until"`
+}
+
+// ======== Servers, accounts and grants (see api/openapi.yaml) ========
+// Server / account naming. A principal "<server>:<account>" is unambiguous
+// because neither part may contain ':'.
+var (
+	ServerNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
+	AccountRe    = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+)
+
+// PrincipalSeparator separates server name and account in a server principal.
+// Legacy principals (from Keycloak groups) never contain it.
+const PrincipalSeparator = ":"
+
+// ServerPrincipal is the certificate principal granting login as account on
+// server: "<server>:<account>". sshtrust-node lists it in the
+// AuthorizedPrincipalsFile of account.
+func ServerPrincipal(server, account string) string {
+	return server + PrincipalSeparator + account
+}
+
+// Limits enforced by the CA (also documented in api/openapi.yaml).
+const (
+	MaxAccountsPerServer = 64
+	MaxDescriptionLen    = 1000 // bytes
+	MaxReasonLen         = 500  // bytes
+	MaxQueryLen          = 100  // GET /v1/servers?q=
+	DefaultSSHPort       = 22
+)
+
+// Server environments.
+const (
+	EnvDev     = "dev"
+	EnvStaging = "staging"
+	EnvProd    = "prod"
+)
+
+// Grant subject types.
+const (
+	SubjectUser  = "user"
+	SubjectGroup = "group"
+)
+
+// ---- user: GET /v1/servers ----
+
+// MyServer is a server the caller may log into, with only the accounts the
+// caller is currently granted.
+type MyServer struct {
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Hostname    string      `json:"hostname"`
+	Port        int         `json:"port"`
+	Env         string      `json:"env"`
+	Description string      `json:"description"`
+	Accounts    []MyAccount `json:"accounts"`
+}
+
+type MyAccount struct {
+	Account   string `json:"account"`
+	Principal string `json:"principal"` // "<server>:<account>"
+	// Via is the grant source: "user" (granted to the caller by username) or
+	// "group:<role>". With several grants, "user" wins, then the first role
+	// in lexical order.
+	Via string `json:"via"`
+	// ExpiresAt is the latest expiry over all matching grants; absent = no expiry.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// Sensitive: the principal needs step-up MFA (acr) and gets a short TTL.
+	Sensitive bool `json:"sensitive"`
+	// HardwareKeyRequired: never issued to software-key devices.
+	HardwareKeyRequired bool `json:"hardware_key_required"`
+}
+
+// ---- admin: servers ----
+
+// ServerRequest is the body of POST /v1/admin/servers and
+// PUT /v1/admin/servers/{id}. PUT replaces every field; Name cannot change.
+type ServerRequest struct {
+	Name        string   `json:"name"`
+	Hostname    string   `json:"hostname"`
+	Port        int      `json:"port,omitempty"` // 0 = 22
+	Env         string   `json:"env"`
+	Description string   `json:"description,omitempty"`
+	Accounts    []string `json:"accounts"`
+	NodeClient  string   `json:"node_client,omitempty"`
+}
+
+type ServerResponse struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Hostname    string    `json:"hostname"`
+	Port        int       `json:"port"`
+	Env         string    `json:"env"`
+	Description string    `json:"description"`
+	Accounts    []string  `json:"accounts"`
+	NodeClient  string    `json:"node_client"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// RevocationResponse is returned by mutations that may revoke certificates
+// (PUT/DELETE server, DELETE grant).
+type RevocationResponse struct {
+	RevokedCerts int64 `json:"revoked_certs"`
+}
+
+// ServerUpdateResponse is the body of PUT /v1/admin/servers/{id}.
+type ServerUpdateResponse struct {
+	Server          ServerResponse `json:"server"`
+	RemovedAccounts []string       `json:"removed_accounts"`
+	RevokedCerts    int64          `json:"revoked_certs"`
+}
+
+// ---- admin: grants ----
+
+type GrantRequest struct {
+	ServerID    string     `json:"server_id"`
+	Account     string     `json:"account"`
+	SubjectType string     `json:"subject_type"` // "user" | "group"
+	Subject     string     `json:"subject"`      // preferred_username, or role (group under policy.group_prefix)
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Reason      string     `json:"reason,omitempty"`
+}
+
+type GrantResponse struct {
+	ID          string     `json:"id"`
+	ServerID    string     `json:"server_id"`
+	Server      string     `json:"server"` // server name
+	Account     string     `json:"account"`
+	Principal   string     `json:"principal"`
+	SubjectType string     `json:"subject_type"`
+	Subject     string     `json:"subject"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Expired     bool       `json:"expired"`
+	Reason      string     `json:"reason"`
+	CreatedBy   string     `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+// ---- admin: users ----
+
+// UserSummary is a "known" user: someone who enrolled at least one device.
+type UserSummary struct {
+	Username      string    `json:"username"`
+	Sub           string    `json:"sub"`
+	Devices       int       `json:"devices"`
+	ActiveDevices int       `json:"active_devices"`
+	LastSeenAt    time.Time `json:"last_seen_at"`
+}
+
+// UserAccessResponse is GET /v1/admin/users/{username}/access. Grants lists
+// only grants to the username itself: group membership lives in Keycloak and
+// is unknown to the CA until the user presents a token. LiveCerts shows what
+// the user can actually use right now (including group-derived principals).
+type UserAccessResponse struct {
+	Username  string       `json:"username"`
+	Subs      []string     `json:"subs"`
+	Grants    []UserGrant  `json:"grants"`
+	LiveCerts []CertRecord `json:"live_certs"`
+}
+
+type UserGrant struct {
+	GrantID             string     `json:"grant_id"`
+	ServerID            string     `json:"server_id"`
+	Server              string     `json:"server"`
+	Hostname            string     `json:"hostname"`
+	Port                int        `json:"port"`
+	Env                 string     `json:"env"`
+	Account             string     `json:"account"`
+	Principal           string     `json:"principal"`
+	Via                 string     `json:"via"` // always "user" here
+	ExpiresAt           *time.Time `json:"expires_at,omitempty"`
+	Expired             bool       `json:"expired"`
+	Sensitive           bool       `json:"sensitive"`
+	HardwareKeyRequired bool       `json:"hardware_key_required"`
+}
+
+type CertRecord struct {
+	Serial     uint64    `json:"serial,string"`
+	KeyID      string    `json:"key_id"`
+	DeviceID   string    `json:"device_id"`
+	Principals []string  `json:"principals"`
+	ValidAfter time.Time `json:"valid_after"`
+	ValidUntil time.Time `json:"valid_until"`
+	Revoked    bool      `json:"revoked"` // on the KRL
+	// Filled by GET /v1/admin/certs only.
+	User       string     `json:"user,omitempty"` // username part of KeyID
+	OwnerSub   string     `json:"owner_sub,omitempty"`
+	RemoteAddr string     `json:"remote_addr,omitempty"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+}
+
+// ---- node: GET /v1/node/principals ----
+
+type NodePrincipalsResponse struct {
+	Servers []NodeServer `json:"servers"`
+}
+
+// NodeServer: Accounts maps each login account to the principals sshd must
+// accept for it (AuthorizedPrincipalsFile content, one per line).
+type NodeServer struct {
+	Name     string              `json:"name"`
+	Accounts map[string][]string `json:"accounts"`
+}
+
+// ======== Audit (see api/openapi.yaml) ========
+
+// Audit actions. Node-reported events use ActionSSHLogin/ActionSSHLoginFailed.
+const (
+	ActionDeviceEnroll   = "device.enroll"
+	ActionDeviceApprove  = "device.approve"
+	ActionDeviceRevoke   = "device.revoke"
+	ActionCertIssue      = "cert.issue"
+	ActionCertDeny       = "cert.deny"
+	ActionHostCertIssue  = "host_cert.issue"
+	ActionHostCertDeny   = "host_cert.deny"
+	ActionServerCreate   = "server.create"
+	ActionServerUpdate   = "server.update"
+	ActionServerDelete   = "server.delete"
+	ActionGrantCreate    = "grant.create"
+	ActionGrantDelete    = "grant.delete"
+	ActionUserRevoke     = "user.revoke"
+	ActionSSHLogin       = "ssh.login"
+	ActionSSHLoginFailed = "ssh.login_failed"
+)
+
+// Audit limits.
+const (
+	AuditDefaultLimit  = 50
+	AuditMaxLimit      = 500
+	AuditCSVMaxRows    = 10000
+	NodeEventsMaxBatch = 200
+	// NodeEventMaxFuture: node events dated further in the future are rejected.
+	NodeEventMaxFuture = 5 * time.Minute
+)
+
+// AuditEvent is one audit record. Source "ca" = generated by the CA;
+// "node:<client-id>" = reported by that sshtrust-node (a claim, never used
+// for authorization; see Verified).
+type AuditEvent struct {
+	ID            int64          `json:"id"`
+	At            time.Time      `json:"at"`
+	Source        string         `json:"source"`
+	Action        string         `json:"action"`
+	Result        string         `json:"result"` // ok | denied | error
+	ActorSub      string         `json:"actor_sub"`
+	ActorUsername string         `json:"actor_username"`
+	TargetType    string         `json:"target_type"` // device | cert | host_cert | server | grant | user | login
+	TargetID      string         `json:"target_id"`
+	User          string         `json:"user"`     // affected user (preferred_username)
+	UserSub       string         `json:"user_sub"` // affected user's sub when known for sure
+	Server        string         `json:"server"`
+	Account       string         `json:"account"`
+	DeviceID      string         `json:"device_id"`
+	Serial        *uint64        `json:"serial,string,omitempty"`
+	RemoteAddr    string         `json:"remote_addr"`
+	Verified      *bool          `json:"verified,omitempty"` // node events only
+	Detail        map[string]any `json:"detail"`
+}
+
+// AuditPage is GET /v1/admin/audit and GET /v1/audit/me. NextCursor is
+// absent on the last page; pass it back as ?cursor= for the next page.
+type AuditPage struct {
+	Events     []AuditEvent `json:"events"`
+	NextCursor string       `json:"next_cursor,omitempty"`
+}
+
+// NodeEventsRequest is POST /v1/node/events.
+type NodeEventsRequest struct {
+	Events []NodeEvent `json:"events"`
+}
+
+// NodeEvent is an sshd login observed by sshtrust-node.
+type NodeEvent struct {
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"` // "login" | "login_failed"
+	// Server: name of the server; required only when the node serves
+	// several servers, and must be one of them.
+	Server        string `json:"server,omitempty"`
+	Account       string `json:"account"`          // login account attempted
+	RemoteAddr    string `json:"remote_addr"`      // client IP
+	KeyID         string `json:"key_id,omitempty"` // cert KeyID "<username>@<device-id>"
+	Serial        string `json:"serial,omitempty"` // cert serial, decimal uint64
+	CAFingerprint string `json:"ca_fingerprint,omitempty"`
+}
+
+type NodeEventsResponse struct {
+	Accepted   int                 `json:"accepted"`
+	Duplicates int                 `json:"duplicates"` // already recorded (idempotent resend)
+	Dropped    int                 `json:"dropped"`    // older than audit retention
+	Rejected   []NodeEventRejected `json:"rejected"`
+}
+
+type NodeEventRejected struct {
+	Index int    `json:"index"`
+	Error string `json:"error"`
+}
+
+// CertPage is GET /v1/admin/certs.
+type CertPage struct {
+	Certs      []CertRecord `json:"certs"`
+	NextCursor string       `json:"next_cursor,omitempty"`
 }
 
 type ErrorResponse struct {

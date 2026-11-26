@@ -1,0 +1,153 @@
+package policy
+
+import (
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/authn"
+	"github.com/evgcorp/sshtrust/internal/registry"
+)
+
+// RootAccount is sensitive on every server.
+const RootAccount = "root"
+
+// ServerAccess is one (server, account) an identity may log into through
+// grants, after every policy check that does not depend on the device.
+type ServerAccess struct {
+	Server    registry.Server
+	Account   string
+	Principal string // api.ServerPrincipal(Server.Name, Account)
+	// Via: "user", or "group:<role>"; "user" wins over groups, then the
+	// lexically first role.
+	Via string
+	// GrantIDs of every grant giving this access, sorted.
+	GrantIDs []string
+	// ExpiresAt is the latest expiry of those grants; nil = no expiry.
+	ExpiresAt *time.Time
+	// Sensitive: step-up MFA (RequiredACR) and SensitiveTTL apply.
+	Sensitive bool
+	// HardwareKeyRequired: never issued to software-key devices.
+	HardwareKeyRequired bool
+}
+
+// Roles returns the role names of id: its Keycloak groups directly under
+// GroupPrefix (e.g. "/ssh/dev-team" -> "dev-team"). Group grants match these
+// names exactly.
+func (c *Config) Roles(id *authn.Identity) []string {
+	set := map[string]bool{}
+	for _, g := range id.Groups {
+		if r, ok := strings.CutPrefix(g, c.GroupPrefix); ok && r != "" && !strings.Contains(r, "/") {
+			set[r] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for r := range set {
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ServerSensitive reports whether the principal of (server, account) needs
+// step-up MFA: prod servers, the root account anywhere, and anything matching
+// the legacy Sensitive patterns.
+func (c *Config) ServerSensitive(s *registry.Server, account string) bool {
+	return s.Env == registry.EnvProd || account == RootAccount ||
+		matches(api.ServerPrincipal(s.Name, account), c.Sensitive)
+}
+
+// ServerHardwareKeyRequired reports whether the principal of (server, account)
+// is refused to software-key devices: prod servers, and anything matching the
+// legacy SoftwareKeyDenied patterns.
+func (c *Config) ServerHardwareKeyRequired(s *registry.Server, account string) bool {
+	return s.Env == registry.EnvProd || matches(api.ServerPrincipal(s.Name, account), c.SoftwareKeyDenied)
+}
+
+// ServerAccess evaluates grants for id at now. Grants are re-checked here even
+// though the store pre-filters them: subject must match exactly (username or
+// role, no globbing), the grant must not be expired, and the account must
+// still exist on the server. Result is sorted by server name, then account.
+func (c *Config) ServerAccess(id *authn.Identity, grants []registry.Access, now time.Time) []ServerAccess {
+	roles := c.Roles(id)
+	byPrincipal := map[string]*ServerAccess{}
+	for i := range grants {
+		g, s := &grants[i].Grant, &grants[i].Server
+		var via string
+		switch {
+		case g.SubjectType == registry.SubjectUser && id.PreferredUsername != "" && g.Subject == id.PreferredUsername:
+			via = "user"
+		case g.SubjectType == registry.SubjectGroup && slices.Contains(roles, g.Subject):
+			via = "group:" + g.Subject
+		default:
+			continue
+		}
+		if !g.ActiveAt(now) || g.ServerID != s.ID || !s.HasAccount(g.Account) ||
+			!api.ServerNameRe.MatchString(s.Name) || !api.AccountRe.MatchString(g.Account) {
+			continue
+		}
+		p := api.ServerPrincipal(s.Name, g.Account)
+		a, ok := byPrincipal[p]
+		if !ok {
+			a = &ServerAccess{
+				Server: *s, Account: g.Account, Principal: p, Via: via, ExpiresAt: g.ExpiresAt,
+				Sensitive:           c.ServerSensitive(s, g.Account),
+				HardwareKeyRequired: c.ServerHardwareKeyRequired(s, g.Account),
+			}
+			byPrincipal[p] = a
+		} else {
+			if viaRank(via) < viaRank(a.Via) {
+				a.Via = via
+			}
+			a.ExpiresAt = laterExpiry(a.ExpiresAt, g.ExpiresAt)
+		}
+		a.GrantIDs = append(a.GrantIDs, g.ID)
+	}
+	out := make([]ServerAccess, 0, len(byPrincipal))
+	for _, a := range byPrincipal {
+		sort.Strings(a.GrantIDs)
+		out = append(out, *a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Server.Name != out[j].Server.Name {
+			return out[i].Server.Name < out[j].Server.Name
+		}
+		return out[i].Account < out[j].Account
+	})
+	return out
+}
+
+// viaRank orders grant sources: "user" first, then roles lexically.
+func viaRank(v string) string {
+	if v == "user" {
+		return ""
+	}
+	return v
+}
+
+func laterExpiry(a, b *time.Time) *time.Time {
+	if a == nil || b == nil {
+		return nil
+	}
+	if b.After(*a) {
+		return b
+	}
+	return a
+}
+
+// CheckNodeIdentity accepts only sshtrust-node service-account tokens. When
+// policy.hosts pins a subject for the token's client, the token's sub must
+// match it as well.
+func (c *Config) CheckNodeIdentity(id *authn.Identity) error {
+	if !IsServiceAccount(id) {
+		return ErrNotNodeIdentity
+	}
+	for _, r := range c.Hosts {
+		if r.Client == id.AuthorizedParty && r.Subject != "" && r.Subject != id.Subject {
+			return ErrNodeSubject
+		}
+	}
+	return nil
+}

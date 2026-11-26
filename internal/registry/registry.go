@@ -40,6 +40,28 @@ const (
 	KeyFIDO2         KeyProtection = "fido2"
 )
 
+// ValidKeyProtection reports whether k is one of the known values (matches
+// the CHECK constraint on devices.key_protection).
+func ValidKeyProtection(k KeyProtection) bool {
+	switch k {
+	case KeySoftware, KeyTPM, KeySecureEnclave, KeyAndroidKS, KeyFIDO2:
+		return true
+	}
+	return false
+}
+
+// ValidPlatform reports whether p is one of the known platforms.
+func ValidPlatform(p Platform) bool {
+	switch p {
+	case Windows, MacOS, Linux, Android, IOS:
+		return true
+	}
+	return false
+}
+
+// ErrInvalidDevice is returned by stores for devices with out-of-range fields.
+var ErrInvalidDevice = errors.New("registry: invalid device")
+
 type Device struct {
 	ID            string // hex(SHA-256(device public key wire format))
 	OwnerSub      string // Keycloak subject
@@ -89,7 +111,16 @@ var (
 	ErrExists   = errors.New("registry: already exists")
 )
 
+// Store is the persistence interface of the CA. Implementations must be safe
+// for concurrent use; the CA itself keeps no state between requests.
 type Store interface {
+	DeviceStore
+	AccessStore
+	AuditStore
+}
+
+// DeviceStore holds devices and the audit trail of issued certificates.
+type DeviceStore interface {
 	CreateDevice(ctx context.Context, d *Device) error
 	GetDevice(ctx context.Context, id string) (*Device, error)
 	ListDevices(ctx context.Context, ownerSub string) ([]*Device, error) // ownerSub "" = all
@@ -104,6 +135,14 @@ type Store interface {
 	RevokeCertsForOwner(ctx context.Context, ownerSub string) error
 
 	RecordHostCert(ctx context.Context, c *HostCert) error
+
+	// RevokeCertsWithPrincipal marks revoked every cert still valid at now
+	// whose principals contain principal. username != "" restricts it to
+	// certs whose KeyID is exactly "<username>@<device-id>". Returns the
+	// number of certs newly revoked.
+	RevokeCertsWithPrincipal(ctx context.Context, principal, username string, now time.Time) (int64, error)
+	// LiveCertsForOwner lists certs of ownerSub still valid at now (revoked included).
+	LiveCertsForOwner(ctx context.Context, ownerSub string, now time.Time) ([]*IssuedCert, error)
 }
 
 // DeviceID derives the stable device identifier from its public key.

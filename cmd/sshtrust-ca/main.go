@@ -74,8 +74,14 @@ func main() {
 
 	srv := &server.Server{
 		Tokens: tokens, Issuer: issuer, Store: store, Policy: &cfg.Policy,
-		AdminGroup: cfg.AdminGroup, AutoApprove: cfg.AutoApprove, Log: log,
+		AdminGroup: cfg.AdminGroup, AutoApprove: cfg.AutoApprove, CORSOrigins: cfg.CORSOrigins, Log: log,
+		AuditRetention: cfg.AuditRetention(),
 	}
+	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
+		fatal(log, "seed", err)
+	}
+	// Every replica runs it; each run is a time-bounded DELETE, so overlap is harmless.
+	go server.RunAuditRetention(ctx, store, cfg.AuditRetention(), time.Hour, log)
 	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {

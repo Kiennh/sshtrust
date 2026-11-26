@@ -40,6 +40,10 @@ func scanDevice(row pgx.Row) (*Device, error) {
 }
 
 func (p *PostgresStore) CreateDevice(ctx context.Context, d *Device) error {
+	// Same rule as the CHECK constraints, reported as a typed error.
+	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
+		return ErrInvalidDevice
+	}
 	_, err := p.db.Exec(ctx, `INSERT INTO devices
 		(id, owner_sub, owner_username, name, platform, os_version, serial, public_key, key_protection, attested, status)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
@@ -88,10 +92,14 @@ func (p *PostgresStore) TouchDevice(ctx context.Context, id string, at time.Time
 }
 
 func (p *PostgresStore) RecordCert(ctx context.Context, c *IssuedCert) error {
+	var created *time.Time
+	if !c.CreatedAt.IsZero() {
+		created = &c.CreatedAt
+	}
 	_, err := p.db.Exec(ctx, `INSERT INTO issued_certs
-		(serial, key_id, owner_sub, device_id, principals, valid_after, valid_until, remote_addr)
-		VALUES ($1::numeric,$2,$3,$4,$5,$6,$7,$8)`,
-		u64str(c.Serial), c.KeyID, c.OwnerSub, c.DeviceID, c.Principals, c.ValidAfter, c.ValidUntil, c.RemoteAddr)
+		(serial, key_id, owner_sub, device_id, principals, valid_after, valid_until, remote_addr, created_at)
+		VALUES ($1::numeric,$2,$3,$4,$5,$6,$7,$8,COALESCE($9, now()))`,
+		u64str(c.Serial), c.KeyID, c.OwnerSub, c.DeviceID, c.Principals, c.ValidAfter, c.ValidUntil, c.RemoteAddr, created)
 	return err
 }
 

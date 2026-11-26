@@ -23,6 +23,9 @@ signer:
 admin_group: "/sshtrust/admins"
 auto_approve: false      # chưa có MDM: admin duyệt thiết bị
 
+# Origin chính xác của admin portal (scheme://host[:port]); rỗng = tắt CORS.
+cors_origins: ["http://localhost:5173"]   # admin portal (vite dev)
+
 audit:
   retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
 
@@ -34,6 +37,11 @@ policy:
   required_acr: "2"
   software_key_ttl: 1h
   software_key_denied: ["prod-*", "root"]
+  # key_protection do client tự khai KHÔNG được tin: chỉ thiết bị đã qua xác minh
+  # attestation (attested=true) mới được coi là khóa phần cứng. Hiện CA CHƯA có
+  # attestation verifier thật (NoAttestation) nên MỌI thiết bị đều bị đối xử như
+  # khóa phần mềm: TTL tối đa software_key_ttl, không nhận software_key_denied và
+  # principal của server prod. "enforce" lúc này = từ chối mọi thiết bị.
   require_attestation: record   # off | record | enforce
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
@@ -48,3 +56,21 @@ policy:
   hosts:
     - client: sshtrust-node-dev
       hostnames: ["*.dev.evg.internal"]
+
+# Dữ liệu mẫu cho dev: tạo lúc khởi động nếu chưa có (server trùng name thì bỏ qua,
+# không cập nhật). Principal của (server, account) là "<server>:<account>".
+seed:
+  servers:
+    - name: sshd-1
+      hostname: localhost
+      port: 2222
+      env: dev
+      description: "sshd dev trong docker compose"
+      accounts: [ubuntu-dev]
+      node_client: sshtrust-node-dev
+  grants:
+    - server: sshd-1
+      account: ubuntu-dev
+      subject_type: group     # user = preferred_username; group = tên nhóm ngay dưới group_prefix
+      subject: dev-team
+      reason: "seed dev"

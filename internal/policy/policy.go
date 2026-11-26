@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
@@ -24,7 +25,9 @@ type Config struct {
 	SensitiveTTL time.Duration `yaml:"sensitive_ttl"`
 	RequiredACR  string        `yaml:"required_acr"` // ACR value meaning "MFA done"
 	// SoftwareKeyTTL caps certs for devices without hardware-backed keys
-	// (MVP clients, Termius-compat mode, machines without TPM).
+	// (MVP clients, Termius-compat mode, machines without TPM). A device
+	// counts as hardware-backed only if its attestation was verified; see
+	// HardwareBacked.
 	SoftwareKeyTTL time.Duration `yaml:"software_key_ttl"`
 	// SoftwareKeyDenied: principals never granted to software-key devices.
 	SoftwareKeyDenied []string `yaml:"software_key_denied"`
@@ -83,8 +86,32 @@ var (
 	ErrStepUp         = errors.New("policy: step-up MFA required for requested principals")
 )
 
-// Decide applies the policy. requested may be empty (= all allowed principals).
+// Decide applies the policy using Keycloak group principals only (no grants).
+// requested may be empty (= all allowed principals).
 func (c *Config) Decide(id *authn.Identity, d *registry.Device, requested []string) (*Decision, error) {
+	return c.DecideAccess(id, d, requested, nil, time.Now())
+}
+
+// candidate is one principal that may go into the certificate.
+type candidate struct {
+	principal string
+	sensitive bool
+	hwOnly    bool       // refused to software-key devices
+	expiresAt *time.Time // grant expiry; nil = none
+}
+
+// DecideAccess applies the policy. Allowed principals are the legacy
+// principals from Keycloak groups / the ssh_principals claim, plus
+// "<server>:<account>" for every grant in grants that is valid for id at now
+// (see ServerAccess). requested may be empty (= all allowed principals);
+// otherwise it is intersected with the allowed set.
+//
+// Sensitive principals (legacy Sensitive patterns, prod servers, root
+// accounts) require step-up MFA and cap the TTL at SensitiveTTL; principals
+// refused to software keys (SoftwareKeyDenied, prod servers) are dropped for
+// software-key devices. The TTL never outlives the grant expiry of any
+// granted server principal.
+func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested []string, grants []registry.Access, now time.Time) (*Decision, error) {
 	if d.OwnerSub != id.Subject {
 		return nil, ErrDeviceOwner
 	}
@@ -95,21 +122,44 @@ func (c *Config) Decide(id *authn.Identity, d *registry.Device, requested []stri
 		return nil, ErrNotAttested
 	}
 
-	allowed := c.principalsFor(id)
-	software := d.KeyProtection == registry.KeySoftware
-	if software {
-		allowed = filterOut(allowed, c.SoftwareKeyDenied)
+	var cands []candidate
+	for _, p := range c.principalsFor(id) {
+		cands = append(cands, candidate{principal: p, sensitive: matches(p, c.Sensitive), hwOnly: matches(p, c.SoftwareKeyDenied)})
 	}
-	granted := allowed
-	if len(requested) > 0 {
-		granted = intersect(allowed, requested)
+	for _, a := range c.ServerAccess(id, grants, now) {
+		cands = append(cands, candidate{principal: a.Principal, sensitive: a.Sensitive, hwOnly: a.HardwareKeyRequired, expiresAt: a.ExpiresAt})
+	}
+
+	software := !HardwareBacked(d)
+	want := map[string]bool{}
+	for _, p := range requested {
+		want[p] = true
+	}
+	var granted []candidate
+	for _, cd := range cands {
+		if software && cd.hwOnly {
+			continue
+		}
+		if len(requested) > 0 && !want[cd.principal] {
+			continue
+		}
+		granted = append(granted, cd)
 	}
 	if len(granted) == 0 {
 		return nil, ErrNoPrincipals
 	}
 
 	ttl := c.DefaultTTL
-	if anyMatch(granted, c.Sensitive) {
+	principals := make([]string, 0, len(granted))
+	sensitive := false
+	for _, cd := range granted {
+		principals = append(principals, cd.principal)
+		sensitive = sensitive || cd.sensitive
+		if cd.expiresAt != nil {
+			ttl = minDur(ttl, cd.expiresAt.Sub(now))
+		}
+	}
+	if sensitive {
 		if c.RequiredACR != "" && id.ACR != c.RequiredACR {
 			return nil, ErrStepUp
 		}
@@ -118,36 +168,42 @@ func (c *Config) Decide(id *authn.Identity, d *registry.Device, requested []stri
 	if software {
 		ttl = minDur(ttl, c.SoftwareKeyTTL)
 	}
-	return &Decision{Principals: granted, TTL: ttl}, nil
+	if ttl <= 0 {
+		return nil, ErrNoPrincipals
+	}
+	return &Decision{Principals: principals, TTL: ttl}, nil
 }
 
+// principalsFor returns legacy principals: groups directly under GroupPrefix
+// and the optional ssh_principals claim. Names containing ':' are dropped:
+// that namespace is reserved for "<server>:<account>" principals, which only
+// grants may confer (a Keycloak group named "db1:root" must not bypass them).
 func (c *Config) principalsFor(id *authn.Identity) []string {
 	set := map[string]bool{}
-	for _, g := range id.Groups {
-		if strings.HasPrefix(g, c.GroupPrefix) {
-			if p := strings.TrimPrefix(g, c.GroupPrefix); p != "" && !strings.Contains(p, "/") {
-				set[p] = true
-			}
-		}
+	for _, r := range c.Roles(id) {
+		set[r] = true
 	}
 	for _, p := range id.SSHPrincipals {
 		set[p] = true
 	}
 	out := make([]string, 0, len(set))
 	for p := range set {
-		out = append(out, p)
+		if p != "" && !strings.Contains(p, api.PrincipalSeparator) {
+			out = append(out, p)
+		}
 	}
 	sort.Strings(out)
 	return out
 }
 
-func anyMatch(ps, patterns []string) bool {
-	for _, p := range ps {
-		if matches(p, patterns) {
-			return true
-		}
-	}
-	return false
+// HardwareBacked reports whether the device key may be treated as
+// hardware-protected. The client-declared KeyProtection is only a claim: it
+// counts solely when the CA verified attestation evidence at enrollment
+// (d.Attested). Every other device is treated as a software key (TTL capped
+// at SoftwareKeyTTL, SoftwareKeyDenied and prod principals refused),
+// whatever it declared.
+func HardwareBacked(d *registry.Device) bool {
+	return d.Attested && d.KeyProtection != registry.KeySoftware && registry.ValidKeyProtection(d.KeyProtection)
 }
 
 func matches(p string, patterns []string) bool {
@@ -157,30 +213,6 @@ func matches(p string, patterns []string) bool {
 		}
 	}
 	return false
-}
-
-func filterOut(ps, patterns []string) []string {
-	var out []string
-	for _, p := range ps {
-		if !matches(p, patterns) {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func intersect(a, b []string) []string {
-	set := map[string]bool{}
-	for _, x := range b {
-		set[x] = true
-	}
-	var out []string
-	for _, x := range a {
-		if set[x] {
-			out = append(out, x)
-		}
-	}
-	return out
 }
 
 func minDur(a, b time.Duration) time.Duration {

@@ -24,6 +24,11 @@ signer:
 admin_group: "/sshtrust/admins"
 auto_approve: false
 
+# Origin chính xác của admin portal, không wildcard; rỗng = tắt CORS.
+# Ví dụ: ["https://sshtrust-admin.evgcorp.net"]
+cors_origins: []
+# Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
+
 audit:
   retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
 
@@ -35,6 +40,11 @@ policy:
   required_acr: "2"
   software_key_ttl: 1h
   software_key_denied: ["prod-*", "root"]
+  # key_protection do client tự khai KHÔNG được tin: chỉ thiết bị đã qua xác minh
+  # attestation (attested=true) mới được coi là khóa phần cứng. Hiện CA CHƯA có
+  # attestation verifier thật (NoAttestation) nên MỌI thiết bị đều bị đối xử như
+  # khóa phần mềm: TTL tối đa software_key_ttl, không nhận software_key_denied và
+  # principal của server prod. "enforce" lúc này = từ chối mọi thiết bị.
   require_attestation: record
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).

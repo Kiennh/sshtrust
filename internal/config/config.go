@@ -4,9 +4,11 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -56,6 +58,38 @@ type CA struct {
 	} `yaml:"audit"`
 
 	Policy policy.Config `yaml:"policy"`
+
+	// CORSOrigins: exact browser origins (scheme://host[:port]) allowed to call
+	// the API, e.g. the admin portal. Empty = CORS disabled. No wildcards.
+	CORSOrigins []string `yaml:"cors_origins"`
+
+	// Seed: servers and grants created at startup if missing (dev only).
+	Seed Seed `yaml:"seed"`
+}
+
+// Seed is applied idempotently at startup: existing servers (by name) and
+// grants are left untouched. Entries are validated like admin API input.
+type Seed struct {
+	Servers []SeedServer `yaml:"servers"`
+	Grants  []SeedGrant  `yaml:"grants"`
+}
+
+type SeedServer struct {
+	Name        string   `yaml:"name"`
+	Hostname    string   `yaml:"hostname"`
+	Port        int      `yaml:"port"`
+	Env         string   `yaml:"env"`
+	Description string   `yaml:"description"`
+	Accounts    []string `yaml:"accounts"`
+	NodeClient  string   `yaml:"node_client"`
+}
+
+type SeedGrant struct {
+	Server      string `yaml:"server"` // server name
+	Account     string `yaml:"account"`
+	SubjectType string `yaml:"subject_type"` // user | group
+	Subject     string `yaml:"subject"`
+	Reason      string `yaml:"reason"`
 }
 
 func Load(path string) (*CA, error) {
@@ -129,6 +163,11 @@ func (c *CA) expandEnv() error {
 	return nil
 }
 
+// AuditRetention returns audit.retention_days as a duration; 0 = keep forever.
+func (c *CA) AuditRetention() time.Duration {
+	return time.Duration(c.Audit.RetentionDays) * 24 * time.Hour
+}
+
 // Warnings lists risky but permitted settings; the CA logs them at startup.
 func (c *CA) Warnings() []string {
 	return c.Policy.HostWarnings()
@@ -157,6 +196,27 @@ func (c *CA) Validate() error {
 	}
 	if err := c.Policy.Validate(); err != nil {
 		return err
+	}
+	for i, o := range c.CORSOrigins {
+		if err := validateOrigin(o); err != nil {
+			return fmt.Errorf("cors_origins[%d] %q: %w", i, o, err)
+		}
+	}
+	return nil
+}
+
+// validateOrigin accepts exactly "scheme://host[:port]" with scheme http or
+// https: what browsers send in the Origin header. No wildcard, path, query,
+// userinfo or trailing slash.
+func validateOrigin(o string) error {
+	u, err := url.Parse(o)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" ||
+		strings.ContainsAny(o, "*?# ") || o != strings.ToLower(u.Scheme)+"://"+u.Host {
+		return fmt.Errorf("origin phải có dạng chính xác scheme://host[:port] (http/https), không wildcard, không path")
+	}
+	if u.Host != strings.ToLower(u.Host) {
+		return fmt.Errorf("host của origin phải viết thường")
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package registry
 
 import (
 	"context"
+	"slices"
+	"sort"
 	"sync"
 	"time"
 )
@@ -12,11 +14,20 @@ type MemoryStore struct {
 	devices map[string]*Device
 	certs   []*IssuedCert
 	hosts   []*HostCert
+	servers map[string]*Server
+	grants  map[string]*Grant
+	audit   memAudit
 }
 
-func NewMemoryStore() *MemoryStore { return &MemoryStore{devices: map[string]*Device{}} }
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{devices: map[string]*Device{}, servers: map[string]*Server{}, grants: map[string]*Grant{}}
+}
 
 func (m *MemoryStore) CreateDevice(_ context.Context, d *Device) error {
+	// Mirror the Postgres CHECK constraints so tests catch bad values.
+	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
+		return ErrInvalidDevice
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.devices[d.ID]; ok {
@@ -75,6 +86,7 @@ func (m *MemoryStore) RecordCert(_ context.Context, c *IssuedCert) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := *c
+	cp.Principals = slices.Clone(c.Principals)
 	m.certs = append(m.certs, &cp)
 	return nil
 }
@@ -131,4 +143,203 @@ func (m *MemoryStore) HostCerts() []HostCert {
 		out = append(out, *c)
 	}
 	return out
+}
+
+func (m *MemoryStore) RevokeCertsWithPrincipal(_ context.Context, principal, username string, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, c := range m.certs {
+		if c.Revoked || !c.ValidUntil.After(now) || !slices.Contains(c.Principals, principal) {
+			continue
+		}
+		if username != "" && !keyIDOwnedBy(c.KeyID, username, c.DeviceID) {
+			continue
+		}
+		c.Revoked = true
+		n++
+	}
+	return n, nil
+}
+
+func (m *MemoryStore) LiveCertsForOwner(_ context.Context, sub string, now time.Time) ([]*IssuedCert, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*IssuedCert
+	for _, c := range m.certs {
+		if c.OwnerSub == sub && c.ValidUntil.After(now) {
+			cp := *c
+			cp.Principals = slices.Clone(c.Principals)
+			out = append(out, &cp)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ValidUntil.Before(out[j].ValidUntil) })
+	return out, nil
+}
+
+// ---- servers and grants ----
+
+func (m *MemoryStore) CreateServer(_ context.Context, s *Server) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.servers[s.ID]; ok {
+		return ErrExists
+	}
+	for _, o := range m.servers {
+		if o.Name == s.Name {
+			return ErrExists
+		}
+	}
+	m.servers[s.ID] = cloneServer(s)
+	return nil
+}
+
+func (m *MemoryStore) GetServer(_ context.Context, id string) (*Server, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.servers[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return cloneServer(s), nil
+}
+
+func (m *MemoryStore) ListServers(_ context.Context) ([]*Server, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*Server, 0, len(m.servers))
+	for _, s := range m.servers {
+		out = append(out, cloneServer(s))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *MemoryStore) UpdateServer(_ context.Context, s *Server) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.servers[s.ID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	var removed []string
+	for _, a := range cur.Accounts {
+		if !slices.Contains(s.Accounts, a) {
+			removed = append(removed, a)
+		}
+	}
+	for id, g := range m.grants {
+		if g.ServerID == s.ID && slices.Contains(removed, g.Account) {
+			delete(m.grants, id)
+		}
+	}
+	upd := cloneServer(s)
+	upd.Name, upd.CreatedAt = cur.Name, cur.CreatedAt
+	m.servers[s.ID] = upd
+	return removed, nil
+}
+
+func (m *MemoryStore) DeleteServer(_ context.Context, id string) (*Server, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.servers[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	delete(m.servers, id)
+	for gid, g := range m.grants {
+		if g.ServerID == id {
+			delete(m.grants, gid)
+		}
+	}
+	return s, nil
+}
+
+func (m *MemoryStore) CreateGrant(_ context.Context, g *Grant) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.servers[g.ServerID]
+	if !ok || !s.HasAccount(g.Account) {
+		return ErrNotFound
+	}
+	if _, ok := m.grants[g.ID]; ok {
+		return ErrExists
+	}
+	for _, o := range m.grants {
+		if o.ServerID == g.ServerID && o.Account == g.Account && o.SubjectType == g.SubjectType && o.Subject == g.Subject {
+			return ErrExists
+		}
+	}
+	m.grants[g.ID] = cloneGrant(g)
+	return nil
+}
+
+func (m *MemoryStore) GetGrant(_ context.Context, id string) (*Grant, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	g, ok := m.grants[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return cloneGrant(g), nil
+}
+
+func (m *MemoryStore) ListGrants(_ context.Context, f GrantFilter) ([]*Grant, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*Grant
+	for _, g := range m.grants {
+		if (f.ServerID == "" || g.ServerID == f.ServerID) &&
+			(f.SubjectType == "" || g.SubjectType == f.SubjectType) &&
+			(f.Subject == "" || g.Subject == f.Subject) {
+			out = append(out, cloneGrant(g))
+		}
+	}
+	sortGrants(out)
+	return out, nil
+}
+
+func (m *MemoryStore) DeleteGrant(_ context.Context, id string) (*Grant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, ok := m.grants[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	delete(m.grants, id)
+	return g, nil
+}
+
+func (m *MemoryStore) AccessFor(_ context.Context, username string, roles []string, now time.Time) ([]Access, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var gs []*Grant
+	for _, g := range m.grants {
+		if !g.ActiveAt(now) {
+			continue
+		}
+		if (g.SubjectType == SubjectUser && username != "" && g.Subject == username) ||
+			(g.SubjectType == SubjectGroup && slices.Contains(roles, g.Subject)) {
+			gs = append(gs, g)
+		}
+	}
+	sortGrants(gs)
+	out := make([]Access, 0, len(gs))
+	for _, g := range gs {
+		s, ok := m.servers[g.ServerID]
+		if !ok {
+			continue
+		}
+		out = append(out, Access{Grant: *cloneGrant(g), Server: *cloneServer(s)})
+	}
+	return out, nil
+}
+
+func sortGrants(gs []*Grant) {
+	sort.Slice(gs, func(i, j int) bool {
+		if !gs[i].CreatedAt.Equal(gs[j].CreatedAt) {
+			return gs[i].CreatedAt.Before(gs[j].CreatedAt)
+		}
+		return gs[i].ID < gs[j].ID
+	})
 }

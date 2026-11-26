@@ -1,0 +1,46 @@
+package config_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/config"
+)
+
+func TestCORSOrigins(t *testing.T) {
+	ok := []string{"https://admin.evg.vn", "http://localhost:5173", "https://[::1]:8443"}
+	for _, o := range ok {
+		if _, err := config.Load(writeConfig(t, minimalValid+"cors_origins: [\""+o+"\"]\n")); err != nil {
+			t.Errorf("%s: %v", o, err)
+		}
+	}
+	bad := []string{"*", "https://*.evg.vn", "https://admin.evg.vn/", "https://admin.evg.vn/path", "admin.evg.vn",
+		"ftp://admin.evg.vn", "https://user@admin.evg.vn", "https://Admin.evg.vn", "null", "https://admin.evg.vn?x=1"}
+	for _, o := range bad {
+		if _, err := config.Load(writeConfig(t, minimalValid+"cors_origins: [\""+o+"\"]\n")); err == nil {
+			t.Errorf("%s accepted", o)
+		}
+	}
+}
+
+func TestShippedConfigs(t *testing.T) {
+	dev, err := config.Load("../../configs/ca.dev.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dev.Seed.Servers) != 1 || dev.Seed.Servers[0].Name != "sshd-1" || dev.Seed.Servers[0].Port != 2222 ||
+		len(dev.Seed.Grants) != 1 || dev.Seed.Grants[0].Subject != "dev-team" {
+		t.Fatalf("dev seed %+v cors %v", dev.Seed, dev.CORSOrigins)
+	}
+	if dev.AuditRetention() != 365*24*time.Hour {
+		t.Fatalf("retention %v", dev.AuditRetention())
+	}
+	t.Setenv("SSHTRUST_DB_DSN", "postgres://x")
+	prod, err := config.Load("../../configs/ca.prod.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prod.Seed.Servers) != 0 || len(prod.Seed.Grants) != 0 {
+		t.Fatal("prod example must not seed")
+	}
+}
