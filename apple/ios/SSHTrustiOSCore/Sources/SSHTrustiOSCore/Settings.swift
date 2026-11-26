@@ -5,10 +5,19 @@ import Foundation
 public struct TransportPolicy: Equatable, Sendable {
     public var allowInsecureHTTP: Bool
     public var insecureHosts: Set<String>
+    /// Đuôi mDNS cho phép http (chỉ Debug): để iPhone thử với stack dev trên Mac qua `<tên-máy>.local`.
+    public var insecureHostSuffixes: [String]
+
+    public init(allowInsecureHTTP: Bool, insecureHosts: Set<String>, insecureHostSuffixes: [String] = []) {
+        self.allowInsecureHTTP = allowInsecureHTTP
+        self.insecureHosts = insecureHosts
+        self.insecureHostSuffixes = insecureHostSuffixes
+    }
 
     public static let release = TransportPolicy(allowInsecureHTTP: false, insecureHosts: [])
     /// `keycloak` có mặt vì stack dev (`make up`) đặt KC_HOSTNAME=http://keycloak:8080 và OIDC kiểm tra issuer khớp tuyệt đối.
-    public static let debug = TransportPolicy(allowInsecureHTTP: true, insecureHosts: ["localhost", "127.0.0.1", "::1", "keycloak"])
+    public static let debug = TransportPolicy(allowInsecureHTTP: true, insecureHosts: ["localhost", "127.0.0.1", "::1", "keycloak"],
+                                                insecureHostSuffixes: [".local"])
 
     #if DEBUG
     public static let current = TransportPolicy.debug
@@ -16,7 +25,15 @@ public struct TransportPolicy: Equatable, Sendable {
     public static let current = TransportPolicy.release
     #endif
 
-    func permitsHTTP(host: String) -> Bool { allowInsecureHTTP && insecureHosts.contains(host.lowercased()) }
+    func permitsHTTP(host: String) -> Bool {
+        guard allowInsecureHTTP else { return false }
+        let h = host.lowercased()
+        if insecureHosts.contains(h) { return true }
+        // Chỉ nhận `<nhãn>.local` đúng một nhãn (tên mDNS của máy dev), không nhận `a.b.local`.
+        return insecureHostSuffixes.contains { suf in
+            h.hasSuffix(suf) && h.count > suf.count && !h.dropLast(suf.count).contains(".")
+        }
+    }
 }
 
 /// Cấu hình cấp sẵn: Managed App Config (`com.apple.configuration.managed` trong UserDefaults, do MDM đẩy)

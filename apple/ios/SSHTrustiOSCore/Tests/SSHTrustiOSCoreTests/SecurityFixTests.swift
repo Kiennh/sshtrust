@@ -134,6 +134,18 @@ final class TransportPolicyTests: XCTestCase {
         s.caURL = "https://u:p@ca.example.com"; XCTAssertThrowsError(try s.validate(policy: .debug))
     }
 
+    func testDebugAllowsOnlySingleLabelMDNSHost() {
+        var s = AppSettings(); s.issuer = "https://sso.example.com/realms/x"
+        s.caURL = "http://nguyens-macbook-pro.local:8443"
+        XCTAssertNoThrow(try s.validate(policy: .debug))
+        for bad in ["http://a.b.local:8443", "http://.local:8443", "http://evil.local.com:8443", "http://x.localhost.evil.com"] {
+            s.caURL = bad
+            XCTAssertThrowsError(try s.validate(policy: .debug), bad)
+        }
+        s.caURL = "http://nguyens-macbook-pro.local:8443"
+        XCTAssertThrowsError(try s.validate(policy: .release), "Release không bao giờ cho http, kể cả .local")
+    }
+
     func testReleaseDefaultsEmptyAndCurrentPolicyMatchesBuild() {
         #if DEBUG
         XCTAssertTrue(TransportPolicy.current.allowInsecureHTTP)
