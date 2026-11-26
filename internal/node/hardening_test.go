@@ -144,7 +144,7 @@ func TestUserCAPin(t *testing.T) {
 		{"two pins with comma and spaces", " " + fpA + " , " + fpB + " ", cat(a, b), "", cat(a, b)},
 		{"two pins, third key rejected", fpA + "," + fpB, cat(a, b, c), "does not match any pinned", nil},
 		{"comments and blank lines allowed, dropped on output", fpA + "," + fpB, withComments, "", cat(a, b)},
-		{"key comment and options are dropped", fpA, []byte(strings.TrimSpace(string(a)) + " some comment\n"), "", a},
+		{"key comment is dropped", fpA, []byte(strings.TrimSpace(string(a)) + " some comment\n"), "", a},
 		{"garbage", fpA, []byte("garbage"), "user CA", nil},
 		{"empty file", fpA, []byte(" \n"), "no public key", nil},
 	}
