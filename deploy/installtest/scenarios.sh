@@ -434,7 +434,7 @@ s_binary_restore() {
   (cd /dist && sha256sum sshtrust-node-linux-amd64 sshtrust-node-linux-arm64 >SHA256SUMS)
   install_env SSHTRUST_SERVER=wrong-name >/tmp/out 2>&1; local rc=$?
   expect "trial fails" test $rc != 0
-  expect "says binary restored" has /tmp/out 'binary được trả về bản cũ'
+  expect "says binary restored" has /tmp/out 'binary, secret và user_ca.pub được trả về như cũ'
   expect "old binary back in place" test "$(sha256sum /usr/local/bin/sshtrust-node | awk '{print $1}')" = "$before"
   expect "no .prev left" test ! -e /usr/local/bin/sshtrust-node.prev
   # a fresh install whose trial fails leaves no binary at all
@@ -443,6 +443,36 @@ s_binary_restore() {
   expect "fresh install, trial fails" test $rc != 0
   expect "no binary left behind" test ! -e /usr/local/bin/sshtrust-node
   expect "no .prev left (fresh)" test ! -e /usr/local/bin/sshtrust-node.prev
+}
+# ---- L-4: a failing trial must not leave the new secret / user_ca.pub behind
+s_l4_trial_rollback() {
+  install_env >/tmp/out 2>&1
+  printf 'newsecret' >/root/new && chmod 600 /root/new
+  cp /etc/ssh/sshtrust/user_ca.pub /srv/uca.before
+  local before_secret; before_secret=$(cat /etc/sshtrust/node-client-secret)
+  # new CA key served under a two-pin list so user_ca.pub would change; wrong server name fails the trial
+  cp /srv/ca2.pub /srv/user.pub
+  PIN="$FP1,$FP2" SECRET_FILE=/root/new install_env SSHTRUST_SERVER=wrong-name >/tmp/out 2>&1; local rc=$?
+  expect "trial fails" test $rc != 0
+  expect "old secret untouched" test "$(cat /etc/sshtrust/node-client-secret)" = "$before_secret"
+  expect "no staged secret left" test "$(ls /etc/sshtrust | wc -l)" = 1
+  expect "user_ca.pub restored" cmp -s /etc/ssh/sshtrust/user_ca.pub /srv/uca.before
+  expect "says it was restored" has /tmp/out 'secret và user_ca.pub được trả về như cũ'
+  # success: the new secret replaces the old one only now, unit points at the real path
+  rm -f /var/log/fake-systemd-run.log
+  PIN="$FP1,$FP2" SECRET_FILE=/root/new install_env >/tmp/out 2>&1; rc=$?
+  expect "retry succeeds" test $rc = 0
+  expect "secret replaced after success" test "$(cat /etc/sshtrust/node-client-secret)" = newsecret
+  expect "no staged secret left (success)" test "$(ls /etc/sshtrust | wc -l)" = 1
+  expect "trial used the STAGED file, not the real path" grep -q 'SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret\.' /var/log/fake-systemd-run.log
+  expect "unit points at the real path" has /etc/systemd/system/sshtrust-node.service.d/10-config.conf 'SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret"'
+}
+s_l4_fresh_fail() {
+  install_env SSHTRUST_SERVER=wrong-name >/tmp/out 2>&1; local rc=$?
+  expect "trial fails" test $rc != 0
+  expect "no secret left" test ! -e /etc/sshtrust/node-client-secret
+  expect "no staged secret left" test -z "$(ls /etc/sshtrust 2>/dev/null)"
+  expect "no user_ca.pub left" test ! -e /etc/ssh/sshtrust/user_ca.pub
 }
 # ---- L3
 s_l3_uninstall_order() {

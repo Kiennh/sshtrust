@@ -21,6 +21,10 @@ BIN_TMP=''
 BIN_PATH=''
 RESTORE_BIN=0     # 1 between replacing the binary and a successful trial run
 RESTORE_HAD_PREV=0
+STAGED_SECRET=''  # new secret written next to the real one; moved into place only after the trial run
+UCA_PATH=''       # user_ca.pub is put back (from $WORK) when the trial run fails
+RESTORE_UCA=0
+UCA_HAD=0
 
 # Everything lives inside main() and main is invoked on the very last line: a download that is
 # cut half way ends in a syntax error before anything has been executed.
@@ -72,7 +76,7 @@ main() {
   local LAST_CHANGED=0 SSHD_UNIT='' SSHD_BIN='' SSHD_CHANGED=0
   local SECRET_PATH='' SECRET_FROM_ENV=0 USER_CA_PINS='' ARCH='' SUMS_NOTE='' SHIP='' HARDEN='' INSECURE='' SERVER='' CLIENT_ID=''
   local CURL_BASE=() CURL_OPTS=() SERVICE_START='' BIN_SHA=''
-  local MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE=''
+  local MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE='' TRIAL_SECRET=''
   [ -z "$SECRET" ] || SECRET_FROM_ENV=1
 
   # ---- helpers ---------------------------------------------------------------------------
@@ -98,6 +102,18 @@ main() {
   have() { command -v "$1" >/dev/null 2>&1; }
   cleanup() {
     [ -n "$BIN_TMP" ] && rm -f "$BIN_TMP"
+    # The trial run did not succeed: nothing it was about to change may stay changed. The staged
+    # secret is dropped (the old one was never touched) and the previous user_ca.pub comes back
+    # (WORK is still there: it is removed below). KRL/principals written by the trial itself are
+    # not rolled back: the node's KRL anti-rollback guard and principals sync make that safe.
+    if [ "$RESTORE_UCA" = 1 ] && [ -n "$UCA_PATH" ]; then
+      if [ "$UCA_HAD" = 1 ] && [ -f "$WORK/user_ca.pub.bak" ]; then
+        cp -p "$WORK/user_ca.pub.bak" "$UCA_PATH.rst" && mv -f "$UCA_PATH.rst" "$UCA_PATH"
+      else
+        rm -f "$UCA_PATH"
+      fi
+    fi
+    if [ -n "$STAGED_SECRET" ]; then rm -f "$STAGED_SECRET"; fi
     # The trial run did not succeed: put the previous binary back (or remove a fresh one).
     if [ "$RESTORE_BIN" = 1 ] && [ -n "$BIN_PATH" ]; then
       if [ "$RESTORE_HAD_PREV" = 1 ] && [ -e "$BIN_PATH.prev" ]; then mv -f "$BIN_PATH.prev" "$BIN_PATH"; else rm -f "$BIN_PATH" "$BIN_PATH.prev"; fi
@@ -348,16 +364,29 @@ EOF
     [ ! -L "$SECRET_DIR" ] || die "$SECRET_DIR là symlink: từ chối."
     install -d -m 0700 -o 0 -g 0 "$SECRET_DIR"
   }
-  # store_secret: secret on stdin -> $SECRET_DEFAULT (temp file in the same directory + rename).
-  # An empty secret never replaces an existing one.
+  # store_secret: secret on stdin -> a STAGED temp file next to $SECRET_DEFAULT (0600 root). The
+  # trial run reads the staged file (TRIAL_SECRET); commit_secret renames it over $SECRET_DEFAULT only
+  # after the trial succeeded, so a failing trial leaves the old secret (which a running old node
+  # reads on every token request) untouched. An empty secret is refused.
   store_secret() {
     local tmp
     ensure_secret_dir
     tmp=$(umask 077 && mktemp "$SECRET_DEFAULT.XXXXXX")
-    if ! { cat >"$tmp" && [ -s "$tmp" ] && chmod 0600 "$tmp" && chown 0:0 "$tmp" && mv -f "$tmp" "$SECRET_DEFAULT"; }; then
+    STAGED_SECRET=$tmp
+    if ! { cat >"$tmp" && [ -s "$tmp" ] && chmod 0600 "$tmp" && chown 0:0 "$tmp"; }; then
       rm -f "$tmp"
-      die "Không ghi được $SECRET_DEFAULT (secret rỗng hoặc lỗi ghi)."
+      STAGED_SECRET=''
+      die "Không ghi được secret tạm cạnh $SECRET_DEFAULT (secret rỗng hoặc lỗi ghi)."
     fi
+    TRIAL_SECRET=$tmp
+  }
+  commit_secret() {
+    if [ -n "$STAGED_SECRET" ]; then
+      mv -f "$STAGED_SECRET" "$SECRET_DEFAULT"
+      say "Đã thay secret: $SECRET_DEFAULT (root:root 0600)."
+    fi
+    STAGED_SECRET=''
+    TRIAL_SECRET=''
   }
 
   # Decide where the secret comes from and put it in $SECRET_DEFAULT. Sets SECRET_PATH.
@@ -396,7 +425,7 @@ EOF
           plan "ghi $SECRET_DEFAULT (root:root 0600, thư mục 0700) từ $given"
         else
           store_secret <&9
-          say "Đã ghi secret: $SECRET_DEFAULT (root:root 0600). File nguồn $given được giữ nguyên: xóa nếu không cần."
+          say "Đã chuẩn bị secret (sẽ thay $SECRET_DEFAULT sau khi chạy thử thành công). File nguồn $given được giữ nguyên: xóa nếu không cần."
         fi
       fi
       exec 9<&-
@@ -424,8 +453,8 @@ EOF
     if [ "$DRY" = 1 ]; then
       plan "ghi secret vào $SECRET_DEFAULT (root:root 0600)"
     else
-      printf '%s' "$SECRET" | store_secret
-      say "Đã ghi secret: $SECRET_DEFAULT (root:root 0600)."
+      store_secret < <(printf '%s' "$SECRET")
+      say "Đã chuẩn bị secret (sẽ thay $SECRET_DEFAULT sau khi chạy thử thành công)."
     fi
     SECRET=''
   }
@@ -535,14 +564,19 @@ EOF
       return 0
     fi
     install -d -m 0755 -o 0 -g 0 "$ETC_SSHTRUST"
-    put_file "$ok" "$ETC_SSHTRUST/user_ca.pub" 0644
-    say "Đã ghi $ETC_SSHTRUST/user_ca.pub"
+    # Keep the current file: restored by cleanup when the trial run fails.
+    UCA_PATH=$ETC_SSHTRUST/user_ca.pub
+    UCA_HAD=0
+    if [ -f "$UCA_PATH" ]; then cp -p "$UCA_PATH" "$WORK/user_ca.pub.bak" && UCA_HAD=1; fi
+    RESTORE_UCA=1
+    put_file "$ok" "$UCA_PATH" 0644
+    say "Đã ghi $UCA_PATH"
   }
 
   # The environment the node runs with (shared by the trial run and the systemd drop-in).
   node_env_lines() {
     printf '%s\n' "SSHTRUST_CA_URL=$CA_URL" "SSHTRUST_TOKEN_URL=$TOKEN_URL" "SSHTRUST_CLIENT_ID=$CLIENT_ID" \
-      "SSHTRUST_CLIENT_SECRET_FILE=$SECRET_PATH" "SSHTRUST_USER_CA_FINGERPRINT=$USER_CA_FP"
+      "SSHTRUST_CLIENT_SECRET_FILE=${TRIAL_SECRET:-$SECRET_PATH}" "SSHTRUST_USER_CA_FINGERPRINT=$USER_CA_FP"
     if [ -n "$SERVER" ]; then printf '%s\n' "SSHTRUST_SERVER=$SERVER"; fi
     if [ "$INSECURE" = 1 ]; then printf '%s\n' "SSHTRUST_INSECURE_DEV=1"; fi
   }
@@ -577,7 +611,7 @@ EOF
       sed 's/^/    | /' "$WORK/once.log" >&2 || true
       cat >&2 <<EOF
 
-LỖI: Đồng bộ thử với CA thất bại. sshd CHƯA bị thay đổi; binary được trả về bản cũ (hoặc gỡ nếu là cài mới). Kiểm tra:
+LỖI: Đồng bộ thử với CA thất bại. sshd CHƯA bị thay đổi; binary, secret và user_ca.pub được trả về như cũ (binary bị gỡ nếu là cài mới). Kiểm tra:
   - Client Keycloak '$CLIENT_ID' có tồn tại, bật Service accounts, secret đúng, mapper audience 'sshtrust-ca'.
   - Trong CA đã có server với node_client = '$CLIENT_ID' (API /v1/admin/servers).
   - Nếu CA liệt kê nhiều server cho client này thì đặt SSHTRUST_SERVER=<tên server>; nếu đã đặt, tên phải khớp CA.
@@ -590,7 +624,9 @@ EOF
     fi
     say "Đồng bộ thử thành công (User CA, KRL, principals)."
     RESTORE_BIN=0
+    RESTORE_UCA=0
     rm -f "$BIN.prev"
+    commit_secret
   }
 
   # The three directives the drop-in sets, and the value each must have.
