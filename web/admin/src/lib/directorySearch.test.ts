@@ -2,30 +2,91 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { DirectoryUser } from '../api/types';
 import {
+  DIRECTORY_HINTS,
   PICK_USER_ERROR,
   checkDirectoryQuery,
   createDirectorySearch,
   directoryErrorMessage,
   moveActive,
   resolveSubject,
+  utf8Length,
   type DirectoryState,
 } from './directorySearch';
 
 describe('checkDirectoryQuery', () => {
-  it('trim rồi yêu cầu 2..64 ký tự', () => {
+  it('trim rồi yêu cầu 2..64 byte', () => {
     expect(checkDirectoryQuery('  ki  ')).toEqual({ ok: true, q: 'ki' });
     expect(checkDirectoryQuery('k')).toEqual({ ok: false, reason: 'short' });
     expect(checkDirectoryQuery('   k  ')).toEqual({ ok: false, reason: 'short' });
     expect(checkDirectoryQuery('a'.repeat(64)).ok).toBe(true);
     expect(checkDirectoryQuery('a'.repeat(65))).toEqual({ ok: false, reason: 'long' });
   });
-  it('từ chối * " và ký tự điều khiển', () => {
-    for (const bad of ['ki*', 'k"i', 'k\ni', 'ki\u0000x', 'ki\u007f']) {
-      expect(checkDirectoryQuery(bad)).toEqual({ ok: false, reason: 'chars' });
+  it('từ chối * " % \\ và ký tự điều khiển (reason chars)', () => {
+    for (const bad of ['ki*', 'k"i', 'k%i', 'k\\i', 'k\ni', 'ki\u0000x', 'ki\u007f', 'ki\u0085x', 'ki\tx']) {
+      expect(checkDirectoryQuery(bad), JSON.stringify(bad)).toEqual({ ok: false, reason: 'chars' });
     }
   });
-  it('đếm theo ký tự, không theo UTF-16', () => {
-    expect(checkDirectoryQuery('😀😀').ok).toBe(true);
+  it('từ chối ký tự định dạng ẩn Cf: zero-width, bidi, BOM, isolate', () => {
+    for (const cp of ['\u200b', '\u200d', '\u202e', '\ufeff', '\u2066', '\u00ad']) {
+      expect(checkDirectoryQuery(`ki${cp}en`), cp.codePointAt(0)!.toString(16)).toEqual({ ok: false, reason: 'chars' });
+    }
+  });
+  it('BOM ở đầu/cuối không bị trim như khoảng trắng (CA không trim U+FEFF)', () => {
+    expect(checkDirectoryQuery('\ufeffkien')).toEqual({ ok: false, reason: 'chars' });
+    expect(checkDirectoryQuery('kien\ufeff')).toEqual({ ok: false, reason: 'chars' });
+    expect(checkDirectoryQuery('\ufeff')).toEqual({ ok: false, reason: 'chars' });
+  });
+  it('khoảng trắng Unicode hai đầu được bỏ như Go TrimSpace', () => {
+    expect(checkDirectoryQuery('\u00a0\u3000ki\u0085\u2003')).toEqual({ ok: true, q: 'ki' });
+  });
+  it('dấu _ cho reason riêng để gợi ý; lẫn ký tự cấm khác thì là chars', () => {
+    expect(checkDirectoryQuery('kien_nguyen')).toEqual({ ok: false, reason: 'underscore' });
+    expect(checkDirectoryQuery('_')).toEqual({ ok: false, reason: 'underscore' });
+    expect(checkDirectoryQuery('ki_*')).toEqual({ ok: false, reason: 'chars' });
+    expect(checkDirectoryQuery('ki_\u200b')).toEqual({ ok: false, reason: 'chars' });
+  });
+  it('ký tự cấm được báo trước lỗi độ dài', () => {
+    expect(checkDirectoryQuery('*')).toEqual({ ok: false, reason: 'chars' });
+    expect(checkDirectoryQuery('a'.repeat(70) + '_')).toEqual({ ok: false, reason: 'underscore' });
+  });
+  it('đếm độ dài theo byte UTF-8, không theo ký tự', () => {
+    expect(utf8Length('ệ')).toBe(3);
+    expect(utf8Length('😀')).toBe(4);
+    // 1 ký tự nhưng 3 byte: đủ tối thiểu 2 byte như CA
+    expect(checkDirectoryQuery('ệ').ok).toBe(true);
+    expect(checkDirectoryQuery('😀').ok).toBe(true);
+    // 21 chữ "ệ" = 63 byte hợp lệ; 22 chữ = 66 byte quá dài dù chỉ 22 ký tự
+    expect(checkDirectoryQuery('ệ'.repeat(21)).ok).toBe(true);
+    expect(checkDirectoryQuery('ệ'.repeat(22))).toEqual({ ok: false, reason: 'long' });
+    // Tiếng Việt có dấu: 47 ký tự = 62 byte hợp lệ; 63 ký tự (< 64) nhưng 83 byte thì bị từ chối như CA
+    const name = 'Nguyễn Hữu Kiên ';
+    expect(checkDirectoryQuery(name.repeat(3)).ok).toBe(true);
+    const long = name.repeat(4).trim();
+    expect([...long].length).toBeLessThanOrEqual(64);
+    expect(checkDirectoryQuery(long)).toEqual({ ok: false, reason: 'long' });
+    // 64 byte đúng: 20 chữ "ệ" (60) + 4 chữ ASCII
+    expect(checkDirectoryQuery('ệ'.repeat(20) + 'abcd').ok).toBe(true);
+    expect(checkDirectoryQuery('ệ'.repeat(20) + 'abcde')).toEqual({ ok: false, reason: 'long' });
+  });
+});
+
+describe('DIRECTORY_HINTS (gợi ý tiếng Việt)', () => {
+  it('underscore: nói không tìm được theo _ và gợi ý phần trước _, họ/tên, email', () => {
+    const m = DIRECTORY_HINTS.underscore;
+    expect(m).toContain('gạch dưới');
+    expect(m).toContain('phần trước dấu _');
+    expect(m).toContain('họ/tên');
+    expect(m).toContain('email');
+  });
+  it('chars: liệt kê các ký tự cấm và nhắc ký tự điều khiển/ẩn', () => {
+    const m = DIRECTORY_HINTS.chars;
+    for (const c of ['*', '"', '%', '_', '\\']) expect(m).toContain(c);
+    expect(m).toContain('điều khiển');
+    expect(m).toContain('ẩn');
+  });
+  it('long nói đơn vị byte; mọi lý do đều có thông điệp', () => {
+    expect(DIRECTORY_HINTS.long).toContain('byte');
+    for (const r of ['short', 'long', 'chars', 'underscore'] as const) expect(DIRECTORY_HINTS[r].length).toBeGreaterThan(10);
   });
 });
 
@@ -88,6 +149,12 @@ describe('createDirectorySearch', () => {
     s.query('a');
     expect(last()).toEqual({ status: 'invalid', reason: 'short' });
     s.query('a*');
+    expect(last()).toEqual({ status: 'invalid', reason: 'chars' });
+    s.query('kien_nguyen');
+    expect(last()).toEqual({ status: 'invalid', reason: 'underscore' });
+    s.query('ki\u200ben');
+    expect(last()).toEqual({ status: 'invalid', reason: 'chars' });
+    s.query('\ufeff');
     expect(last()).toEqual({ status: 'invalid', reason: 'chars' });
     s.query('');
     expect(last()).toEqual({ status: 'idle' });

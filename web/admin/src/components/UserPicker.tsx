@@ -2,9 +2,9 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { DirectoryUser } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import {
+  DIRECTORY_HINTS,
   DIRECTORY_LIMIT,
   DIRECTORY_MAX_QUERY,
-  DIRECTORY_MIN_QUERY,
   createDirectorySearch,
   moveActive,
   type DirectoryState,
@@ -19,12 +19,6 @@ interface Props {
   onChange: (username: string) => void;
   error?: string;
 }
-
-const HINTS = {
-  short: `Nhập ít nhất ${DIRECTORY_MIN_QUERY} ký tự để tìm.`,
-  long: `Tối đa ${DIRECTORY_MAX_QUERY} ký tự.`,
-  chars: 'Không dùng ký tự * hoặc " trong ô tìm.',
-} as const;
 
 /**
  * Combobox bất đồng bộ chọn người dùng Keycloak (WAI-ARIA combobox + listbox). Bắt buộc chọn một mục:
@@ -147,10 +141,10 @@ export function UserPicker({ label, value, onChange, error }: Props) {
   let status: { text: string; kind: 'muted' | 'error' } | undefined;
   switch (state.status) {
     case 'idle':
-      status = { text: HINTS.short, kind: 'muted' };
+      status = { text: DIRECTORY_HINTS.short, kind: 'muted' };
       break;
     case 'invalid':
-      status = { text: HINTS[state.reason], kind: state.reason === 'short' ? 'muted' : 'error' };
+      status = { text: DIRECTORY_HINTS[state.reason], kind: state.reason === 'short' ? 'muted' : 'error' };
       break;
     case 'loading':
       status = { text: 'Đang tìm…', kind: 'muted' };
