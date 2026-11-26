@@ -1,0 +1,90 @@
+import type { Env, Server, SubjectType } from '../api/types';
+
+export const RE_SERVER_NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
+export const RE_ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/;
+export const RE_NODE_CLIENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const RE_USER_SUBJECT = /^[a-z0-9][a-z0-9._@+-]{0,127}$/;
+export const RE_GROUP_SUBJECT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export interface ServerFormValues {
+  name: string;
+  hostname: string;
+  port: string;
+  env: Env;
+  description: string;
+  node_client: string;
+}
+
+/** Trả map trường => lỗi tiếng Việt; rỗng = hợp lệ. `creating`: kiểm tra cả name. */
+export function validateServerForm(v: ServerFormValues, creating: boolean): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (creating && !RE_SERVER_NAME.test(v.name)) {
+    e.name = 'Tên: chữ thường/số/dấu chấm/gạch ngang, bắt đầu bằng chữ hoặc số, tối đa 63 ký tự.';
+  }
+  const host = v.hostname.trim();
+  if (!host) e.hostname = 'Bắt buộc.';
+  else if (host.length > 253) e.hostname = 'Tối đa 253 ký tự.';
+  else if (/[*\s]/.test(host)) e.hostname = 'Không nhận wildcard hoặc khoảng trắng.';
+  if (v.port.trim() !== '') {
+    const p = Number(v.port);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) e.port = 'Cổng từ 1 đến 65535.';
+  }
+  if (new TextEncoder().encode(v.description).length > 1000) e.description = 'Tối đa 1000 byte.';
+  else if (/[\x00-\x08\x0b-\x1f\x7f]/.test(v.description)) e.description = 'Không chứa ký tự điều khiển.';
+  if (v.node_client.trim() !== '' && !RE_NODE_CLIENT.test(v.node_client.trim())) {
+    e.node_client = 'Client ID không hợp lệ (chữ, số, . _ -).';
+  }
+  return e;
+}
+
+export function validateAccount(a: string, existing: readonly string[]): string | null {
+  if (!RE_ACCOUNT.test(a)) return 'Account: bắt đầu bằng chữ thường hoặc _, gồm a-z 0-9 _ -, tối đa 32 ký tự.';
+  if (existing.includes(a)) return 'Account đã có.';
+  if (existing.length >= 64) return 'Tối đa 64 account.';
+  return null;
+}
+
+export function validateSubject(type: SubjectType, subject: string): string | null {
+  const re = type === 'user' ? RE_USER_SUBJECT : RE_GROUP_SUBJECT;
+  if (re.test(subject)) return null;
+  return type === 'user'
+    ? 'Username: chữ thường/số và . _ @ + -, bắt đầu bằng chữ hoặc số.'
+    : 'Tên role/nhóm: chữ/số và . _ -, bắt đầu bằng chữ hoặc số (không gồm tiền tố nhóm hay dấu /).';
+}
+
+export interface GrantWarning {
+  kind: 'prod' | 'root';
+  text: string;
+}
+
+/** Cấp quyền vào server prod hoặc account root là nhạy cảm (khớp chính sách CA). */
+export function grantWarnings(server: Pick<Server, 'env' | 'name'> | undefined, account: string): GrantWarning[] {
+  const w: GrantWarning[] = [];
+  if (server?.env === 'prod') {
+    w.push({
+      kind: 'prod',
+      text: 'Server môi trường PROD: cần step-up MFA, cert TTL ngắn, và không cấp cho thiết bị dùng khóa phần mềm.',
+    });
+  }
+  if (account === 'root') {
+    w.push({
+      kind: 'root',
+      text: 'Account ROOT: quyền cao nhất trên server, cần step-up MFA và cert TTL ngắn.',
+    });
+  }
+  return w;
+}
+
+/** Thân PUT từ server hiện có (PUT thay toàn bộ, name giữ nguyên). */
+export function serverToRequest(s: Server, patch: Partial<Server> = {}) {
+  const m = { ...s, ...patch };
+  return {
+    name: m.name,
+    hostname: m.hostname,
+    port: m.port,
+    env: m.env,
+    description: m.description,
+    accounts: m.accounts,
+    node_client: m.node_client,
+  };
+}

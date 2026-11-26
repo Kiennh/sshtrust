@@ -1,5 +1,92 @@
-# Admin portal (giai đoạn 2)
+# Admin portal SSHTrust
 
-- Đăng nhập Keycloak (nhóm `/sshtrust/admins`).
-- Chức năng: duyệt / thu hồi thiết bị, xem cert đã cấp, tra cứu audit theo user / thiết bị / server.
-- Gọi API `sshtrust-ca` (`/v1/admin/*`). Stack đề xuất: React + Vite.
+Giao diện quản trị (tiếng Việt) cho `sshtrust-ca`: quản lý server và account, cấp/thu hồi quyền (grant),
+người dùng, thiết bị, chứng chỉ và tra cứu log truy cập. Chỉ gọi các endpoint có trong `api/openapi.yaml`
+(`/v1/admin/*` và `/v1/devices/{id}/revoke`); không có mock.
+
+Stack: React 19 + Vite + TypeScript, `react-router-dom`, `oidc-client-ts`; CSS thuần (`src/styles.css`, tự
+theo chế độ sáng/tối của hệ điều hành, dùng được trên màn hình hẹp).
+
+## Chạy dev
+
+```sh
+cd web/admin
+npm install
+cp .env.example .env.local     # tùy chọn: .env.development đã có mặc định dev
+npm run dev                    # http://localhost:5173 (cổng cố định, strictPort)
+```
+
+Điều kiện để đăng nhập được trên stack dev:
+
+- `sshtrust-ca` chạy ở `http://localhost:8443` với `cors_origins: ["http://localhost:5173"]`.
+- Trình duyệt phân giải được `keycloak` (thêm `127.0.0.1 keycloak` vào `/etc/hosts`) vì issuer là
+  `http://keycloak:8080/realms/evg-dev`.
+- Client Keycloak `sshtrust-admin`: public (không secret), Standard flow bật, PKCE `S256`,
+  Valid redirect URIs `http://localhost:5173/*`, Valid post logout redirect URIs `http://localhost:5173/*`,
+  Web origins `http://localhost:5173` (cần cho CORS của discovery và token endpoint). Token phải có
+  audience `sshtrust-ca` và claim `groups` (full path, ví dụ `/sshtrust/admins`).
+
+## Biến môi trường (Vite)
+
+| Biến | Bắt buộc | Ý nghĩa |
+| --- | --- | --- |
+| `VITE_CA_URL` | có | URL gốc của sshtrust-ca |
+| `VITE_OIDC_ISSUER` | có | Issuer của realm Keycloak |
+| `VITE_OIDC_CLIENT_ID` | có | Client OIDC public (`sshtrust-admin`) |
+| `VITE_ADMIN_GROUP` | không | Nhóm quản trị đọc từ claim `groups` (mặc định `/sshtrust/admins`) |
+
+Mọi biến `VITE_*` bị nhúng vào bundle nên **không đặt secret**. Thiếu biến => trang báo lỗi cấu hình.
+Production: build với các biến trỏ tới CA/Keycloak thật, thêm origin của portal vào `cors_origins` của CA
+và redirect URI tương ứng vào client Keycloak; server cần fallback SPA (mọi đường dẫn trả `index.html`).
+
+## Lệnh
+
+```sh
+npm run lint     # tsc --noEmit
+npm test         # vitest run
+npm run build    # tsc --noEmit + vite build => dist/
+```
+
+## Xác thực và bảo mật
+
+- Authorization Code + PKCE (S256), client public. Redirect URI: `<origin>/auth/callback`.
+- Access/refresh token chỉ nằm trong bộ nhớ (`InMemoryWebStorage`), không dùng `localStorage`, không đưa vào URL
+  hay log. Tải lại trang => chuyển lại Keycloak (SSO nên thường không phải gõ lại mật khẩu). Chỉ `state` và PKCE
+  verifier tạm thời nằm trong `sessionStorage` để sống qua lần chuyển hướng.
+- Nhóm `/sshtrust/admins` được đọc từ claim `groups` của access token **chỉ để ẩn/hiện giao diện**; CA vẫn kiểm
+  tra lại ở mọi `/v1/admin/*`. Người không thuộc nhóm thấy thông báo không có quyền.
+- 401 => đăng nhập lại; 403 => thông báo không đủ quyền; lỗi khác hiển thị trường `error` tiếng Việt của CA.
+- Hành động phá hủy (xóa server, bớt account, xóa quyền, thu hồi thiết bị/người dùng) luôn qua hộp xác nhận nêu rõ
+  đối tượng và hậu quả, hiển thị `revoked_certs` trả về; xóa server và thu hồi người dùng bắt gõ lại tên.
+
+## Màn hình
+
+| Đường dẫn | Chức năng | Endpoint |
+| --- | --- | --- |
+| `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
+| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server | `GET/PUT/DELETE /v1/admin/servers/{id}`, `GET /v1/admin/grants` |
+| `/grants` | Ma trận account x chủ thể theo server; xem theo user/nhóm; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý) |
+| `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
+| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt, thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
+| `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
+| `/audit` | Log truy cập, bộ lọc trên URL, phân trang con trỏ, chi tiết JSON, xuất CSV | `GET /v1/admin/audit` |
+
+Ghi chú:
+
+- Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
+  (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
+- Log: bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
+  `result`, `source`, `range`=`1h|24h|7d|30d|all|custom`, `from`, `to`) nên chia sẻ link được; không bao giờ chứa
+  token. Mặc định 24 giờ qua. Sự kiện node có `verified:false` được đánh dấu "chưa xác minh".
+- Xuất CSV: CA cắt ở 10.000 dòng; khi bị cắt portal cảnh báo và (nếu đọc được header `X-SSHTrust-Next-Cursor`)
+  cho "Xuất tiếp phần sau".
+
+## Cấu trúc
+
+```
+src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
+src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
+src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền
+src/pages/      các màn hình
+src/components/ hộp thoại xác nhận, form server/grant, thành phần UI nhỏ
+```
