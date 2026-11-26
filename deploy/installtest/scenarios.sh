@@ -300,6 +300,70 @@ s_h1_match_group_partial() {
   expect "exit 0" test $rc = 0
   expect "warns the Match was not fully checked" has /tmp/out 'CHƯA kiểm hết khối Match'
 }
+# ---- M-1 (round 3): double quotes in keywords/values, Include depth, Include with spaces
+s_m1q_quoted_match() {
+  add_match /etc/ssh/sshd_config '"Match" User deploy
+    RevokedKeys none'
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "quoted Match keyword caught" test $rc != 0
+  expect "reports the directive line" grep -q 'RevokedKeys none' /tmp/out
+  untouched
+}
+s_m1q_quoted_value_and_key() {
+  add_match /etc/ssh/sshd_config 'Match User "deploy"
+    "RevokedKeys" none'
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "quoted value + quoted directive caught" test $rc != 0
+  expect "reports the line" grep -q '"RevokedKeys" none' /tmp/out
+  untouched
+  # With FORCE the post-check must still evaluate the Match context (quotes stripped from user=)
+  SSHTRUST_FORCE=1 install_env >/tmp/out 2>&1; rc=$?
+  expect "FORCE: exit 0" test $rc = 0
+  expect "FORCE: warning names revokedkeys" grep -q 'khối Match GHI ĐÈ drop-in sshtrust.*revokedkeys' /tmp/out
+}
+s_m1q_quote_inside_keyword() {
+  add_match /etc/ssh/sshd_config 'Match User bob
+    Revoked"Keys" none'
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "Revoked\"Keys\" caught" test $rc != 0
+  untouched
+}
+s_m1q_include_depth() {
+  # 10 levels of Include, the Match + directive at the bottom: must still be found
+  mkdir -p /etc/ssh/chain
+  for i in $(seq 1 9); do echo "Include /etc/ssh/chain/c$((i + 1)).conf" >/etc/ssh/chain/c$i.conf; done
+  printf 'Match User bob\n  RevokedKeys none\n' >/etc/ssh/chain/c10.conf
+  add_match /etc/ssh/sshd_config 'Include /etc/ssh/chain/c1.conf'
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "10-level chain scanned to the bottom" test $rc != 0
+  expect "names the deepest file" grep -q 'chain/c10.conf:2:' /tmp/out
+  untouched
+  # 18 levels: deeper than sshd's 16 -> cannot prove anything: blocked, not silently ignored
+  rm -rf /etc/ssh/chain; mkdir -p /etc/ssh/chain
+  for i in $(seq 1 17); do echo "Include /etc/ssh/chain/c$((i + 1)).conf" >/etc/ssh/chain/c$i.conf; done
+  echo '# end' >/etc/ssh/chain/c18.conf
+  cp /srv/sshd_config.pristine /etc/ssh/sshd_config
+  add_match /etc/ssh/sshd_config 'Include /etc/ssh/chain/c1.conf'
+  install_env >/tmp/out 2>&1; rc=$?
+  expect "too deep: blocked" test $rc != 0
+  expect "says the scan is incomplete" has /tmp/out 'Không quét hết được cấu hình sshd'
+  untouched
+}
+s_m1q_include_with_spaces() {
+  mkdir -p "/etc/ssh/my conf"
+  printf 'Match User bob\n  RevokedKeys none\n' >"/etc/ssh/my conf/x.conf"
+  add_match /etc/ssh/sshd_config 'Include "/etc/ssh/my conf/x.conf"'
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "Include with a quoted path containing a space is followed" test $rc != 0
+  expect "names the file" grep -q 'my conf/x.conf:2:' /tmp/out
+  untouched
+  # unbalanced quote in Include: cannot be followed -> blocked
+  cp /srv/sshd_config.pristine /etc/ssh/sshd_config
+  add_match /etc/ssh/sshd_config 'Include "/etc/ssh/my conf/x.conf'
+  install_env >/tmp/out 2>&1; rc=$?
+  expect "unbalanced quote: blocked as incomplete" test $rc != 0
+  expect "says why" has /tmp/out 'dấu nháy không cân'
+}
 # ---- M-b: stale drop-ins would start to apply once the Include is inserted
 s_mb_stale_dropin() {
   grep -v '^Include' /srv/sshd_config.pristine >/etc/ssh/sshd_config

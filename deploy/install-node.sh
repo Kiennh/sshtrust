@@ -72,7 +72,7 @@ main() {
   local LAST_CHANGED=0 SSHD_UNIT='' SSHD_BIN='' SSHD_CHANGED=0
   local SECRET_PATH='' SECRET_FROM_ENV=0 USER_CA_PINS='' ARCH='' SUMS_NOTE='' SHIP='' HARDEN='' INSECURE='' SERVER='' CLIENT_ID=''
   local CURL_BASE=() CURL_OPTS=() SERVICE_START='' BIN_SHA=''
-  local MATCH_SEEN=0 HITS_TXT='' MATCH_TXT=''
+  local MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE=''
   [ -z "$SECRET" ] || SECRET_FROM_ENV=1
 
   # ---- helpers ---------------------------------------------------------------------------
@@ -613,15 +613,50 @@ EOF
     awk -v d="$1" 'tolower($1) == d { $1 = ""; sub(/^ /, ""); print }' <<<"$2" | sort -u
   }
 
+  # split_quoted <string>: fill SPLIT_OUT with the arguments of an sshd_config line the way sshd
+  # does (whitespace separated, double quotes group). Returns 1 when a quote is left open.
+  split_quoted() {
+    SPLIT_OUT=()
+    local str=$1 cur='' inq=0 has=0 c i
+    for ((i = 0; i < ${#str}; i++)); do
+      c=${str:i:1}
+      if [ "$inq" = 1 ]; then
+        if [ "$c" = '"' ]; then inq=0; else cur+=$c; fi
+      else
+        case $c in
+          '"') inq=1; has=1 ;;
+          ' ' | $'\t') if [ "$has" = 1 ]; then SPLIT_OUT+=("$cur"); cur=''; has=0; fi ;;
+          *) cur+=$c; has=1 ;;
+        esac
+      fi
+    done
+    if [ "$has" = 1 ]; then SPLIT_OUT+=("$cur"); fi
+    [ "$inq" = 0 ]
+  }
+  # expand_glob <pattern>: existing regular files matching, one per line (spaces in names are kept).
+  expand_glob() {
+    local IFS=$'\n' p
+    for p in $1; do
+      if [ -f "$p" ]; then printf '%s\n' "$p"; fi
+    done
+  }
+
   # scan_sshd_file <file> <depth>: read sshd_config TEXT in the order sshd reads it (following
   # Include; sshd -T cannot show Match scopes). From the first Match line on, any line of the three
   # directives (any value, "none" too) is a hit: "<file>:<line>: <text>" appended to HITS_TXT. Every
   # Match line goes to MATCH_TXT as "<file>:<line>|<criteria>". Conservative: the Match state is
   # not reset at the end of an included file. Our own drop-in is skipped (it is rewritten anyway).
+  # sshd accepts double quotes in keywords ("Match", Revoked"Keys") and values (Match User "deploy"),
+  # so quotes are removed from the keyword before comparing. Anything that cannot be followed
+  # (Include nesting deeper than sshd's 16, an unbalanced quote in an Include) goes to
+  # SCAN_INCOMPLETE, which the caller treats as a blocking finding: a scan that did not cover the
+  # whole configuration proves nothing.
   scan_sshd_file() {
     local f=$1 depth=$2 line n=0 key rest lk g p
-    local -a toks
-    [ "$depth" -le 8 ] || return 0
+    if [ "$depth" -gt 16 ]; then
+      SCAN_INCOMPLETE+="$f: Include lồng quá 16 tầng (giới hạn của sshd), không quét tiếp"$'\n'
+      return 0
+    fi
     [ -r "$f" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
       n=$((n + 1))
@@ -631,24 +666,24 @@ EOF
       key=${line%%[[:space:]=]*}
       rest=${line#"$key"}
       rest=${rest#"${rest%%[![:space:]=]*}"}
-      lk=${key,,}
+      lk=${key//\"/}
+      lk=${lk,,}
       case $lk in
         match)
           MATCH_SEEN=1
-          MATCH_TXT+="$f:$n|$rest"$'\n'
+          MATCH_TXT+="$f:$n|${rest//\"/}"$'\n'
           ;;
         include)
-          set -f
-          toks=($rest)
-          set +f
-          for g in ${toks[@]+"${toks[@]}"}; do
-            g=${g//\"/}
+          if ! split_quoted "$rest"; then
+            SCAN_INCOMPLETE+="$f:$n: dòng Include có dấu nháy không cân: $line"$'\n'
+          fi
+          for g in ${SPLIT_OUT[@]+"${SPLIT_OUT[@]}"}; do
             case $g in /*) ;; *) g=/etc/ssh/$g ;; esac
-            for p in $g; do
-              [ -f "$p" ] || continue
+            while IFS= read -r p; do
+              [ -n "$p" ] || continue
               [ "$p" = "$SSHD_DROPIN" ] && continue
               scan_sshd_file "$p" $((depth + 1))
-            done
+            done < <(expand_glob "$g")
           done
           ;;
         revokedkeys | trustedusercakeys | authorizedprincipalsfile)
@@ -658,7 +693,7 @@ EOF
     done <"$f"
   }
   scan_sshd_config() {
-    MATCH_SEEN=0 HITS_TXT='' MATCH_TXT=''
+    MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE=''
     scan_sshd_file "$SSHD_CONFIG" 0
   }
 
@@ -672,8 +707,10 @@ EOF
     set +f
     while [ "$i" -lt "${#w[@]}" ]; do
       k=${w[$i]}
+      k=${k//\"/}
       k=${k,,}
       v=${w[$((i + 1))]:-}
+      v=${v//\"/}
       case $k in
         all) i=$((i + 1)); continue ;;
         user | address | host | localaddress | localport | group | rdomain) ;;
@@ -729,6 +766,12 @@ EOF
       warn "Khối 'Match' trong cấu hình sshd đặt RevokedKeys/TrustedUserCAKeys/AuthorizedPrincipalsFile (kể cả giá trị 'none'). Trong khối Match giá trị đó THẮNG drop-in toàn cục của sshtrust với các kết nối khớp Match:"
       printf '%s' "$HITS_TXT" | sed 's/^/    | /' >&2
       printf '    Hậu quả: KRL của sshtrust có thể bị vô hiệu (khóa đã thu hồi dùng lại được), User CA bị thay, hoặc principals bị bỏ qua (cert chỉ cần khớp tên user, không qua grant). Cách xử lý: xóa 3 chỉ thị đó khỏi khối Match (hoặc đặt chúng ngoài Match, trước mọi Match) rồi chạy lại.\n' >&2
+    fi
+    if [ -n "$SCAN_INCOMPLETE" ]; then
+      conflicts=$((conflicts + 1))
+      warn "Không quét hết được cấu hình sshd, nên không chứng minh được là không có khối Match ghi đè RevokedKeys/TrustedUserCAKeys/AuthorizedPrincipalsFile:"
+      printf '%s' "$SCAN_INCOMPLETE" | sed 's/^/    | /' >&2
+      printf '    Rút gọn/sửa các dòng Include đó (sshd cho tối đa 16 tầng) rồi chạy lại.\n' >&2
     fi
     # A sshd_config without the Include would start reading stale files in sshd_config.d once we add it.
     if needs_include; then
@@ -874,6 +917,7 @@ EOF
           die "Khối Match ghi đè chỉ thị của sshtrust với một số kết nối:$match_bad. Đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Xóa 3 chỉ thị đó khỏi khối Match rồi chạy lại."
         fi
       fi
+      if [ -n "$SCAN_INCOMPLETE" ]; then partial_msg="$partial_msg (quét Include chưa hết)"; fi
       if [ -n "$partial_msg" ]; then
         warn "CHƯA kiểm hết khối Match (không dựng được ngữ cảnh 'sshd -T -C' đầy đủ cho:$partial_msg; ví dụ điều kiện Group hoặc phủ định). Hãy tự chạy 'sshd -T -C user=...,host=...,addr=...' cho các ngữ cảnh đó."
       fi
