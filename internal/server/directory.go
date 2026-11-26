@@ -33,7 +33,7 @@ const directoryOffMsg = "CA chưa bật thư mục người dùng (keycloak.dire
 // Keycloak users matching q, sorted by username, for the grant form.
 //
 // Anti-enumeration: q needs DirectoryMinQueryLen characters, no Keycloak
-// wildcard/exact operators, at most DirectoryMaxLimit results, and each
+// wildcard/exact operators or LIKE metacharacters, at most DirectoryMaxLimit results, and each
 // admin (Keycloak sub) is limited to Limits.DirectorySearchPerMinute calls.
 func (s *Server) adminDirectoryUsers(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store") // personal data
@@ -44,7 +44,7 @@ func (s *Server) adminDirectoryUsers(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) < api.DirectoryMinQueryLen || len(q) > api.DirectoryMaxQueryLen || !keycloakadmin.ValidSearch(q) {
 		writeErr(w, http.StatusBadRequest, "q phải dài "+strconv.Itoa(api.DirectoryMinQueryLen)+".."+
-			strconv.Itoa(api.DirectoryMaxQueryLen)+" byte, không chứa ký tự điều khiển, * hoặc \"")
+			strconv.Itoa(api.DirectoryMaxQueryLen)+" byte, không chứa ký tự điều khiển/định dạng ẩn (zero-width, bidi) và các ký tự "+keycloakadmin.SearchForbiddenChars)
 		return
 	}
 	limit := api.DirectoryDefaultLimit

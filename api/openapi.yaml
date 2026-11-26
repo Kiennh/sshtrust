@@ -758,11 +758,11 @@ paths:
       description: >
         Cần keycloak.directory (features.user_directory). Tìm theo tiền tố của username, họ, tên hoặc email
         (không phân biệt hoa thường); chỉ trả người dùng đang bật, có username hợp lệ cho grant, không có service
-        account; sắp theo username. Chống liệt kê: q tối thiểu 2 ký tự, không nhận toán tử * và ", tối đa 20 kết
+        account; sắp theo username. Chống liệt kê: q tối thiểu 2 ký tự, không nhận * " % _ \ và ký tự định dạng ẩn, tối đa 20 kết
         quả, mỗi admin (theo sub) tối đa 60 lần/phút trên mỗi bản CA. Phản hồi có Cache-Control: no-store.
       security: [{ keycloak: [] }]
       parameters:
-        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 64 }, description: "Bỏ khoảng trắng hai đầu; không chứa ký tự điều khiển, * hoặc \"" }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 64 }, description: "Bỏ khoảng trắng hai đầu; không chứa ký tự điều khiển, ký tự định dạng ẩn (Unicode Cf: zero-width, bidi) và các ký tự * \" % _ \\ (toán tử tìm kiếm Keycloak / wildcard LIKE)" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 10 } }
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DirectoryUser" } } } } }

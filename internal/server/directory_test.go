@@ -104,7 +104,8 @@ func TestDirectoryUsersSearch(t *testing.T) {
 	}
 	before := len(f.kc.UserQueries)
 	for _, q := range []string{"", "q=", "q=k", "q=%20k%20", "q=" + strings.Repeat("a", api.DirectoryMaxQueryLen+1),
-		"q=ki*", "q=*", "q=%22kien%22", "q=ki%0Aen", "q=kien&limit=0", "q=kien&limit=21", "q=kien&limit=x"} {
+		"q=ki*", "q=*", "q=%22kien%22", "q=ki%0Aen",
+		"q=%25%25", "q=k%25", "q=__", "q=k_en", "q=k%5C", "q=ki%E2%80%8Ben", "q=%E2%80%AEkien", "q=kien&limit=0", "q=kien&limit=21", "q=kien&limit=x"} {
 		f.mustDo(t, http.StatusBadRequest, "GET", "/v1/admin/directory/users?"+q, "admin", nil)
 	}
 	if len(f.kc.UserQueries) != before {

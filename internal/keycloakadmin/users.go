@@ -34,9 +34,15 @@ const (
 	serviceAccountPrefix = "service-account-"
 )
 
+// SearchForbiddenChars may not appear in a search string: Keycloak search
+// operators ('*' wildcard, '"' exact match) and SQL LIKE metacharacters
+// ('%', '_', '\') that some Keycloak versions pass through unescaped, which
+// would turn a short q into a match-everything query (L-1).
+const SearchForbiddenChars = "*\"%_\\"
+
 // ErrInvalidSearch: the search string is empty, too long, not UTF-8,
-// contains control characters, or Keycloak search operators ('*' wildcard,
-// '"' exact match) that would widen the search beyond a plain prefix match.
+// contains control or format characters (Unicode Cc/Cf: zero-width, bidi
+// overrides), or one of SearchForbiddenChars.
 var ErrInvalidSearch = errors.New("keycloak directory: chuỗi tìm kiếm không hợp lệ")
 
 // User is the subset of a Keycloak user the CA exposes. Username is the
@@ -59,11 +65,11 @@ type userRep struct {
 
 // ValidSearch reports whether q may be sent to SearchUsers.
 func ValidSearch(q string) bool {
-	if q == "" || len(q) > MaxSearchLen || !utf8.ValidString(q) || strings.ContainsAny(q, "*\"") {
+	if q == "" || len(q) > MaxSearchLen || !utf8.ValidString(q) || strings.ContainsAny(q, SearchForbiddenChars) {
 		return false
 	}
 	for _, r := range q {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return false
 		}
 	}

@@ -86,7 +86,9 @@ func TestSearchUsersRejectsBadInput(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
 	c := newDirectory(t, kc, kctest.DirectoryID, kctest.DirectoryKey, nil)
-	for _, q := range []string{"", strings.Repeat("a", keycloakadmin.MaxSearchLen+1), "*", "a*", "\"kien\"", "a\nb", "a\x00", "\xff\xfe"} {
+	for _, q := range []string{"", strings.Repeat("a", keycloakadmin.MaxSearchLen+1), "*", "a*", "\"kien\"", "a\nb", "a\x00", "\xff\xfe",
+		// L-1: LIKE metacharacters and invisible format characters (Cf).
+		"%", "a%", "__", "k_en", "a\\", "\\%", "ki\u200ben", "\u202ekien", "kien\ufeff", "\u2066ab"} {
 		if _, err := c.SearchUsers(context.Background(), q, 10); !errors.Is(err, keycloakadmin.ErrInvalidSearch) {
 			t.Errorf("q %q: err = %v, want ErrInvalidSearch", q, err)
 		}
