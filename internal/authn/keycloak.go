@@ -19,6 +19,11 @@ type Identity struct {
 	SSHPrincipals     []string `json:"ssh_principals"` // optional custom mapper
 	ACR               string   `json:"acr"`            // step-up level ("1" = password, "2" = MFA)
 	AuthorizedParty   string   `json:"azp"`
+	// ClientID / LegacyClientID: Keycloak's "Client ID" mapper on
+	// service-account tokens (`client_id` since Keycloak 20, `clientId`
+	// before). Absent on human tokens; when present must equal azp.
+	ClientID       string `json:"client_id,omitempty"`
+	LegacyClientID string `json:"clientId,omitempty"`
 }
 
 // Verifier validates bearer tokens issued by the company Keycloak realm.

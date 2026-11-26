@@ -3,7 +3,10 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
+	"regexp"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -47,7 +50,9 @@ type CA struct {
 	AutoApprove bool   `yaml:"auto_approve"` // dev only — no MDM, so prod uses admin approval
 
 	Audit struct {
-		RetentionDays int `yaml:"retention_days"` // 0 = keep forever
+		// RetentionDays: how long audit_events / issued_certs / host_certs rows
+		// are kept. 0 = keep forever; otherwise MinAuditRetentionDays..MaxAuditRetentionDays.
+		RetentionDays int `yaml:"retention_days"`
 	} `yaml:"audit"`
 
 	Policy policy.Config `yaml:"policy"`
@@ -59,8 +64,12 @@ func Load(path string) (*CA, error) {
 		return nil, err
 	}
 	var c CA
-	if err := yaml.Unmarshal([]byte(os.ExpandEnv(string(b))), &c); err != nil {
+	// Parse first, then expand: env values can never become YAML structure.
+	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := c.expandEnv(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if c.Listen == "" {
 		c.Listen = ":8443"
@@ -72,5 +81,82 @@ func Load(path string) (*CA, error) {
 	if c.Keycloak.Issuer == "" || c.Keycloak.Audience == "" {
 		return nil, fmt.Errorf("keycloak.issuer and keycloak.audience are required")
 	}
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return &c, nil
+}
+
+// envRef matches ${NAME} only. Bare $NAME, $1, "$$" and lone '$' are left
+// untouched, so secrets such as DSN passwords may contain '$'.
+var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// expandEnv substitutes ${VAR} in the allow-listed string fields below —
+// deployment-specific addresses, paths and secrets. Policy and other fields
+// are never expanded. Expansion is single-pass (a value containing "${X}" is
+// not expanded again). A referenced variable that is unset is an error, so a
+// missing SSHTRUST_DB_DSN cannot silently fall back to the in-memory store;
+// a variable set to "" expands to "".
+func (c *CA) expandEnv() error {
+	fields := []struct {
+		name string
+		v    *string
+	}{
+		{"listen", &c.Listen},
+		{"tls.cert", &c.TLS.Cert},
+		{"tls.key", &c.TLS.Key},
+		{"keycloak.issuer", &c.Keycloak.Issuer},
+		{"keycloak.audience", &c.Keycloak.Audience},
+		{"database.dsn", &c.Database.DSN},
+		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
+		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
+		{"signer.vault.addr", &c.Signer.Vault.Addr},
+	}
+	for _, f := range fields {
+		var missing []string
+		*f.v = envRef.ReplaceAllStringFunc(*f.v, func(m string) string {
+			name := m[2 : len(m)-1]
+			val, ok := os.LookupEnv(name)
+			if !ok {
+				missing = append(missing, name)
+			}
+			return val
+		})
+		if len(missing) > 0 {
+			return fmt.Errorf("%s: biến môi trường chưa đặt: %s", f.name, strings.Join(missing, ", "))
+		}
+	}
+	return nil
+}
+
+// Warnings lists risky but permitted settings; the CA logs them at startup.
+func (c *CA) Warnings() []string {
+	return c.Policy.HostWarnings()
+}
+
+// LogWarnings writes every Warnings entry at WARN level.
+func (c *CA) LogWarnings(log *slog.Logger) {
+	for _, w := range c.Warnings() {
+		log.Warn("config", "warning", w)
+	}
+}
+
+const (
+	// MinAuditRetentionDays: issued certs must outlive their validity (host
+	// certs: up to policy.MaxHostTTL = 90 days) so incidents can be traced.
+	MinAuditRetentionDays = 90
+	// MaxAuditRetentionDays: ~100 years; larger values are almost certainly typos.
+	MaxAuditRetentionDays = 36500
+)
+
+// Validate checks semantic constraints after defaults are applied.
+func (c *CA) Validate() error {
+	if d := c.Audit.RetentionDays; d != 0 && (d < MinAuditRetentionDays || d > MaxAuditRetentionDays) {
+		return fmt.Errorf("audit.retention_days phải là 0 (giữ vĩnh viễn) hoặc trong khoảng %d..%d, nhận %d",
+			MinAuditRetentionDays, MaxAuditRetentionDays, d)
+	}
+	if err := c.Policy.Validate(); err != nil {
+		return err
+	}
+	return nil
 }

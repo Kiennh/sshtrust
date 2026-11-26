@@ -30,6 +30,8 @@ func main() {
 	if err != nil {
 		fatal(log, "config", err)
 	}
+	// Risky but permitted settings (e.g. wildcard host rules shared by nodes).
+	cfg.LogWarnings(log)
 
 	tokens, err := authn.NewVerifier(ctx, cfg.Keycloak.Issuer, cfg.Keycloak.Audience)
 	if err != nil {

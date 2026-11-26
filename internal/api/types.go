@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -53,6 +54,24 @@ type SignResponse struct {
 	HostCA      string    `json:"host_ca,omitempty"` // for @cert-authority in known_hosts
 }
 
+// HostSignRequest is sent by sshtrust-node to POST /v1/hosts/sign. The bearer
+// token must come from the node's Keycloak service account (client
+// credentials); Proof is a signature by the host private key over
+// HostSignMessage, proving the node holds the key being certified.
+type HostSignRequest struct {
+	HostPublicKey string   `json:"host_public_key"` // authorized_keys format, ecdsa-sha2-nistp256
+	Hostnames     []string `json:"hostnames"`       // certificate principals, must be allowed by policy.hosts
+	Timestamp     int64    `json:"timestamp"`
+	Proof         string   `json:"proof"` // base64(ssh wire Signature) by host key over HostSignMessage
+}
+
+type HostSignResponse struct {
+	Certificate string    `json:"certificate"` // authorized_keys format (ecdsa-sha2-nistp256-cert-v01@openssh.com)
+	Serial      uint64    `json:"serial,string"`
+	Hostnames   []string  `json:"hostnames"` // normalized principals actually signed
+	ValidUntil  time.Time `json:"valid_until"`
+}
+
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
@@ -68,6 +87,14 @@ func EnrollMessage(ts int64, devicePub ssh.PublicKey) []byte {
 func SignMessage(ts int64, deviceID string, sshPub ssh.PublicKey) []byte {
 	return []byte("sshtrust-sign-v1\n" + strconv.FormatInt(ts, 10) + "\n" + deviceID + "\n" +
 		base64.StdEncoding.EncodeToString(sshPub.Marshal()))
+}
+
+// HostSignMessage is what the host key signs for POST /v1/hosts/sign.
+// Hostnames are joined exactly as sent in the request, in request order.
+func HostSignMessage(ts int64, hostnames []string, hostPub ssh.PublicKey) []byte {
+	return []byte("sshtrust-host-sign-v1\n" + strconv.FormatInt(ts, 10) + "\n" +
+		strings.Join(hostnames, ",") + "\n" +
+		base64.StdEncoding.EncodeToString(hostPub.Marshal()))
 }
 
 // Prove signs msg with the device key and returns the base64 proof.
@@ -92,6 +119,11 @@ func VerifyProof(devicePub ssh.PublicKey, msg []byte, ts int64, proof string, no
 	var sig ssh.Signature
 	if err := ssh.Unmarshal(raw, &sig); err != nil {
 		return errors.New("proof is not an SSH signature")
+	}
+	// ssh.Unmarshal puts unparsed trailing bytes in Rest; a proof must be
+	// exactly one signature so it has a single canonical encoding.
+	if len(sig.Rest) != 0 {
+		return errors.New("proof has trailing bytes after the SSH signature")
 	}
 	return devicePub.Verify(msg, &sig)
 }

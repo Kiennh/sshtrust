@@ -70,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/devices", s.auth(s.listDevices))
 	mux.Handle("POST /v1/devices/{id}/revoke", s.auth(s.revokeDevice))
 	mux.Handle("POST /v1/ssh/sign", s.auth(s.sign))
+	mux.Handle("POST /v1/hosts/sign", s.auth(s.hostSign))
 
 	mux.Handle("POST /v1/admin/devices/{id}/approve", s.auth(s.admin(s.approveDevice)))
 	mux.Handle("POST /v1/admin/users/{sub}/revoke", s.auth(s.admin(s.revokeUser)))
@@ -118,7 +119,7 @@ func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	b, err := ca.BuildKRL(r.Context(), s.Issuer.UserCAPublicKey(), serials)
+	b, err := ca.BuildKRL(r.Context(), s.Issuer.UserCAPublicKey(), serials, ca.KRLVersion(s.Now()))
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -307,6 +308,78 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		resp.HostCA = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.HostCA)))
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hostSign issues a host certificate to sshtrust-node. Three independent
+// checks must all pass: a Keycloak service-account token (s.auth + policy:
+// username/client_id consistent with azp, and the pinned sub when the rule
+// sets one), proof of possession of the host private key, and policy.hosts
+// allowing every requested hostname for that node client.
+//
+// Proof of possession does not prove hostname ownership: the hostname scope
+// of each node client is the only barrier against a compromised node minting
+// certificates for other hosts, hence one client per node with exact names.
+func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
+	id, _ := authn.FromContext(r.Context())
+	if !policy.IsServiceAccount(id) {
+		// Refuse human tokens before touching the body.
+		writeErr(w, http.StatusForbidden, policy.ErrNotNodeIdentity.Error())
+		return
+	}
+	var req api.HostSignRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON không hợp lệ")
+		return
+	}
+	hostPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(req.HostPublicKey))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "host_public_key không hợp lệ")
+		return
+	}
+	// Uniform key type; also rejects certificates (their Type() differs).
+	if hostPub.Type() != ssh.KeyAlgoECDSA256 {
+		writeErr(w, http.StatusBadRequest, "host_public_key phải là "+ssh.KeyAlgoECDSA256)
+		return
+	}
+	if len(req.Hostnames) > policy.MaxHostnames {
+		writeErr(w, http.StatusForbidden, policy.ErrTooManyHostnames.Error())
+		return
+	}
+	if err := api.VerifyProof(hostPub, api.HostSignMessage(req.Timestamp, req.Hostnames, hostPub), req.Timestamp, req.Proof, s.Now()); err != nil {
+		s.Log.Info("host sign denied", "node", id.AuthorizedParty, "reason", "proof", "err", err)
+		writeErr(w, http.StatusForbidden, "proof không hợp lệ: "+err.Error())
+		return
+	}
+	dec, err := s.Policy.DecideHost(id, req.Hostnames)
+	if err != nil {
+		s.Log.Info("host sign denied", "node", id.AuthorizedParty, "hostnames", req.Hostnames, "reason", err)
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	cert, err := s.Issuer.IssueHost(r.Context(), ca.HostCertRequest{
+		PublicKey: hostPub, Hostnames: dec.Hostnames, TTL: dec.TTL,
+	})
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	validUntil := time.Unix(int64(cert.ValidBefore), 0)
+	fp := ssh.FingerprintSHA256(hostPub)
+	if err := s.Store.RecordHostCert(r.Context(), &registry.HostCert{
+		Serial: cert.Serial, KeyID: cert.KeyId, Hostnames: dec.Hostnames, HostKeyFP: fp,
+		NodeClient: id.AuthorizedParty, NodeSub: id.Subject,
+		ValidAfter: time.Unix(int64(cert.ValidAfter), 0), ValidUntil: validUntil,
+		RemoteAddr: clientIP(r), CreatedAt: s.Now(),
+	}); err != nil {
+		s.internal(w, err)
+		return
+	}
+	s.Log.Info("host cert issued", "node", id.AuthorizedParty, "serial", cert.Serial,
+		"hostnames", dec.Hostnames, "host_key", fp, "ttl", dec.TTL)
+	writeJSON(w, http.StatusOK, api.HostSignResponse{
+		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))),
+		Serial:      cert.Serial, Hostnames: dec.Hostnames, ValidUntil: validUntil,
+	})
 }
 
 // ---- helpers ----

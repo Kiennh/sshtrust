@@ -11,6 +11,7 @@ type MemoryStore struct {
 	mu      sync.RWMutex
 	devices map[string]*Device
 	certs   []*IssuedCert
+	hosts   []*HostCert
 }
 
 func NewMemoryStore() *MemoryStore { return &MemoryStore{devices: map[string]*Device{}} }
@@ -110,4 +111,24 @@ func (m *MemoryStore) RevokeCertsForOwner(_ context.Context, sub string) error {
 		}
 	}
 	return nil
+}
+
+func (m *MemoryStore) RecordHostCert(_ context.Context, c *HostCert) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *c
+	cp.Hostnames = append([]string(nil), c.Hostnames...)
+	m.hosts = append(m.hosts, &cp)
+	return nil
+}
+
+// HostCerts returns a copy of recorded host certificates (tests, dev tooling).
+func (m *MemoryStore) HostCerts() []HostCert {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]HostCert, 0, len(m.hosts))
+	for _, c := range m.hosts {
+		out = append(out, *c)
+	}
+	return out
 }

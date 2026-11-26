@@ -121,3 +121,11 @@ func (p *PostgresStore) RevokeCertsForOwner(ctx context.Context, sub string) err
 	_, err := p.db.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE WHERE owner_sub=$1 AND valid_until > now()`, sub)
 	return err
 }
+
+func (p *PostgresStore) RecordHostCert(ctx context.Context, c *HostCert) error {
+	_, err := p.db.Exec(ctx, `INSERT INTO host_certs
+		(serial, key_id, hostnames, host_key_fp, node_client, node_sub, valid_after, valid_until, remote_addr)
+		VALUES ($1::numeric,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		u64str(c.Serial), c.KeyID, c.Hostnames, c.HostKeyFP, c.NodeClient, c.NodeSub, c.ValidAfter, c.ValidUntil, c.RemoteAddr)
+	return err
+}

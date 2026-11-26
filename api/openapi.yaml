@@ -10,6 +10,18 @@ servers:
 components:
   securitySchemes:
     keycloak: { type: http, scheme: bearer, bearerFormat: JWT }
+    keycloakNode:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Access token của service account Keycloak dành cho sshtrust-node (grant client_credentials;
+        aud = sshtrust-ca). Mỗi node một client riêng (ví dụ sshtrust-node-db1-prod) và policy.hosts
+        chỉ cho phép hostname chính xác của node đó — glob dùng chung nghĩa là một node bị chiếm thì
+        xin được host cert cho cả vùng. CA nhận diện service account khi: preferred_username =
+        "service-account-<azp>"; claim client_id (Keycloak ≥ 20) hoặc clientId (bản cũ), nếu có,
+        phải bằng azp; và nếu mục policy.hosts có subject thì sub của token phải khớp. Khuyến nghị
+        tắt Standard flow và Direct access grants trên client node. Token người dùng bị từ chối.
   schemas:
     Error: { type: object, properties: { error: { type: string } } }
     EnrollRequest:
@@ -54,6 +66,30 @@ components:
         valid_until: { type: string, format: date-time }
         user_ca: { type: string }
         host_ca: { type: string }
+    HostSignRequest:
+      type: object
+      required: [host_public_key, hostnames, timestamp, proof]
+      properties:
+        host_public_key: { type: string, description: "authorized_keys format, bắt buộc ecdsa-sha2-nistp256 (/etc/ssh/ssh_host_ecdsa_key.pub)" }
+        hostnames:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: { type: string }
+          description: "Principals của host cert; mỗi tên phải khớp policy.hosts của client node. Không chấp nhận ký tự wildcard."
+        timestamp: { type: integer, format: int64, description: unix seconds, ±120s }
+        proof:
+          type: string
+          description: >
+            base64(SSH wire signature) bằng host private key trên HostSignMessage =
+            "sshtrust-host-sign-v1\n<timestamp>\n<hostnames nối bằng ',' đúng thứ tự gửi>\n<base64(host public key wire)>"
+    HostSignResponse:
+      type: object
+      properties:
+        certificate: { type: string, description: "ecdsa-sha2-nistp256-cert-v01@openssh.com, ghi vào /etc/ssh/ssh_host_ecdsa_key-cert.pub" }
+        serial: { type: string }
+        hostnames: { type: array, items: { type: string }, description: principals đã ký (chuẩn hóa chữ thường, bỏ trùng) }
+        valid_until: { type: string, format: date-time }
 paths:
   /healthz:
     get: { responses: { "200": { description: ok } } }
@@ -64,6 +100,10 @@ paths:
   /v1/krl:
     get:
       summary: OpenSSH KRL of revoked, unexpired certificates
+      description: >
+        KRL nhị phân OpenSSH. Trường krl_version trong header là số nguyên tăng đơn điệu
+        (hiện tại = thời điểm sinh KRL, unix giây, luôn > 0). sshtrust-node phải từ chối KRL có
+        krl_version nhỏ hơn bản đang cài (chống lùi phiên bản); bằng nhau thì chấp nhận được.
       responses: { "200": { description: KRL, content: { application/octet-stream: {} } } }
   /v1/devices:
     post:
@@ -92,6 +132,16 @@ paths:
       responses:
         "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/SignResponse" } } } }
         "403": { description: denied by policy, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /v1/hosts/sign:
+    post:
+      summary: Ký host certificate (Host CA, TTL policy.host_ttl, mặc định 30 ngày) cho sshtrust-node
+      security: [{ keycloakNode: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/HostSignRequest" } } } }
+      responses:
+        "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/HostSignResponse" } } } }
+        "400": { description: JSON hoặc host_public_key không hợp lệ / không phải ecdsa-sha2-nistp256, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: thiếu hoặc sai token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp subject đã ghim, node chưa có trong policy.hosts, hostname ngoài phạm vi, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/devices/{id}/approve:
     post:
       summary: Approve a pending device (admin group)

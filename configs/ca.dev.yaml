@@ -24,7 +24,7 @@ admin_group: "/sshtrust/admins"
 auto_approve: false      # chưa có MDM: admin duyệt thiết bị
 
 audit:
-  retention_days: 365    # cấu hình được; 0 = giữ vĩnh viễn
+  retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
 
 policy:
   group_prefix: "/ssh/"
@@ -35,3 +35,16 @@ policy:
   software_key_ttl: 1h
   software_key_denied: ["prod-*", "root"]
   require_attestation: record   # off | record | enforce
+
+  # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
+  host_ttl: 720h                  # 30 ngày; tối đa 2160h (90 ngày)
+  # Node xác thực bằng service account Keycloak (client credentials).
+  # client = client ID của node; hostnames = mẫu glob, '*' không vượt qua dấu '.',
+  # cần ít nhất 2 nhãn cố định. Không có mục nào = không node nào được cấp host cert.
+  # CHỈ DÙNG CHO DEV: một client + wildcard dùng chung cho mọi node nghĩa là một
+  # node bị chiếm thì xin được host cert cho cả vùng (CA ghi log WARN lúc khởi
+  # động). Production: mỗi node một client, hostname chính xác, có subject —
+  # xem configs/ca.prod.example.yaml.
+  hosts:
+    - client: sshtrust-node-dev
+      hostnames: ["*.dev.evg.internal"]

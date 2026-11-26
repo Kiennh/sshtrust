@@ -3,6 +3,7 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -29,6 +30,12 @@ type Config struct {
 	SoftwareKeyDenied []string `yaml:"software_key_denied"`
 	// RequireAttestation: "off" | "record" | "enforce".
 	RequireAttestation string `yaml:"require_attestation"`
+
+	// HostTTL is the lifetime of host certificates (default 30 days).
+	HostTTL time.Duration `yaml:"host_ttl"`
+	// Hosts lists which sshtrust-node identities may obtain host certificates
+	// for which hostnames. Empty = no node can obtain host certificates.
+	Hosts []HostRule `yaml:"hosts"`
 }
 
 func (c *Config) Defaults() {
@@ -47,6 +54,19 @@ func (c *Config) Defaults() {
 	if c.RequireAttestation == "" {
 		c.RequireAttestation = "record"
 	}
+	if c.HostTTL == 0 {
+		c.HostTTL = DefaultHostTTL
+	}
+}
+
+// Validate checks values that Defaults cannot fix. Call after Defaults.
+func (c *Config) Validate() error {
+	switch c.RequireAttestation {
+	case "off", "record", "enforce":
+	default:
+		return fmt.Errorf("policy.require_attestation phải là off | record | enforce, nhận %q", c.RequireAttestation)
+	}
+	return c.validateHosts()
 }
 
 // Decision is what the CA will sign.

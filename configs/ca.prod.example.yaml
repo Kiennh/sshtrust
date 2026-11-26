@@ -25,7 +25,7 @@ admin_group: "/sshtrust/admins"
 auto_approve: false
 
 audit:
-  retention_days: 365
+  retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
 
 policy:
   group_prefix: "/ssh/"
@@ -36,3 +36,35 @@ policy:
   software_key_ttl: 1h
   software_key_denied: ["prod-*", "root"]
   require_attestation: record
+
+  # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
+  host_ttl: 720h                  # 30 ngày; tối đa 2160h (90 ngày)
+  # Node xác thực bằng service account Keycloak (grant client_credentials).
+  #
+  # MÔ HÌNH BẮT BUỘC CHO PRODUCTION: MỖI NODE MỘT client Keycloak, mỗi mục chỉ
+  # liệt kê hostname CHÍNH XÁC của node đó.
+  #   Rủi ro nếu dùng glob chung (vd. một client cho "*.prod.evg.internal"):
+  #   proof-of-possession chỉ chứng minh node giữ khóa được ký, KHÔNG chứng minh
+  #   node sở hữu hostname. Một node bị chiếm (root đọc được client secret) sẽ
+  #   xin được host certificate 30 ngày cho BẤT KỲ host nào trong vùng rồi MITM
+  #   → glob dùng chung = một node bị chiếm thì cả vùng bị chiếm.
+  #   CA vẫn chấp nhận wildcard (dev cần) nhưng ghi log WARN lúc khởi động.
+  #
+  # client  = client ID của node (claim azp).
+  # subject = sub của user service account của client đó trong Keycloak
+  #           (Clients → <client> → Service account roles → link user → ID).
+  #           Khi đặt, token phải có đúng sub này; thiếu thì CA ghi log WARN.
+  # hostnames = hostname/IP chính xác; glob '*' không vượt qua dấu '.', cần ít
+  #           nhất 2 nhãn cố định. Không có mục nào = không node nào được cấp.
+  #
+  # Cấu hình client node trong Keycloak: Client authentication = On,
+  # Service accounts roles = On, TẮT Standard flow và Direct access grants
+  # (chỉ token client_credentials mang được azp của client này), audience
+  # mapper → sshtrust-ca, nên bật mapper "Client ID" (claim client_id).
+  hosts:
+    - client: sshtrust-node-db1-prod
+      subject: "<sub-service-account-sshtrust-node-db1-prod>"
+      hostnames: ["db1.prod.evg.internal"]
+    - client: sshtrust-node-web1-prod
+      subject: "<sub-service-account-sshtrust-node-web1-prod>"
+      hostnames: ["web1.prod.evg.internal", "10.20.0.11"]

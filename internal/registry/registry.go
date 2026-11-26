@@ -70,6 +70,20 @@ type IssuedCert struct {
 	CreatedAt  time.Time
 }
 
+// HostCert is the audit record of every host certificate the CA signed.
+type HostCert struct {
+	Serial     uint64
+	KeyID      string
+	Hostnames  []string
+	HostKeyFP  string // SHA256 fingerprint of the certified host key
+	NodeClient string // Keycloak client ID (azp) of the requesting sshtrust-node
+	NodeSub    string // Keycloak subject of that client's service account
+	ValidAfter time.Time
+	ValidUntil time.Time
+	RemoteAddr string
+	CreatedAt  time.Time
+}
+
 var (
 	ErrNotFound = errors.New("registry: not found")
 	ErrExists   = errors.New("registry: already exists")
@@ -88,6 +102,8 @@ type Store interface {
 	// RevokeCertsForDevice / RevokeCertsForOwner mark live certs revoked.
 	RevokeCertsForDevice(ctx context.Context, deviceID string) error
 	RevokeCertsForOwner(ctx context.Context, ownerSub string) error
+
+	RecordHostCert(ctx context.Context, c *HostCert) error
 }
 
 // DeviceID derives the stable device identifier from its public key.
