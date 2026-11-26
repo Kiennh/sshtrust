@@ -21,7 +21,7 @@ Lead (phiên chính) điều phối; mỗi agent sở hữu một vùng thư m�
 | `desktop-client` | sonnet | `cmd/sshtrust`, `internal/agent` | Windows/macOS/Linux, TPM, Secure Enclave |
 | `node-devops` | sonnet | `cmd/sshtrust-node`, `deploy`, `Dockerfile`, `Makefile`, `.github` | |
 | `admin-portal` | sonnet | `web/admin` | Chỉ gọi endpoint có trong `openapi.yaml` |
-| `mobile-dev` | sonnet | `mobile/ios` hoặc `mobile/android` | Một nền tảng mỗi lượt; PoP phải khớp test vector từ Go |
+| `mobile-dev` | sonnet | `apple/` (Swift package `SSHTrustKit`, app macOS), `mobile/ios`, `mobile/android` | Một nền tảng mỗi lượt; PoP phải khớp test vector `internal/api/testdata/pop_vectors.json`. Khóa phần mềm, chỉ dùng nội bộ (chưa có Apple Developer account) |
 | `test-engineer` | haiku | chỉ `*_test.go`, `testdata` | Không sửa mã production |
 | `ops-runner` | haiku | không sở hữu thư mục | Chạy `make lint test`/`clients`, đo coverage, sửa định dạng cơ học; không sửa logic |
 

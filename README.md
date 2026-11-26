@@ -48,6 +48,12 @@ bin/sshtrust cert
 ssh -p 2222 ubuntu-dev@localhost
 ```
 
+Lưu ý stack dev:
+
+- Migration trong `migrations/` (kể cả `0003_servers_grants.sql` và `0004_audit_events.sql`) chỉ được Postgres chạy **khi volume dữ liệu còn trống**. Đã có stack cũ thì chạy `make down` (xóa volume, mất dữ liệu dev) rồi `make up`; nếu không CA sẽ lỗi vì thiếu bảng.
+- Realm Keycloak cũng chỉ được import khi khởi tạo: client mới trong `deploy/keycloak/evg-dev-realm.json` (ví dụ `sshtrust-admin` cho admin portal ở `http://localhost:5173`) cần `make down` rồi `make up`.
+- `sshtrust-node` trong container sshd đăng nhập Keycloak bằng service account `sshtrust-node-dev` (secret dev trong realm), tự sinh `/etc/ssh/sshtrust/principals/ubuntu-dev` (nội dung `sshd-1:ubuntu-dev`) và gửi log đăng nhập về CA (`docker compose -f deploy/docker-compose.yml logs sshd`). Cấu hình prod: `deploy/README-node.md`.
+
 ## Client macOS
 
 ### Chạy thử từng bước
@@ -112,6 +118,7 @@ Lỗi thường gặp: `cannot resolve keycloak` hoặc trình duyệt không m�
 - `enroll` gửi phiên bản macOS (`sw_vers`) và số serial phần cứng (`ioreg`) cho CA.
 - Chứng chỉ được nạp vào `ssh-agent` của launchd (`SSH_AUTH_SOCK`) kèm thời hạn bằng thời hạn chứng chỉ; đồng thời ghi `~/.sshtrust/id_ecdsa-cert.pub` cho `ssh -i`.
 - Khóa vẫn là **phần mềm** (`key_protection: software`, TTL bị giới hạn bởi `policy.software_key_*`). Secure Enclave chưa có — xem mục dưới.
+- CA không tin `key_protection` do client tự khai: thiết bị chỉ được coi là khóa phần cứng (TTL dài, được principal prod/`software_key_denied`) khi CA đã xác minh attestation (`attested: true`). CA hiện chưa có bộ xác minh attestation thật, nên mọi thiết bị — kể cả khai `tpm`/`secure_enclave` — đều bị đối xử như khóa phần mềm.
 
 Secure Enclave cần binary ký bằng Apple Developer ID + entitlement `keychain-access-groups` (một CLI trần sẽ nhận `errSecMissingEntitlement`), nên thuộc giai đoạn 2 cùng với đóng gói `.app`/notarize.
 
