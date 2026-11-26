@@ -1,0 +1,16 @@
+[Unit]
+Description=SSHTrust node agent (sync user CA + KRL)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=SSHTRUST_CA_URL=https://sshtrust.evgcorp.net
+ExecStart=/usr/local/bin/sshtrust-node
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=/etc/ssh
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

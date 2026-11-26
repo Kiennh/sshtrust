@@ -1,0 +1,67 @@
+# SSHTrust
+
+Xác thực SSH bằng **chứng chỉ OpenSSH ngắn hạn**, gắn với **người dùng Keycloak** và **thiết bị đã đăng ký**.
+Hỗ trợ client Windows, macOS, Ubuntu, Android, iOS. Server chỉ cần OpenSSH.
+
+Phương án kỹ thuật: [SSHTrust – Phương án kỹ thuật](https://claude.ai/artifact/6XQeXz6wVwrmf8A5A4gxWV)
+
+## Cấu trúc
+
+| Thư mục | Nội dung |
+| --- | --- |
+| `cmd/sshtrust-ca` | SSH CA + Device Registry API |
+| `cmd/sshtrust` | Client desktop (Windows/macOS/Linux): `login`, `enroll`, `cert`, `status` |
+| `cmd/sshtrust-node` | Agent trên server: đồng bộ User CA + KRL cho `sshd` |
+| `internal/ca` | Ký chứng chỉ (LocalIssuer dev, VaultIssuer prod), sinh KRL |
+| `internal/authn` | Xác minh access token Keycloak |
+| `internal/policy` | Nhóm Keycloak → principal, TTL, step-up MFA, giới hạn khóa phần mềm |
+| `internal/registry` | Thiết bị + lịch sử cert (Memory, PostgreSQL) |
+| `internal/server` | HTTP API |
+| `internal/api` | Kiểu dữ liệu dùng chung + proof-of-possession |
+| `internal/agent` | Logic client: keystore, OIDC login (PKCE / Device Grant), ssh-agent |
+| `migrations` | Schema PostgreSQL |
+| `configs` | Cấu hình CA mẫu (dev, prod) |
+| `deploy` | docker-compose dev, realm Keycloak dev, Vault, sshd, systemd |
+| `api/openapi.yaml` | Đặc tả API |
+| `mobile/ios`, `mobile/android` | App mobile (giai đoạn 3) |
+| `gateway` | SSH gateway ghi phiên (giai đoạn 4) |
+| `web/admin` | Admin portal (giai đoạn 2) |
+
+## Chạy thử (dev)
+
+Yêu cầu: Go 1.26+, Docker, `ssh-keygen`.
+
+```bash
+echo "127.0.0.1 keycloak" | sudo tee -a /etc/hosts
+make up                       # Keycloak :8080, CA :8443, sshd :2222
+
+go build -o bin/sshtrust ./cmd/sshtrust
+export SSHTRUST_CA_URL=http://localhost:8443
+export SSHTRUST_ISSUER=http://keycloak:8080/realms/evg-dev
+
+bin/sshtrust login            # user: kien / kien
+bin/sshtrust enroll           # thiết bị ở trạng thái pending
+# duyệt thiết bị (kien thuộc nhóm /sshtrust/admins):
+TOKEN=...                     # access token của admin
+curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8443/v1/admin/devices/<device-id>/approve
+bin/sshtrust cert
+ssh -p 2222 ubuntu-dev@localhost
+```
+
+## Phát triển
+
+```bash
+make test      # unit test + race
+make lint
+make clients   # build client cho 5 mục tiêu desktop
+```
+
+## Quyết định đã chốt
+
+- Keycloak: dùng **realm công ty**, thêm client `sshtrust-client` (public, PKCE, Device Grant) và `sshtrust-ca`.
+- Khóa CA: giữ trong **HashiCorp Vault** (SSH secrets engine), CA chỉ quyết định ký gì.
+- Chưa có MDM → thiết bị mới ở trạng thái `pending`, **admin duyệt**.
+- **Ghi lại phiên** cho prod là bắt buộc → SSH gateway (giai đoạn 4).
+- Mobile: app riêng là chính; chế độ tương thích Termius/JuiceSSH (khóa phần mềm, quyền hạn chế) là tùy chọn.
+- Thời gian lưu audit log: cấu hình được (`audit.retention_days`).
+- Hệ thống phải mở rộng được: CA stateless, chạy nhiều bản sau load balancer.

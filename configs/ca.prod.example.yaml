@@ -1,0 +1,38 @@
+# sshtrust-ca — mẫu cấu hình production
+listen: ":8443"
+tls:
+  cert: /etc/sshtrust/tls/tls.crt
+  key: /etc/sshtrust/tls/tls.key
+
+keycloak:
+  issuer: "https://sso.evgcorp.net/realms/<company-realm>"
+  audience: "sshtrust-ca"
+
+database:
+  dsn: "${SSHTRUST_DB_DSN}"
+
+signer:
+  type: vault
+  vault:
+    addr: "https://vault.evgcorp.net:8200"
+    user_mount: ssh-user
+    user_role: sshtrust-user
+    host_mount: ssh-host
+    host_role: sshtrust-host
+  # token: env SSHTRUST_VAULT_TOKEN (Vault Agent / Kubernetes auth)
+
+admin_group: "/sshtrust/admins"
+auto_approve: false
+
+audit:
+  retention_days: 365
+
+policy:
+  group_prefix: "/ssh/"
+  default_ttl: 8h
+  sensitive: ["root", "prod-*"]
+  sensitive_ttl: 1h
+  required_acr: "2"
+  software_key_ttl: 1h
+  software_key_denied: ["prod-*", "root"]
+  require_attestation: record

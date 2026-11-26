@@ -1,0 +1,101 @@
+// sshtrust-ca: SSH certificate authority + device registry API.
+package main
+
+import (
+	"context"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/evgcorp/sshtrust/internal/authn"
+	"github.com/evgcorp/sshtrust/internal/ca"
+	"github.com/evgcorp/sshtrust/internal/config"
+	"github.com/evgcorp/sshtrust/internal/registry"
+	"github.com/evgcorp/sshtrust/internal/server"
+)
+
+func main() {
+	cfgPath := flag.String("config", "/etc/sshtrust/ca.yaml", "config file")
+	flag.Parse()
+
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fatal(log, "config", err)
+	}
+
+	tokens, err := authn.NewVerifier(ctx, cfg.Keycloak.Issuer, cfg.Keycloak.Audience)
+	if err != nil {
+		fatal(log, "keycloak discovery", err)
+	}
+
+	var issuer ca.Issuer
+	switch cfg.Signer.Type {
+	case "vault":
+		v := &ca.VaultIssuer{
+			Addr: cfg.Signer.Vault.Addr, Token: os.Getenv("SSHTRUST_VAULT_TOKEN"),
+			UserMount: cfg.Signer.Vault.UserMount, UserRole: cfg.Signer.Vault.UserRole,
+			HostMount: cfg.Signer.Vault.HostMount, HostRole: cfg.Signer.Vault.HostRole,
+		}
+		if err := v.Init(ctx); err != nil {
+			fatal(log, "vault", err)
+		}
+		issuer = v
+	default:
+		log.Warn("using local CA key files — development only")
+		l, err := ca.NewLocalIssuer(cfg.Signer.Local.UserCAKey, cfg.Signer.Local.HostCAKey)
+		if err != nil {
+			fatal(log, "local signer", err)
+		}
+		issuer = l
+	}
+
+	var store registry.Store
+	if cfg.Database.DSN == "" {
+		log.Warn("using in-memory store — development only")
+		store = registry.NewMemoryStore()
+	} else {
+		pg, err := registry.NewPostgresStore(ctx, cfg.Database.DSN)
+		if err != nil {
+			fatal(log, "postgres", err)
+		}
+		defer pg.Close()
+		store = pg
+	}
+
+	srv := &server.Server{
+		Tokens: tokens, Issuer: issuer, Store: store, Policy: &cfg.Policy,
+		AdminGroup: cfg.AdminGroup, AutoApprove: cfg.AutoApprove, Log: log,
+	}
+	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(sctx)
+	}()
+
+	log.Info("sshtrust-ca listening", "addr", cfg.Listen, "signer", cfg.Signer.Type)
+	if cfg.TLS.Cert != "" {
+		err = httpSrv.ListenAndServeTLS(cfg.TLS.Cert, cfg.TLS.Key)
+	} else {
+		log.Warn("TLS disabled — put a TLS-terminating proxy in front")
+		err = httpSrv.ListenAndServe()
+	}
+	if err != nil && err != http.ErrServerClosed {
+		fatal(log, "http", err)
+	}
+}
+
+func fatal(log *slog.Logger, msg string, err error) {
+	log.Error(msg, "err", err)
+	os.Exit(1)
+}

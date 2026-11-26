@@ -1,0 +1,8 @@
+/bin/
+/deploy/dev-secrets/
+*.pem
+*.key
+.env
+.idea/
+.vscode/
+.DS_Store

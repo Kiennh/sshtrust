@@ -1,0 +1,61 @@
+{
+  "realm": "evg-dev",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [
+    { "name": "ssh", "subGroups": [ { "name": "dev-team" }, { "name": "prod-admin" } ] },
+    { "name": "sshtrust", "subGroups": [ { "name": "admins" } ] }
+  ],
+  "clients": [
+    {
+      "clientId": "sshtrust-client",
+      "name": "SSHTrust client (desktop + mobile)",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://127.0.0.1/*", "sshtrust://callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "true",
+        "access.token.lifespan": "300"
+      },
+      "defaultClientScopes": ["openid", "profile", "email"],
+      "optionalClientScopes": ["offline_access"],
+      "protocolMappers": [
+        {
+          "name": "aud-sshtrust-ca",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "sshtrust-ca", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "true", "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "true" }
+        }
+      ]
+    },
+    {
+      "clientId": "sshtrust-ca",
+      "name": "SSHTrust CA (resource server)",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "secret": "dev-only-change-me"
+    }
+  ],
+  "users": [
+    {
+      "username": "kien",
+      "enabled": true,
+      "email": "kien@example.test",
+      "emailVerified": true,
+      "firstName": "Kien",
+      "lastName": "Dev",
+      "credentials": [ { "type": "password", "value": "kien", "temporary": false } ],
+      "groups": ["/ssh/dev-team", "/sshtrust/admins"]
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+// Package registry stores enrolled devices and issued certificates.
+package registry
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+type DeviceStatus string
+
+const (
+	StatusPending DeviceStatus = "pending" // waiting for admin approval (no MDM yet)
+	StatusActive  DeviceStatus = "active"
+	StatusRevoked DeviceStatus = "revoked"
+)
+
+type Platform string
+
+const (
+	Windows Platform = "windows"
+	MacOS   Platform = "macos"
+	Linux   Platform = "linux"
+	Android Platform = "android"
+	IOS     Platform = "ios"
+)
+
+// KeyProtection records where the device key lives.
+type KeyProtection string
+
+const (
+	KeySoftware      KeyProtection = "software"       // MVP / Termius-compat mode
+	KeyTPM           KeyProtection = "tpm"            // Windows, Linux
+	KeySecureEnclave KeyProtection = "secure_enclave" // macOS, iOS
+	KeyAndroidKS     KeyProtection = "android_keystore"
+	KeyFIDO2         KeyProtection = "fido2"
+)
+
+type Device struct {
+	ID            string // hex(SHA-256(device public key wire format))
+	OwnerSub      string // Keycloak subject
+	OwnerUsername string
+	Name          string
+	Platform      Platform
+	OSVersion     string
+	Serial        string
+	PublicKey     string // authorized_keys format
+	KeyProtection KeyProtection
+	Attested      bool
+	Status        DeviceStatus
+	CreatedAt     time.Time
+	LastSeenAt    time.Time
+}
+
+// IssuedCert is the audit record of every certificate the CA signed.
+type IssuedCert struct {
+	Serial     uint64
+	KeyID      string
+	OwnerSub   string
+	DeviceID   string
+	Principals []string
+	ValidAfter time.Time
+	ValidUntil time.Time
+	RemoteAddr string
+	Revoked    bool
+	CreatedAt  time.Time
+}
+
+var (
+	ErrNotFound = errors.New("registry: not found")
+	ErrExists   = errors.New("registry: already exists")
+)
+
+type Store interface {
+	CreateDevice(ctx context.Context, d *Device) error
+	GetDevice(ctx context.Context, id string) (*Device, error)
+	ListDevices(ctx context.Context, ownerSub string) ([]*Device, error) // ownerSub "" = all
+	SetDeviceStatus(ctx context.Context, id string, s DeviceStatus) error
+	TouchDevice(ctx context.Context, id string, at time.Time) error
+
+	RecordCert(ctx context.Context, c *IssuedCert) error
+	// RevokedSerials returns serials of revoked certs that have not yet expired (KRL input).
+	RevokedSerials(ctx context.Context, now time.Time) ([]uint64, error)
+	// RevokeCertsForDevice / RevokeCertsForOwner mark live certs revoked.
+	RevokeCertsForDevice(ctx context.Context, deviceID string) error
+	RevokeCertsForOwner(ctx context.Context, ownerSub string) error
+}
+
+// DeviceID derives the stable device identifier from its public key.
+func DeviceID(pk ssh.PublicKey) string {
+	h := sha256.Sum256(pk.Marshal())
+	return hex.EncodeToString(h[:16])
+}

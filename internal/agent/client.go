@@ -1,0 +1,158 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	sshagent "golang.org/x/crypto/ssh/agent"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+)
+
+// CAClient talks to sshtrust-ca.
+type CAClient struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+func (c *CAClient) do(ctx context.Context, method, path, token string, in, out any) error {
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 30 * time.Second}
+	}
+	var body bytes.Buffer
+	if in != nil {
+		_ = json.NewEncoder(&body).Encode(in)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		var e api.ErrorResponse
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		return fmt.Errorf("%s %s: %s (%s)", method, path, resp.Status, e.Error)
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func (c *CAClient) Enroll(ctx context.Context, token string, ks KeyStore, name string) (*api.DeviceResponse, error) {
+	dev, err := ks.DeviceKey()
+	if err != nil {
+		return nil, err
+	}
+	ts := time.Now().Unix()
+	proof, err := api.Prove(dev, api.EnrollMessage(ts, dev.PublicKey()))
+	if err != nil {
+		return nil, err
+	}
+	req := api.EnrollRequest{
+		Name: name, Platform: platform(), OSVersion: runtime.GOOS + "/" + runtime.GOARCH,
+		DevicePublicKey: string(ssh.MarshalAuthorizedKey(dev.PublicKey())),
+		KeyProtection:   ks.Protection(), Timestamp: ts, Proof: proof,
+		// Attestation: filled by hardware keystores in phase 2.
+	}
+	var out api.DeviceResponse
+	return &out, c.do(ctx, http.MethodPost, "/v1/devices", token, req, &out)
+}
+
+func (c *CAClient) Devices(ctx context.Context, token string) ([]api.DeviceResponse, error) {
+	var out []api.DeviceResponse
+	return out, c.do(ctx, http.MethodGet, "/v1/devices", token, nil, &out)
+}
+
+func (c *CAClient) Sign(ctx context.Context, token string, ks KeyStore, deviceID string, principals []string) (*api.SignResponse, *ssh.Certificate, error) {
+	dev, err := ks.DeviceKey()
+	if err != nil {
+		return nil, nil, err
+	}
+	user, _, err := ks.UserKey()
+	if err != nil {
+		return nil, nil, err
+	}
+	ts := time.Now().Unix()
+	proof, err := api.Prove(dev, api.SignMessage(ts, deviceID, user.PublicKey()))
+	if err != nil {
+		return nil, nil, err
+	}
+	req := api.SignRequest{
+		DeviceID: deviceID, SSHPublicKey: string(ssh.MarshalAuthorizedKey(user.PublicKey())),
+		Principals: principals, Timestamp: ts, Proof: proof,
+	}
+	var out api.SignResponse
+	if err := c.do(ctx, http.MethodPost, "/v1/ssh/sign", token, req, &out); err != nil {
+		return nil, nil, err
+	}
+	pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(out.Certificate))
+	if err != nil {
+		return nil, nil, err
+	}
+	cert, ok := pk.(*ssh.Certificate)
+	if !ok {
+		return nil, nil, fmt.Errorf("CA returned a non-certificate")
+	}
+	return &out, cert, nil
+}
+
+// InstallCert writes <key>-cert.pub next to the user key (works with `ssh -i`
+// and on Windows without an agent) and loads key+cert into ssh-agent when
+// SSH_AUTH_SOCK is set.
+func InstallCert(keyPath string, raw any, cert *ssh.Certificate) (agentLoaded bool, err error) {
+	if err := os.WriteFile(keyPath+"-cert.pub", ssh.MarshalAuthorizedKey(cert), 0o644); err != nil {
+		return false, err
+	}
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" || raw == nil {
+		// TODO(windows): connect to \\.\pipe\openssh-ssh-agent via go-winio.
+		return false, nil
+	}
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		return false, nil
+	}
+	defer conn.Close()
+	life := uint32(time.Until(time.Unix(int64(cert.ValidBefore), 0)).Seconds())
+	err = sshagent.NewClient(conn).Add(sshagent.AddedKey{
+		PrivateKey: raw, Certificate: cert, LifetimeSecs: life, Comment: cert.KeyId,
+	})
+	return err == nil, err
+}
+
+// WriteKnownHosts stores the host CA so clients trust host certificates.
+func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
+	if hostCA == "" {
+		return "", nil
+	}
+	path := filepath.Join(dir, "known_hosts")
+	line := fmt.Sprintf("@cert-authority %s %s\n", hostPattern, hostCA)
+	return path, os.WriteFile(path, []byte(line), 0o644)
+}
+
+func platform() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "macos"
+	case "windows":
+		return "windows"
+	default:
+		return "linux"
+	}
+}

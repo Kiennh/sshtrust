@@ -1,0 +1,106 @@
+openapi: 3.0.3
+info:
+  title: SSHTrust CA API
+  version: 0.1.0
+  description: >
+    Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
+    Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
+servers:
+  - url: https://sshtrust.evgcorp.net
+components:
+  securitySchemes:
+    keycloak: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Error: { type: object, properties: { error: { type: string } } }
+    EnrollRequest:
+      type: object
+      required: [name, platform, device_public_key, key_protection, timestamp, proof]
+      properties:
+        name: { type: string }
+        platform: { type: string, enum: [windows, macos, linux, android, ios] }
+        os_version: { type: string }
+        serial: { type: string }
+        device_public_key: { type: string, description: authorized_keys format, ecdsa-sha2-nistp256 }
+        key_protection: { type: string, enum: [software, tpm, secure_enclave, android_keystore, fido2] }
+        attestation: { type: string, description: base64, platform specific }
+        timestamp: { type: integer, format: int64, description: unix seconds, ±120s }
+        proof: { type: string, description: "base64(SSH wire signature) by device key over EnrollMessage" }
+    Device:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        key_protection: { type: string }
+        attested: { type: boolean }
+        status: { type: string, enum: [pending, active, revoked] }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    SignRequest:
+      type: object
+      required: [device_id, ssh_public_key, timestamp, proof]
+      properties:
+        device_id: { type: string }
+        ssh_public_key: { type: string }
+        principals: { type: array, items: { type: string }, description: empty = all allowed }
+        timestamp: { type: integer, format: int64 }
+        proof: { type: string, description: "device key signature over SignMessage" }
+    SignResponse:
+      type: object
+      properties:
+        certificate: { type: string }
+        serial: { type: string }
+        principals: { type: array, items: { type: string } }
+        valid_until: { type: string, format: date-time }
+        user_ca: { type: string }
+        host_ca: { type: string }
+paths:
+  /healthz:
+    get: { responses: { "200": { description: ok } } }
+  /v1/ca/user.pub:
+    get:
+      summary: User CA public key (TrustedUserCAKeys)
+      responses: { "200": { description: authorized_keys line, content: { text/plain: {} } } }
+  /v1/krl:
+    get:
+      summary: OpenSSH KRL of revoked, unexpired certificates
+      responses: { "200": { description: KRL, content: { application/octet-stream: {} } } }
+  /v1/devices:
+    post:
+      summary: Enroll this device
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/EnrollRequest" } } } }
+      responses:
+        "201": { description: enrolled, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
+        "409": { description: already enrolled }
+    get:
+      summary: List my devices
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Device" } } } } }
+  /v1/devices/{id}/revoke:
+    post:
+      summary: Revoke a device (owner or admin); its live certs go on the KRL
+      security: [{ keycloak: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "204": { description: revoked } }
+  /v1/ssh/sign:
+    post:
+      summary: Issue a short-lived SSH user certificate
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } } }
+      responses:
+        "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/SignResponse" } } } }
+        "403": { description: denied by policy, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /v1/admin/devices/{id}/approve:
+    post:
+      summary: Approve a pending device (admin group)
+      security: [{ keycloak: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "204": { description: approved } }
+  /v1/admin/users/{sub}/revoke:
+    post:
+      summary: Revoke all devices and certs of a user (Keycloak event listener)
+      security: [{ keycloak: [] }]
+      parameters: [{ name: sub, in: path, required: true, schema: { type: string } }]
+      responses: { "204": { description: revoked } }
