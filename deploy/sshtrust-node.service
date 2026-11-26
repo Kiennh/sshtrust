@@ -1,13 +1,32 @@
 [Unit]
-Description=SSHTrust node agent (sync user CA + KRL)
+Description=SSHTrust node agent (sync user CA, KRL, principals; ship login events)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+# Hướng dẫn đầy đủ: deploy/README-node.md
 # Production: bắt buộc https (node từ chối http:// nếu không có -insecure-dev).
 Environment=SSHTRUST_CA_URL=https://sshtrust.evgcorp.net
 # Khuyến nghị: ghim User CA (lấy bằng: ssh-keygen -l -f user_ca.pub). Không đặt = chỉ cảnh báo.
 #Environment=SSHTRUST_USER_CA_FINGERPRINT=SHA256:...
+
+# --- Service account Keycloak của node (bật đồng bộ principals và gửi log đăng nhập) ---
+# Mỗi node một client riêng (confidential, chỉ bật Service accounts). Bỏ comment cả ba dòng
+# SSHTRUST_TOKEN_URL / SSHTRUST_CLIENT_ID / SSHTRUST_CLIENT_SECRET_FILE cùng lúc.
+#Environment=SSHTRUST_TOKEN_URL=https://sso.evgcorp.net/realms/evg/protocol/openid-connect/token
+#Environment=SSHTRUST_CLIENT_ID=sshtrust-node-db1-prod
+# Secret nằm trong file (root:root, chmod 0600); KHÔNG đặt secret vào unit hay dòng lệnh.
+#Environment=SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret
+# Tên server trong CA (bắt buộc nếu client này phục vụ nhiều server).
+#Environment=SSHTRUST_SERVER=db1-prod
+
+# --- Gửi log đăng nhập sshd về CA (tùy chọn; cần sshd LogLevel VERBOSE và cấu hình ở trên) ---
+#Environment=SSHTRUST_SHIP_LOGINS=1
+# Mặc định đọc journald, unit "ssh" (Debian/Ubuntu); RHEL/Fedora dùng "sshd".
+#Environment=SSHTRUST_JOURNAL_UNIT=ssh
+# Hệ thống không dùng journald: đọc file syslog.
+#Environment=SSHTRUST_AUTH_LOG=/var/log/auth.log
+
 # Thư mục riêng cho file do node quản lý (sshd_config trỏ vào đây: deploy/sshd/sshtrust.conf).
 # '+' = chạy ngoài sandbox, tạo thư mục trước khi dựng namespace ProtectSystem.
 ExecStartPre=+/usr/bin/install -d -m 0755 /etc/ssh/sshtrust
@@ -15,10 +34,14 @@ ExecStart=/usr/local/bin/sshtrust-node
 Restart=always
 RestartSec=5
 ProtectSystem=strict
+# Node chỉ ghi được vào thư mục này (user_ca.pub, revoked.krl, principals/, ship.state).
 ReadWritePaths=/etc/ssh/sshtrust
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
+# Đọc /var/log/auth.log và journald cần root hoặc nhóm adm/systemd-journal. Nếu đổi sang
+# User= không phải root thì thư mục /etc/ssh/sshtrust phải thuộc user đó và sshd vẫn đọc được.
+#SupplementaryGroups=systemd-journal adm
 
 [Install]
 WantedBy=multi-user.target

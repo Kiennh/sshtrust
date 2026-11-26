@@ -10,6 +10,7 @@ services:
       POSTGRES_PASSWORD: sshtrust
       POSTGRES_DB: sshtrust
     volumes:
+      # Chỉ chạy khi volume dữ liệu còn trống: thêm/sửa migration thì `make down` (xóa volume) rồi `make up`.
       - ../migrations:/docker-entrypoint-initdb.d:ro
     ports: ["127.0.0.1:5432:5432"]
     healthcheck:
@@ -54,6 +55,14 @@ services:
     # sshtrust-node-dev; dùng khi node xin host cert (POST /v1/hosts/sign).
     hostname: sshd-1.dev.evg.internal
     environment:
-      SSHTRUST_CA_URL: http://ca:8443   # DEV ONLY: http, entrypoint truyền -insecure-dev
-    depends_on: [ca]
+      SSHTRUST_CA_URL: http://ca:8443   # DEV ONLY: http, cần SSHTRUST_INSECURE_DEV
+      SSHTRUST_INSECURE_DEV: "1"
+      # Service account của node (client credentials). DEV ONLY: secret dev trong realm JSON;
+      # prod dùng -client-secret-file (xem deploy/README-node.md).
+      SSHTRUST_TOKEN_URL: http://keycloak:8080/realms/evg-dev/protocol/openid-connect/token
+      SSHTRUST_CLIENT_ID: sshtrust-node-dev
+      SSHTRUST_CLIENT_SECRET: dev-only-node-secret
+      SSHTRUST_SERVER: sshd-1           # trùng seed.servers[].name trong configs/ca.dev.yaml
+      SSHTRUST_AUTH_LOG: /var/log/auth.log
+    depends_on: [ca, keycloak]
     ports: ["127.0.0.1:2222:22"]

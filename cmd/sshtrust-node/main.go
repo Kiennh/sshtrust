@@ -3,9 +3,13 @@
 //
 // The sync logic lives in internal/node (validated downloads, atomic writes).
 //
-// TODO(phase 1): host certificate renewal (POST /v1/hosts/sign with a host
-// bootstrap token) as an additional step of node.Syncer once ca-backend
-// defines the endpoint; principals file sync from config management.
+// Optional, enabled by configuring the node's Keycloak service account
+// (client credentials): sync of AuthorizedPrincipalsFile content from
+// GET /v1/node/principals, and shipping of sshd login events to
+// POST /v1/node/events (-ship-logins).
+//
+// TODO(phase 1): host certificate renewal (POST /v1/hosts/sign) as an
+// additional step using the same token source.
 package main
 
 import (
@@ -16,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +39,25 @@ func main() {
 	insecure := flag.Bool("insecure-dev", envBool("SSHTRUST_INSECURE_DEV"), "DEV ONLY: allow an http:// CA URL (env SSHTRUST_INSECURE_DEV=1)")
 	every := flag.Duration("interval", time.Minute, "sync interval")
 	once := flag.Bool("once", false, "sync once and exit (non-zero if any sync failed)")
+
+	tokenURL := flag.String("token-url", os.Getenv("SSHTRUST_TOKEN_URL"),
+		"Keycloak token endpoint for the node's service account, https://.../realms/<realm>/protocol/openid-connect/token (env SSHTRUST_TOKEN_URL)")
+	clientID := flag.String("client-id", os.Getenv("SSHTRUST_CLIENT_ID"), "Keycloak client ID of this node, e.g. sshtrust-node-db1-prod (env SSHTRUST_CLIENT_ID)")
+	secretFile := flag.String("client-secret-file", os.Getenv("SSHTRUST_CLIENT_SECRET_FILE"),
+		"file holding the client secret (env SSHTRUST_CLIENT_SECRET_FILE); alternatively env SSHTRUST_CLIENT_SECRET. There is deliberately no flag for the secret itself")
+	principalsDir := flag.String("principals-dir", "", "directory for AuthorizedPrincipalsFile files (default <dir>/principals); synced only when the client credentials are configured")
+	server := flag.String("server", os.Getenv("SSHTRUST_SERVER"), "name of the server this node serves (env SSHTRUST_SERVER); required if the client serves several servers")
+	ship := flag.Bool("ship-logins", envBool("SSHTRUST_SHIP_LOGINS"), "send sshd login events to the CA (env SSHTRUST_SHIP_LOGINS=1); needs the client credentials and sshd LogLevel VERBOSE")
+	authLog := flag.String("auth-log", os.Getenv("SSHTRUST_AUTH_LOG"), "read login events from this syslog file, e.g. /var/log/auth.log (env SSHTRUST_AUTH_LOG); default: journald")
+	journalUnit := flag.String("journal-unit", envDefault("SSHTRUST_JOURNAL_UNIT", "ssh"), "systemd unit of sshd for journald (ssh on Debian/Ubuntu, sshd on RHEL; env SSHTRUST_JOURNAL_UNIT)")
+	shipState := flag.String("ship-state", "", "file remembering how far the log was shipped (default <dir>/ship.state)")
 	flag.Parse()
+	if *principalsDir == "" {
+		*principalsDir = filepath.Join(*dir, "principals")
+	}
+	if *shipState == "" {
+		*shipState = filepath.Join(*dir, "ship.state")
+	}
 	if *krlPath == "" {
 		*krlPath = filepath.Join(*dir, "revoked.krl")
 	}
@@ -78,12 +101,68 @@ func main() {
 		os.Exit(2)
 	}
 
-	failed := s.Run(ctx)
+	// Optional service-account features (principals, login events).
+	var ca *node.CAClient
+	secret := os.Getenv("SSHTRUST_CLIENT_SECRET")
+	_ = os.Unsetenv("SSHTRUST_CLIENT_SECRET")
+	if *tokenURL != "" || *clientID != "" || *secretFile != "" || secret != "" {
+		var secretFn node.SecretFunc
+		switch {
+		case *secretFile != "":
+			secretFn = node.SecretFromFile(*secretFile)
+			if fi, err := os.Stat(*secretFile); err == nil && fi.Mode().Perm()&0o077 != 0 {
+				log.Warn("client secret file is readable by group/others; chmod 0600", "path", *secretFile, "mode", fi.Mode().Perm().String())
+			}
+		case secret != "":
+			secretFn = node.SecretFromValue(secret)
+		}
+		if *tokenURL == "" || *clientID == "" || secretFn == nil {
+			log.Error("incomplete client credentials: need -token-url, -client-id and a secret (-client-secret-file or env SSHTRUST_CLIENT_SECRET)")
+			os.Exit(2)
+		}
+		tu, err := node.ParseTokenURL(*tokenURL, *insecure)
+		if err != nil {
+			log.Error("invalid -token-url", "err", err)
+			os.Exit(2)
+		}
+		hc := node.NewHTTPClient(20 * time.Second)
+		ca = &node.CAClient{HTTP: hc, Tokens: &node.TokenSource{Client: hc, TokenURL: tu.String(), ClientID: *clientID, Secret: secretFn}}
+		log.Info("service account configured: syncing principals", "client_id", *clientID, "principals_dir", *principalsDir)
+	} else {
+		log.Info("no client credentials configured: principals are not synced and logins are not shipped")
+	}
+	if *ship && ca == nil {
+		log.Error("-ship-logins needs the client credentials (-token-url, -client-id, secret)")
+		os.Exit(2)
+	}
+	var ps *node.PrincipalsSyncer
+	if ca != nil {
+		ps = &node.PrincipalsSyncer{CA: ca, Log: log, URL: strings.TrimRight(*caURL, "/") + "/v1/node/principals", Dir: *principalsDir, Server: *server}
+	}
+	runAll := func() (failed int) {
+		failed = s.Run(ctx)
+		if ps != nil {
+			if err := ps.Run(ctx); err != nil {
+				// Existing principals files stay as they are.
+				log.Error("principals sync failed", "err", err)
+				failed++
+			}
+		}
+		return failed
+	}
+
+	failed := runAll()
 	if *once {
+		if *ship {
+			log.Warn("-ship-logins is ignored with -once")
+		}
 		if failed > 0 {
 			os.Exit(1)
 		}
 		return
+	}
+	if *ship {
+		go runShipper(ctx, log, ca, strings.TrimRight(*caURL, "/")+"/v1/node/events", *server, *authLog, *journalUnit, *shipState)
 	}
 	t := time.NewTicker(*every)
 	defer t.Stop()
@@ -92,9 +171,40 @@ func main() {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.Run(ctx)
+			runAll()
 		}
 	}
+}
+
+// runShipper delivers sshd login events. It is independent of the sync loop:
+// whatever happens here (CA down, journalctl missing) never blocks sshd, the
+// KRL or the principals.
+func runShipper(ctx context.Context, log *slog.Logger, ca *node.CAClient, url, server, authLog, unit, statePath string) {
+	var src node.Source
+	if authLog != "" {
+		src = &node.FileSource{Path: authLog, Log: log}
+		log.Info("shipping logins from file", "path", authLog)
+	} else {
+		src = &node.JournalSource{Unit: unit, Log: log}
+		log.Info("shipping logins from journald", "unit", unit)
+	}
+	sh := &node.Shipper{Src: src, Poster: &node.EventPoster{CA: ca, URL: url, Log: log}, StatePath: statePath, Server: server, Log: log}
+	for ctx.Err() == nil {
+		if err := sh.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Error("login shipper stopped, restarting in 30s", "err", err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(30 * time.Second):
+			}
+		}
+	}
+}
+
+func envDefault(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }
 
 func envBool(k string) bool {

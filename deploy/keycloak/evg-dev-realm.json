@@ -38,6 +38,40 @@
       ]
     },
     {
+      "clientId": "sshtrust-admin",
+      "name": "SSHTrust admin portal (web/admin)",
+      "description": "DEV ONLY - realm import cho moi truong dev. Public client, Authorization Code + PKCE S256; vite dev server http://localhost:5173",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://localhost:5173/*"],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*",
+        "access.token.lifespan": "300"
+      },
+      "defaultClientScopes": ["openid", "profile", "email", "basic", "acr"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "aud-sshtrust-ca",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "sshtrust-ca", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "true", "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "true" }
+        }
+      ]
+    },
+    {
       "clientId": "sshtrust-ca",
       "name": "SSHTrust CA (resource server)",
       "description": "DEV ONLY - secret dev, khong dung o production",
