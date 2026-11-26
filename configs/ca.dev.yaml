@@ -60,6 +60,7 @@ policy:
 # Dữ liệu mẫu cho dev: tạo lúc khởi động nếu chưa có (server trùng name thì bỏ qua,
 # không cập nhật). Principal của (server, account) là "<server>:<account>".
 seed:
+  enabled: true          # bắt buộc khi có servers/grants; KHÔNG dùng ở production
   servers:
     - name: sshd-1
       hostname: localhost

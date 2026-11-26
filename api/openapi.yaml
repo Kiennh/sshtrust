@@ -90,8 +90,9 @@ components:
         ssh_public_key: { type: string }
         principals:
           type: array
-          items: { type: string }
-          description: "Rỗng = mọi principal được phép. Có thể gồm principal cũ (vd. dev-team) và '<server>:<account>'."
+          maxItems: 32
+          items: { type: string, minLength: 1, maxLength: 128, description: "Không khoảng trắng, không dấu phẩy" }
+          description: "Rỗng = mọi principal được phép. Có thể gồm principal cũ (vd. dev-team) và '<server>:<account>'. Vượt giới hạn ⇒ 400."
         timestamp: { type: integer, format: int64 }
         proof: { type: string, description: "device key signature over SignMessage" }
     SignResponse:
@@ -145,7 +146,13 @@ components:
           uniqueItems: true
           items: { type: string, pattern: "^[a-z_][a-z0-9_-]{0,31}$" }
           description: "Login account trên server; CA trả về đã sắp xếp. PUT: account bị bỏ ⇒ grant của nó bị xóa và cert mang principal đó bị thu hồi"
-        node_client: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", description: "Keycloak client ID (azp) của sshtrust-node phục vụ server; rỗng = chưa gán" }
+        node_client:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          description: >
+            Keycloak client ID (azp) của sshtrust-node phục vụ server; rỗng = chưa gán.
+            Mỗi node_client chỉ gắn một server (khác rỗng thì duy nhất; trùng ⇒ 409): nếu dùng chung,
+            node sẽ gộp principal của nhiều server vào cùng file account.
       example: { name: sshd-1, hostname: localhost, port: 2222, env: dev, description: "sshd dev", accounts: [ubuntu-dev], node_client: sshtrust-node-dev }
     Server:
       type: object
@@ -319,14 +326,20 @@ components:
         actor_username: { type: string }
         target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login] }
         target_id: { type: string, description: "id thiết bị/server/grant, serial cert, sub user" }
-        user: { type: string, description: "Username bị ảnh hưởng (với node event chưa verified: username node khai trong key_id)" }
+        user: { type: string, description: "Username bị ảnh hưởng. Node event: chỉ điền khi verified (giá trị node khai nằm ở detail.claimed_user)" }
         user_sub: { type: string, description: "Sub bị ảnh hưởng, chỉ khi CA chắc chắn (node event: chỉ khi verified)" }
         server: { type: string, description: tên server }
         account: { type: string }
         device_id: { type: string }
         serial: { type: string, description: "uint64 dạng chuỗi; vắng mặt nếu không có" }
         remote_addr: { type: string }
-        verified: { type: boolean, description: "Chỉ node event: true khi serial có trong issued_certs và key_id khớp" }
+        verified:
+          type: boolean
+          description: >
+            Chỉ node event: true khi serial có trong issued_certs, key_id khớp, node gửi ca_fingerprint và nó khớp
+            User CA (thiếu ca_fingerprint ⇒ không verified), cert còn hiệu lực tại `at`, và với ssh.login thì cert
+            thực sự mang principal `<server>:<account>` của server/account đó (detail.principal_ok).
+            Chưa verified thì user/user_sub/device_id để rỗng.
         detail:
           type: object
           additionalProperties: true
@@ -334,7 +347,11 @@ components:
             Chi tiết theo action, không chứa token/khóa. cert.deny/host_cert.deny: reason;
             cert.issue: key_id, principals, ttl, valid_until; server.update: before + giá trị mới, removed_accounts,
             revoked_certs; grant.*: subject_type, subject, expires_at, reason, revoked_certs;
-            ssh.*: key_id, ca_fingerprint, và khi verified: principal_ok, cert_valid_at_login, cert_revoked.
+            ssh.*: key_id, ca_fingerprint, ca_fingerprint_ok, cert_valid_at_login; khi verified: principal_ok, cert_revoked;
+            khi chưa verified: claimed_user, claimed_device. server.update/delete: deleted_grants (số grant bị xóa theo),
+            deleted_grant_ids (khi ≤ 20). Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
+            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
+            Sự kiện tạo bởi seed có source "seed".
     AuditPage:
       type: object
       required: [events]
@@ -369,7 +386,12 @@ components:
       properties:
         accepted: { type: integer }
         duplicates: { type: integer, description: "Đã ghi trước đó (gửi lại); khóa idempotency = hash(node, server, at, kind, account, remote_addr, serial, key_id)" }
-        dropped: { type: integer, description: "Cũ hơn retention" }
+        dropped:
+          type: integer
+          description: >
+            Cũ hơn retention, hoặc vượt ngân sách theo node_client và theo loại (mỗi bản CA): login mặc định
+            600/phút, 20000/giờ; login_failed riêng, nhỏ hơn: 120/phút, 2000/giờ — login_failed không bao giờ làm
+            rơi login. Sự kiện trùng (gửi lại) không tốn ngân sách. Node không gửi lại sự kiện dropped.
         rejected:
           type: array
           description: "Sự kiện sai định dạng; node không cần gửi lại"
@@ -398,6 +420,12 @@ components:
     Forbidden: { description: Không đủ quyền, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: Không tìm thấy, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Conflict: { description: Trùng, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    TooManyRequests:
+      description: >
+        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút). Giới hạn đếm
+        trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
+      headers: { Retry-After: { schema: { type: integer } } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 paths:
   /healthz:
     get: { responses: { "200": { description: ok } } }
@@ -439,7 +467,10 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SignRequest" } } } }
       responses:
         "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/SignResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { description: denied by policy, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Quyền vừa thay đổi trong lúc cấp; cert đã bị thu hồi, hãy xin lại", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/hosts/sign:
     post:
       summary: Ký host certificate (Host CA, TTL policy.host_ttl, mặc định 30 ngày) cho sshtrust-node
@@ -450,6 +481,7 @@ paths:
         "400": { description: JSON hoặc host_public_key không hợp lệ / không phải ecdsa-sha2-nistp256, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { description: thiếu hoặc sai token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp subject đã ghim, node chưa có trong policy.hosts, hostname ngoài phạm vi, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/admin/devices/{id}/approve:
     post:
       summary: Approve a pending device (admin group)
@@ -481,7 +513,8 @@ paths:
       description: >
         Chỉ sự kiện có user_sub = sub của người gọi và action thuộc device.enroll|approve|revoke, cert.issue|deny,
         ssh.login|login_failed (đăng nhập do node báo chỉ hiện khi verified). Khi người khác thực hiện (admin duyệt
-        thiết bị), actor_* và remote_addr bị ẩn. Tham số ngoài danh sách dưới ⇒ 400 (không có user, actor, source, format).
+        thiết bị), actor_* và remote_addr bị ẩn. Sự kiện node chưa verified không bao giờ hiện.
+        Tham số ngoài danh sách dưới ⇒ 400 (không có user, actor, source, format).
       security: [{ keycloak: [] }]
       parameters:
         - { $ref: "#/components/parameters/Action" }
@@ -570,7 +603,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "Trùng name", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Trùng name, hoặc node_client đã gắn với server khác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/servers/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     get:
@@ -583,7 +616,10 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
     put:
       summary: Thay toàn bộ thông tin server (trừ name)
-      description: name trong body phải bằng name hiện tại (400 nếu khác). Account bị bỏ ⇒ xóa grant của nó và thu hồi cert mang principal đó.
+      description: >
+        name trong body phải bằng name hiện tại (400 nếu khác). Account bị bỏ ⇒ xóa grant của nó và thu hồi cert mang
+        principal đó. Đổi env (bất kỳ chiều nào) hoặc đổi tính nhạy cảm/yêu cầu khóa phần cứng của account ⇒ thu hồi
+        cert còn hạn mang principal của account đó. Cập nhật, xóa grant và thu hồi nằm trong cùng một transaction.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerRequest" } } } }
       responses:
@@ -592,8 +628,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "node_client đã gắn với server khác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     delete:
-      summary: Xóa server, mọi grant của nó, và thu hồi cert mang principal của nó
+      summary: Xóa server, mọi grant của nó, và thu hồi cert mang principal của nó (cùng một transaction)
       security: [{ keycloak: [] }]
       responses:
         "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
@@ -627,7 +664,7 @@ paths:
   /v1/admin/grants/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     delete:
-      summary: Xóa grant và thu hồi cert còn hạn mang principal đó (grant user ⇒ chỉ cert của user đó; grant group ⇒ của mọi user)
+      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant group ⇒ của mọi user)
       security: [{ keycloak: [] }]
       responses:
         "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
@@ -653,8 +690,10 @@ paths:
     get:
       summary: Tra cứu audit (mới → cũ), JSON hoặc CSV
       description: >
-        format=csv: bỏ qua limit, xuất tối đa 10000 dòng (cột như AuditEvent, detail là JSON; ô bắt đầu bằng
-        = + - @ được thêm tiền tố '). Bị cắt ⇒ header X-SSHTrust-Truncated: true và X-SSHTrust-Next-Cursor.
+        format=csv: bỏ qua limit, xuất theo luồng khoảng 10000 dòng (cột như AuditEvent, detail là JSON; ô bắt đầu bằng
+        = + - @ được thêm tiền tố '). Cận trên được ghim ở dòng mới nhất lúc bắt đầu xuất. Bị cắt ⇒ header
+        X-SSHTrust-Truncated: true và X-SSHTrust-Next-Cursor = vị trí dòng cuối đã ghi; gọi lại với cursor đó
+        (JSON hoặc CSV) để lấy tiếp, không sót dòng.
         Tham số lạ ⇒ 400.
       security: [{ keycloak: [] }]
       parameters:

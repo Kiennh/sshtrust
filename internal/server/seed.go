@@ -19,6 +19,13 @@ const seedActor = "seed"
 // and duplicate grants are skipped. Entries are validated like admin input.
 func (s *Server) ApplySeed(ctx context.Context, seed config.Seed) error {
 	s.defaults()
+	if !seed.Enabled {
+		if len(seed.Servers) > 0 || len(seed.Grants) > 0 {
+			return errors.New("seed: có servers/grants nhưng thiếu seed.enabled: true")
+		}
+		return nil
+	}
+	s.Log.Warn("seed enabled — development only")
 	for i, ss := range seed.Servers {
 		sv, err := serverFromRequest(&api.ServerRequest{
 			Name: ss.Name, Hostname: ss.Hostname, Port: ss.Port, Env: ss.Env,
@@ -32,10 +39,16 @@ func (s *Server) ApplySeed(ctx context.Context, seed config.Seed) error {
 		switch err := s.Store.CreateServer(ctx, sv); {
 		case errors.Is(err, registry.ErrExists):
 			s.Log.Info("seed: server already exists, skipped", "server", sv.Name)
+		case errors.Is(err, registry.ErrNodeClientInUse):
+			// Seed must never stop the CA: an admin may have moved the node.
+			s.Log.Warn("seed: node_client already assigned to another server, server skipped",
+				"server", sv.Name, "node_client", sv.NodeClient)
 		case err != nil:
 			return fmt.Errorf("seed.servers[%d]: %w", i, err)
 		default:
-			s.Log.Info("seed: server created", "server", sv.Name, "server_id", sv.ID, "accounts", sv.Accounts)
+			s.seedAudit(ctx, registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID,
+				Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "port": sv.Port, "env": sv.Env,
+					"accounts": sv.Accounts, "node_client": sv.NodeClient}})
 		}
 	}
 	if len(seed.Grants) == 0 {
@@ -73,9 +86,21 @@ func (s *Server) ApplySeed(ctx context.Context, seed config.Seed) error {
 		case err != nil:
 			return fmt.Errorf("seed.grants[%d]: %w", i, err)
 		default:
-			s.Log.Info("seed: grant created", "grant_id", g.ID, "principal", api.ServerPrincipal(sv.Name, g.Account),
-				"subject_type", g.SubjectType, "subject", g.Subject)
+			e := grantEvent(api.ActionGrantCreate, g, sv.Name, map[string]any{"reason": g.Reason})
+			s.seedAudit(ctx, e)
 		}
 	}
 	return nil
+}
+
+// seedAudit logs and stores an event with source "seed" (best-effort: a
+// failure is logged at ERROR and startup continues).
+func (s *Server) seedAudit(ctx context.Context, e registry.AuditEvent) {
+	e.Source, e.ActorUsername, e.At, e.Result = seedActor, seedActor, s.Now(), registry.ResultOK
+	attrs := []any{"action", e.Action, "source", e.Source, "target_id", e.TargetID, "server", e.Server, "user", e.User}
+	if _, err := s.Store.AppendAudit(ctx, &e); err != nil {
+		s.Log.Error("audit write failed", append(attrs, "err", err)...)
+		return
+	}
+	s.Log.Info("audit", attrs...)
 }

@@ -119,11 +119,14 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 	sv.ID = registry.NewID()
 	sv.CreatedAt, sv.UpdatedAt = s.Now(), s.Now()
 	if err := s.Store.CreateServer(r.Context(), sv); err != nil {
-		if errors.Is(err, registry.ErrExists) {
+		switch {
+		case errors.Is(err, registry.ErrExists):
 			writeErr(w, http.StatusConflict, "đã có server tên "+sv.Name)
-			return
+		case errors.Is(err, registry.ErrNodeClientInUse):
+			writeErr(w, http.StatusConflict, nodeClientInUseMsg(sv.NodeClient))
+		default:
+			s.internal(w, err)
 		}
-		s.internal(w, err)
 		return
 	}
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID,
@@ -188,29 +191,33 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upd.ID, upd.CreatedAt, upd.UpdatedAt = cur.ID, cur.CreatedAt, s.Now()
-	removed, err := s.Store.UpdateServer(r.Context(), upd)
-	if errors.Is(err, registry.ErrNotFound) {
+	// Detached context: the transaction (update + cascade + revoke) must not
+	// be cut short by a client disconnect; it is atomic either way.
+	ctx := context.WithoutCancel(r.Context())
+	ev := registry.AuditEvent{Action: api.ActionServerUpdate, TargetType: "server", TargetID: id, Server: cur.Name,
+		Detail: map[string]any{"hostname": upd.Hostname, "port": upd.Port, "env": upd.Env,
+			"accounts": upd.Accounts, "node_client": upd.NodeClient,
+			"before": map[string]any{"hostname": cur.Hostname, "port": cur.Port, "env": cur.Env,
+				"accounts": cur.Accounts, "node_client": cur.NodeClient}}}
+	res, err := s.Store.UpdateServer(ctx, upd, s.Now(), s.Policy.ServerRevokePlan)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "không tìm thấy server")
 		return
-	} else if err != nil {
+	case errors.Is(err, registry.ErrNodeClientInUse):
+		writeErr(w, http.StatusConflict, nodeClientInUseMsg(upd.NodeClient))
+		return
+	case err != nil:
+		s.auditMutationError(r, ev, err)
 		s.internal(w, err)
 		return
 	}
-	n, err := s.revokePrincipals(r.Context(), cur.Name, removed, "")
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	if removed == nil {
-		removed = []string{}
-	}
-	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerUpdate, TargetType: "server", TargetID: id,
-		Server: cur.Name, Detail: map[string]any{"hostname": upd.Hostname, "port": upd.Port, "env": upd.Env,
-			"accounts": upd.Accounts, "node_client": upd.NodeClient, "removed_accounts": removed, "revoked_certs": n,
-			"before": map[string]any{"hostname": cur.Hostname, "port": cur.Port, "env": cur.Env,
-				"accounts": cur.Accounts, "node_client": cur.NodeClient}}})
+	ev.Detail["removed_accounts"], ev.Detail["revoked_accounts"], ev.Detail["revoked_certs"] =
+		res.RemovedAccounts, res.RevokedAccounts, res.RevokedCerts
+	addCascade(ev.Detail, res.DeletedGrants)
+	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.ServerUpdateResponse{
-		Server: toServerResponse(upd), RemovedAccounts: removed, RevokedCerts: n,
+		Server: toServerResponse(upd), RemovedAccounts: res.RemovedAccounts, RevokedCerts: res.RevokedCerts,
 	})
 }
 
@@ -219,36 +226,47 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sv, err := s.Store.DeleteServer(r.Context(), id)
+	ev := registry.AuditEvent{Action: api.ActionServerDelete, TargetType: "server", TargetID: id, Detail: map[string]any{}}
+	sv, res, err := s.Store.DeleteServer(context.WithoutCancel(r.Context()), id, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
+		s.auditMutationError(r, ev, err)
 		s.internal(w, err)
 		return
 	}
-	n, err := s.revokePrincipals(r.Context(), sv.Name, sv.Accounts, "")
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerDelete, TargetType: "server", TargetID: id,
-		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "env": sv.Env, "accounts": sv.Accounts, "revoked_certs": n}})
-	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: n})
+	ev.Server = sv.Name
+	ev.Detail = map[string]any{"hostname": sv.Hostname, "env": sv.Env, "accounts": sv.Accounts,
+		"node_client": sv.NodeClient, "revoked_certs": res.RevokedCerts}
+	addCascade(ev.Detail, res.DeletedGrants)
+	_ = s.audit(r, ev)
+	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: res.RevokedCerts})
 }
 
-// revokePrincipals puts every live cert carrying "<server>:<account>" for the
-// given accounts on the KRL; username != "" limits it to that user's certs.
-func (s *Server) revokePrincipals(ctx context.Context, server string, accounts []string, username string) (int64, error) {
-	var total int64
-	for _, a := range accounts {
-		n, err := s.Store.RevokeCertsWithPrincipal(ctx, api.ServerPrincipal(server, a), username, s.Now())
-		if err != nil {
-			return total, err
-		}
-		total += n
+func nodeClientInUseMsg(client string) string {
+	return "node_client " + client + " đã gắn với server khác; mỗi node_client chỉ được gắn một server"
+}
+
+// maxCascadeIDs: grant IDs listed in audit detail; beyond that only the count.
+const maxCascadeIDs = 20
+
+func addCascade(detail map[string]any, ids []string) {
+	detail["deleted_grants"] = len(ids)
+	if len(ids) > 0 && len(ids) <= maxCascadeIDs {
+		detail["deleted_grant_ids"] = ids
 	}
-	return total, nil
+}
+
+// auditMutationError records a failed admin mutation (result=error). The
+// store transaction rolled back, so nothing changed and the admin can retry.
+func (s *Server) auditMutationError(r *http.Request, e registry.AuditEvent, err error) {
+	e.Result = registry.ResultError
+	if e.Detail == nil {
+		e.Detail = map[string]any{}
+	}
+	e.Detail["error"] = err.Error()
+	_ = s.audit(r, e)
 }
 
 // ---- admin: grants ----
@@ -360,34 +378,13 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	g, err := s.Store.DeleteGrant(r.Context(), id)
+	// Deletion and revocation commit together (see AccessStore.DeleteGrant).
+	g, serverName, n, err := s.Store.DeleteGrant(context.WithoutCancel(r.Context()), id, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "không tìm thấy grant")
 		return
 	} else if err != nil {
-		s.internal(w, err)
-		return
-	}
-	var n int64
-	serverName := ""
-	sv, err := s.Store.GetServer(r.Context(), g.ServerID)
-	switch {
-	case err == nil:
-		serverName = sv.Name
-		// A user grant only affects that user's certs. A group grant may
-		// affect anyone (membership lives in Keycloak), so revoke them all;
-		// users still entitled through another grant simply re-request.
-		username := ""
-		if g.SubjectType == registry.SubjectUser {
-			username = g.Subject
-		}
-		if n, err = s.revokePrincipals(r.Context(), sv.Name, []string{g.Account}, username); err != nil {
-			s.internal(w, err)
-			return
-		}
-	case errors.Is(err, registry.ErrNotFound):
-		// Server deleted concurrently; DeleteServer revoked its principals.
-	default:
+		s.auditMutationError(r, registry.AuditEvent{Action: api.ActionGrantDelete, TargetType: "grant", TargetID: id}, err)
 		s.internal(w, err)
 		return
 	}

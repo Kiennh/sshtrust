@@ -151,6 +151,24 @@ func validateGrantRequest(req *api.GrantRequest, now time.Time) error {
 	return nil
 }
 
+// Bounds on SignRequest.principals, checked before anything else.
+const (
+	maxRequestedPrincipals = 32
+	maxPrincipalLen        = 128
+)
+
+func validateRequestedPrincipals(ps []string) error {
+	if len(ps) > maxRequestedPrincipals {
+		return bad("tối đa %d principals mỗi yêu cầu", maxRequestedPrincipals)
+	}
+	for _, p := range ps {
+		if p == "" || len(p) > maxPrincipalLen || !validText(p, maxPrincipalLen) || strings.ContainsAny(p, " \t\n,") {
+			return bad("principal không hợp lệ (1..%d byte, không khoảng trắng, không dấu phẩy)", maxPrincipalLen)
+		}
+	}
+	return nil
+}
+
 func validDeviceStatus(s string) bool {
 	switch registry.DeviceStatus(s) {
 	case registry.StatusPending, registry.StatusActive, registry.StatusRevoked:

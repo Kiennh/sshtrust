@@ -35,6 +35,7 @@ func hostServer(t *testing.T) (*Server, ssh.Signer, *registry.MemoryStore) {
 		Issuer: ca.NewLocalIssuerFromSigners(signer(t), hostCA),
 		Store:  store,
 		Policy: pol,
+		Limits: Limits{HostSignPerMinute: -1}, // many requests from one sub in table tests
 	}, hostCA, store
 }
 

@@ -53,8 +53,12 @@ type Server struct {
 	CORSOrigins []string
 	// AuditRetention: node events older than this are dropped (0 = keep all).
 	AuditRetention time.Duration
-	Log            *slog.Logger
-	Now            func() time.Time
+	// Limits: per-replica rate limits (see Limits); zero value = defaults.
+	Limits Limits
+	Log    *slog.Logger
+	Now    func() time.Time
+
+	lim *limiters
 }
 
 func (s *Server) defaults() {
@@ -67,6 +71,39 @@ func (s *Server) defaults() {
 	if s.Attestation == nil {
 		s.Attestation = NoAttestation{}
 	}
+	if s.lim == nil {
+		s.Limits.applyDefaults()
+		s.lim = newLimiters(s.Limits)
+	}
+}
+
+// rateLimited writes 429 when key exceeded l; logs once per window.
+func (s *Server) rateLimited(w http.ResponseWriter, l *windowLimiter, what, key string) bool {
+	ok, first := l.allow(key, s.Now())
+	if ok {
+		return false
+	}
+	if first {
+		s.Log.Warn("rate limited", "what", what, "key", key)
+	}
+	w.Header().Set("Retry-After", "60")
+	writeErr(w, http.StatusTooManyRequests, "quá nhiều yêu cầu, hãy thử lại sau ít phút")
+	return true
+}
+
+// auditDenial stores a denial event unless the actor exceeded
+// Limits.DenyAuditPerMinute; beyond that only the first suppression per
+// window is logged, so a client hammering a denied endpoint cannot flood
+// the audit table or the log.
+func (s *Server) auditDenial(r *http.Request, key string, e registry.AuditEvent) {
+	ok, first := s.lim.denyAudit.allow(key, s.Now())
+	if !ok {
+		if first {
+			s.Log.Warn("audit: denial events suppressed for this minute", "key", key, "action", e.Action)
+		}
+		return
+	}
+	_ = s.audit(r, e)
 }
 
 func (s *Server) Handler() http.Handler {
@@ -238,7 +275,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		attested = false // never trust a verdict that came with an error
 		s.Log.Warn("attestation failed", "user", id.PreferredUsername, "err", err)
 		if s.Policy.RequireAttestation == "enforce" {
-			_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
+			s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
 				TargetType: "device", TargetID: registry.DeviceID(pub), DeviceID: registry.DeviceID(pub),
 				User: id.PreferredUsername, UserSub: id.Subject, Detail: map[string]any{"reason": "attestation failed", "platform": platform}})
 			writeErr(w, http.StatusForbidden, "attestation failed")
@@ -354,9 +391,17 @@ func (s *Server) revokeUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
+	if s.rateLimited(w, s.lim.sign, "ssh.sign", id.Subject) {
+		return
+	}
 	var req api.SignRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	// Bound attacker-controlled input before policy, audit or logging see it.
+	if err := validateRequestedPrincipals(req.Principals); err != nil {
+		badRequest(w, err)
 		return
 	}
 	sshPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(req.SSHPublicKey))
@@ -370,9 +415,9 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		}
 		detail["reason"] = reason
 		if len(req.Principals) > 0 {
-			detail["requested_principals"] = req.Principals
+			detail["requested_principals"] = req.Principals // bounded by validateRequestedPrincipals
 		}
-		_ = s.audit(r, registry.AuditEvent{Action: api.ActionCertDeny, Result: registry.ResultDenied, TargetType: "cert",
+		s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionCertDeny, Result: registry.ResultDenied, TargetType: "cert",
 			User: id.PreferredUsername, UserSub: id.Subject, DeviceID: deviceID, Detail: detail})
 	}
 	if len(req.DeviceID) > 64 {
@@ -424,22 +469,26 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	// A grant may have been deleted between AccessFor and RecordCert; its
-	// revocation then ran before this cert was recorded and missed it.
-	// Re-read grants now that the cert is on record: if a server principal
-	// is gone, revoke the cert ourselves. Any deletion committed after this
-	// point finds the recorded cert and revokes it.
-	if stale, err := s.staleServerPrincipals(r.Context(), id, dec.Principals, now); err != nil {
+	// Re-check after the cert is on record. A concurrent change may have
+	// taken access away (grant/server/account deleted, env changed, device
+	// revoked) after our first read but before RecordCert committed, so its
+	// revocation could not see this cert. The re-check runs the full policy
+	// again (DecideAccess on fresh grants + device) and reads grants under
+	// the per-server lock shared with those mutations (see
+	// registry.AccessStore.AccessForRecheck): any mutation is either visible
+	// here or commits after and revokes the recorded cert itself.
+	if why, err := s.recheckIssuance(r.Context(), id, d.ID, dec, grants, now); err != nil {
+		if rerr := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
+			s.Log.Error("revoke unchecked cert failed", "serial", cert.Serial, "err", rerr)
+		}
 		s.internal(w, err)
 		return
-	} else if len(stale) > 0 {
-		for _, p := range stale {
-			if _, err := s.Store.RevokeCertsWithPrincipal(r.Context(), p, id.PreferredUsername, s.Now()); err != nil {
-				s.internal(w, err)
-				return
-			}
+	} else if why != "" {
+		if err := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); err != nil {
+			s.internal(w, err)
+			return
 		}
-		deny(d.ID, "grant changed during issuance", map[string]any{"serial": strconv.FormatUint(cert.Serial, 10), "stale_principals": stale})
+		deny(d.ID, "access changed during issuance: "+why, map[string]any{"serial": strconv.FormatUint(cert.Serial, 10)})
 		writeErr(w, http.StatusConflict, "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ; hãy xin lại")
 		return
 	}
@@ -451,8 +500,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		User: id.PreferredUsername, UserSub: id.Subject, DeviceID: d.ID,
 		Detail: map[string]any{"key_id": keyID, "principals": dec.Principals, "ttl": dec.TTL.String(),
 			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": d.Attested, "hardware_backed": policy.HardwareBacked(d), "acr": id.ACR}}); err != nil {
-		for _, p := range dec.Principals {
-			_, _ = s.Store.RevokeCertsWithPrincipal(r.Context(), p, id.PreferredUsername, s.Now())
+		if rerr := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
+			s.Log.Error("revoke unaudited cert failed", "serial", cert.Serial, "err", rerr)
 		}
 		s.internal(w, err)
 		return
@@ -486,8 +535,11 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 			detail = map[string]any{}
 		}
 		detail["reason"], detail["node_client"] = reason, id.AuthorizedParty
-		_ = s.audit(r, registry.AuditEvent{Action: api.ActionHostCertDeny, Result: registry.ResultDenied,
+		s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionHostCertDeny, Result: registry.ResultDenied,
 			TargetType: "host_cert", Detail: detail})
+	}
+	if s.rateLimited(w, s.lim.hostSign, "hosts.sign", id.Subject) {
+		return
 	}
 	if !policy.IsServiceAccount(id) {
 		// Refuse human tokens before touching the body.
@@ -560,26 +612,40 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 
 // ---- helpers ----
 
-// staleServerPrincipals returns the "<server>:<account>" principals in
-// issued that id is no longer granted.
-// Expiry is evaluated at the decision time: the cert TTL is already capped
-// to the grant expiry.
-func (s *Server) staleServerPrincipals(ctx context.Context, id *authn.Identity, issued []string, at time.Time) ([]string, error) {
-	acc, err := s.accessOf(ctx, id, at)
-	if err != nil {
-		return nil, err
-	}
-	still := map[string]bool{}
-	for _, a := range acc {
-		still[a.Principal] = true
-	}
-	var stale []string
-	for _, p := range issued {
-		if strings.Contains(p, api.PrincipalSeparator) && !still[p] {
-			stale = append(stale, p)
+// recheckIssuance re-runs the policy for an issued decision and returns a
+// non-empty reason if the certificate must not be handed out: the decision
+// now fails, grants fewer principals, or a shorter TTL (e.g. the server just
+// became prod). Expiry is evaluated at the original decision time: the TTL
+// is already capped to grant expiry.
+func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, deviceID string, dec *policy.Decision, grants []registry.Access, at time.Time) (string, error) {
+	var lock []string
+	for _, g := range grants {
+		if slices.Contains(dec.Principals, api.ServerPrincipal(g.Server.Name, g.Grant.Account)) {
+			lock = append(lock, g.Server.ID)
 		}
 	}
-	return stale, nil
+	fresh, err := s.Store.AccessForRecheck(ctx, id.PreferredUsername, s.Policy.Roles(id), at, lock)
+	if err != nil {
+		return "", err
+	}
+	d, err := s.Store.GetDevice(ctx, deviceID)
+	if err != nil {
+		return "", err
+	}
+	again, err := s.Policy.DecideAccess(id, d, dec.Principals, fresh, at)
+	if err != nil {
+		return err.Error(), nil
+	}
+	a, b := slices.Clone(again.Principals), slices.Clone(dec.Principals)
+	slices.Sort(a)
+	slices.Sort(b)
+	if !slices.Equal(a, b) {
+		return "principals changed", nil
+	}
+	if again.TTL < dec.TTL {
+		return "ttl reduced", nil
+	}
+	return "", nil
 }
 
 func validPlatform(p registry.Platform) bool { return registry.ValidPlatform(p) }

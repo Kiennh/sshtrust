@@ -77,8 +77,38 @@ func (w *whereBuilder) sql() string {
 	return strings.Join(w.conds, " AND ")
 }
 
+func (p *PostgresStore) AuditCursorAt(ctx context.Context, f AuditFilter, offset int) (*Cursor, error) {
+	if offset < 0 {
+		return nil, ErrNotFound
+	}
+	w := auditWhere(f)
+	w.args = append(w.args, offset)
+	var c Cursor
+	var id int64
+	err := p.db.QueryRow(ctx, `SELECT at, id FROM audit_events WHERE `+w.sql()+
+		fmt.Sprintf(` ORDER BY at DESC, id DESC OFFSET $%d LIMIT 1`, len(w.args)), w.args...).Scan(&c.At, &id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.ID = uint64(id)
+	return &c, nil
+}
+
 func (p *PostgresStore) QueryAudit(ctx context.Context, f AuditFilter) ([]*AuditEvent, error) {
-	var w whereBuilder
+	w := auditWhere(f)
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	w.args = append(w.args, limit)
+	return p.queryAuditRows(ctx, w)
+}
+
+func auditWhere(f AuditFilter) *whereBuilder {
+	w := &whereBuilder{}
 	if f.User != "" {
 		w.add("username = ?", f.User)
 	}
@@ -126,11 +156,10 @@ func (p *PostgresStore) QueryAudit(ctx context.Context, f AuditFilter) ([]*Audit
 	if f.After != nil {
 		w.add("(at, id) < (?, ?::bigint)", f.After.At, u64str(f.After.ID))
 	}
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-	w.args = append(w.args, limit)
+	return w
+}
+
+func (p *PostgresStore) queryAuditRows(ctx context.Context, w *whereBuilder) ([]*AuditEvent, error) {
 	rows, err := p.db.Query(ctx, `SELECT id, at, source, actor_sub, actor_username, action, target_type, target_id,
 		username, user_sub, server, account, COALESCE(device_id, ''), serial::text, result, remote_addr, verified,
 		detail, COALESCE(idem_key, '')

@@ -111,6 +111,10 @@ type AuditStore interface {
 	AppendAudit(ctx context.Context, e *AuditEvent) (inserted bool, err error)
 	// QueryAudit returns up to f.Limit events, newest first.
 	QueryAudit(ctx context.Context, f AuditFilter) ([]*AuditEvent, error)
+	// AuditCursorAt returns the position of the offset-th (0-based) event
+	// matching f (ignoring f.Limit) in newest-first order, or ErrNotFound.
+	// Lets the CSV export know its truncation point before streaming.
+	AuditCursorAt(ctx context.Context, f AuditFilter, offset int) (*Cursor, error)
 	// PurgeAudit deletes audit events older than cutoff, except those whose
 	// serial belongs to a certificate still valid at now, and issued/host
 	// cert records that expired before cutoff. Returns rows deleted.
@@ -134,6 +138,10 @@ func matchAction(action string, want []string) bool {
 	}
 	return false
 }
+
+// Beyond reports whether (at, id) comes strictly after c in newest-first
+// order, i.e. would be returned by a query with After = c.
+func (c *Cursor) Beyond(at time.Time, id uint64) bool { return c.before(at, id) }
 
 // before reports whether (at, id) comes after c in newest-first order.
 func (c *Cursor) before(at time.Time, id uint64) bool {

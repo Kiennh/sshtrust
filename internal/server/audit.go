@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/registry"
@@ -48,6 +50,7 @@ func (s *Server) audit(r *http.Request, e registry.AuditEvent) error {
 	if e.RemoteAddr == "" {
 		e.RemoteAddr = clientIP(r)
 	}
+	e.Detail = capDetail(e.Detail)
 	attrs := []any{"action", e.Action, "result", e.Result, "source", e.Source, "actor", e.ActorUsername,
 		"actor_sub", e.ActorSub, "target_type", e.TargetType, "target_id", e.TargetID, "user", e.User,
 		"server", e.Server, "account", e.Account, "device", e.DeviceID, "remote", e.RemoteAddr}
@@ -57,7 +60,11 @@ func (s *Server) audit(r *http.Request, e registry.AuditEvent) error {
 	if len(e.Detail) > 0 {
 		attrs = append(attrs, "detail", e.Detail)
 	}
-	if _, err := s.Store.AppendAudit(r.Context(), &e); err != nil {
+	// Detached from the request: the action it records has already been
+	// committed, so a client disconnect must not lose the audit row.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditWriteTimeout)
+	defer cancel()
+	if _, err := s.Store.AppendAudit(ctx, &e); err != nil {
 		s.Log.Error("audit write failed", append(attrs, "err", err)...)
 		return err
 	}
@@ -66,6 +73,33 @@ func (s *Server) audit(r *http.Request, e registry.AuditEvent) error {
 }
 
 func serialPtr(v uint64) *uint64 { return &v }
+
+// auditWriteTimeout bounds an audit write that outlives its request.
+const auditWriteTimeout = 5 * time.Second
+
+// maxAuditDetail bounds the JSON size of AuditEvent.Detail.
+const maxAuditDetail = 8 << 10
+
+// capDetail replaces an oversize detail with a marker and the keys it had,
+// so no request can make one audit row arbitrarily large.
+func capDetail(d map[string]any) map[string]any {
+	b, err := json.Marshal(d)
+	if err == nil && len(b) <= maxAuditDetail {
+		return d
+	}
+	keys := make([]string, 0, len(d))
+	for k := range d {
+		if len(keys) < 32 && len(k) <= 64 {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	out := map[string]any{"truncated": true, "size": len(b), "keys": keys}
+	if v, ok := d["reason"].(string); ok && len(v) <= 512 {
+		out["reason"] = v
+	}
+	return out
+}
 
 // ---- query parsing ----
 
@@ -272,56 +306,96 @@ func csvSafe(v string) string {
 	return v
 }
 
-// adminAuditCSV exports up to api.AuditCSVMaxRows events, ignoring limit.
-// When cut, X-SSHTrust-Truncated: true and X-SSHTrust-Next-Cursor are set.
+// adminAuditCSV streams up to about api.AuditCSVMaxRows events, ignoring
+// limit, one page at a time (memory bounded by AuditMaxLimit rows).
+//
+//   - Upper bound pinned: the position of the newest matching row when the
+//     export starts; rows inserted later at a newer position are excluded.
+//   - Pages continue from the last row written (cursor, never OFFSET), so
+//     no row between pages is skipped.
+//   - Truncation: the boundary (position of row number AuditCSVMaxRows,
+//     located once before streaming so it can go in headers) is sent as
+//     X-SSHTrust-Next-Cursor and the stream stops at it. Every row written
+//     is at or before the boundary, so ?cursor=<it> continues without gaps.
+//     Node events reported late with an older `at` may land inside the
+//     exported range; they are written too (the file may exceed the cap by
+//     those few rows) rather than skipped.
 func (s *Server) adminAuditCSV(w http.ResponseWriter, r *http.Request, f registry.AuditFilter) {
-	var all []*registry.AuditEvent
-	next := ""
-	for {
-		f.Limit = min(api.AuditMaxLimit, api.AuditCSVMaxRows-len(all))
-		evs, n, err := s.queryPage(r.Context(), f)
-		if err != nil {
+	ctx := r.Context()
+	if top, err := s.Store.AuditCursorAt(ctx, f, 0); err == nil {
+		pinned := *top
+		pinned.ID++ // After is exclusive; include the top row itself
+		if f.After == nil || f.After.Beyond(pinned.At, pinned.ID) {
+			f.After = &pinned
+		}
+	} else if !errors.Is(err, registry.ErrNotFound) {
+		s.internal(w, err)
+		return
+	}
+	var stop *registry.Cursor
+	if _, err := s.Store.AuditCursorAt(ctx, f, api.AuditCSVMaxRows); err == nil {
+		if stop, err = s.Store.AuditCursorAt(ctx, f, api.AuditCSVMaxRows-1); err != nil {
 			s.internal(w, err)
 			return
 		}
-		all = append(all, evs...)
-		next = n
-		if next == "" || len(all) >= api.AuditCSVMaxRows {
-			break
-		}
-		f.After, _ = registry.ParseCursor(next)
+	} else if !errors.Is(err, registry.ErrNotFound) {
+		s.internal(w, err)
+		return
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/csv; charset=utf-8")
 	h.Set("Content-Disposition", `attachment; filename="sshtrust-audit.csv"`)
-	if next != "" {
+	if stop != nil {
 		h.Set("X-SSHTrust-Truncated", "true")
-		h.Set("X-SSHTrust-Next-Cursor", next)
+		h.Set("X-SSHTrust-Next-Cursor", stop.Encode())
 	}
 	w.WriteHeader(http.StatusOK)
 	cw := csv.NewWriter(w)
+	defer cw.Flush()
 	_ = cw.Write(csvHeader)
-	for _, e := range all {
-		serial, verified := "", ""
-		if e.Serial != nil {
-			serial = strconv.FormatUint(*e.Serial, 10)
+	for {
+		f.Limit = api.AuditMaxLimit
+		evs, err := s.Store.QueryAudit(ctx, f)
+		if err != nil {
+			// Headers are gone; end the body so the export is visibly incomplete.
+			s.Log.Error("audit csv export failed", "err", err)
+			_ = cw.Write([]string{"# lỗi: xuất CSV bị dừng giữa chừng"})
+			return
 		}
-		if e.Verified != nil {
-			verified = strconv.FormatBool(*e.Verified)
+		for _, e := range evs {
+			if stop != nil && stop.Beyond(e.At, uint64(e.ID)) {
+				return
+			}
+			_ = cw.Write(csvRow(e))
 		}
-		detail, _ := json.Marshal(e.Detail)
-		if e.Detail == nil {
-			detail = []byte("{}")
+		cw.Flush()
+		if len(evs) < f.Limit {
+			return
 		}
-		row := []string{strconv.FormatInt(e.ID, 10), e.At.UTC().Format(time.RFC3339Nano), e.Source, e.Action,
-			string(e.Result), e.ActorUsername, e.ActorSub, e.TargetType, e.TargetID, e.User, e.UserSub,
-			e.Server, e.Account, e.DeviceID, serial, e.RemoteAddr, verified, string(detail)}
-		for i := range row {
-			row[i] = csvSafe(row[i])
-		}
-		_ = cw.Write(row)
+		last := evs[len(evs)-1]
+		f.After = &registry.Cursor{At: last.At, ID: uint64(last.ID)}
 	}
-	cw.Flush()
+}
+
+func csvRow(e *registry.AuditEvent) []string {
+	serial, verified := "", ""
+	if e.Serial != nil {
+		serial = strconv.FormatUint(*e.Serial, 10)
+	}
+	if e.Verified != nil {
+		verified = strconv.FormatBool(*e.Verified)
+	}
+	detail, _ := json.Marshal(e.Detail)
+	if e.Detail == nil {
+		detail = []byte("{}")
+	}
+	row := []string{strconv.FormatInt(e.ID, 10), e.At.UTC().Format(time.RFC3339Nano), e.Source, e.Action,
+		string(e.Result), e.ActorUsername, e.ActorSub, e.TargetType, e.TargetID, e.User, e.UserSub,
+		e.Server, e.Account, e.DeviceID, serial, e.RemoteAddr, verified, string(detail)}
+	for i := range row {
+		row[i] = csvSafe(row[i])
+	}
+	return row
 }
 
 // ---- GET /v1/audit/me ----
@@ -367,8 +441,9 @@ func (s *Server) myAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	page := api.AuditPage{Events: make([]api.AuditEvent, 0, len(evs)), NextCursor: next}
 	for _, e := range evs {
-		if e.UserSub != id.Subject || !slices.Contains(userVisibleActions, e.Action) {
-			continue // defence in depth
+		if e.UserSub != id.Subject || !slices.Contains(userVisibleActions, e.Action) ||
+			(e.Verified != nil && !*e.Verified) {
+			continue // defence in depth: unverified node claims never reach a user
 		}
 		ev := toAPIEvent(e)
 		if e.Source == registry.SourceCA && e.ActorSub != id.Subject {
@@ -503,6 +578,8 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now()
 	source := "node:" + id.AuthorizedParty
+	userCAFP := ssh.FingerprintSHA256(s.Issuer.UserCAPublicKey())
+	warned := map[string]bool{}
 	resp := api.NodeEventsResponse{Rejected: []api.NodeEventRejected{}}
 	reject := func(i int, msg string) {
 		resp.Rejected = append(resp.Rejected, api.NodeEventRejected{Index: i, Error: msg})
@@ -564,6 +641,19 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 			serial = &n
 		}
 
+		// Budget check before any DB work, so events that will be dropped
+		// cost no query; the budget is consumed only after the insert
+		// (duplicates are free).
+		budget := s.lim.node(action == api.ActionSSHLoginFailed)
+		if !budget.hasRoom(id.AuthorizedParty, now) {
+			if !warned[action] {
+				warned[action] = true
+				s.Log.Warn("node events budget exhausted", "node", id.AuthorizedParty, "action", action)
+			}
+			resp.Dropped++
+			continue
+		}
+
 		e := registry.AuditEvent{
 			At: ev.At.UTC(), Source: source, ActorSub: id.Subject, ActorUsername: id.PreferredUsername,
 			Action: action, TargetType: "login", Server: sv.Name, Account: ev.Account,
@@ -576,27 +666,40 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 		if ev.CAFingerprint != "" {
 			e.Detail["ca_fingerprint"] = ev.CAFingerprint
 		}
-		user, device, kidOK := splitKeyID(ev.KeyID)
+		// verified = the CA issued this exact cert (serial + key_id), the
+		// node reports our User CA fingerprint (required), the cert was valid
+		// at the reported time, and for ssh.login the cert really carries
+		// "<server>:<account>" for this server/account. Only then does the
+		// event name a user/device in its columns; otherwise the node's claim
+		// stays in detail and never reaches anyone's /v1/audit/me.
 		verified := false
 		if serial != nil && ev.KeyID != "" {
 			c, err := s.Store.GetCert(r.Context(), *serial)
 			switch {
 			case err == nil && c.KeyID == ev.KeyID:
-				verified = true
-				e.UserSub, e.DeviceID = c.OwnerSub, c.DeviceID
-				e.TargetID = strconv.FormatUint(c.Serial, 10)
-				e.Detail["principal_ok"] = slices.Contains(c.Principals, api.ServerPrincipal(sv.Name, ev.Account))
-				e.Detail["cert_valid_at_login"] = !ev.At.Before(c.ValidAfter) && ev.At.Before(c.ValidUntil)
-				e.Detail["cert_revoked"] = c.Revoked
+				caOK := ev.CAFingerprint != "" && ev.CAFingerprint == userCAFP
+				validAt := !ev.At.Before(c.ValidAfter) && ev.At.Before(c.ValidUntil)
+				principalOK := slices.Contains(c.Principals, api.ServerPrincipal(sv.Name, ev.Account))
+				e.Detail["ca_fingerprint_ok"], e.Detail["cert_valid_at_login"], e.Detail["principal_ok"] = caOK, validAt, principalOK
+				// A failed login with our cert is expected to lack the
+				// principal (that is often why it failed).
+				if caOK && validAt && (principalOK || action == api.ActionSSHLoginFailed) {
+					verified = true
+					e.UserSub, e.DeviceID = c.OwnerSub, c.DeviceID
+					if u, _, ok := splitKeyID(c.KeyID); ok {
+						e.User = u
+					}
+					e.TargetID = strconv.FormatUint(c.Serial, 10)
+					e.Detail["cert_revoked"] = c.Revoked
+				}
 			case err != nil && !errors.Is(err, registry.ErrNotFound):
 				s.internal(w, err)
 				return
 			}
 		}
-		if kidOK {
-			e.User = user
-			if e.DeviceID == "" {
-				e.DeviceID = device
+		if !verified {
+			if user, device, ok := splitKeyID(ev.KeyID); ok {
+				e.Detail["claimed_user"], e.Detail["claimed_device"] = user, device
 			}
 		}
 		e.Verified = &verified
@@ -608,6 +711,7 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if inserted {
+			budget.consume(id.AuthorizedParty, now)
 			resp.Accepted++
 		} else {
 			resp.Duplicates++

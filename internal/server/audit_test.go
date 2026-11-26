@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
@@ -186,6 +188,58 @@ func TestAuditCSVTruncated(t *testing.T) {
 	if len(rows) != api.AuditCSVMaxRows+1 {
 		t.Fatalf("rows %d", len(rows))
 	}
+	// The last written row is the cursor; continuing from it covers the
+	// rest exactly once (no gap, no overlap).
+	seen := map[string]bool{}
+	for _, row := range rows[1:] {
+		seen[row[0]] = true
+	}
+	last := rows[len(rows)-1][0]
+	cur, _ := registry.ParseCursor(rec.Header().Get("X-SSHTrust-Next-Cursor"))
+	if strconv.FormatUint(cur.ID, 10) != last {
+		t.Fatalf("next cursor %d is not the last written row %s", cur.ID, last)
+	}
+	p := f.audit(t, "admin", "limit=500&cursor="+url.QueryEscape(rec.Header().Get("X-SSHTrust-Next-Cursor")))
+	for _, e := range p.Events {
+		id := strconv.FormatInt(e.ID, 10)
+		if seen[id] {
+			t.Fatalf("row %s exported twice", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != api.AuditCSVMaxRows+5 {
+		t.Fatalf("covered %d rows", len(seen))
+	}
+}
+
+// insertDuringExport appends a newer event when the export's first page is
+// read, to check the upper bound is pinned.
+type insertDuringExport struct {
+	*registry.MemoryStore
+	done *bool
+	at   time.Time
+}
+
+func (s insertDuringExport) QueryAudit(ctx context.Context, f registry.AuditFilter) ([]*registry.AuditEvent, error) {
+	if !*s.done {
+		*s.done = true
+		_, _ = s.MemoryStore.AppendAudit(ctx, &registry.AuditEvent{At: s.at, Source: "ca", Action: "server.create", Result: "ok", Server: "late"})
+	}
+	return s.MemoryStore.QueryAudit(ctx, f)
+}
+
+func TestAuditCSVPinnedUpperBound(t *testing.T) {
+	f := newAccessFixture(t)
+	for i := 0; i < 3; i++ {
+		_, _ = f.store.AppendAudit(context.Background(), &registry.AuditEvent{At: f.now, Source: "ca", Action: "cert.deny", Result: "denied"})
+	}
+	done := false
+	f.srv.Store = insertDuringExport{f.store, &done, f.now.Add(time.Second)}
+	rec := f.mustDo(t, http.StatusOK, "GET", "/v1/admin/audit?format=csv", "admin", nil)
+	rows, _ := csv.NewReader(rec.Body).ReadAll()
+	if !done || len(rows) != 4 || strings.Contains(rec.Body.String(), "late") {
+		t.Fatalf("rows %v", rows)
+	}
 }
 
 func nodeEvent(f *accessFixture, kind, account, keyID, serial string, at time.Time) api.NodeEvent {
@@ -213,17 +267,28 @@ func TestNodeEvents(t *testing.T) {
 	}
 	at := f.now.Add(-time.Minute)
 	good := nodeEvent(f, "login", "deploy", keyID, serial, at)
-	forged := nodeEvent(f, "login", "deploy", "lan@"+kID, serial, at)                       // key_id mismatch
-	unknown := nodeEvent(f, "login", "deploy", keyID, "12345", at)                          // no such serial
-	failed := nodeEvent(f, "login_failed", "admin", "", "", at)                             // password spray
-	future := nodeEvent(f, "login", "deploy", keyID, serial, f.now.Add(10*time.Minute))     // rejected
-	ancient := nodeEvent(f, "login", "deploy", keyID, serial, f.now.Add(-100*24*time.Hour)) // dropped
+	goodCA := good
+	goodCA.RemoteAddr, goodCA.CAFingerprint = "10.0.0.6", ssh.FingerprintSHA256(f.srv.Issuer.UserCAPublicKey())
+	wrongCA := good
+	wrongCA.RemoteAddr, wrongCA.CAFingerprint = "10.0.0.7", "SHA256:not-our-ca"
+	early := nodeEvent(f, "login", "deploy", keyID, serial, f.now.Add(-2*time.Hour)) // before the cert was valid
+	forged := nodeEvent(f, "login", "deploy", "lan@"+kID, serial, at)                // key_id mismatch
+	unknown := nodeEvent(f, "login", "deploy", keyID, "12345", at)                   // no such serial
+	failed := nodeEvent(f, "login_failed", "admin", "", "", at)                      // password spray
+	future := nodeEvent(f, "login", "deploy", keyID, serial, f.now.Add(10*time.Minute))
+	ancient := nodeEvent(f, "login", "deploy", keyID, serial, f.now.Add(-100*24*time.Hour))
 	badKind := nodeEvent(f, "logout", "deploy", keyID, serial, at)
 	otherServer := good
 	otherServer.Server = "db1"
+	// Our cert, right CA, but it does not carry sshd-1:ubuntu-dev: a
+	// successful login with it is not verified; a failed one is.
+	noPrincipal := goodCA
+	noPrincipal.Account, noPrincipal.RemoteAddr = "ubuntu-dev", "10.0.0.8"
+	noPrincipalFailed := noPrincipal
+	noPrincipalFailed.Kind = "login_failed"
 
-	code, r := post("node", good, forged, unknown, failed, future, ancient, badKind, otherServer)
-	if code != http.StatusOK || r.Accepted != 4 || r.Dropped != 1 || len(r.Rejected) != 3 {
+	code, r := post("node", good, goodCA, wrongCA, early, forged, unknown, failed, future, ancient, badKind, otherServer, noPrincipal, noPrincipalFailed)
+	if code != http.StatusOK || r.Accepted != 9 || r.Dropped != 1 || len(r.Rejected) != 3 {
 		t.Fatalf("%d %+v", code, r)
 	}
 	// Idempotent resend.
@@ -245,7 +310,7 @@ func TestNodeEvents(t *testing.T) {
 	}
 
 	p := f.audit(t, "admin", "action=ssh.&server=sshd-1")
-	if len(p.Events) != 4 {
+	if len(p.Events) != 9 {
 		t.Fatalf("events %+v", p.Events)
 	}
 	var verified, unverified int
@@ -255,27 +320,95 @@ func TestNodeEvents(t *testing.T) {
 		}
 		if *e.Verified {
 			verified++
-			if e.Detail["key_id"] != keyID || e.UserSub != "u1" || e.Detail["principal_ok"] != true || e.User != "kien" {
+			okPrincipal := e.Detail["principal_ok"] == true || e.Action == "ssh.login_failed"
+			if e.Detail["key_id"] != keyID || e.UserSub != "u1" || !okPrincipal || e.User != "kien" || e.DeviceID != kID {
 				t.Fatalf("verified event %+v", e)
 			}
 		} else {
 			unverified++
-			if e.UserSub != "" {
-				t.Fatalf("unverified event attributed to a sub: %+v", e)
+			if e.UserSub != "" || e.User != "" || e.DeviceID != "" {
+				t.Fatalf("unverified event names a user/device: %+v", e)
 			}
 		}
 	}
-	if verified != 1 || unverified != 3 {
+	// Verified: goodCA (login) and noPrincipalFailed. Not: good (no CA
+	// fingerprint), wrongCA, early, forged, unknown, failed, noPrincipal.
+	if verified != 2 || unverified != 7 {
 		t.Fatalf("verified %d unverified %d", verified, unverified)
 	}
-	// The user sees only the verified login with their cert, not the forged one.
-	me := f.audit(t, "kien", "action=ssh.login")
-	if len(me.Events) != 1 || me.Events[0].Verified == nil || !*me.Events[0].Verified {
+	// The user sees only verified logins with their certs.
+	me := f.audit(t, "kien", "action=ssh.")
+	if len(me.Events) != 2 {
 		t.Fatalf("me %+v", me.Events)
 	}
-	// By user (claimed) for admins, forged one included and flagged.
-	if p := f.audit(t, "admin", "user=lan&action=ssh.login"); len(p.Events) != 1 || *p.Events[0].Verified {
-		t.Fatalf("forged %+v", p.Events)
+	for _, e := range me.Events {
+		if e.Verified == nil || !*e.Verified {
+			t.Fatalf("unverified event shown to user: %+v", e)
+		}
+	}
+	// Claims stay in detail, never in the user column.
+	if p := f.audit(t, "admin", "user=lan&action=ssh.login"); len(p.Events) != 0 {
+		t.Fatalf("forged claim reached user column %+v", p.Events)
+	}
+}
+
+// countingStore counts GetCert calls, to check dropped events cost no query.
+type countingStore struct {
+	*registry.MemoryStore
+	getCert *int
+}
+
+func (c countingStore) GetCert(ctx context.Context, serial uint64) (*registry.IssuedCert, error) {
+	*c.getCert++
+	return c.MemoryStore.GetCert(ctx, serial)
+}
+
+func TestNodeEventsQuota(t *testing.T) {
+	f := newAccessFixture(t)
+	withLimits(f, Limits{NodeEventsPerMinute: 3, NodeEventsPerHour: 3, NodeFailedPerMinute: 2, NodeFailedPerHour: 100})
+	f.createServer(t, sshd1)
+	calls := 0
+	f.srv.Store = countingStore{f.store, &calls}
+	post := func(evs ...api.NodeEvent) api.NodeEventsResponse {
+		t.Helper()
+		return decode[api.NodeEventsResponse](t, f.mustDo(t, http.StatusOK, "POST", "/v1/node/events", "node", api.NodeEventsRequest{Events: evs}))
+	}
+	ev := func(kind string, i int) api.NodeEvent {
+		e := nodeEvent(f, kind, "u"+strconv.Itoa(i), "kien@"+strings.Repeat("0", 32), "42", f.now)
+		e.CAFingerprint = "SHA256:attacker-ca" // self-signed cert: costs a GetCert when not dropped
+		return e
+	}
+	// An attacker floods failed logins: only the failed budget is used up.
+	var flood []api.NodeEvent
+	for i := 0; i < 10; i++ {
+		flood = append(flood, ev("login_failed", i))
+	}
+	if r := post(flood...); r.Accepted != 2 || r.Dropped != 8 {
+		t.Fatalf("failed flood %+v", r)
+	}
+	if calls != 2 {
+		t.Fatalf("dropped events queried the DB: %d GetCert calls", calls)
+	}
+	// Successful logins still go through.
+	if r := post(ev("login", 100), ev("login", 101)); r.Accepted != 2 || r.Dropped != 0 {
+		t.Fatalf("logins after flood %+v", r)
+	}
+	// Duplicates are free: resending does not consume budget.
+	for i := 0; i < 3; i++ {
+		if r := post(ev("login", 100), ev("login", 101)); r.Duplicates != 2 {
+			t.Fatalf("resend %+v", r)
+		}
+	}
+	if r := post(ev("login", 102), ev("login", 103)); r.Accepted != 1 || r.Dropped != 1 {
+		t.Fatalf("login minute budget %+v", r)
+	}
+	// Hour budget (3) is now exhausted too: a new minute does not help.
+	f.now = f.now.Add(61 * time.Second)
+	if r := post(ev("login", 104)); r.Accepted != 0 || r.Dropped != 1 {
+		t.Fatalf("login hour budget %+v", r)
+	}
+	if r := post(ev("login_failed", 200)); r.Accepted != 1 {
+		t.Fatalf("failed budget resets per minute %+v", r)
 	}
 }
 
@@ -340,33 +473,45 @@ func TestCertIssueFailsClosedWithoutAudit(t *testing.T) {
 	}
 }
 
-// grantDeletedDuringSign deletes a grant right after the cert is recorded,
-// i.e. after the deletion's revocation would have run without seeing it.
-type grantDeletedDuringSign struct {
+// grantVanishesAfterRecord simulates a grant deleted between AccessFor and
+// RecordCert whose revocation ran before the cert was recorded: the second
+// AccessFor (the post-record re-check) sees no grants.
+type grantVanishesAfterRecord struct {
 	*registry.MemoryStore
-	grantID string
+	recorded *bool
 }
 
-func (s grantDeletedDuringSign) RecordCert(ctx context.Context, c *registry.IssuedCert) error {
-	if err := s.MemoryStore.RecordCert(ctx, c); err != nil {
-		return err
+func (s grantVanishesAfterRecord) RecordCert(ctx context.Context, c *registry.IssuedCert) error {
+	*s.recorded = true
+	return s.MemoryStore.RecordCert(ctx, c)
+}
+
+func (s grantVanishesAfterRecord) AccessForRecheck(ctx context.Context, u string, roles []string, now time.Time, lock []string) ([]registry.Access, error) {
+	if !*s.recorded {
+		panic("re-check before RecordCert")
 	}
-	_, err := s.MemoryStore.DeleteGrant(ctx, s.grantID)
-	return err
+	if len(lock) != 1 {
+		panic("re-check must lock the server of the issued principal")
+	}
+	return nil, nil
 }
 
 func TestSignRaceWithGrantDeletion(t *testing.T) {
 	f := newAccessFixture(t)
 	sv := f.createServer(t, sshd1)
-	g := f.createGrant(t, api.GrantRequest{ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "kien"})
+	f.createGrant(t, api.GrantRequest{ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "kien"})
 	kd, kID := f.enrollActive(t, "kien", registry.KeyTPM)
-	f.srv.Store = grantDeletedDuringSign{f.store, g.ID}
+	other := decode[api.SignResponse](t, f.sign(t, "kien", kd, kID, []string{"sshd-1:deploy"}))
+	recorded := false
+	f.srv.Store = grantVanishesAfterRecord{f.store, &recorded}
 	rec := f.sign(t, "kien", kd, kID, []string{"sshd-1:deploy"})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
-	if got := f.revoked(t); len(got) != 1 {
-		t.Fatalf("cert with stale principal not revoked: %v", got)
+	// Exactly the new cert is revoked (RevokeSerial), not other certs.
+	got := f.revoked(t)
+	if len(got) != 1 || got[0] == other.Serial {
+		t.Fatalf("revoked %v (earlier cert %d)", got, other.Serial)
 	}
 }
 

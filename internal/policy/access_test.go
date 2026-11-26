@@ -238,3 +238,23 @@ func TestCheckNodeIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestServerRevokePlan(t *testing.T) {
+	c := cfg()
+	before := srv("s1", "web", registry.EnvDev, "app", "root", "gone")
+	after := srv("s1", "web", registry.EnvDev, "app", "root", "new")
+	if got := c.ServerRevokePlan(&before, &after); len(got) != 0 {
+		t.Fatalf("no env change: %v", got)
+	}
+	for _, env := range []registry.Env{registry.EnvProd, registry.EnvStaging} {
+		after.Env = env
+		if got := c.ServerRevokePlan(&before, &after); !slices.Equal(got, []string{"app", "root"}) {
+			t.Fatalf("%s: %v", env, got)
+		}
+	}
+	// prod -> dev also revokes.
+	before.Env, after.Env = registry.EnvProd, registry.EnvDev
+	if got := c.ServerRevokePlan(&before, &after); len(got) != 2 {
+		t.Fatalf("prod->dev: %v", got)
+	}
+}

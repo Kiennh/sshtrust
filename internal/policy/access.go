@@ -151,3 +151,26 @@ func (c *Config) CheckNodeIdentity(id *authn.Identity) error {
 	}
 	return nil
 }
+
+// ServerRevokePlan returns the accounts of before whose live certificates
+// must be revoked when the server changes to after (accounts removed from
+// the server are revoked by the store regardless):
+//   - any env change revokes every account: a cert issued under dev rules
+//     (no step-up, software key, long TTL) must not stay valid on prod, and
+//     the reverse is revoked too for simplicity;
+//   - otherwise an account is revoked when its sensitivity or hardware-key
+//     requirement changes.
+func (c *Config) ServerRevokePlan(before, after *registry.Server) []string {
+	var out []string
+	for _, a := range before.Accounts {
+		if !after.HasAccount(a) {
+			continue
+		}
+		if before.Env != after.Env ||
+			c.ServerSensitive(before, a) != c.ServerSensitive(after, a) ||
+			c.ServerHardwareKeyRequired(before, a) != c.ServerHardwareKeyRequired(after, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}

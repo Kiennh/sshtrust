@@ -70,16 +70,63 @@ func (p *PostgresStore) CreateServer(ctx context.Context, s *Server) error {
 			(id, name, hostname, port, env, description, node_client, created_at, updated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			s.ID, s.Name, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.CreatedAt, s.UpdatedAt)
-		if pgCode(err) == "23505" {
-			return ErrExists
-		}
-		if err != nil {
+		if err := serverUniqueErr(err); err != nil {
 			return err
 		}
 		return insertAccounts(ctx, tx, s.ID, s.Accounts)
 	})
 }
 
+// serverUniqueErr maps unique violations on servers to registry errors.
+func serverUniqueErr(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if pgErr.ConstraintName == "servers_node_client_uniq" {
+			return ErrNodeClientInUse
+		}
+		return ErrExists
+	}
+	return err
+}
+
+// serverLockClass namespaces the advisory locks taken per server.
+const serverLockClass = 0x55a1
+
+// lockServerTx takes the per-server transaction advisory lock: exclusive for
+// mutations that take access away (DeleteGrant, UpdateServer, DeleteServer),
+// shared for the post-issuance re-check of /v1/ssh/sign (AccessForRecheck).
+//
+// Why: under READ COMMITTED a mutation could delete a grant and run its
+// revocation UPDATE before the new cert row is committed, while the sign
+// re-check still sees the not-yet-committed deletion's grant. With the lock,
+// either the mutation commits first (the re-check, waiting on the lock, sees
+// the deletion) or the re-check finishes first (the cert row is already
+// committed, so the mutation's revocation UPDATE, which starts after it gets
+// the lock, sees and revokes it).
+func lockServerTx(ctx context.Context, tx pgx.Tx, serverID string, shared bool) error {
+	fn := "pg_advisory_xact_lock"
+	if shared {
+		fn = "pg_advisory_xact_lock_shared"
+	}
+	_, err := tx.Exec(ctx, `SELECT `+fn+`($1, hashtext($2))`, serverLockClass, serverID)
+	return err
+}
+
+// revokePrincipalTx is RevokeCertsWithPrincipal inside tx.
+func revokePrincipalTx(ctx context.Context, tx pgx.Tx, principal, username string, now time.Time) (int64, error) {
+	tag, err := tx.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE
+		WHERE principals @> ARRAY[$1]::text[] AND valid_until > $2 AND NOT revoked
+		  AND ($3 = '' OR key_id = $3 || '@' || device_id)`, principal, now, username)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (p *PostgresStore) RevokeSerial(ctx context.Context, serial uint64) error {
+	_, err := p.db.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE WHERE serial = $1::numeric`, u64str(serial))
+	return err
+}
 func (p *PostgresStore) GetServer(ctx context.Context, id string) (*Server, error) {
 	return scanServer(p.db.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1`, id))
 }
@@ -101,56 +148,109 @@ func (p *PostgresStore) ListServers(ctx context.Context) ([]*Server, error) {
 	return out, rows.Err()
 }
 
-func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server) ([]string, error) {
-	var removed []string
+func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Time, plan RevokePlan) (*ServerMutation, error) {
+	var res *ServerMutation
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if err := lockServerTx(ctx, tx, s.ID, false); err != nil {
+			return err
+		}
 		// Lock the row so concurrent updates serialise their account diffs.
 		cur, err := scanServer(tx.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1 FOR UPDATE`, s.ID))
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE servers SET hostname=$2, port=$3, env=$4, description=$5,
+		_, err = tx.Exec(ctx, `UPDATE servers SET hostname=$2, port=$3, env=$4, description=$5,
 			node_client=$6, updated_at=$7 WHERE id=$1`,
-			s.ID, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.UpdatedAt); err != nil {
+			s.ID, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.UpdatedAt)
+		if err := serverUniqueErr(err); err != nil {
 			return err
 		}
-		removed = removed[:0]
+		upd := cloneServer(s)
+		upd.Name, upd.CreatedAt = cur.Name, cur.CreatedAt
+		res = &ServerMutation{RemovedAccounts: []string{}, DeletedGrants: []string{}}
 		for _, a := range cur.Accounts {
 			if !slices.Contains(s.Accounts, a) {
-				removed = append(removed, a)
+				res.RemovedAccounts = append(res.RemovedAccounts, a)
 			}
 		}
-		if len(removed) > 0 {
+		var planned []string
+		if plan != nil {
+			planned = plan(cloneServer(cur), upd)
+		}
+		res.RevokedAccounts = revokeAccounts(res.RemovedAccounts, planned)
+		if len(res.RemovedAccounts) > 0 {
+			rows, err := tx.Query(ctx, `SELECT id FROM grants WHERE server_id=$1 AND account = ANY($2) ORDER BY id`,
+				s.ID, res.RemovedAccounts)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			res.DeletedGrants = append(res.DeletedGrants, ids...)
 			// Cascades to grants on those accounts.
 			if _, err := tx.Exec(ctx, `DELETE FROM server_accounts WHERE server_id=$1 AND account = ANY($2)`,
-				s.ID, removed); err != nil {
+				s.ID, res.RemovedAccounts); err != nil {
 				return err
 			}
 		}
-		return insertAccounts(ctx, tx, s.ID, s.Accounts)
+		if err := insertAccounts(ctx, tx, s.ID, s.Accounts); err != nil {
+			return err
+		}
+		for _, a := range res.RevokedAccounts {
+			n, err := revokePrincipalTx(ctx, tx, serverPrincipal(cur.Name, a), "", now)
+			if err != nil {
+				return err
+			}
+			res.RevokedCerts += n
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return removed, nil
+	return res, nil
 }
-
-func (p *PostgresStore) DeleteServer(ctx context.Context, id string) (*Server, error) {
+func (p *PostgresStore) DeleteServer(ctx context.Context, id string, now time.Time) (*Server, *ServerMutation, error) {
 	var out *Server
+	var res *ServerMutation
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if err := lockServerTx(ctx, tx, id, false); err != nil {
+			return err
+		}
 		s, err := scanServer(tx.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1 FOR UPDATE`, id))
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id FROM grants WHERE server_id=$1 ORDER BY id`, id)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM servers WHERE id=$1`, id); err != nil {
 			return err
 		}
+		res = &ServerMutation{RemovedAccounts: slices.Clone(s.Accounts), RevokedAccounts: slices.Clone(s.Accounts),
+			DeletedGrants: append([]string{}, ids...)}
+		for _, a := range s.Accounts {
+			n, err := revokePrincipalTx(ctx, tx, serverPrincipal(s.Name, a), "", now)
+			if err != nil {
+				return err
+			}
+			res.RevokedCerts += n
+		}
 		out = s
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, res, nil
 }
-
 func (p *PostgresStore) CreateGrant(ctx context.Context, g *Grant) error {
 	_, err := p.db.Exec(ctx, `INSERT INTO grants
 		(id, server_id, account, subject_type, subject, expires_at, reason, created_by, created_at)
@@ -188,15 +288,76 @@ func (p *PostgresStore) ListGrants(ctx context.Context, f GrantFilter) ([]*Grant
 	return out, rows.Err()
 }
 
-func (p *PostgresStore) DeleteGrant(ctx context.Context, id string) (*Grant, error) {
-	return scanGrant(p.db.QueryRow(ctx, `DELETE FROM grants g WHERE g.id=$1 RETURNING `+grantCols, id))
+func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Time) (*Grant, string, int64, error) {
+	var g *Grant
+	var server string
+	var n int64
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		var serverID string
+		err := tx.QueryRow(ctx, `SELECT server_id FROM grants WHERE id=$1`, id).Scan(&serverID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if err := lockServerTx(ctx, tx, serverID, false); err != nil {
+			return err
+		}
+		g, err = scanGrant(tx.QueryRow(ctx, `DELETE FROM grants g WHERE g.id=$1 RETURNING `+grantCols, id))
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `SELECT name FROM servers WHERE id=$1`, g.ServerID).Scan(&server)
+		if errors.Is(err, pgx.ErrNoRows) {
+			server = ""
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		username := ""
+		if g.SubjectType == SubjectUser {
+			username = g.Subject
+		}
+		n, err = revokePrincipalTx(ctx, tx, serverPrincipal(server, g.Account), username, now)
+		return err
+	})
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return g, server, n, nil
+}
+func (p *PostgresStore) AccessFor(ctx context.Context, username string, roles []string, now time.Time) ([]Access, error) {
+	return accessFor(ctx, p.db, username, roles, now)
 }
 
-func (p *PostgresStore) AccessFor(ctx context.Context, username string, roles []string, now time.Time) ([]Access, error) {
+func (p *PostgresStore) AccessForRecheck(ctx context.Context, username string, roles []string, now time.Time, lockServers []string) ([]Access, error) {
+	var out []Access
+	ids := slices.Clone(lockServers)
+	slices.Sort(ids) // fixed order: no lock-order deadlocks between re-checks
+	ids = slices.Compact(ids)
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		for _, id := range ids {
+			if err := lockServerTx(ctx, tx, id, true); err != nil {
+				return err
+			}
+		}
+		var err error
+		out, err = accessFor(ctx, tx, username, roles, now)
+		return err
+	})
+	return out, err
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func accessFor(ctx context.Context, q querier, username string, roles []string, now time.Time) ([]Access, error) {
 	if roles == nil {
 		roles = []string{}
 	}
-	rows, err := p.db.Query(ctx, `SELECT `+grantCols+`, `+serverCols+`
+	rows, err := q.Query(ctx, `SELECT `+grantCols+`, `+serverCols+`
 		FROM grants g JOIN servers s ON s.id = g.server_id
 		WHERE ((g.subject_type = 'user' AND $1 <> '' AND g.subject = $1)
 		    OR (g.subject_type = 'group' AND g.subject = ANY($2)))
@@ -222,15 +383,14 @@ func (p *PostgresStore) AccessFor(ctx context.Context, username string, roles []
 }
 
 func (p *PostgresStore) RevokeCertsWithPrincipal(ctx context.Context, principal, username string, now time.Time) (int64, error) {
-	tag, err := p.db.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE
-		WHERE principals @> ARRAY[$1]::text[] AND valid_until > $2 AND NOT revoked
-		  AND ($3 = '' OR key_id = $3 || '@' || device_id)`, principal, now, username)
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+	var n int64
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		var err error
+		n, err = revokePrincipalTx(ctx, tx, principal, username, now)
+		return err
+	})
+	return n, err
 }
-
 func (p *PostgresStore) LiveCertsForOwner(ctx context.Context, sub string, now time.Time) ([]*IssuedCert, error) {
 	rows, err := p.db.Query(ctx, `SELECT serial::text, key_id, owner_sub, device_id, principals,
 		valid_after, valid_until, remote_addr, revoked, created_at

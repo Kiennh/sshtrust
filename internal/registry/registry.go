@@ -141,6 +141,8 @@ type DeviceStore interface {
 	// certs whose KeyID is exactly "<username>@<device-id>". Returns the
 	// number of certs newly revoked.
 	RevokeCertsWithPrincipal(ctx context.Context, principal, username string, now time.Time) (int64, error)
+	// RevokeSerial marks one issued user cert revoked (no-op if unknown).
+	RevokeSerial(ctx context.Context, serial uint64) error
 	// LiveCertsForOwner lists certs of ownerSub still valid at now (revoked included).
 	LiveCertsForOwner(ctx context.Context, ownerSub string, now time.Time) ([]*IssuedCert, error)
 }

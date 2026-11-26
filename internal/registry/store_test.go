@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,9 +134,9 @@ func TestStoreServersAndGrants(t *testing.T) {
 			// Removing an account deletes its grants.
 			upd := *sv
 			upd.Accounts, upd.Hostname, upd.UpdatedAt = []string{"ubuntu-dev", "x"}, "h2", t0.Add(time.Minute)
-			removed, err := s.UpdateServer(ctx, &upd)
-			if err != nil || !slices.Equal(removed, []string{"deploy"}) {
-				t.Fatalf("update: %v %v", removed, err)
+			res, err := s.UpdateServer(ctx, &upd, t0, nil)
+			if err != nil || !slices.Equal(res.RemovedAccounts, []string{"deploy"}) || !slices.Equal(res.DeletedGrants, []string{g1.ID}) {
+				t.Fatalf("update: %+v %v", res, err)
 			}
 			if _, err := s.GetGrant(ctx, g1.ID); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("grant survived: %v", err)
@@ -147,21 +148,21 @@ func TestStoreServersAndGrants(t *testing.T) {
 			if gs, _ := s.ListGrants(ctx, GrantFilter{ServerID: sv.ID}); len(gs) != 1 || gs[0].ID != g2.ID {
 				t.Fatalf("list: %+v", gs)
 			}
-			dg, err := s.DeleteGrant(ctx, g2.ID)
-			if err != nil || dg.Subject != "dev-team" {
-				t.Fatalf("delete grant: %+v %v", dg, err)
+			dg, srvName, _, err := s.DeleteGrant(ctx, g2.ID, t0)
+			if err != nil || dg.Subject != "dev-team" || srvName != "sshd-1" {
+				t.Fatalf("delete grant: %+v %q %v", dg, srvName, err)
 			}
 			if err := s.CreateGrant(ctx, g2); err != nil {
 				t.Fatal(err)
 			}
-			ds, err := s.DeleteServer(ctx, sv.ID)
-			if err != nil || ds.Name != "sshd-1" {
-				t.Fatalf("delete server: %+v %v", ds, err)
+			ds, dres, err := s.DeleteServer(ctx, sv.ID, t0)
+			if err != nil || ds.Name != "sshd-1" || !slices.Equal(dres.DeletedGrants, []string{g2.ID}) {
+				t.Fatalf("delete server: %+v %+v %v", ds, dres, err)
 			}
 			if gs, _ := s.ListGrants(ctx, GrantFilter{}); len(gs) != 0 {
 				t.Fatalf("grants survived server deletion: %+v", gs)
 			}
-			if _, err := s.DeleteServer(ctx, sv.ID); !errors.Is(err, ErrNotFound) {
+			if _, _, err := s.DeleteServer(ctx, sv.ID, t0); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("second delete: %v", err)
 			}
 		})
@@ -322,5 +323,226 @@ func TestCursorRoundTrip(t *testing.T) {
 		if _, err := ParseCursor(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+func TestStoreNodeClientUnique(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			a := &Server{ID: hexID(400), Name: "dev1", Hostname: "h", Port: 22, Env: EnvDev, NodeClient: "node-a", CreatedAt: t0, UpdatedAt: t0}
+			b := &Server{ID: hexID(401), Name: "prod1", Hostname: "h", Port: 22, Env: EnvProd, NodeClient: "node-a", CreatedAt: t0, UpdatedAt: t0}
+			if err := s.CreateServer(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CreateServer(ctx, b); !errors.Is(err, ErrNodeClientInUse) {
+				t.Fatalf("shared node_client accepted: %v", err)
+			}
+			b.NodeClient = ""
+			if err := s.CreateServer(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+			c := &Server{ID: hexID(402), Name: "other", Hostname: "h", Port: 22, Env: EnvDev, CreatedAt: t0, UpdatedAt: t0}
+			if err := s.CreateServer(ctx, c); err != nil {
+				t.Fatalf("two empty node_clients must be allowed: %v", err)
+			}
+			b.NodeClient = "node-a"
+			if _, err := s.UpdateServer(ctx, b, t0, nil); !errors.Is(err, ErrNodeClientInUse) {
+				t.Fatalf("update to shared node_client: %v", err)
+			}
+			a.Hostname = "h2" // keeping its own node_client is fine
+			if _, err := s.UpdateServer(ctx, a, t0, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Deleting/narrowing access and revoking the affected certs commit together.
+func TestStoreMutationsRevokeAtomically(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			dev := hexID(500)
+			mustDevice(t, s, dev, "u1", "kien")
+			sv := &Server{ID: hexID(501), Name: "web", Hostname: "h", Port: 22, Env: EnvDev,
+				Accounts: []string{"app", "deploy", "ops"}, CreatedAt: t0, UpdatedAt: t0}
+			if err := s.CreateServer(ctx, sv); err != nil {
+				t.Fatal(err)
+			}
+			g := &Grant{ID: hexID(502), ServerID: sv.ID, Account: "app", SubjectType: SubjectUser, Subject: "kien", CreatedBy: "a", CreatedAt: t0}
+			if err := s.CreateGrant(ctx, g); err != nil {
+				t.Fatal(err)
+			}
+			mustCert(t, s, 1, "kien", "u1", dev, t0.Add(time.Hour), t0, "web:app")
+			mustCert(t, s, 2, "kien", "u1", dev, t0.Add(time.Hour), t0, "web:deploy")
+			mustCert(t, s, 3, "kien", "u1", dev, t0.Add(time.Hour), t0, "web:ops")
+			mustCert(t, s, 4, "kien", "u1", dev, t0.Add(time.Hour), t0, "dev-team")
+
+			_, srvName, n, err := s.DeleteGrant(ctx, g.ID, t0)
+			if err != nil || srvName != "web" || n != 1 {
+				t.Fatalf("delete grant: %q %d %v", srvName, n, err)
+			}
+			// Remove "deploy" and let the plan revoke "ops" too.
+			upd := *sv
+			upd.Accounts = []string{"app", "ops"}
+			res, err := s.UpdateServer(ctx, &upd, t0, func(before, after *Server) []string {
+				if before.Name != "web" || after.HasAccount("deploy") {
+					t.Errorf("plan got before=%+v after=%+v", before, after)
+				}
+				return []string{"ops"}
+			})
+			if err != nil || res.RevokedCerts != 2 || !slices.Equal(res.RevokedAccounts, []string{"deploy", "ops"}) {
+				t.Fatalf("update: %+v %v", res, err)
+			}
+			got, _ := s.RevokedSerials(ctx, t0)
+			slices.Sort(got)
+			if !slices.Equal(got, []uint64{1, 2, 3}) {
+				t.Fatalf("revoked %v", got)
+			}
+			if err := s.RevokeSerial(ctx, 4); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.RevokedSerials(ctx, t0); len(got) != 4 {
+				t.Fatalf("RevokeSerial: %v", got)
+			}
+			if err := s.RevokeSerial(ctx, 999); err != nil {
+				t.Fatalf("unknown serial: %v", err)
+			}
+		})
+	}
+}
+
+func TestStoreAuditCursorAt(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			for i := 0; i < 5; i++ {
+				if _, err := s.AppendAudit(ctx, &AuditEvent{At: t0.Add(time.Duration(i) * time.Second), Source: SourceCA, Action: "cert.deny", Result: ResultDenied}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, err := s.AuditCursorAt(ctx, AuditFilter{Actions: []string{"cert."}}, 1)
+			if err != nil || !c.At.Equal(t0.Add(3*time.Second)) {
+				t.Fatalf("%+v %v", c, err)
+			}
+			if _, err := s.AuditCursorAt(ctx, AuditFilter{}, 5); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("past end: %v", err)
+			}
+		})
+	}
+}
+
+// Migration 0005 must refuse to run over servers sharing a node_client.
+func TestMigration0005RejectsSharedNodeClient(t *testing.T) {
+	dsn := os.Getenv("SSHTRUST_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("SSHTRUST_TEST_PG_DSN not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	reset := func() {
+		if _, err := pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset()
+	defer reset()
+	files, _ := filepath.Glob("../../migrations/*.sql")
+	sort.Strings(files)
+	var m5 string
+	for _, f := range files {
+		if filepath.Base(f) >= "0005" {
+			if strings.HasPrefix(filepath.Base(f), "0005") {
+				m5 = f
+			}
+			continue
+		}
+		b, _ := os.ReadFile(f)
+		if _, err := pool.Exec(ctx, string(b)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO servers (id, name, hostname, env, node_client) VALUES
+		($1, 'dev1', 'h', 'dev', 'node-a'), ($2, 'prod1', 'h', 'prod', 'node-a')`, hexID(1), hexID(2)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(m5)
+	_, err = pool.Exec(ctx, string(b))
+	if err == nil || !strings.Contains(err.Error(), "node-a: dev1, prod1") {
+		t.Fatalf("0005 must abort with the offending servers, got %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE servers SET node_client = '' WHERE name = 'prod1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(b)); err != nil {
+		t.Fatalf("0005 after fix: %v", err)
+	}
+}
+
+// The sign re-check must wait for an in-flight mutation of the same server
+// and then see its effect (READ COMMITTED alone would not guarantee it).
+func TestRecheckWaitsForServerMutation(t *testing.T) {
+	dsn := os.Getenv("SSHTRUST_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("SSHTRUST_TEST_PG_DSN not set")
+	}
+	s := stores(t)["postgres"].(*PostgresStore)
+	ctx := context.Background()
+	sv := &Server{ID: hexID(600), Name: "web", Hostname: "h", Port: 22, Env: EnvDev, Accounts: []string{"app"}, CreatedAt: t0, UpdatedAt: t0}
+	if err := s.CreateServer(ctx, sv); err != nil {
+		t.Fatal(err)
+	}
+	g := &Grant{ID: hexID(601), ServerID: sv.ID, Account: "app", SubjectType: SubjectUser, Subject: "kien", CreatedBy: "a", CreatedAt: t0}
+	if err := s.CreateGrant(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	// A mutation holding the exclusive lock, grant deleted but not committed.
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := lockServerTx(ctx, tx, sv.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM grants WHERE id=$1`, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		acc []Access
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		acc, err := s.AccessForRecheck(ctx, "kien", nil, t0, []string{sv.ID})
+		done <- result{acc, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("re-check did not wait for the lock: %+v", r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || len(r.acc) != 0 {
+			t.Fatalf("re-check after commit must see the deletion: %+v %v", r.acc, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("re-check still blocked after commit")
+	}
+	// Other servers are not blocked.
+	tx2, _ := s.db.Begin(ctx)
+	defer tx2.Rollback(ctx)
+	_ = lockServerTx(ctx, tx2, hexID(999), false)
+	if _, err := s.AccessForRecheck(ctx, "kien", nil, t0, []string{sv.ID}); err != nil {
+		t.Fatal(err)
 	}
 }

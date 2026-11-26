@@ -52,8 +52,11 @@ type CA struct {
 	AutoApprove bool   `yaml:"auto_approve"` // dev only — no MDM, so prod uses admin approval
 
 	Audit struct {
-		// RetentionDays: how long audit_events / issued_certs / host_certs rows
-		// are kept. 0 = keep forever; otherwise MinAuditRetentionDays..MaxAuditRetentionDays.
+		// RetentionDays: audit_events older than this are deleted, of every
+		// kind (CA and node events), EXCEPT events whose serial belongs to a
+		// user or host certificate still valid; issued_certs / host_certs rows
+		// that expired more than RetentionDays ago are deleted too.
+		// 0 = keep forever; otherwise MinAuditRetentionDays..MaxAuditRetentionDays.
 		RetentionDays int `yaml:"retention_days"`
 	} `yaml:"audit"`
 
@@ -69,7 +72,11 @@ type CA struct {
 
 // Seed is applied idempotently at startup: existing servers (by name) and
 // grants are left untouched. Entries are validated like admin API input.
+// Dev only: it runs only with Enabled: true, and a config that has seed
+// entries without Enabled is rejected, so a copied dev config cannot grant
+// access in production by accident.
 type Seed struct {
+	Enabled bool         `yaml:"enabled"`
 	Servers []SeedServer `yaml:"servers"`
 	Grants  []SeedGrant  `yaml:"grants"`
 }
@@ -196,6 +203,9 @@ func (c *CA) Validate() error {
 	}
 	if err := c.Policy.Validate(); err != nil {
 		return err
+	}
+	if !c.Seed.Enabled && (len(c.Seed.Servers) > 0 || len(c.Seed.Grants) > 0) {
+		return fmt.Errorf("seed: có servers/grants nhưng thiếu seed.enabled: true — seed chỉ dành cho dev; xóa mục seed hoặc bật rõ ràng")
 	}
 	for i, o := range c.CORSOrigins {
 		if err := validateOrigin(o); err != nil {

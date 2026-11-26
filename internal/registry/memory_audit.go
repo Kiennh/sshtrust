@@ -50,6 +50,25 @@ func (m *MemoryStore) AppendAudit(_ context.Context, e *AuditEvent) (bool, error
 func (m *MemoryStore) QueryAudit(_ context.Context, f AuditFilter) ([]*AuditEvent, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	out := m.matchAuditLocked(f)
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) AuditCursorAt(_ context.Context, f AuditFilter, offset int) (*Cursor, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := m.matchAuditLocked(f)
+	if offset < 0 || offset >= len(out) {
+		return nil, ErrNotFound
+	}
+	return &Cursor{At: out[offset].At, ID: uint64(out[offset].ID)}, nil
+}
+
+// matchAuditLocked returns all events matching f, newest first.
+func (m *MemoryStore) matchAuditLocked(f AuditFilter) []*AuditEvent {
 	var out []*AuditEvent
 	for _, e := range m.audit.events {
 		if f.User != "" && e.User != f.User ||
@@ -75,10 +94,7 @@ func (m *MemoryStore) QueryAudit(_ context.Context, f AuditFilter) ([]*AuditEven
 		}
 		return out[i].ID > out[j].ID
 	})
-	if f.Limit > 0 && len(out) > f.Limit {
-		out = out[:f.Limit]
-	}
-	return out, nil
+	return out
 }
 
 func (m *MemoryStore) PurgeAudit(_ context.Context, cutoff, now time.Time) (int64, error) {

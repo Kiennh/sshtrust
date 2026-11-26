@@ -449,12 +449,22 @@ func TestMyServersFiltered(t *testing.T) {
 func TestNodePrincipals(t *testing.T) {
 	f := newAccessFixture(t)
 	f.createServer(t, sshd1)
-	f.createServer(t, api.ServerRequest{Name: "sshd-3", Hostname: "sshd-3.dev.evg.internal", Env: "dev", Accounts: []string{"a", "b"}, NodeClient: "sshtrust-node-dev"})
+	// H1: one node_client serves one server; sharing it is refused (409),
+	// on create and on update.
+	shared := api.ServerRequest{Name: "sshd-3", Hostname: "sshd-3.dev.evg.internal", Env: "prod", Accounts: []string{"a", "b"}, NodeClient: "sshtrust-node-dev"}
+	rec := f.mustDo(t, http.StatusConflict, "POST", "/v1/admin/servers", "admin", shared)
+	if !strings.Contains(rec.Body.String(), "mỗi node_client chỉ được gắn một server") {
+		t.Fatalf("409 message: %s", rec.Body)
+	}
+	shared.NodeClient = ""
+	s3 := f.createServer(t, shared)
+	shared.NodeClient = "sshtrust-node-dev"
+	f.mustDo(t, http.StatusConflict, "PUT", "/v1/admin/servers/"+s3.ID, "admin", shared)
 	f.createServer(t, api.ServerRequest{Name: "db1", Hostname: "db1.prod.evg.internal", Env: "prod", Accounts: []string{"app"}, NodeClient: "sshtrust-node-db1"})
 	f.createServer(t, api.ServerRequest{Name: "orphan", Hostname: "orphan.dev.evg.internal", Env: "dev", Accounts: []string{"app"}})
 
 	out := decode[api.NodePrincipalsResponse](t, f.mustDo(t, http.StatusOK, "GET", "/v1/node/principals", "node", nil))
-	if len(out.Servers) != 2 || out.Servers[0].Name != "sshd-1" || out.Servers[1].Name != "sshd-3" {
+	if len(out.Servers) != 1 || out.Servers[0].Name != "sshd-1" {
 		t.Fatalf("got %+v", out)
 	}
 	if got := out.Servers[0].Accounts["ubuntu-dev"]; !slices.Equal(got, []string{"sshd-1:ubuntu-dev"}) {
@@ -464,7 +474,7 @@ func TestNodePrincipals(t *testing.T) {
 	if len(out.Servers) != 1 || out.Servers[0].Name != "db1" {
 		t.Fatalf("got %+v", out)
 	}
-	rec := f.mustDo(t, http.StatusOK, "GET", "/v1/node/principals", "nodeX", nil)
+	rec = f.mustDo(t, http.StatusOK, "GET", "/v1/node/principals", "nodeX", nil)
 	if strings.TrimSpace(rec.Body.String()) != `{"servers":[]}` {
 		t.Fatalf("empty node: %s", rec.Body)
 	}

@@ -44,3 +44,18 @@ func TestShippedConfigs(t *testing.T) {
 		t.Fatal("prod example must not seed")
 	}
 }
+
+func TestSeedNeedsEnabled(t *testing.T) {
+	body := minimalValid + `
+seed:
+  servers:
+    - { name: s1, hostname: h, env: dev, accounts: [a] }
+`
+	if _, err := config.Load(writeConfig(t, body)); err == nil {
+		t.Fatal("seed entries without enabled must be rejected")
+	}
+	c, err := config.Load(writeConfig(t, body+"  enabled: true\n"))
+	if err != nil || !c.Seed.Enabled {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
