@@ -50,6 +50,64 @@ ssh -p 2222 ubuntu-dev@localhost
 
 ## Client macOS
 
+### Chạy thử từng bước
+
+Đã kiểm chứng trên macOS arm64 với stack dev ở trên (`make up`, Docker Desktop đang chạy).
+
+1. Thêm `keycloak` vào `/etc/hosts` (một lần, cần sudo). Issuer của realm dev là `http://keycloak:8080/...` nên cả client lẫn trình duyệt phải phân giải được tên này:
+
+   ```bash
+   echo "127.0.0.1 keycloak" | sudo tee -a /etc/hosts
+   ```
+
+2. Dựng stack dev và build client:
+
+   ```bash
+   make up                       # sinh khóa CA dev, chạy Keycloak :8080, CA :8443, sshd :2222
+   go build -o bin/sshtrust ./cmd/sshtrust
+   export SSHTRUST_CA_URL=http://localhost:8443
+   export SSHTRUST_ISSUER=http://keycloak:8080/realms/evg-dev
+   ```
+
+   Có thể ghi hai biến trên vào `~/.sshtrust/config.json` (`ca_url`, `issuer`) thay cho `export`.
+
+3. Đăng nhập — trình duyệt mở trang Keycloak, dùng tài khoản dev `kien` / `kien` (seed trong `deploy/keycloak/evg-dev-realm.json`). Máy không có trình duyệt thì dùng `bin/sshtrust login --device`:
+
+   ```bash
+   bin/sshtrust login
+   ```
+
+4. Đăng ký thiết bị. Thiết bị mới ở trạng thái `pending`, chưa xin được chứng chỉ:
+
+   ```bash
+   bin/sshtrust enroll
+   bin/sshtrust status           # lấy device-id của dòng pending
+   ```
+
+5. Duyệt thiết bị. `kien` thuộc nhóm `/sshtrust/admins` nên dùng chính token của `kien` trong Keychain (token lưu dạng base64 của JSON). Lệnh trả `http=204` là thành công:
+
+   ```bash
+   DEVICE=<device-id>
+   TOKEN=$(security find-generic-password -s sshtrust -w | base64 -d | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+   curl -s -X POST -H "Authorization: Bearer $TOKEN" -w 'http=%{http_code}\n' localhost:8443/v1/admin/devices/$DEVICE/approve
+   ```
+
+   Nếu có nhiều item `sshtrust` trong Keychain (nhiều thư mục trạng thái) thì thêm `-a <account>`; token hết hạn (`http=401`) thì chạy lại `bin/sshtrust login`.
+
+6. Xin chứng chỉ rồi SSH. Chứng chỉ được nạp vào ssh-agent nên không cần `-i`:
+
+   ```bash
+   bin/sshtrust cert
+   ssh -p 2222 ubuntu-dev@localhost
+   ssh-keygen -L -f ~/.sshtrust/id_ecdsa-cert.pub    # xem KeyID, principal, hạn
+   ```
+
+   Kết quả mong đợi: `KeyID` là `kien@<device-id>`, principal `dev-team`, hạn 1 giờ (khóa phần mềm bị giới hạn TTL). Hết hạn thì chạy lại `bin/sshtrust cert`.
+
+Lỗi thường gặp: `cannot resolve keycloak` hoặc trình duyệt không mở được trang đăng nhập → thiếu bước 1; `cert` bị từ chối, `status` vẫn hiện `pending` → chưa làm bước 5.
+
+### Chi tiết
+
 - Token Keycloak lưu trong **Keychain đăng nhập** (item `sshtrust`, qua `/usr/bin/security`, không cần cgo hay ký mã). Nếu Keychain không dùng được (khóa, phiên SSH, CI) thì tự rơi về `~/.sshtrust/token.json` (0600). `sshtrust logout` xóa cả hai.
 - `enroll` gửi phiên bản macOS (`sw_vers`) và số serial phần cứng (`ioreg`) cho CA.
 - Chứng chỉ được nạp vào `ssh-agent` của launchd (`SSH_AUTH_SOCK`) kèm thời hạn bằng thời hạn chứng chỉ; đồng thời ghi `~/.sshtrust/id_ecdsa-cert.pub` cho `ssh -i`.
