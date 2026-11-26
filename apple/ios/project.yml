@@ -41,6 +41,8 @@ targets:
       path: Sources/SSHTrust/Info.plist
       properties:
         CFBundleDisplayName: SSHTrust
+        # Khóa Secure Enclave dùng sinh trắc học khi ký; thiếu khóa này iOS sẽ dừng app (TCC crash).
+        NSFaceIDUsageDescription: SSHTrust dùng Face ID để xác nhận mỗi lần ký chứng chỉ SSH bằng khóa trong Secure Enclave.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CFBundleURLTypes:

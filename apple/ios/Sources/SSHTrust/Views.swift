@@ -90,9 +90,7 @@ struct OnboardingView: View {
                 Button("Đăng nhập") { Task { await model.signIn() } }
                     .buttonStyle(.borderedProminent).disabled(model.busy != nil)
             case .needsEnroll:
-                Text(model.keyProtection == .secureEnclave
-                     ? "Đăng ký thiết bị này. Khóa được tạo trong Secure Enclave (không xuất được, cần Face ID/Touch ID khi ký); thiết bị cần admin duyệt trước khi xin được chứng chỉ."
-                     : "Đăng ký thiết bị này. Khóa được tạo trong Keychain (khóa phần mềm); thiết bị cần admin duyệt trước khi xin được chứng chỉ.")
+                Text("Đăng ký thiết bị này. \(model.keyStatus.enrollDescription); thiết bị cần admin duyệt trước khi xin được chứng chỉ.")
                     .font(.callout).foregroundColor(.secondary)
                 TextField("Tên thiết bị", text: $name).textFieldStyle(.roundedBorder)
                     .onAppear { if name.isEmpty { name = model.defaultDeviceName } }
@@ -397,15 +395,14 @@ struct SettingsTab: View {
                 }
                 Section {
                     Toggle("Chế độ tương thích (Termius...)", isOn: $draft.compatMode)
-                        .disabled(model.keyProtection == .secureEnclave)
+                        .disabled(KeyStatus.make(settings: draft).compatBlocked)
                 } header: { Text("Tương thích") } footer: {
-                    Text(model.keyProtection == .secureEnclave ? CompatWarning.secureEnclaveBody
-                         : draft.compatMode ? CompatWarning.body : "Tắt: khóa riêng không bao giờ rời Keychain của app.")
+                    Text(KeyStatus.make(settings: draft).compatExplanation(compatOn: draft.compatMode))
                 }
                 Section {
                     Toggle("Ưu tiên Secure Enclave", isOn: $draft.preferSecureEnclave)
                 } header: { Text("Khóa") } footer: {
-                    Text("Dùng khóa trong chip nếu máy có (iPhone thật; Simulator thì tự dùng khóa phần mềm). Chỉ áp dụng cho lần đăng ký tiếp theo: "
+                    Text("Dùng khóa trong chip nếu máy có (iPhone thật; Simulator thì tự dùng khóa phần mềm). Chỉ áp dụng cho lần đăng ký tiếp theo. "
                          + "\(KeyStoreSelection.choose(settings: model.settings).reason)")
                 }
                 Section {
@@ -430,7 +427,7 @@ struct SettingsTab: View {
                 Section("Trạng thái") {
                     LabeledContent("Giai đoạn", value: model.stage.title)
                     LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
-                    LabeledContent("Khóa", value: model.keyProtection == .secureEnclave ? "Secure Enclave" : "phần mềm (Keychain)")
+                    LabeledContent("Khóa", value: model.keyStatus.label)
                 }
                 Section {
                     Button("Đăng xuất") { Task { await model.signOut() } }.disabled(model.stage == .signedOut)

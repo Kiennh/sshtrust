@@ -110,6 +110,8 @@ public final class AppModel: ObservableObject {
 
     /// Loại khóa đang dùng (khóa Secure Enclave không xuất được).
     public var keyProtection: KeyProtection { backend?.keyProtection ?? .software }
+    /// Sự thật về loại khóa (đã/sẽ dùng) cho UI.
+    public var keyStatus: KeyStatus { KeyStatus.make(settings: settings) }
     public var compatAvailable: Bool { keyProtection == .software }
 
     public var defaultDeviceName: String { settings.deviceName.isEmpty ? profile.defaultName : settings.deviceName }
@@ -324,7 +326,7 @@ public final class AppModel: ObservableObject {
         if changedEnv { s.deviceID = ""; s.deviceName = ""; s.keyProtection = "" }
         let newBackend = try makeBackend(s)
         if s.compatMode && newBackend.keyProtection == .secureEnclave {
-            throw AppSettings.Invalid(message: CompatWarning.secureEnclaveBody)
+            throw AppSettings.Invalid(message: KeyStatus.make(settings: s, protection: newBackend.keyProtection).compatExplanation(compatOn: true))
         }
         if changedEnv { await signOut() }
         if !s.compatMode { held = [:] }

@@ -129,7 +129,7 @@ public struct CompatBundle: Equatable, Sendable {
 
 public enum CompatWarning {
     public static let secureEnclaveTitle = "Chế độ tương thích không dùng được với Secure Enclave"
-    public static let secureEnclaveBody = "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Dùng SSH từ app này cần terminal nhúng (chưa có). Muốn dùng chế độ tương thích: tắt \"Ưu tiên Secure Enclave\", chọn \"Quên thiết bị\" rồi đăng ký lại bằng khóa phần mềm."
+    public static let secureEnclaveBody = "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Dùng SSH từ app này cần terminal nhúng (chưa có). Muốn dùng chế độ tương thích: chọn \"Quên thiết bị\", tắt \"Ưu tiên Secure Enclave\" rồi đăng ký lại bằng khóa phần mềm."
 
     public static let title = "Rủi ro khi xuất khóa tạm"
     public static let body = """

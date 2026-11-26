@@ -27,12 +27,22 @@ public enum KeyStoreSelection {
         return Choice(protection: .software, reason: "Đang tắt ưu tiên Secure Enclave nên dùng khóa phần mềm.")
     }
 
-    public static func choose(settings s: AppSettings, secureEnclaveAvailable: Bool = SecureEnclave.isAvailable) -> Choice {
+    /// `SecureEnclave.isAvailable` trả true trên iOS Simulator (Apple Silicon) nhưng ở đó không tạo được khóa
+    /// có `biometryCurrentSet` (LAError -1020), nên Simulator luôn coi là KHÔNG có Secure Enclave.
+    public static var secureEnclaveUsable: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return SecureEnclave.isAvailable
+        #endif
+    }
+
+    public static func choose(settings s: AppSettings, secureEnclaveAvailable: Bool = KeyStoreSelection.secureEnclaveUsable) -> Choice {
         choose(prefer: s.preferSecureEnclave, secureEnclaveAvailable: secureEnclaveAvailable,
                deviceID: s.deviceID, enrolledProtection: s.keyProtection)
     }
 
-    public static func makeStore(settings s: AppSettings, secureEnclaveAvailable: Bool = SecureEnclave.isAvailable) -> any KeyStore {
+    public static func makeStore(settings s: AppSettings, secureEnclaveAvailable: Bool = KeyStoreSelection.secureEnclaveUsable) -> any KeyStore {
         switch choose(settings: s, secureEnclaveAvailable: secureEnclaveAvailable).protection {
         case .secureEnclave: return SecureEnclaveKeyStore()
         case .software: return SoftwareKeychainKeyStore()
