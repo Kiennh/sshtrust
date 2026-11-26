@@ -8,6 +8,7 @@ export const ACTION_GROUPS: { prefix: string; label: string }[] = [
   { prefix: 'server.', label: 'Server' },
   { prefix: 'device.', label: 'Thiết bị' },
   { prefix: 'user.', label: 'Người dùng' },
+  { prefix: 'install_session.', label: 'Lệnh cài node' },
 ];
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -26,6 +27,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'user.revoke': 'Thu hồi người dùng',
   'ssh.login': 'Đăng nhập SSH',
   'ssh.login_failed': 'Đăng nhập SSH thất bại',
+  'install_session.create': 'Tạo lệnh cài node',
+  'install_session.consume': 'Lệnh cài node được dùng',
 };
 
 export const RANGES = ['1h', '24h', '7d', '30d', 'all', 'custom'] as const;

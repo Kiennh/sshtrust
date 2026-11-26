@@ -2,6 +2,14 @@ import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../api/client';
 import { Alert, ErrorBox, Field, Modal } from './ui';
 
+/** Kết quả có sắc thái: warn khi thành công nhưng cần người dùng lưu ý. */
+export interface ConfirmOutcome {
+  outcome: true;
+  kind: 'ok' | 'warn';
+  node: ReactNode;
+}
+const isOutcome = (x: unknown): x is ConfirmOutcome => typeof x === 'object' && x !== null && 'outcome' in x;
+
 interface Props {
   title: string;
   /** Mô tả đối tượng và hậu quả: luôn hiển thị trước khi xác nhận. */
@@ -11,7 +19,7 @@ interface Props {
   /** Bắt người dùng gõ lại chuỗi này (vd. tên server) mới cho xác nhận. */
   confirmText?: string;
   /** Thực hiện hành động; giá trị trả về (nếu có) hiển thị làm kết quả. */
-  run: () => Promise<ReactNode | void>;
+  run: () => Promise<ReactNode | ConfirmOutcome | void>;
   /** done = true khi hành động đã thành công => nơi gọi làm mới dữ liệu. */
   onClose: (done: boolean) => void;
 }
@@ -19,7 +27,7 @@ interface Props {
 export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, run, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [result, setResult] = useState<{ node: ReactNode } | null>(null);
+  const [result, setResult] = useState<{ node: ReactNode; kind: 'ok' | 'warn' } | null>(null);
   const [typed, setTyped] = useState('');
 
   const canConfirm = !busy && (!confirmText || typed === confirmText);
@@ -29,7 +37,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
     setError(undefined);
     try {
       const node = await run();
-      setResult({ node: node ?? null });
+      setResult(isOutcome(node) ? { node: node.node, kind: node.kind } : { node: node ?? null, kind: 'ok' });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -41,7 +49,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
     return (
       <Modal title="Hoàn tất" onClose={() => onClose(true)}>
         <div className="modal-body">
-          <Alert kind="ok">{result.node ?? 'Thao tác đã thực hiện thành công.'}</Alert>
+          <Alert kind={result.kind}>{result.node ?? 'Thao tác đã thực hiện thành công.'}</Alert>
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-primary" autoFocus onClick={() => onClose(true)}>

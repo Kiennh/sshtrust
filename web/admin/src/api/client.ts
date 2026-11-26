@@ -7,12 +7,16 @@ import type {
   CertFilter,
   CertPage,
   Device,
+  Features,
   DeviceFilter,
   Grant,
   GrantFilter,
   GrantRequest,
+  InstallSession,
   RevocationResponse,
   Server,
+  ServerCreateResponse,
+  ServerDeleteResponse,
   ServerRequest,
   ServerUpdateResponse,
   UserAccess,
@@ -104,13 +108,22 @@ export function createApi(opts: ClientOptions) {
   const enc = encodeURIComponent;
 
   return {
+    getFeatures: () => json<Features>('GET', '/v1/admin/features'),
+
     // servers
     listServers: () => json<Server[]>('GET', '/v1/admin/servers'),
     getServer: (id: string) => json<Server>('GET', `/v1/admin/servers/${enc(id)}`),
-    createServer: (req: ServerRequest) => json<Server>('POST', '/v1/admin/servers', req),
+    createServer: (req: ServerRequest) => json<ServerCreateResponse>('POST', '/v1/admin/servers', req),
     updateServer: (id: string, req: ServerRequest) =>
       json<ServerUpdateResponse>('PUT', `/v1/admin/servers/${enc(id)}`, req),
-    deleteServer: (id: string) => json<RevocationResponse>('DELETE', `/v1/admin/servers/${enc(id)}`),
+    deleteServer: (id: string) => json<ServerDeleteResponse>('DELETE', `/v1/admin/servers/${enc(id)}`),
+    /** Tạo phiên cài node (lệnh dùng một lần); phiên cũ chưa dùng của server bị hủy. ttl_seconds: 60..3600. */
+    createInstallSession: (id: string, ttlSeconds?: number) =>
+      json<InstallSession>(
+        'POST',
+        `/v1/admin/servers/${enc(id)}/install-sessions`,
+        ttlSeconds === undefined ? undefined : { ttl_seconds: ttlSeconds },
+      ),
 
     // grants
     listGrants: (f: GrantFilter = {}) =>

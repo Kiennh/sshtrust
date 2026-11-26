@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildInstallCommand } from './installCommand';
+import { buildInstallCommand, buildUninstallCommand } from './installCommand';
 
-const base = { caUrl: 'https://ca.example.com:8443', nodeClient: 'node-web-01', serverName: 'web-01.prod' };
+const base = { publicUrl: 'https://ca.example.com:8443', nodeClient: 'node-web-01', serverName: 'web-01.prod' };
 
 describe('buildInstallCommand', () => {
   it('dựng lệnh đúng định dạng', () => {
@@ -17,14 +17,14 @@ describe('buildInstallCommand', () => {
   });
 
   it('bỏ dấu / cuối của URL CA', () => {
-    for (const caUrl of ['https://ca.example.com/', 'https://ca.example.com///']) {
-      const r = buildInstallCommand({ ...base, caUrl });
+    for (const publicUrl of ['https://ca.example.com/', 'https://ca.example.com///']) {
+      const r = buildInstallCommand({ ...base, publicUrl });
       expect(r.ok && r.install.startsWith('curl -fsSL https://ca.example.com/install.sh | ')).toBe(true);
     }
   });
 
   it('giữ tiền tố đường dẫn của CA và cho đổi file secret', () => {
-    const r = buildInstallCommand({ ...base, caUrl: 'http://localhost:8443/ca/', secretFile: '/root/node.secret' });
+    const r = buildInstallCommand({ ...base, publicUrl: 'http://localhost:8443/ca/', secretFile: '/root/node.secret' });
     expect(r.ok && r.install).toContain('http://localhost:8443/ca/install.sh');
     expect(r.ok && r.install).toContain('SSHTRUST_CLIENT_SECRET_FILE=/root/node.secret');
   });
@@ -37,8 +37,8 @@ describe('buildInstallCommand', () => {
   });
 
   it('từ chối URL CA lạ', () => {
-    for (const caUrl of ['', 'ftp://ca.example.com', 'https://ca.example.com;rm -rf /', 'https://ca.example.com/$(id)', "https://ca'x", 'https://u:p@ca.example.com', 'https://ca.example.com/?a=1', 'https://ca.example.com\nx']) {
-      expect(buildInstallCommand({ ...base, caUrl }).ok, JSON.stringify(caUrl)).toBe(false);
+    for (const publicUrl of ['', 'ftp://ca.example.com', 'https://ca.example.com;rm -rf /', 'https://ca.example.com/$(id)', "https://ca'x", 'https://u:p@ca.example.com', 'https://ca.example.com/?a=1', 'https://ca.example.com\nx']) {
+      expect(buildInstallCommand({ ...base, publicUrl }).ok, JSON.stringify(publicUrl)).toBe(false);
     }
   });
 
@@ -54,5 +54,19 @@ describe('buildInstallCommand', () => {
       expect(r.ok).toBe(false);
       expect(!r.ok && r.error).toMatch(/node_client/);
     }
+  });
+
+  it('thiếu public_url => lỗi gắn field url, không dùng URL khác', () => {
+    const r = buildInstallCommand({ ...base, publicUrl: '' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.field).toBe('url');
+  });
+});
+
+describe('buildUninstallCommand', () => {
+  it('dựng lệnh gỡ, bỏ / cuối, từ chối URL lạ', () => {
+    expect(buildUninstallCommand('https://ca.example.com/')).toBe('curl -fsSL https://ca.example.com/install.sh | sudo bash -s -- --uninstall');
+    expect(buildUninstallCommand('https://ca.example.com; rm -rf /')).toBeNull();
+    expect(buildUninstallCommand('')).toBeNull();
   });
 });

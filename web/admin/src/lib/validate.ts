@@ -88,3 +88,9 @@ export function serverToRequest(s: Server, patch: Partial<Server> = {}) {
     node_client: m.node_client,
   };
 }
+
+/** Gợi ý client ID của node từ tên server: `sshtrust-node-<tên>` với ký tự ngoài [A-Za-z0-9._-] đổi thành `-`. */
+export function suggestNodeClient(name: string): string {
+  const slug = name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return slug ? `sshtrust-node-${slug}` : '';
+}

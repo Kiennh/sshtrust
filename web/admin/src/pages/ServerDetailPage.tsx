@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
-import { ConfirmDialog, RevokedCerts } from '../components/ConfirmDialog';
+import { useFeatures } from '../auth/useFeatures';
+import { ConfirmDialog, RevokedCerts, type ConfirmOutcome } from '../components/ConfirmDialog';
 import { InstallCard } from '../components/InstallCard';
 import { ServerForm } from '../components/ServerForm';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
+import { describeClientRemoval } from '../lib/provision';
 import { fmtTime } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
 import { serverToRequest, validateAccount } from '../lib/validate';
@@ -33,9 +35,10 @@ export function ServerByName() {
 
 export function ServerDetailPage() {
   const { id = '' } = useParams();
-  const { api, caUrl } = useAuth();
+  const { api } = useAuth();
   const navigate = useNavigate();
   const srv = useAsync(() => api.getServer(id), [api, id]);
+  const { features } = useFeatures();
   const grants = useAsync(() => api.listGrants({ server_id: id }), [api, id]);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -118,7 +121,7 @@ export function ServerDetailPage() {
         </div>
       </div>
 
-      <InstallCard caUrl={caUrl} nodeClient={s.node_client} serverName={s.name} onEdit={() => setEditing(true)} />
+      <InstallCard server={s} onEdit={() => setEditing(true)} />
 
       <h2 className="h3 mt-4 mb-3">Account đăng nhập</h2>
       <div className="card mb-3">
@@ -242,7 +245,23 @@ export function ServerDetailPage() {
           confirmLabel="Xóa server"
           run={async () => {
             const r = await api.deleteServer(s.id);
-            return <RevokedCerts n={r.revoked_certs} prefix={`Đã xóa server ${s.name}.`} />;
+            const kc = describeClientRemoval(r);
+            const out: ConfirmOutcome = {
+              outcome: true,
+              kind: kc?.kind ?? 'ok',
+              node: (
+                <>
+                  <RevokedCerts n={r.revoked_certs} prefix={`Đã xóa server ${s.name}.`} />
+                  {kc && (
+                    <div className="mt-2">
+                      <strong>{kc.kind === 'warn' ? 'Client Keycloak chưa được xóa: ' : 'Client Keycloak: '}</strong>
+                      {kc.text}
+                    </div>
+                  )}
+                </>
+              ),
+            };
+            return out;
           }}
           onClose={(done) => {
             setDeleting(false);
@@ -255,6 +274,11 @@ export function ServerDetailPage() {
           <ul>
             <li>Toàn bộ quyền (grant) vào server này bị xóa ({grants.data ? grants.data.length : '?'} quyền hiện có).</li>
             <li>Mọi cert còn hạn mang principal <code>{s.name}:*</code> bị thu hồi (đưa vào KRL).</li>
+            {features?.node_client_provisioning && s.node_client && (
+              <li>
+                Nếu client Keycloak <code>{s.node_client}</code> do SSHTrust tạo, nó cũng sẽ bị xóa theo (node trên server này mất quyền gọi CA).
+              </li>
+            )}
             <li>Không hoàn tác được; tên server có thể bị tạo lại nhưng quyền cũ không khôi phục.</li>
           </ul>
         </ConfirmDialog>

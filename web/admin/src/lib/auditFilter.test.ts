@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACTION_GROUPS,
+  ACTION_LABELS,
   auditViewToParams,
   isoToLocalInput,
   localInputToISO,
@@ -91,5 +93,13 @@ describe('datetime-local', () => {
     expect(localInputToISO(local)).toBe(iso);
     expect(localInputToISO('')).toBe('');
     expect(isoToLocalInput(undefined)).toBe('');
+  });
+});
+
+describe('nhãn action audit', () => {
+  it('có nhãn tiếng Việt cho action cài node', () => {
+    expect(ACTION_LABELS['install_session.create']).toBe('Tạo lệnh cài node');
+    expect(ACTION_LABELS['install_session.consume']).toBeTruthy();
+    expect(ACTION_GROUPS.some((g) => g.prefix === 'install_session.')).toBe(true);
   });
 });

@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
+import { AddServerGuideModal } from '../components/AddServerGuideModal';
 import { ServerForm } from '../components/ServerForm';
 import { Badge, Empty, EnvBadge, ErrorBox, Field, FilterCard, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
+import type { Server } from '../api/types';
 import { useAsync } from '../lib/useAsync';
 
 export function ServersPage() {
@@ -11,6 +13,7 @@ export function ServersPage() {
   const [q, setQ] = useState('');
   const [env, setEnv] = useState('');
   const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<{ server: Server; secret?: string } | null>(null);
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -94,12 +97,16 @@ export function ServersPage() {
       )}
       {creating && (
         <ServerForm
-          onClose={(created) => {
+          onClose={(s, _info, secret) => {
             setCreating(false);
-            if (created) servers.reload();
+            if (s) {
+              setCreated({ server: s, secret });
+              servers.reload();
+            }
           }}
         />
       )}
+      {created && <AddServerGuideModal server={created.server} nodeClientSecret={created.secret} onClose={() => setCreated(null)} />}
     </>
   );
 }

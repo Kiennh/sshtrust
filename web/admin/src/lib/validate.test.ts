@@ -112,3 +112,12 @@ describe('safeReturnPath', () => {
     expect(safeReturnPath(undefined)).toBe('/');
   });
 });
+
+import { suggestNodeClient } from './validate';
+describe('suggestNodeClient', () => {
+  it('gợi ý từ tên server', () => {
+    expect(suggestNodeClient('web-01.prod')).toBe('sshtrust-node-web-01.prod');
+    expect(suggestNodeClient('  db 1 ')).toBe('sshtrust-node-db-1');
+    expect(suggestNodeClient('')).toBe('');
+  });
+});

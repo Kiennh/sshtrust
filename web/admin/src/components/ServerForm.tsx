@@ -1,14 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import { errorMessage } from '../api/client';
 import type { Env, Server } from '../api/types';
-import { validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
-import { Alert, ErrorBox, Field, Modal, ctl } from './ui';
+import { canProvision } from '../lib/provision';
+import { suggestNodeClient, validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
+import { Alert, Check, ErrorBox, Field, Modal, ctl } from './ui';
 import { useAuth } from '../auth/AuthProvider';
+import { useFeatures } from '../auth/useFeatures';
 
 interface Props {
   /** Có server => sửa (name khóa); không => tạo mới. */
   server?: Server;
-  onClose: (changed: Server | null, info?: { removed: string[]; revoked: number }) => void;
+  /** secret (nếu có) chỉ đi qua tham số này vào state của nơi gọi; không lưu ở đâu khác. */
+  onClose: (changed: Server | null, info?: { removed: string[]; revoked: number }, nodeClientSecret?: string) => void;
 }
 
 export function ServerForm({ server, onClose }: Props) {
@@ -22,12 +25,19 @@ export function ServerForm({ server, onClose }: Props) {
     description: server?.description ?? '',
     node_client: server?.node_client ?? '',
   });
+  const [clientEdited, setClientEdited] = useState(false);
   const [accountsText, setAccountsText] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { features } = useFeatures();
+  const [provision, setProvision] = useState(true);
+  const provisionAvailable = creating && features?.node_client_provisioning === true;
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState<string | undefined>();
 
   const set = <K extends keyof ServerFormValues>(k: K, val: ServerFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
+  // Khi tạo mới, gợi ý node_client theo tên server cho tới khi người dùng tự sửa.
+  const setName = (name: string) =>
+    setV((s) => ({ ...s, name, node_client: creating && !clientEdited ? suggestNodeClient(name) : s.node_client }));
 
   async function submit(ev: FormEvent) {
     ev.preventDefault();
@@ -62,7 +72,9 @@ export function ServerForm({ server, onClose }: Props) {
         const r = await api.updateServer(server.id, req);
         onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs });
       } else {
-        onClose(await api.createServer(req));
+        const doProvision = provisionAvailable && canProvision(features, req.node_client) && provision;
+        const { node_client_secret, ...created } = await api.createServer(doProvision ? { ...req, provision_node_client: true } : req);
+        onClose(created, undefined, node_client_secret);
       }
     } catch (e) {
       setApiError(errorMessage(e));
@@ -79,7 +91,7 @@ export function ServerForm({ server, onClose }: Props) {
               className={ctl(errors.name)}
               value={v.name}
               disabled={!creating}
-              onChange={(e) => set('name', e.target.value)}
+              onChange={(e) => setName(e.target.value)}
               autoComplete="off"
               spellCheck={false}
               required
@@ -108,9 +120,20 @@ export function ServerForm({ server, onClose }: Props) {
           <Field label="Mô tả" error={errors.description}>
             <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
           </Field>
-          <Field label="Node client (Keycloak client ID của sshtrust-node, để trống nếu chưa gán)" error={errors.node_client}>
-            <input className={ctl(errors.node_client)} value={v.node_client} onChange={(e) => set('node_client', e.target.value)} spellCheck={false} />
+          <Field label="Node client (Keycloak client ID của sshtrust-node; cần để hiện lệnh cài đặt)" error={errors.node_client}>
+            <input className={ctl(errors.node_client)} value={v.node_client} onChange={(e) => {
+                setClientEdited(true);
+                set('node_client', e.target.value);
+              }} spellCheck={false} />
           </Field>
+          {provisionAvailable && (
+            <div className="mb-3">
+              <Check disabled={!canProvision(features, v.node_client)} checked={provision && canProvision(features, v.node_client)} onChange={setProvision}>
+                Tự tạo client Keycloak cho node (xóa theo khi xóa server)
+              </Check>
+              {!canProvision(features, v.node_client) && <div className="form-hint">Nhập node client để bật tùy chọn này.</div>}
+            </div>
+          )}
           {creating && (
             <Field label="Account ban đầu (phân tách bằng dấu phẩy hoặc khoảng trắng; có thể thêm sau)" error={errors.accounts}>
               <input className={ctl(errors.accounts)} value={accountsText} onChange={(e) => setAccountsText(e.target.value)} spellCheck={false} />

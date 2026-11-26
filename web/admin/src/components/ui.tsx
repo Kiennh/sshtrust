@@ -197,8 +197,10 @@ export function Check({
   checked,
   onChange,
   inline,
+  disabled,
   children,
 }: {
+  disabled?: boolean;
   type?: 'checkbox' | 'radio';
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -207,7 +209,7 @@ export function Check({
 }) {
   return (
     <label className={`form-check${inline ? ' form-check-inline' : ''}`}>
-      <input className="form-check-input" type={type} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input className="form-check-input" type={type} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="form-check-label">{children}</span>
     </label>
   );

@@ -140,4 +140,23 @@ describe('createApi', () => {
     const { api } = setup(() => jsonRes({ error: 'tham số lạ' }, 400));
     await expect(api.exportAuditCsv({})).rejects.toMatchObject({ status: 400, message: 'tham số lạ' });
   });
+  it('createInstallSession: POST đúng đường dẫn, mã hóa id, body ttl tùy chọn', async () => {
+    const session = { command: 'curl -fsSL https://ca.test/i/TOKEN | sudo bash', install_url: 'https://ca.test/i/TOKEN', expires_at: '2026-01-01T00:00:00Z', ttl_seconds: 900 };
+    const { api, calls } = setup(() => jsonRes(session, 201));
+    expect(await api.createInstallSession('a/b')).toEqual(session);
+    await api.createInstallSession('s1', 300);
+    expect(calls[0]!.url).toBe('http://ca.test/v1/admin/servers/a%2Fb/install-sessions');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(calls[0]!.init.body).toBeUndefined();
+    expect(calls[1]!.url).toBe('http://ca.test/v1/admin/servers/s1/install-sessions');
+    expect(JSON.parse(calls[1]!.init.body as string)).toEqual({ ttl_seconds: 300 });
+    expect(calls[1]!.init.cache).toBe('no-store');
+  });
+
+  it('createInstallSession: 409/502 mang thông điệp của CA', async () => {
+    for (const status of [409, 502]) {
+      const { api } = setup(() => jsonRes({ error: 'thông điệp từ CA' }, status));
+      await expect(api.createInstallSession('s1')).rejects.toMatchObject({ status, message: 'thông điệp từ CA' });
+    }
+  });
 });

@@ -67,7 +67,7 @@ npm run build    # tsc --noEmit + vite build => dist/
 | Đường dẫn | Chức năng | Endpoint |
 | --- | --- | --- |
 | `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
-| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server | `GET/PUT/DELETE /v1/admin/servers/{id}`, `GET /v1/admin/grants` |
+| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
 | `/grants` | Ma trận account x chủ thể theo server; xem theo user/nhóm; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
 | `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt, thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
@@ -76,9 +76,19 @@ npm run build    # tsc --noEmit + vite build => dist/
 
 Ghi chú:
 
-- `/servers/:id` có khối "Cài đặt trên server": lệnh `curl -fsSL <VITE_CA_URL>/install.sh | sudo SSHTRUST_CLIENT_ID=<node_client> SSHTRUST_SERVER=<tên> SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret bash`
-  (kèm dry-run và gỡ cài đặt), dựng bởi `src/lib/installCommand.ts`. Giá trị chỉ nhận `[A-Za-z0-9._:-]`, lạ thì
-  không hiện lệnh; chưa có `node_client` thì báo cần đặt trước. Secret không qua portal (đặt vào file trên server).
+- `/servers/:id` có khối "Cài đặt trên server" (và hộp thoại ngay sau khi tạo server) với hai luồng, chọn theo
+  `GET /v1/admin/features` (`chooseInstallFlow` trong `src/lib/installSession.ts`):
+  - `install_sessions: true`: khối "Cài node" (`InstallSessionCard`). Nút "Tạo lệnh cài" gọi
+    `POST /v1/admin/servers/{id}/install-sessions` và hiện `command` (`curl -fsSL https://<ca>/i/<token> | sudo bash`)
+    kèm đồng hồ đếm ngược; hết hạn thì lệnh bị tô xám, nút sao chép bị vô hiệu, có "Tạo lệnh mới" (hủy lệnh cũ chưa
+    dùng). Lệnh dùng một lần, chạy bằng root, chỉ nằm trong bộ nhớ của component (không storage/URL/log); portal
+    không bao giờ thấy secret của node. Tạo server có bật "tự tạo client Keycloak" thì lệnh được tạo tự động và
+    `node_client_secret` không hiển thị. Lỗi 409/502 hiển thị thông điệp tiếng Việt của CA. Hạn dùng tính từ `ttl_seconds`
+    kể từ lúc nhận phản hồi (không phụ thuộc lệch đồng hồ); trình đọc màn hình chỉ được báo khi sắp hết hạn/hết hạn.
+  - `install_sessions` tắt: hướng dẫn 4 bước cũ, lệnh `curl -fsSL <public_url>/install.sh | sudo SSHTRUST_CLIENT_ID=<node_client> SSHTRUST_SERVER=<tên> SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret bash`
+    (kèm dry-run) dựng bởi `src/lib/installCommand.ts`, giá trị chỉ nhận `[A-Za-z0-9._:-]`, lạ thì không hiện lệnh;
+    chưa có `node_client` thì báo cần đặt trước; secret đặt vào file trên server, không qua portal.
+  - Cả hai luồng có mục "Gỡ cài đặt" (`--uninstall` từ `/install.sh`).
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,

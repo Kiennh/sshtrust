@@ -1,4 +1,4 @@
-// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.2.0). Đổi hợp đồng API => sửa ở đây.
+// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.2.1). Đổi hợp đồng API => sửa ở đây.
 
 export type Env = 'dev' | 'staging' | 'prod';
 export type DeviceStatus = 'pending' | 'active' | 'revoked';
@@ -30,6 +30,8 @@ export interface ServerRequest {
   description?: string;
   accounts?: string[];
   node_client?: string;
+  /** Chỉ POST: CA tự tạo client Keycloak (cần node_client khác rỗng). PUT không bao giờ gửi. */
+  provision_node_client?: boolean;
 }
 
 export interface Server {
@@ -43,6 +45,36 @@ export interface Server {
   node_client: string;
   created_at: string;
   updated_at: string;
+}
+
+/** POST /v1/admin/servers 201: node_client_secret chỉ có khi provision_node_client=true, hiện MỘT lần. */
+export interface ServerCreateResponse extends Server {
+  node_client_secret?: string;
+}
+
+export interface ServerDeleteResponse {
+  revoked_certs: number;
+  node_client_removed: boolean;
+  node_client_note?: string;
+}
+
+export interface Features {
+  node_client_provisioning: boolean;
+  /** Origin công khai của CA phục vụ /install.sh; vắng khi CA tắt cài node. */
+  public_url?: string;
+  /** true khi CA bật keycloak.provisioner và có public_url: dùng được lệnh cài một dòng (install-sessions). */
+  install_sessions?: boolean;
+}
+
+/**
+ * POST /v1/admin/servers/{id}/install-sessions 201. Chứa token dùng một lần trong `command`/`install_url`
+ * (no-store): chỉ giữ trong bộ nhớ của component, không lưu storage/URL/log.
+ */
+export interface InstallSession {
+  command: string;
+  install_url: string;
+  expires_at: string;
+  ttl_seconds: number;
 }
 
 export interface ServerUpdateResponse {

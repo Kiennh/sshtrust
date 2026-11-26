@@ -7,8 +7,8 @@ const SAFE_VALUE = /^[A-Za-z0-9._:-]{1,253}$/;
 const SAFE_URL = /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~-]+)*$/;
 
 export interface InstallCommandInput {
-  /** URL gốc của CA (cấu hình portal), có thể còn `/` cuối. */
-  caUrl: string;
+  /** Origin công khai của CA (`public_url` từ /v1/admin/features), có thể còn `/` cuối. */
+  publicUrl: string;
   /** Client Keycloak của node (`node_client` của server). */
   nodeClient: string;
   /** Tên server trong CA. */
@@ -18,7 +18,7 @@ export interface InstallCommandInput {
 
 export type InstallCommandResult =
   | { ok: true; install: string; dryRun: string; uninstall: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; field?: 'url' };
 
 /**
  * Dựng lệnh cài node chạy trên server SSH. Hàm thuần: giá trị nào ngoài tập ký tự an toàn
@@ -39,12 +39,12 @@ export function buildInstallCommand(input: InstallCommandInput): InstallCommandR
   if (!/^\/[A-Za-z0-9._/-]{1,200}$/.test(secretFile) || secretFile.includes('..')) {
     return { ok: false, error: 'Đường dẫn file secret không hợp lệ.' };
   }
-  const caUrl = input.caUrl.trim().replace(/\/+$/, '');
-  if (!SAFE_URL.test(caUrl)) {
-    return { ok: false, error: 'URL của CA (VITE_CA_URL) không hợp lệ hoặc chứa ký tự không an toàn cho dòng lệnh.' };
+  const publicUrl = input.publicUrl.trim().replace(/\/+$/, '');
+  if (!SAFE_URL.test(publicUrl)) {
+    return { ok: false, error: 'public_url của CA không hợp lệ hoặc chứa ký tự không an toàn cho dòng lệnh.', field: 'url' };
   }
 
-  const fetch = `curl -fsSL ${caUrl}/install.sh`;
+  const fetch = `curl -fsSL ${publicUrl}/install.sh`;
   const env = `SSHTRUST_CLIENT_ID=${nodeClient} SSHTRUST_SERVER=${input.serverName} SSHTRUST_CLIENT_SECRET_FILE=${secretFile}`;
   return {
     ok: true,
@@ -52,4 +52,10 @@ export function buildInstallCommand(input: InstallCommandInput): InstallCommandR
     dryRun: `${fetch} | sudo ${env} bash -s -- --dry-run`,
     uninstall: `${fetch} | sudo bash -s -- --uninstall`,
   };
+}
+
+/** Lệnh gỡ cài đặt chỉ cần URL của CA (không cần node_client); null nếu URL không an toàn. */
+export function buildUninstallCommand(publicUrl: string): string | null {
+  const url = publicUrl.trim().replace(/\/+$/, '');
+  return SAFE_URL.test(url) ? `curl -fsSL ${url}/install.sh | sudo bash -s -- --uninstall` : null;
 }
