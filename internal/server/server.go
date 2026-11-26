@@ -156,11 +156,15 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := authn.BearerToken(r)
 		if !ok {
+			s.Log.Debug("missing bearer token", "path", r.URL.Path, "method", r.Method, "remote", clientIP(r))
 			writeErr(w, http.StatusUnauthorized, "thiếu bearer token")
 			return
 		}
 		id, err := s.Tokens.Verify(r.Context(), raw)
 		if err != nil {
+			// Server-side only: the client gets a generic message.
+			s.Log.Warn("token rejected", "err", tokenErrString(err, raw),
+				"path", r.URL.Path, "method", r.Method, "remote", clientIP(r))
 			writeErr(w, http.StatusUnauthorized, "token không hợp lệ")
 			return
 		}
@@ -585,6 +589,24 @@ func toDeviceResponse(d *registry.Device) api.DeviceResponse {
 		ID: d.ID, Name: d.Name, Platform: string(d.Platform), KeyProtection: string(d.KeyProtection),
 		Attested: d.Attested, Status: string(d.Status), CreatedAt: d.CreatedAt, LastSeenAt: d.LastSeenAt,
 	}
+}
+
+// maxTokenErrLog caps the logged verification error: parts of it (issuer,
+// audience, alg) come from attacker-controlled token content.
+const maxTokenErrLog = 512
+
+// tokenErrString renders a token verification error for the server log.
+// go-oidc errors do not embed the raw JWT, but redact it defensively in case
+// a verifier implementation ever does, and truncate oversized messages.
+func tokenErrString(err error, raw string) string {
+	msg := err.Error()
+	if raw != "" {
+		msg = strings.ReplaceAll(msg, raw, "[redacted-token]")
+	}
+	if len(msg) > maxTokenErrLog {
+		msg = strings.ToValidUTF8(msg[:maxTokenErrLog], "") + "...(truncated)"
+	}
+	return msg
 }
 
 func clientIP(r *http.Request) string {
