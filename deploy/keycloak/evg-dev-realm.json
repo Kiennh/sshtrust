@@ -105,9 +105,32 @@
           "config": { "included.client.audience": "sshtrust-ca", "access.token.claim": "true", "id.token.claim": "false" }
         }
       ]
+    },
+    {
+      "clientId": "sshtrust-directory",
+      "name": "SSHTrust directory (service account, chi view-users)",
+      "description": "Thu muc nguoi dung cho CA (keycloak.directory). Khong co secret trong file nay: Keycloak tu sinh, lay o tab Credentials roi dat DIRECTORY_CLIENT_SECRET trong .env. Service account chi co realm-management/view-users",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "attributes": { "access.token.lifespan": "300" },
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": []
     }
   ],
   "users": [
+    {
+      "username": "service-account-sshtrust-directory",
+      "enabled": true,
+      "serviceAccountClientId": "sshtrust-directory",
+      "realmRoles": [],
+      "clientRoles": { "realm-management": ["view-users"] }
+    },
     {
       "username": "kien",
       "enabled": true,

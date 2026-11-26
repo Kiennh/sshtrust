@@ -77,7 +77,8 @@ migrate:
 	$(COMPOSE) up -d --wait postgres
 	$(COMPOSE) exec -T postgres sshtrust-migrate
 
-# Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). Mục `seed` (server/grant dev, đòi
+# Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). Thêm keycloak.provisioner /
+# keycloak.directory khi .env đặt PROVISIONER_* / DIRECTORY_* (mỗi cặp: cả hai hoặc bỏ trống cả hai). Mục `seed` (server/grant dev, đòi
 # seed.enabled: true) bị CẮT BỎ: với Keycloak thật không có dữ liệu mẫu dev; tạo server/grant qua API admin.
 real-config:
 	@set -e; \
@@ -111,6 +112,16 @@ real-config:
 	  mkdir -p deploy/dev-secrets; \
 	  ( umask 077; printf '%s' "$$psec" > deploy/dev-secrets/keycloak-provisioner.secret ); \
 	fi; \
+	did="$${DIRECTORY_CLIENT_ID:-}"; dsec="$${DIRECTORY_CLIENT_SECRET:-}"; \
+	if [ -n "$$did" ] || [ -n "$$dsec" ]; then \
+	  { [ -n "$$did" ] && [ -n "$$dsec" ]; } || { echo "DIRECTORY_CLIENT_ID và DIRECTORY_CLIENT_SECRET phải đặt cùng nhau (hoặc bỏ trống cả hai)."; exit 1; }; \
+	  echo "$$did" | grep -q -E '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$$' || { echo "DIRECTORY_CLIENT_ID không hợp lệ (chữ, số, . _ -)."; exit 1; }; \
+	  [ "$$did" != "$$aud" ] || { echo "DIRECTORY_CLIENT_ID không được trùng audience ($$aud)."; exit 1; }; \
+	  [ "$$did" != "$$pid" ] || { echo "DIRECTORY_CLIENT_ID không được trùng PROVISIONER_CLIENT_ID: dùng client riêng chỉ có view-users."; exit 1; }; \
+	  [ "$$dsec" != "$$psec" ] || { echo "DIRECTORY_CLIENT_SECRET không được trùng PROVISIONER_CLIENT_SECRET (hai client khác nhau, hai secret khác nhau)."; exit 1; }; \
+	  mkdir -p deploy/dev-secrets; \
+	  ( umask 077; printf '%s' "$$dsec" > deploy/dev-secrets/keycloak-directory.secret ); \
+	fi; \
 	mkdir -p deploy/.generated; \
 	sed -e "s|^  issuer: .*|  issuer: \"$$KEYCLOAK_ISSUER\"|" \
 	    -e "s|^cors_origins: \[\([^]]*\)\].*|cors_origins: [\1$$corsx]|" \
@@ -119,7 +130,7 @@ real-config:
 	    -e "s|^admin_group: [^ #]*|admin_group: \"$$adm\"|" \
 	    -e "s|^  group_prefix: .*|  group_prefix: \"$$pfx\"|" \
 	    configs/ca.dev.yaml \
-	  | awk -v pid="$$pid" '/^seed:/ { skip = 1; next } skip && /^[^ \t#]/ { skip = 0 } !skip { print } !skip && pid != "" && /^  audience:/ { print "  provisioner:"; print "    client_id: \"" pid "\""; print "    client_secret_file: /secrets/keycloak-provisioner.secret" }' \
+	  | awk -v pid="$$pid" -v did="$$did" '/^seed:/ { skip = 1; next } skip && /^[^ \t#]/ { skip = 0 } !skip { print } !skip && /^  audience:/ { if (pid != "") { print "  provisioner:"; print "    client_id: \"" pid "\""; print "    client_secret_file: /secrets/keycloak-provisioner.secret" } if (did != "") { print "  directory:"; print "    client_id: \"" did "\""; print "    client_secret_file: /secrets/keycloak-directory.secret" } }' \
 	  > deploy/.generated/ca.yaml.tmp; \
 	if grep -q -E '^[[:space:]]*(seed:|servers:|grants:|enabled: true)' deploy/.generated/ca.yaml.tmp; then \
 	  echo "ca.yaml sinh ra vẫn còn mục seed dev; dừng (không ghi deploy/.generated/ca.yaml)."; exit 1; fi; \

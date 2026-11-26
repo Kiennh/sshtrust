@@ -2,6 +2,8 @@
 listen: ":8443"
 
 keycloak:
+  # keycloak.provisioner / keycloak.directory KHÔNG khai ở đây: `make real-config` chèn vào deploy/.generated/ca.yaml
+  # khi .env đặt PROVISIONER_* / DIRECTORY_* (xem .env.example).
   issuer: "http://keycloak:8080/realms/evg-dev"   # prod: realm công ty (xem configs/ca.prod.example.yaml)
   audience: "sshtrust-ca"
 

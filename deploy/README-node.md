@@ -247,6 +247,52 @@ keycloak:
 - Keycloak/provisioner lỗi: thao tác trả lỗi, không ảnh hưởng node đang chạy (node chỉ dùng client riêng của nó).
 - Dev: `PROVISIONER_CLIENT_ID` và `PROVISIONER_CLIENT_SECRET` trong `.env` (cả hai hoặc bỏ trống cả hai); `make up` ghi `deploy/dev-secrets/keycloak-provisioner.secret` và thêm `keycloak.provisioner` vào `ca.yaml` sinh ra. Realm mẫu `deploy/keycloak/evg-dev-realm.json` không chứa client này (không đặt secret cứng); tạo tay theo các bước trên.
 
+## Thư mục người dùng Keycloak (tùy chọn)
+
+Mặc định **TẮT**. Khi bật `keycloak.directory`, admin portal tìm người dùng Keycloak khi thêm quyền (grant), và `POST /v1/admin/grants` cho subject kiểu user kiểm tra `username` có tồn tại (và đang bật) trên Keycloak trước khi tạo grant. Keycloak lỗi thì CA từ chối (fail-closed, 502), không tạo grant. Tắt thì CA chỉ kiểm tra định dạng username như trước.
+
+CA chỉ gọi hai endpoint Keycloak Admin API: `GET /admin/realms/<realm>/users?search=...` (tìm) và `GET /admin/realms/<realm>/users?username=...&exact=true` (kiểm tra khi tạo grant).
+
+**Khác với provisioner:** `keycloak.provisioner` (manage-clients, tạo/xóa client của node) và `keycloak.directory` (view-users, chỉ đọc danh sách người dùng) là hai client, hai secret, hai file **riêng**. CA từ chối khởi động nếu `directory.client_id` trùng `keycloak.audience` hoặc `provisioner.client_id`, hoặc hai `client_secret_file` trùng nhau. Không dùng provisioner (quá rộng) hay `sshtrust-ca` cho việc tra cứu.
+
+### Thiết lập client directory trong Keycloak
+
+1. Realm (realm của `keycloak.issuer`) > Clients > Create client: Client ID `sshtrust-directory` (khác `keycloak.audience` và client provisioner), **Client authentication = On** (confidential).
+2. Authentication flow: chỉ bật **Service accounts roles**; tắt Standard flow, Direct access grants, Implicit flow.
+3. Tab Service accounts roles > Assign role > lọc theo clients > `realm-management` > chọn **`view-users`** và không gì khác (không `manage-users`, `manage-clients`, `realm-admin`). Trong Keycloak `view-users` đã gồm `query-users`; nếu bản Keycloak của bạn trả 403 ở `GET /users?search=` thì kiểm tra lại role đã gán cho đúng service account (đừng nâng lên `manage-users`).
+4. Tab Credentials: sao chép Client secret vào file riêng, quyền 0600, rồi mount vào container/pod CA:
+
+```sh
+install -m 0600 -o root -g root /dev/null /etc/sshtrust/keycloak-directory.secret
+printf '%s' '<secret>' > /etc/sshtrust/keycloak-directory.secret
+```
+
+   (CA chạy bằng user không phải root thì đặt chủ file là user đó, vẫn 0600; hoặc dùng Secret của Kubernetes/Docker secret mount.) CA đọc lại file mỗi lần lấy token, nên xoay secret chỉ cần ghi đè file.
+5. Trong cấu hình CA (xem `configs/ca.prod.example.yaml`), bỏ comment:
+
+```yaml
+keycloak:
+  directory:
+    client_id: "sshtrust-directory"
+    client_secret_file: /etc/sshtrust/keycloak-directory.secret
+```
+
+   Cần cả hai khóa (hoặc bỏ cả hai để tắt), `client_secret_file` là đường dẫn tuyệt đối, `keycloak.issuer` phải là https (http chỉ với loopback). `${ENV}` được mở rộng trong hai khóa này. Khởi động lại CA để áp dụng.
+6. Kiểm tra: mở admin portal > thêm quyền cho user > gõ ≥2 ký tự, danh sách gợi ý hiện ra; thử grant cho username không tồn tại phải bị từ chối.
+
+**Tắt:** xóa (hoặc comment) khối `keycloak.directory`, khởi động lại CA; có thể xóa client `sshtrust-directory` và file secret trên Keycloak/server.
+
+### Rủi ro và giới hạn
+
+- `view-users` cho phép **liệt kê và đọc thông tin người dùng của cả realm** (username, email, tên...). Ai chiếm được secret directory hoặc CA là đọc được danh sách đó. Khuyến nghị: đặt SSHTrust trong **realm riêng**, secret chỉ ở file 0600, theo dõi log đăng nhập của service account này trên Keycloak.
+- Phía CA đã giới hạn: từ khóa tìm kiếm tối thiểu 2 ký tự, tối đa 20 kết quả, 60 lần/phút cho mỗi admin; chỉ admin (nhóm `admin_group`) gọi được. Đây là giảm thiểu phía CA, không thay thế việc giới hạn quyền ở Keycloak.
+- Reverse proxy/log tập trung không nên ghi response body của endpoint tìm người dùng của admin (chứa thông tin người dùng).
+- Keycloak không phản hồi hoặc client directory bị từ chối: tìm kiếm trả lỗi và tạo grant user bị từ chối; không ảnh hưởng node, chứng chỉ đã cấp hay grant đã có.
+
+**Mức kiểm chứng:** các bước và danh sách role ở trên **đọc từ mã** (`internal/config`, `internal/keycloakadmin`, fake Keycloak trong `kctest`) và từ hành vi Keycloak đã biết, **chưa kiểm chứng trên Keycloak thật**; chưa chạy `make up` với Docker cho tính năng này.
+
+**Dev:** `DIRECTORY_CLIENT_ID` và `DIRECTORY_CLIENT_SECRET` trong `.env` (cả hai hoặc bỏ trống cả hai; secret phải khác `PROVISIONER_CLIENT_SECRET`, id khác `PROVISIONER_CLIENT_ID` và `CA_AUDIENCE`); `make up` ghi `deploy/dev-secrets/keycloak-directory.secret` (0600, bị `.gitignore`) và thêm `keycloak.directory` vào `deploy/.generated/ca.yaml` (thư mục `deploy/dev-secrets` đã được mount vào CA ở `/secrets`). Realm mẫu `deploy/keycloak/evg-dev-realm.json` có sẵn client `sshtrust-directory` và service account chỉ với `view-users` nhưng **không có secret**: sau khi import, lấy secret ở tab Credentials rồi đặt vào `.env`.
+
 ## Quyền file
 
 | Đường dẫn | Chủ / quyền | Ghi chú |
