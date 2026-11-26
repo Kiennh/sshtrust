@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients dev-keys up down clean
+.PHONY: all build test lint clients dev-keys up up-real down clean
 
 all: test build
 
@@ -33,8 +33,37 @@ dev-keys:
 up: dev-keys
 	docker compose -f deploy/docker-compose.yml up -d --build
 
+# Dev với Keycloak THẬT (đọc .env) + tùy chọn Cloudflare Tunnel.
+#   make up-real              # named tunnel nếu CLOUDFLARE_TUNNEL_TOKEN có giá trị
+#   make up-real TUNNEL=quick # quick tunnel (URL trycloudflare đổi mỗi lần chạy)
+REAL_COMPOSE := docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.real.yml
+up-real: dev-keys
+	@set -e; \
+	test -f .env || { echo "Thiếu file .env: chạy 'cp .env.example .env' rồi điền giá trị."; exit 1; }; \
+	set -a; . ./.env; set +a; \
+	[ -n "$$KEYCLOAK_ISSUER" ] || { echo "Thiếu KEYCLOAK_ISSUER trong .env (dạng https://<sso>/realms/<realm>)."; exit 1; }; \
+	[ -n "$$IOS_CLIENT_ID" ] || { echo "Thiếu IOS_CLIENT_ID trong .env."; exit 1; }; \
+	case "$$KEYCLOAK_ISSUER" in https://*) ;; *) echo "KEYCLOAK_ISSUER phải bắt đầu bằng https://"; exit 1;; esac; \
+	aud="$${CA_AUDIENCE:-sshtrust-ca}"; adm="$${ADMIN_GROUP:-/sshtrust/admins}"; pfx="$${GROUP_PREFIX:-/ssh/}"; \
+	for v in "$$KEYCLOAK_ISSUER" "$$aud" "$$adm" "$$pfx"; do \
+	  case "$$v" in *'"'*|*'|'*|*'&'*|*'\'*) echo "Giá trị trong .env chứa ký tự không hợp lệ (dấu nháy kép, |, & hoặc \\)."; exit 1;; esac; done; \
+	mkdir -p deploy/.generated; \
+	sed -e "s|^  issuer: .*|  issuer: \"$$KEYCLOAK_ISSUER\"|" \
+	    -e "s|^  audience: .*|  audience: \"$$aud\"|" \
+	    -e "s|^admin_group: [^ #]*|admin_group: \"$$adm\"|" \
+	    -e "s|^  group_prefix: .*|  group_prefix: \"$$pfx\"|" \
+	    configs/ca.dev.yaml > deploy/.generated/ca.yaml; \
+	if [ "$(TUNNEL)" = "quick" ]; then \
+	  $(REAL_COMPOSE) --profile tunnel-quick up -d --build postgres ca cloudflared-quick; \
+	  echo "URL quick tunnel (đổi mỗi lần chạy): docker compose -f deploy/docker-compose.yml logs cloudflared-quick | grep trycloudflare"; \
+	elif [ -n "$$CLOUDFLARE_TUNNEL_TOKEN" ]; then \
+	  $(REAL_COMPOSE) --profile tunnel up -d --build postgres ca cloudflared; \
+	else \
+	  $(REAL_COMPOSE) up -d --build postgres ca; \
+	fi
+
 down:
-	docker compose -f deploy/docker-compose.yml down -v
+	docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.real.yml --profile tunnel --profile tunnel-quick down -v
 
 clean:
 	rm -rf $(BIN)

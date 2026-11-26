@@ -66,3 +66,24 @@ services:
       SSHTRUST_AUTH_LOG: /var/log/auth.log
     depends_on: [ca, keycloak]
     ports: ["127.0.0.1:2222:22"]
+
+  # Cloudflare Tunnel (named tunnel): phơi CA ra internet qua HTTPS. Chỉ chạy khi có --profile tunnel.
+  # Token lấy từ .env (CLOUDFLARE_TUNNEL_TOKEN), KHÔNG ghi vào repo. Public Hostname cấu hình ở
+  # dashboard Cloudflare phải trỏ tới service http://ca:8443. Xem deploy/README-tunnel.md.
+  cloudflared:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: ["tunnel"]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [ca]
+    restart: unless-stopped
+
+  # Quick tunnel (không cần tài khoản): URL https://<ngẫu-nhiên>.trycloudflare.com in ra log
+  # (`docker compose logs cloudflared-quick`). URL ĐỔI MỖI LẦN CHẠY: app phải nhập lại CA URL.
+  cloudflared-quick:
+    image: cloudflare/cloudflared:2025.11.1
+    profiles: ["tunnel-quick"]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://ca:8443"]
+    depends_on: [ca]
+    restart: unless-stopped
