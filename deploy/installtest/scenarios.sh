@@ -364,6 +364,49 @@ s_m1q_include_with_spaces() {
   expect "unbalanced quote: blocked as incomplete" test $rc != 0
   expect "says why" has /tmp/out 'dấu nháy không cân'
 }
+# ---- L-3: -o/-f from the unit's start command or EnvironmentFile
+unit_show() { # unit_show <argv> [environment-file]
+  {
+    printf 'ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd %s ; ignore_errors=no ; start_time=[n/a] }\n' "$1"
+    [ -z "${2:-}" ] || printf 'EnvironmentFiles=%s (ignore_errors=yes)\n' "$2"
+  } >/srv/unit_show
+}
+s_l3_env_o_blocks() {
+  printf '# options\nSSHD_OPTS="-o RevokedKeys=none"\n' >/etc/default/ssh
+  unit_show '-D $SSHD_OPTS' /etc/default/ssh
+  cp /etc/ssh/sshd_config /srv/sshd_config.cur
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "-o RevokedKeys from an EnvironmentFile blocks" test $rc != 0
+  expect "explains command-line -o beats config" has /tmp/out 'Tùy chọn dòng lệnh THẮNG'
+  untouched
+  SSHTRUST_FORCE=1 install_env >/tmp/out 2>&1; rc=$?
+  expect "FORCE proceeds" test $rc = 0
+}
+s_l3_exec_o_blocks() {
+  unit_show '-D -oTrustedUserCAKeys=/etc/ssh/other.pub'
+  cp /etc/ssh/sshd_config /srv/sshd_config.cur
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "-oTrustedUserCAKeys in ExecStart blocks" test $rc != 0
+  untouched
+}
+s_l3_exec_f_blocks() {
+  unit_show '-D -f /etc/ssh/other_sshd_config'
+  cp /etc/ssh/sshd_config /srv/sshd_config.cur
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "-f another config blocks" test $rc != 0
+  expect "names the file" has /tmp/out '/etc/ssh/other_sshd_config'
+  untouched
+  unit_show '-D -f /etc/ssh/sshd_config'
+  install_env >/tmp/out 2>&1; rc=$?
+  expect "-f pointing at the normal config is fine" test $rc = 0
+}
+s_l3_env_harmless_o_warns() {
+  printf 'OPTIONS="-o LogLevel=DEBUG"\n' >/etc/sysconfig-sshd
+  unit_show '-D $OPTIONS' /etc/sysconfig-sshd
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "harmless -o does not block" test $rc = 0
+  expect "but warns that sshd -T cannot see it" has /tmp/out "'sshd -T' không thấy"
+}
 # ---- M-b: stale drop-ins would start to apply once the Include is inserted
 s_mb_stale_dropin() {
   grep -v '^Include' /srv/sshd_config.pristine >/etc/ssh/sshd_config

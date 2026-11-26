@@ -732,6 +732,53 @@ EOF
     return "$partial"
   }
 
+  # L-3: sshd can get -o/-f from outside the config file (ExecStart, an EnvironmentFile such as
+  # /etc/default/ssh SSHD_OPTS or /etc/sysconfig/sshd OPTIONS). Command-line -o beats every config
+  # file, and 'sshd -T' (run without those options) does not show it. Read the unit's start command
+  # and its environment files. -o naming one of the three directives, or -f pointing at another
+  # config file, is a blocking finding (counts into the caller's `conflicts`); any other -o only warns.
+  check_sshd_cmdline_options() {
+    have systemctl || return 0
+    local show text='' ef envf tok expect_f=0 has_o=0 has_f=0 fpath='' low
+    show=$(systemctl show -p ExecStart -p EnvironmentFiles -p Environment "$SSHD_UNIT" 2>/dev/null) || return 0
+    [ -n "$show" ] || return 0
+    text=$(printf '%s\n' "$show" | sed -n -E 's/^ExecStart=.*argv\[\]=([^;]*) ;.*/\1/p; s/^Environment=(.*)/\1/p')
+    while IFS= read -r ef; do
+      envf=${ef#EnvironmentFiles=}
+      envf=${envf%% *}
+      [ -n "$envf" ] || continue
+      envf=${envf#-}
+      if [ -r "$envf" ]; then text="$text $(grep -v '^[[:space:]]*#' "$envf" 2>/dev/null | tr '\n' ' ')"; fi
+    done < <(printf '%s\n' "$show" | grep '^EnvironmentFiles=' || true)
+    text=${text//[\"\']/ }
+    set -f
+    for tok in $text; do
+      if [ "$expect_f" = 1 ]; then fpath=$tok; expect_f=0; continue; fi
+      case $tok in
+        -f) has_f=1; expect_f=1 ;;
+        -f?*) has_f=1; fpath=${tok#-f} ;;
+        -o | -o?*) has_o=1 ;;
+      esac
+    done
+    set +f
+    low=${text,,}
+    if [ "$has_o" = 1 ]; then
+      case $low in
+        *revokedkeys* | *trustedusercakeys* | *authorizedprincipalsfile*)
+          conflicts=$((conflicts + 1))
+          warn "Unit $SSHD_UNIT khởi động sshd với -o đặt RevokedKeys/TrustedUserCAKeys/AuthorizedPrincipalsFile (ExecStart hoặc EnvironmentFile như /etc/default/ssh, /etc/sysconfig/sshd). Tùy chọn dòng lệnh THẮNG mọi file cấu hình, nên drop-in sshtrust sẽ không có tác dụng (KRL có thể bị vô hiệu). Xóa -o đó (hoặc chuyển vào cấu hình) rồi chạy lại."
+          ;;
+        *)
+          warn "Unit $SSHD_UNIT khởi động sshd với tùy chọn -o ngoài file cấu hình (ExecStart/EnvironmentFile). 'sshd -T' không thấy chúng; hãy tự kiểm chúng không đụng tới RevokedKeys/TrustedUserCAKeys/AuthorizedPrincipalsFile."
+          ;;
+      esac
+    fi
+    if [ "$has_f" = 1 ] && [ "$fpath" != "$SSHD_CONFIG" ]; then
+      conflicts=$((conflicts + 1))
+      warn "Unit $SSHD_UNIT khởi động sshd với -f ${fpath:-?}: sshd KHÔNG đọc $SSHD_CONFIG nên drop-in sshtrust và mọi kiểm tra ở đây đều áp lên sai file. Sửa unit/EnvironmentFile hoặc cài tay."
+    fi
+  }
+
   needs_include() { ! grep -Eiq '^[[:space:]]*Include[[:space:]].*sshd_config\.d' "$SSHD_CONFIG"; }
 
   # M1: sshd keeps the FIRST value of these single-valued directives and our drop-in is read first
@@ -773,6 +820,7 @@ EOF
       printf '%s' "$SCAN_INCOMPLETE" | sed 's/^/    | /' >&2
       printf '    Rút gọn/sửa các dòng Include đó (sshd cho tối đa 16 tầng) rồi chạy lại.\n' >&2
     fi
+    check_sshd_cmdline_options
     # A sshd_config without the Include would start reading stale files in sshd_config.d once we add it.
     if needs_include; then
       local stale='' pth

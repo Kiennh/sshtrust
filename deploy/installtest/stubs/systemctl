@@ -3,6 +3,7 @@
 echo "systemctl $*" >>/var/log/fake-systemctl.log
 case $1 in
   reload) [ ! -e /srv/reload_fail ] || { echo "Job for ssh.service failed." >&2; exit 1; } ;;
+  show) [ ! -f /srv/unit_show ] || cat /srv/unit_show; exit 0 ;;
   --version) echo "systemd 252 (252.22-1)"; exit 0 ;;
   cat) exit 0 ;;
   is-active)
