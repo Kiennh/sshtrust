@@ -44,7 +44,7 @@ func main() {
 
 	dir := stateDir()
 	cfg := loadConfig(dir)
-	login := &agent.Login{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Dir: dir, Out: func(f string, a ...any) { fmt.Printf(f, a...) }}
+	login := &agent.Login{Issuer: cfg.Issuer, ClientID: cfg.ClientID, Dir: dir, Store: agent.DefaultTokenStore(dir), Out: func(f string, a ...any) { fmt.Printf(f, a...) }}
 	ks := &agent.SoftwareKeyStore{Dir: dir}
 	ca := &agent.CAClient{BaseURL: strings.TrimRight(cfg.CAURL, "/")}
 
@@ -70,7 +70,9 @@ func main() {
 	case "status":
 		err = cmdStatus(ctx, cfg, login, ca, ks)
 	case "logout":
-		err = login.Logout()
+		if err = login.Logout(); err == nil {
+			fmt.Println("Đã đăng xuất.")
+		}
 	case "version":
 		fmt.Println(version)
 	default:

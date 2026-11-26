@@ -1,0 +1,105 @@
+package agent
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync"
+	"testing"
+)
+
+// fakeOIDC is a minimal Keycloak stand-in: discovery, authorize (auto-approves
+// and redirects back), token (authorization_code with PKCE, refresh_token,
+// device_code) and device authorization.
+type fakeOIDC struct {
+	*httptest.Server
+
+	mu         sync.Mutex
+	challenge  string // PKCE challenge seen at /auth
+	refreshes  int
+	revoked    bool // refresh tokens are rejected
+	tokenCalls []url.Values
+}
+
+func newFakeOIDC(t *testing.T) *fakeOIDC {
+	t.Helper()
+	f := &fakeOIDC{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                        f.URL,
+			"authorization_endpoint":        f.URL + "/auth",
+			"token_endpoint":                f.URL + "/token",
+			"device_authorization_endpoint": f.URL + "/device",
+			"jwks_uri":                      f.URL + "/jwks",
+		})
+	})
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		f.mu.Lock()
+		f.challenge = q.Get("code_challenge")
+		f.mu.Unlock()
+		if q.Get("code_challenge_method") != "S256" {
+			http.Error(w, "PKCE S256 required", http.StatusBadRequest)
+			return
+		}
+		cb, _ := url.Parse(q.Get("redirect_uri"))
+		cq := cb.Query()
+		cq.Set("code", "code-1")
+		cq.Set("state", q.Get("state"))
+		cb.RawQuery = cq.Encode()
+		http.Redirect(w, r, cb.String(), http.StatusFound)
+	})
+	mux.HandleFunc("/device", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"device_code": "dev-1", "user_code": "ABCD-EFGH", "verification_uri": f.URL + "/activate",
+			"expires_in": 60, "interval": 1,
+		})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.tokenCalls = append(f.tokenCalls, r.PostForm)
+		fail := func(code, desc string) {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": desc})
+		}
+		ok := func(access, refresh string) {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{
+				"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300,
+			})
+		}
+		switch r.PostForm.Get("grant_type") {
+		case "authorization_code":
+			sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+			if base64.RawURLEncoding.EncodeToString(sum[:]) != f.challenge || r.PostForm.Get("code") != "code-1" {
+				fail("invalid_grant", "bad code or PKCE verifier")
+				return
+			}
+			ok("access-1", "refresh-1")
+		case "refresh_token":
+			if f.revoked || r.PostForm.Get("refresh_token") != "refresh-1" {
+				fail("invalid_grant", "Token is not active")
+				return
+			}
+			f.refreshes++
+			ok("access-refreshed", "refresh-1")
+		case "urn:ietf:params:oauth:grant-type:device_code":
+			if r.PostForm.Get("device_code") != "dev-1" {
+				fail("invalid_grant", "bad device code")
+				return
+			}
+			ok("access-dev", "refresh-1")
+		default:
+			fail("unsupported_grant_type", "")
+		}
+	})
+	f.Server = httptest.NewServer(mux)
+	t.Cleanup(f.Close)
+	return f
+}

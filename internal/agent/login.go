@@ -4,14 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -23,9 +20,19 @@ import (
 type Login struct {
 	Issuer   string
 	ClientID string
-	Dir      string // token cache dir (~/.sshtrust)
+	Dir      string // state dir (~/.sshtrust); used when Store is nil
+	Store    TokenStore
 	Scopes   []string
 	Out      func(format string, a ...any)
+	// OpenURL opens the login page; defaults to the OS browser.
+	OpenURL func(url string)
+}
+
+func (l *Login) store() TokenStore {
+	if l.Store != nil {
+		return l.Store
+	}
+	return FileTokenStore{Dir: l.Dir}
 }
 
 func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, error) {
@@ -60,23 +67,33 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 			return
 		}
 		if r.URL.Query().Get("state") != state {
-			errCh <- errors.New("state mismatch")
+			// Do not abort the login: a stray local request must not be able
+			// to cancel the real flow.
 			http.Error(w, "state mismatch", http.StatusBadRequest)
 			return
 		}
 		if e := r.URL.Query().Get("error"); e != "" {
-			errCh <- fmt.Errorf("keycloak: %s", e)
 			http.Error(w, e, http.StatusBadRequest)
+			trySend(errCh, fmt.Errorf("keycloak: %s", e))
+			return
+		}
+		code := r.URL.Query().Get("code")
+		if code == "" {
+			http.Error(w, "missing code", http.StatusBadRequest)
 			return
 		}
 		fmt.Fprintln(w, "SSHTrust: đăng nhập thành công, bạn có thể đóng cửa sổ này.")
-		codeCh <- r.URL.Query().Get("code")
+		trySend(codeCh, code)
 	})}
 	go srv.Serve(ln)
 	defer srv.Close()
 
 	l.Out("Mở trình duyệt để đăng nhập:\n  %s\n", url)
-	openBrowser(url)
+	if l.OpenURL != nil {
+		l.OpenURL(url)
+	} else {
+		openBrowser(url)
+	}
 
 	select {
 	case code := <-codeCh:
@@ -111,9 +128,12 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 
 // Token returns a valid access token, refreshing from the cache when possible.
 func (l *Login) Token(ctx context.Context) (string, error) {
-	tok, err := l.load()
+	tok, err := l.store().Load()
 	if err != nil {
-		return "", errors.New("chưa đăng nhập — chạy `sshtrust login`")
+		if errors.Is(err, ErrNoToken) {
+			return "", errors.New("chưa đăng nhập — chạy `sshtrust login`")
+		}
+		return "", fmt.Errorf("đọc token đã lưu: %w", err)
 	}
 	cfg, err := l.oauth(ctx, "")
 	if err != nil {
@@ -123,31 +143,26 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("phiên hết hạn, chạy lại `sshtrust login`: %w", err)
 	}
-	if fresh.AccessToken != tok.AccessToken {
-		_ = l.Save(fresh)
+	if fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken {
+		if err := l.Save(fresh); err != nil {
+			// Still usable for this invocation; the next one will refresh again.
+			l.Out("cảnh báo: không lưu được token mới: %v\n", err)
+		}
 	}
 	return fresh.AccessToken, nil
 }
 
-// Save caches tokens with 0600 permissions.
-// TODO(phase 2): move refresh token to OS keychain (Keychain, DPAPI, libsecret).
-func (l *Login) Save(t *oauth2.Token) error {
-	if err := os.MkdirAll(l.Dir, 0o700); err != nil {
-		return err
-	}
-	b, _ := json.Marshal(t)
-	return os.WriteFile(filepath.Join(l.Dir, "token.json"), b, 0o600)
-}
+// Save caches the token in the configured store (Keychain on macOS).
+func (l *Login) Save(t *oauth2.Token) error { return l.store().Save(t) }
 
-func (l *Login) Logout() error { return os.Remove(filepath.Join(l.Dir, "token.json")) }
+// Logout removes the cached token everywhere it may live. Idempotent.
+func (l *Login) Logout() error { return l.store().Delete() }
 
-func (l *Login) load() (*oauth2.Token, error) {
-	b, err := os.ReadFile(filepath.Join(l.Dir, "token.json"))
-	if err != nil {
-		return nil, err
+func trySend[T any](ch chan T, v T) {
+	select {
+	case ch <- v:
+	default:
 	}
-	var t oauth2.Token
-	return &t, json.Unmarshal(b, &t)
 }
 
 func randString() string {

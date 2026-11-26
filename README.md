@@ -48,6 +48,15 @@ bin/sshtrust cert
 ssh -p 2222 ubuntu-dev@localhost
 ```
 
+## Client macOS
+
+- Token Keycloak lưu trong **Keychain đăng nhập** (item `sshtrust`, qua `/usr/bin/security`, không cần cgo hay ký mã). Nếu Keychain không dùng được (khóa, phiên SSH, CI) thì tự rơi về `~/.sshtrust/token.json` (0600). `sshtrust logout` xóa cả hai.
+- `enroll` gửi phiên bản macOS (`sw_vers`) và số serial phần cứng (`ioreg`) cho CA.
+- Chứng chỉ được nạp vào `ssh-agent` của launchd (`SSH_AUTH_SOCK`) kèm thời hạn bằng thời hạn chứng chỉ; đồng thời ghi `~/.sshtrust/id_ecdsa-cert.pub` cho `ssh -i`.
+- Khóa vẫn là **phần mềm** (`key_protection: software`, TTL bị giới hạn bởi `policy.software_key_*`). Secure Enclave chưa có — xem mục dưới.
+
+Secure Enclave cần binary ký bằng Apple Developer ID + entitlement `keychain-access-groups` (một CLI trần sẽ nhận `errSecMissingEntitlement`), nên thuộc giai đoạn 2 cùng với đóng gói `.app`/notarize.
+
 ## Phát triển
 
 ```bash

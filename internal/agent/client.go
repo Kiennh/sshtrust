@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -65,7 +66,7 @@ func (c *CAClient) Enroll(ctx context.Context, token string, ks KeyStore, name s
 		return nil, err
 	}
 	req := api.EnrollRequest{
-		Name: name, Platform: platform(), OSVersion: runtime.GOOS + "/" + runtime.GOARCH,
+		Name: name, Platform: platform(), OSVersion: osVersion(), Serial: serialNumber(),
 		DevicePublicKey: string(ssh.MarshalAuthorizedKey(dev.PublicKey())),
 		KeyProtection:   ks.Protection(), Timestamp: ts, Proof: proof,
 		// Attestation: filled by hardware keystores in phase 2.
@@ -129,7 +130,11 @@ func InstallCert(keyPath string, raw any, cert *ssh.Certificate) (agentLoaded bo
 		return false, nil
 	}
 	defer conn.Close()
-	life := uint32(time.Until(time.Unix(int64(cert.ValidBefore), 0)).Seconds())
+	remaining := time.Until(time.Unix(int64(cert.ValidBefore), 0))
+	if remaining <= 0 {
+		return false, errors.New("certificate already expired")
+	}
+	life := uint32(remaining.Seconds())
 	err = sshagent.NewClient(conn).Add(sshagent.AddedKey{
 		PrivateKey: raw, Certificate: cert, LifetimeSecs: life, Comment: cert.KeyId,
 	})
