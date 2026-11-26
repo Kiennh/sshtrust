@@ -1,5 +1,8 @@
 // Package kctest is an in-memory fake of the Keycloak token endpoint and the
-// client part of the Admin REST API, for tests only.
+// client and user parts of the Admin REST API, for tests only.
+//
+// Least privilege is modelled: the provisioner token only works on /clients
+// and the directory token only on GET /users (403 otherwise).
 package kctest
 
 import (
@@ -8,6 +11,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -16,8 +21,21 @@ const (
 	Realm          = "corp"
 	ProvisionerID  = "sshtrust-provisioner"
 	ProvisionerKey = "provisioner-secret-value"
+	DirectoryID    = "sshtrust-directory"
+	DirectoryKey   = "directory-secret-value"
 	adminToken     = "fake-admin-token"
+	directoryToken = "fake-directory-token"
 )
+
+// User is a stored user (subset of UserRepresentation).
+type User struct {
+	ID        string `json:"id"`
+	Username  string `json:"username"`
+	FirstName string `json:"firstName,omitempty"`
+	LastName  string `json:"lastName,omitempty"`
+	Email     string `json:"email,omitempty"`
+	Enabled   bool   `json:"enabled"`
+}
 
 // Client is a stored client representation (subset).
 type Client struct {
@@ -65,6 +83,17 @@ type Fake struct {
 	Deleted     []string // clientIds deleted
 	SecretCalls int
 	RotateCalls int
+
+	// Users: the realm's users. UserQueries records the raw query of every
+	// GET /users; FailUsers answers it with 500; UsersBody, if set, is
+	// returned verbatim (status 200) instead of the matching users.
+	Users       []User
+	UserQueries []string
+	FailUsers   bool
+	UsersBody   string
+	// UsersStatus, if non-zero, is the status of GET /users (body
+	// "{\"error\":\"leaky-detail\"}").
+	UsersStatus int
 }
 
 func New() *Fake {
@@ -86,6 +115,16 @@ func (f *Fake) Add(clientID string, attrs map[string]string) *Client {
 	c := &Client{ID: randHex(8) + "-" + randHex(4), ClientID: clientID, Attributes: attrs, Secret: randHex(16)}
 	f.Clients[c.ID] = c
 	return c
+}
+
+// AddUser stores a user.
+func (f *Fake) AddUser(u User) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u.ID == "" {
+		u.ID = randHex(8)
+	}
+	f.Users = append(f.Users, u)
 }
 
 // ByClientID returns the client with that clientId, or nil.
@@ -118,12 +157,32 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/realms/"+Realm+"/protocol/openid-connect/token" && r.Method == http.MethodPost {
 		f.TokenCalls++
 		_ = r.ParseForm()
-		if f.FailToken || r.PostForm.Get("grant_type") != "client_credentials" ||
-			r.PostForm.Get("client_id") != ProvisionerID || r.PostForm.Get("client_secret") != ProvisionerKey {
+		id, secret := r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+		tok := ""
+		switch {
+		case id == ProvisionerID && secret == ProvisionerKey:
+			tok = adminToken
+		case id == DirectoryID && secret == DirectoryKey:
+			tok = directoryToken
+		}
+		if f.FailToken || r.PostForm.Get("grant_type") != "client_credentials" || tok == "" {
 			http.Error(w, `{"error":"unauthorized_client"}`, http.StatusUnauthorized)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"access_token": adminToken, "token_type": "Bearer", "expires_in": 300})
+		writeJSON(w, 200, map[string]any{"access_token": tok, "token_type": "Bearer", "expires_in": 300})
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if auth != "Bearer "+adminToken && auth != "Bearer "+directoryToken {
+		http.Error(w, "", http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == "/admin/realms/"+Realm+"/users" {
+		if auth != "Bearer "+directoryToken || r.Method != http.MethodGet {
+			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			return
+		}
+		f.serveUsers(w, r)
 		return
 	}
 	base := "/admin/realms/" + Realm + "/clients"
@@ -131,8 +190,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+adminToken {
-		http.Error(w, "", http.StatusUnauthorized)
+	if auth != "Bearer "+adminToken {
+		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, base)
@@ -215,6 +274,52 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// serveUsers implements GET /users: search= (case-insensitive prefix of
+// username, first/last name or email), username=&exact=true, first, max.
+// Lock held.
+func (f *Fake) serveUsers(w http.ResponseWriter, r *http.Request) {
+	f.UserQueries = append(f.UserQueries, r.URL.RawQuery)
+	if f.FailUsers {
+		http.Error(w, `{"error":"leaky-detail"}`, http.StatusInternalServerError)
+		return
+	}
+	if f.UsersStatus != 0 {
+		http.Error(w, `{"error":"leaky-detail"}`, f.UsersStatus)
+		return
+	}
+	if f.UsersBody != "" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(f.UsersBody))
+		return
+	}
+	q := r.URL.Query()
+	max := 100
+	if v, err := strconv.Atoi(q.Get("max")); err == nil && v >= 0 {
+		max = v
+	}
+	out := []User{}
+	for _, u := range f.Users {
+		var ok bool
+		switch {
+		case q.Has("username") && q.Get("exact") == "true":
+			ok = u.Username == strings.ToLower(q.Get("username"))
+		case q.Has("username"):
+			ok = strings.Contains(u.Username, strings.ToLower(q.Get("username")))
+		case q.Has("search"):
+			s := strings.ToLower(q.Get("search"))
+			ok = slices.ContainsFunc([]string{u.Username, u.FirstName, u.LastName, u.Email}, func(v string) bool {
+				return strings.HasPrefix(strings.ToLower(v), s)
+			})
+		default:
+			ok = true
+		}
+		if ok && len(out) < max {
+			out = append(out, u)
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

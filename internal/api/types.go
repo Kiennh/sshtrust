@@ -215,6 +215,10 @@ type FeaturesResponse struct {
 	// InstallSessions: POST /v1/admin/servers/{id}/install-sessions is
 	// usable (node client provisioning on and public_url configured).
 	InstallSessions bool `json:"install_sessions"`
+	// UserDirectory: keycloak.directory is configured, so
+	// GET /v1/admin/directory/users works and POST /v1/admin/grants refuses
+	// user grants to usernames that do not exist or are disabled in Keycloak.
+	UserDirectory bool `json:"user_directory"`
 }
 
 // Install session limits (POST /v1/admin/servers/{id}/install-sessions).
@@ -290,6 +294,23 @@ type GrantResponse struct {
 }
 
 // ---- admin: users ----
+
+// Limits of GET /v1/admin/directory/users.
+const (
+	DirectoryMinQueryLen  = 2  // bytes, after trimming spaces
+	DirectoryMaxQueryLen  = 64 // bytes
+	DirectoryDefaultLimit = 10
+	DirectoryMaxLimit     = 20
+)
+
+// DirectoryUser is an enabled Keycloak user returned by
+// GET /v1/admin/directory/users. Username is the Keycloak username, equal to
+// preferred_username in tokens and to GrantRequest.Subject of a user grant.
+type DirectoryUser struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"` // "first last"
+	Email       string `json:"email,omitempty"`
+}
 
 // UserSummary is a "known" user: someone who enrolled at least one device.
 type UserSummary struct {

@@ -63,8 +63,12 @@ type Server struct {
 	// (keycloak.provisioner). nil = feature off: provision_node_client is
 	// rejected and deleting a server never touches Keycloak.
 	NodeClients NodeClientProvisioner
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Directory searches and looks up Keycloak users (keycloak.directory).
+	// nil = feature off: GET /v1/admin/directory/users answers 409 and user
+	// grants are only checked against usernameRe.
+	Directory UserDirectory
+	Log       *slog.Logger
+	Now       func() time.Time
 
 	lim *limiters
 }
@@ -148,6 +152,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/admin/devices", s.auth(s.admin(s.adminListDevices)))
 	mux.Handle("GET /v1/admin/users", s.auth(s.admin(s.adminListUsers)))
 	mux.Handle("GET /v1/admin/users/{username}/access", s.auth(s.admin(s.adminUserAccess)))
+	mux.Handle("GET /v1/admin/directory/users", s.auth(s.admin(s.adminDirectoryUsers)))
 	mux.Handle("GET /v1/admin/features", s.auth(s.admin(s.adminFeatures)))
 	mux.Handle("GET /v1/admin/servers", s.auth(s.admin(s.adminListServers)))
 	mux.Handle("POST /v1/admin/servers", s.auth(s.admin(s.adminCreateServer)))

@@ -14,6 +14,14 @@ keycloak:
   # provisioner:
   #   client_id: "sshtrust-provisioner"
   #   client_secret_file: /etc/sshtrust/keycloak-provisioner.secret
+  # Tùy chọn (nên bật): thư mục người dùng. Admin portal tìm người dùng Keycloak khi thêm quyền, và CA
+  # TỪ CHỐI grant cho username không có hoặc bị vô hiệu hóa trên Keycloak (Keycloak lỗi ⇒ 502, không tạo grant).
+  # Dùng một client RIÊNG (confidential, chỉ Service accounts, tắt Standard flow/Direct access grants) có DUY NHẤT
+  # role view-users của realm-management. KHÔNG dùng lại client provisioner (manage-clients quá rộng) hay
+  # sshtrust-ca. Bỏ trống cả hai = tắt (grant user chỉ kiểm tra định dạng username).
+  # directory:
+  #   client_id: "sshtrust-directory"
+  #   client_secret_file: /etc/sshtrust/keycloak-directory.secret
 
 database:
   dsn: "${SSHTRUST_DB_DSN}"

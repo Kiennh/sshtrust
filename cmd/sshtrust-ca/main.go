@@ -108,6 +108,26 @@ func main() {
 		}
 		log.Info("node client provisioning enabled", "provisioner", p.ClientID)
 	}
+	if cfg.UserDirectory() {
+		d := cfg.Keycloak.Directory
+		dir, err := keycloakadmin.New(keycloakadmin.Config{
+			Issuer: cfg.Keycloak.Issuer, TokenURL: cfg.TokenURL(), ClientID: d.ClientID,
+			ClientSecretFile: d.ClientSecretFile, Audience: cfg.Keycloak.Audience,
+			Label: keycloakadmin.LabelDirectory, Log: log,
+		})
+		if err != nil {
+			fatal(log, "keycloak directory", err)
+		}
+		srv.Directory = dir
+		// Fail-closed at request time: while the secret is unreadable, user
+		// grants are refused (502), so only warn here.
+		if warn, err := dir.CheckSecretFile(); err != nil {
+			log.Warn("user grants and directory search will fail until the directory secret file is readable", "file", d.ClientSecretFile, "err", err)
+		} else if warn != "" {
+			log.Warn("keycloak directory: "+warn, "file", d.ClientSecretFile)
+		}
+		log.Info("user directory enabled", "client", d.ClientID)
+	}
 	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
 		fatal(log, "seed", err)
 	}

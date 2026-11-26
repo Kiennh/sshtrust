@@ -387,6 +387,11 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "account "+req.Account+" không có trên server "+sv.Name)
 		return
 	}
+	// User grants only to users that exist and are enabled in Keycloak (when
+	// keycloak.directory is on). Group grants and seed grants are unchanged.
+	if req.SubjectType == api.SubjectUser && !s.checkGrantUser(w, r, req.Subject) {
+		return
+	}
 	g := &registry.Grant{
 		ID: registry.NewID(), ServerID: sv.ID, Account: req.Account,
 		SubjectType: registry.SubjectType(req.SubjectType), Subject: req.Subject,

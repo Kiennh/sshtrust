@@ -115,3 +115,54 @@ func TestKeycloakProvisioner(t *testing.T) {
 		}
 	}
 }
+
+func TestKeycloakDirectory(t *testing.T) {
+	c, err := loadBody(t, "")
+	if err != nil || c.UserDirectory() {
+		t.Fatalf("default must be off: %v", err)
+	}
+	t.Setenv("DIR_SECRET_FILE", "/run/secrets/dir")
+	c, err = loadBody(t, "  directory:\n    client_id: sshtrust-directory\n    client_secret_file: ${DIR_SECRET_FILE}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.UserDirectory() || c.NodeClientProvisioning() || c.Keycloak.Directory.ClientID != "sshtrust-directory" ||
+		c.Keycloak.Directory.ClientSecretFile != "/run/secrets/dir" {
+		t.Fatalf("directory = %+v", c.Keycloak.Directory)
+	}
+	// Together with the provisioner: distinct clients and secret files.
+	both := "  provisioner:\n    client_id: sshtrust-provisioner\n    client_secret_file: /run/secrets/prov\n"
+	if c, err := loadBody(t, both+"  directory:\n    client_id: sshtrust-directory\n    client_secret_file: /run/secrets/dir\n"); err != nil || !c.UserDirectory() || !c.NodeClientProvisioning() {
+		t.Fatalf("provisioner + directory: %v", err)
+	}
+	for body, wantInErr := range map[string]string{
+		"  directory:\n    client_id: sshtrust-directory\n":                                                    "cần cả client_id và client_secret_file",
+		"  directory:\n    client_secret_file: /run/secrets/dir\n":                                             "cần cả client_id và client_secret_file",
+		"  directory:\n    client_id: \"bad id\"\n    client_secret_file: /run/secrets/dir\n":                  "client_id",
+		"  directory:\n    client_id: sshtrust-ca\n    client_secret_file: /run/secrets/dir\n":                 "keycloak.audience",
+		"  directory:\n    client_id: sshtrust-directory\n    client_secret_file: relative/dir\n":              "đường dẫn tuyệt đối",
+		"  directory:\n    client_id: sshtrust-directory\n    client_secret_file: ${DIR_UNSET_VAR}\n":          "DIR_UNSET_VAR",
+		both + "  directory:\n    client_id: sshtrust-provisioner\n    client_secret_file: /run/secrets/dir\n": "keycloak.provisioner.client_id",
+		both + "  directory:\n    client_id: sshtrust-directory\n    client_secret_file: /run/secrets/prov\n":  "file secret của keycloak.provisioner",
+	} {
+		_, err := loadBody(t, body)
+		if err == nil {
+			t.Errorf("accepted %q", body)
+		} else if !strings.Contains(err.Error(), wantInErr) {
+			t.Errorf("%q: error %q should mention %q", body, err, wantInErr)
+		}
+	}
+	// The directory secret travels to the issuer host: http only for loopback.
+	for issuer, ok := range map[string]bool{
+		"https://sso.example.test/realms/corp": true,
+		"http://localhost:8080/realms/dev":     true,
+		"http://keycloak:8080/realms/dev":      false,
+		"https://sso.example.test/":            false,
+	} {
+		p := filepath.Join(t.TempDir(), "ca.yaml")
+		os.WriteFile(p, []byte("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  directory:\n    client_id: d\n    client_secret_file: /s\n"), 0o600)
+		if _, err := Load(p); (err == nil) != ok {
+			t.Errorf("issuer %s: err=%v, want ok=%v", issuer, err, ok)
+		}
+	}
+}

@@ -37,6 +37,7 @@ func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
 		NodeClientProvisioning: s.NodeClients != nil,
 		PublicURL:              s.NodeInstall.PublicURL,
 		InstallSessions:        s.installSessionsEnabled(),
+		UserDirectory:          s.Directory != nil,
 	})
 }
 

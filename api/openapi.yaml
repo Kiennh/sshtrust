@@ -223,6 +223,20 @@ components:
           description: >-
             true khi dùng được phiên cài một lần (POST /v1/admin/servers/{id}/install-sessions):
             keycloak.provisioner đã bật VÀ public_url đã cấu hình.
+        user_directory:
+          type: boolean
+          description: >-
+            keycloak.directory đã cấu hình: GET /v1/admin/directory/users dùng được, và POST /v1/admin/grants
+            (subject_type=user) chỉ nhận username có thật và đang bật trên Keycloak. false ⇒ portal giữ ô nhập
+            username tự do (CA chỉ kiểm tra định dạng).
+    DirectoryUser:
+      type: object
+      required: [username]
+      description: Người dùng Keycloak đang bật (enabled). Không bao giờ có service account.
+      properties:
+        username: { type: string, description: "Username Keycloak (chữ thường) = preferred_username trong token = subject của grant user" }
+        display_name: { type: string, description: "Họ tên (firstName lastName); vắng mặt nếu Keycloak không có" }
+        email: { type: string }
     InstallSessionRequest:
       type: object
       additionalProperties: false
@@ -270,7 +284,8 @@ components:
         subject:
           type: string
           description: >
-            user: preferred_username, `^[a-z0-9][a-z0-9._@+-]{0,127}$`.
+            user: preferred_username, `^[a-z0-9][a-z0-9._@+-]{0,127}$`; khi bật keycloak.directory
+            (features.user_directory) username còn phải có thật và đang bật trên Keycloak.
             group: tên role = tên nhóm Keycloak ngay dưới policy.group_prefix (vd. "dev-team" cho /ssh/dev-team),
             `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. So khớp chính xác, không glob.
         expires_at: { type: string, format: date-time, description: "Tùy chọn; phải ở tương lai, tối đa 10 năm; CA làm tròn xuống giây" }
@@ -505,7 +520,8 @@ components:
     Conflict: { description: Trùng, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     TooManyRequests:
       description: >
-        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút) hoặc theo IP
+        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút,
+        /v1/admin/directory/users 60/phút) hoặc theo IP
         (IPv6: theo /64; /install.sh, /i/{token} và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
         bằng rate_limits.install_per_minute và rate_limits.node_binary_per_minute). Giới hạn đếm
         trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
@@ -736,6 +752,26 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/admin/directory/users:
+    get:
+      summary: Tìm người dùng Keycloak (thư mục người dùng) để chọn khi thêm grant user
+      description: >
+        Cần keycloak.directory (features.user_directory). Tìm theo tiền tố của username, họ, tên hoặc email
+        (không phân biệt hoa thường); chỉ trả người dùng đang bật, có username hợp lệ cho grant, không có service
+        account; sắp theo username. Chống liệt kê: q tối thiểu 2 ký tự, không nhận toán tử * và ", tối đa 20 kết
+        quả, mỗi admin (theo sub) tối đa 60 lần/phút trên mỗi bản CA. Phản hồi có Cache-Control: no-store.
+      security: [{ keycloak: [] }]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 64 }, description: "Bỏ khoảng trắng hai đầu; không chứa ký tự điều khiển, * hoặc \"" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 10 } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DirectoryUser" } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "CA chưa bật keycloak.directory", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "502": { description: "Không tra cứu được Keycloak (chi tiết chỉ có trong log CA)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/features:
     get:
       summary: Tính năng tùy chọn đang bật trên CA (để admin portal ẩn/hiện điều khiển)
@@ -853,15 +889,20 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
     post:
       summary: Tạo grant
+      description: >
+        subject_type=user và keycloak.directory bật (features.user_directory): CA tra Keycloak username chính xác;
+        không có hoặc bị vô hiệu hóa ⇒ 400; Keycloak lỗi ⇒ 502 và KHÔNG tạo grant (fail-closed). Tắt ⇒ chỉ kiểm tra
+        định dạng username. Grant group không tra Keycloak.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/GrantRequest" } } } }
       responses:
         "201": { description: created, content: { application/json: { schema: { $ref: "#/components/schemas/Grant" } } } }
-        "400": { $ref: "#/components/responses/BadRequest" }
+        "400": { description: "Đầu vào không hợp lệ, account không thuộc server, hoặc (thư mục người dùng bật) username không có / bị vô hiệu hóa trên Keycloak", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: "Không có server (hoặc server/account vừa bị xóa)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "Đã có grant cùng (server, account, subject_type, subject)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "Thư mục người dùng bật nhưng không kiểm tra được Keycloak; grant chưa được tạo", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/grants/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     delete:

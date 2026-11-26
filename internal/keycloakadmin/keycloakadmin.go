@@ -1,11 +1,16 @@
-// Package keycloakadmin creates, deletes and rotates the secret of the Keycloak clients of
-// sshtrust-node through the Keycloak Admin REST API, authenticated as a
-// dedicated "provisioner" service account (client_credentials; it needs only
-// the manage-clients role of realm-management).
+// Package keycloakadmin talks to the Keycloak Admin REST API with a
+// dedicated service account (client_credentials). Two roles use it, each
+// with its own Client and Keycloak client:
 //
-// Secrets: the provisioner secret is read from a file on every token fetch
-// and the generated node client secret is returned to the caller only. Neither
-// (nor any access token or Keycloak response body) ever appears in an error.
+//   - "provisioner" (realm-management/manage-clients): creates, deletes and
+//     rotates the secret of the Keycloak clients of sshtrust-node;
+//   - "directory" (realm-management/view-users only): searches and looks up
+//     users so admins can only grant access to users that exist (users.go).
+//
+// Secrets: the service account secret is read from a file on every token
+// fetch and a generated node client secret is returned to the caller only.
+// Neither (nor any access token or Keycloak response body) ever appears in
+// an error.
 package keycloakadmin
 
 import (
@@ -100,7 +105,7 @@ func checkScheme(u *url.URL) error {
 	case u.Scheme == "https":
 	case u.Scheme == "http" && isLoopback(u.Hostname()):
 	default:
-		return errors.New("phải dùng https (http chỉ được phép với localhost/127.0.0.1 khi dev): CA gửi client secret của provisioner tới Keycloak")
+		return errors.New("phải dùng https (http chỉ được phép với localhost/127.0.0.1 khi dev): CA gửi client secret của service account tới Keycloak")
 	}
 	return nil
 }
@@ -115,6 +120,7 @@ type Client struct {
 	clientID   string
 	secretFile string
 	audience   string
+	label      string // error/log prefix, e.g. "keycloak provisioner"
 	http       *http.Client
 	now        func() time.Time
 	log        *slog.Logger
@@ -134,7 +140,16 @@ type Config struct {
 	HTTPClient       *http.Client
 	Now              func() time.Time
 	Log              *slog.Logger // nil = slog.Default()
+	// Label prefixes errors and log lines ("keycloak provisioner" when
+	// empty). The directory client uses LabelDirectory.
+	Label string
 }
+
+// Labels of the two service accounts (Config.Label).
+const (
+	LabelProvisioner = "keycloak provisioner"
+	LabelDirectory   = "keycloak directory"
+)
 
 func New(c Config) (*Client, error) {
 	base, err := AdminBaseURL(c.Issuer)
@@ -148,11 +163,15 @@ func New(c Config) (*Client, error) {
 	if err := checkScheme(tu); err != nil {
 		return nil, err
 	}
+	label := c.Label
+	if label == "" {
+		label = LabelProvisioner
+	}
 	if !clientIDRe.MatchString(c.ClientID) {
-		return nil, errors.New("client_id của provisioner không hợp lệ")
+		return nil, errors.New(label + ": client_id không hợp lệ")
 	}
 	if c.ClientSecretFile == "" {
-		return nil, errors.New("thiếu client_secret_file của provisioner")
+		return nil, errors.New(label + ": thiếu client_secret_file")
 	}
 	if c.Audience == "" {
 		return nil, errors.New("thiếu audience")
@@ -175,7 +194,7 @@ func New(c Config) (*Client, error) {
 	}
 	return &Client{
 		adminBase: base, tokenURL: c.TokenURL, clientID: c.ClientID, secretFile: c.ClientSecretFile,
-		audience: c.Audience, http: &hcCopy, now: now, log: log,
+		audience: c.Audience, label: label, http: &hcCopy, now: now, log: log,
 	}, nil
 }
 
@@ -201,42 +220,53 @@ func (c *Client) invalidate() {
 	c.mu.Unlock()
 }
 
-// CheckSecretFile inspects the provisioner secret file without reading it.
+// CheckSecretFile inspects the provisioner secret file without reading it
+// (see checkSecretFile).
+func CheckSecretFile(path string) (warning string, err error) {
+	return checkSecretFile(LabelProvisioner, path)
+}
+
+// CheckSecretFile inspects this client's secret file without reading it.
+func (c *Client) CheckSecretFile() (warning string, err error) {
+	return checkSecretFile(c.label, c.secretFile)
+}
+
+// checkSecretFile inspects a service account secret file without reading it.
 // It fails if the file is missing or not a regular file (symlinks are
 // followed: Kubernetes secret volumes use them) and returns a warning when
 // group/other permission bits are set. Loose permissions only warn, like
 // sshtrust-node does: Kubernetes secret volumes default to 0644 and Docker
 // bind mounts keep host modes, so refusing would break common deployments.
-func CheckSecretFile(path string) (warning string, err error) {
+func checkSecretFile(label, path string) (warning string, err error) {
 	st, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("keycloak provisioner: không đọc được client_secret_file: %w", errors.Unwrap(err))
+		return "", fmt.Errorf("%s: không đọc được client_secret_file: %w", label, errors.Unwrap(err))
 	}
 	if !st.Mode().IsRegular() {
-		return "", errors.New("keycloak provisioner: client_secret_file không phải file thường")
+		return "", errors.New(label + ": client_secret_file không phải file thường")
 	}
 	if st.Mode().Perm()&0o077 != 0 {
-		return "client_secret_file của provisioner đọc được bởi group/others (mode " + st.Mode().Perm().String() + "); nên chmod 0600 (Kubernetes: defaultMode 0400)", nil
+		return "client_secret_file đọc được bởi group/others (mode " + st.Mode().Perm().String() + "); nên chmod 0600 (Kubernetes: defaultMode 0400)", nil
 	}
 	return "", nil
 }
 
 func (c *Client) readSecret() (string, error) {
-	warn, err := CheckSecretFile(c.secretFile)
+	warn, err := c.CheckSecretFile()
 	if err != nil {
 		return "", err
 	}
 	if warn != "" {
-		c.log.Warn("keycloak provisioner: "+warn, "file", c.secretFile)
+		c.log.Warn(c.label+": "+warn, "file", c.secretFile)
 	}
 	b, err := os.ReadFile(c.secretFile)
 	if err != nil {
 		// The path is config, not secret; the content never appears.
-		return "", fmt.Errorf("keycloak provisioner: không đọc được client_secret_file: %w", errors.Unwrap(err))
+		return "", fmt.Errorf("%s: không đọc được client_secret_file: %w", c.label, errors.Unwrap(err))
 	}
 	s := strings.TrimSpace(string(b))
 	if s == "" {
-		return "", errors.New("keycloak provisioner: client_secret_file rỗng")
+		return "", errors.New(c.label + ": client_secret_file rỗng")
 	}
 	return s, nil
 }
@@ -249,16 +279,16 @@ func (c *Client) fetchToken(ctx context.Context) (string, time.Duration, error) 
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {c.clientID}, "client_secret": {secret}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", 0, errors.New("keycloak provisioner: không tạo được yêu cầu token")
+		return "", 0, errors.New(c.label + ": không tạo được yêu cầu token")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	status, body, err := c.send(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("keycloak provisioner: lấy token: %w", err)
+		return "", 0, fmt.Errorf("%s: lấy token: %w", c.label, err)
 	}
 	if status != http.StatusOK {
-		return "", 0, fmt.Errorf("keycloak provisioner: token endpoint trả về HTTP %d", status)
+		return "", 0, fmt.Errorf("%s: token endpoint trả về HTTP %d", c.label, status)
 	}
 	var tr struct {
 		AccessToken string `json:"access_token"`
@@ -267,7 +297,7 @@ func (c *Client) fetchToken(ctx context.Context) (string, time.Duration, error) 
 	}
 	if json.Unmarshal(body, &tr) != nil || tr.AccessToken == "" ||
 		(tr.TokenType != "" && !strings.EqualFold(tr.TokenType, "bearer")) {
-		return "", 0, errors.New("keycloak provisioner: phản hồi token không hợp lệ")
+		return "", 0, errors.New(c.label + ": phản hồi token không hợp lệ")
 	}
 	life := time.Duration(tr.ExpiresIn) * time.Second
 	if life < minTokenLife+tokenSkew {
@@ -298,7 +328,7 @@ func (c *Client) send(req *http.Request) (int, []byte, error) {
 	return resp.StatusCode, body, nil
 }
 
-// adminDo calls the admin API with the provisioner token; on 401 it fetches
+// adminDo calls the admin API with this client's service account token; on 401 it fetches
 // a new token once and retries.
 func (c *Client) adminDo(ctx context.Context, method, path string, payload any) (int, http.Header, []byte, error) {
 	var raw []byte

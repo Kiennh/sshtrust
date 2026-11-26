@@ -20,6 +20,10 @@ type Limits struct {
 	SignPerMinute      int // POST /v1/ssh/sign per Keycloak sub
 	HostSignPerMinute  int // POST /v1/hosts/sign per sub
 	DenyAuditPerMinute int // denial audit events stored per sub (rest: log only)
+	// DirectorySearchPerMinute: GET /v1/admin/directory/users per admin sub.
+	// Enough for type-ahead search; bounds how fast a (stolen) admin token
+	// can page through the Keycloak user list and the load on Keycloak.
+	DirectorySearchPerMinute int
 	// Node event budgets per node client, by kind, so that failed logins
 	// (attacker-driven: anyone can present a cert from a foreign CA) can
 	// never use up the budget of successful logins. Events over budget are
@@ -47,6 +51,7 @@ const (
 	defaultSignPerMinute       = 30
 	defaultHostSignPerMinute   = 10
 	defaultDenyAuditPerMinute  = 20
+	defaultDirectoryPerMinute  = 60
 	defaultNodeEventsPerMinute = 600
 	defaultNodeEventsPerHour   = 20000
 	defaultNodeFailedPerMinute = 120
@@ -75,6 +80,7 @@ func (l *Limits) applyDefaults() {
 	set(&l.SignPerMinute, defaultSignPerMinute)
 	set(&l.HostSignPerMinute, defaultHostSignPerMinute)
 	set(&l.DenyAuditPerMinute, defaultDenyAuditPerMinute)
+	set(&l.DirectorySearchPerMinute, defaultDirectoryPerMinute)
 	set(&l.NodeEventsPerMinute, defaultNodeEventsPerMinute)
 	set(&l.NodeEventsPerHour, defaultNodeEventsPerHour)
 	set(&l.NodeFailedPerMinute, defaultNodeFailedPerMinute)
@@ -198,6 +204,8 @@ func (l *windowLimiter) allow(key string, now time.Time) (ok, first bool) {
 
 type limiters struct {
 	sign, hostSign, denyAudit *windowLimiter
+	// directory: GET /v1/admin/directory/users, keyed by admin sub.
+	directory *windowLimiter
 	// install: /install.sh + /dl/SHA256SUMS; binary: /dl/sshtrust-node-*.
 	// Keyed by ipKey, capped at publicMaxKeys.
 	install, binary *windowLimiter
@@ -230,6 +238,7 @@ func newLimiters(l Limits) *limiters {
 		sign:       newWindowLimiter(l.SignPerMinute, time.Minute),
 		hostSign:   newWindowLimiter(l.HostSignPerMinute, time.Minute),
 		denyAudit:  newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
+		directory:  newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),
 		install:    newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
 		binary:     newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
 		nodeMinute: [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},

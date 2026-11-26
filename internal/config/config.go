@@ -35,6 +35,15 @@ type CA struct {
 			ClientID         string `yaml:"client_id"`
 			ClientSecretFile string `yaml:"client_secret_file"`
 		} `yaml:"provisioner"`
+		// Directory: optional dedicated Keycloak client (service account
+		// with only realm-management/view-users) the CA uses to search users
+		// for the admin portal and to refuse user grants to usernames that do
+		// not exist or are disabled. Both fields empty = feature off. Never
+		// the provisioner client: manage-clients is far broader.
+		Directory struct {
+			ClientID         string `yaml:"client_id"`
+			ClientSecretFile string `yaml:"client_secret_file"`
+		} `yaml:"directory"`
 	} `yaml:"keycloak"`
 
 	Database struct {
@@ -184,6 +193,8 @@ func (c *CA) expandEnv() error {
 		{"keycloak.audience", &c.Keycloak.Audience},
 		{"keycloak.provisioner.client_id", &c.Keycloak.Provisioner.ClientID},
 		{"keycloak.provisioner.client_secret_file", &c.Keycloak.Provisioner.ClientSecretFile},
+		{"keycloak.directory.client_id", &c.Keycloak.Directory.ClientID},
+		{"keycloak.directory.client_secret_file", &c.Keycloak.Directory.ClientSecretFile},
 		{"database.dsn", &c.Database.DSN},
 		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
 		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
@@ -258,6 +269,40 @@ func (c *CA) validateProvisioner() error {
 	return nil
 }
 
+// UserDirectory reports whether keycloak.directory is configured.
+func (c *CA) UserDirectory() bool {
+	return c.Keycloak.Directory.ClientID != "" || c.Keycloak.Directory.ClientSecretFile != ""
+}
+
+func (c *CA) validateDirectory() error {
+	d := c.Keycloak.Directory
+	if !c.UserDirectory() {
+		return nil
+	}
+	if d.ClientID == "" || d.ClientSecretFile == "" {
+		return fmt.Errorf("keycloak.directory: cần cả client_id và client_secret_file (hoặc bỏ cả hai để tắt thư mục người dùng)")
+	}
+	if !provisionerClientRe.MatchString(d.ClientID) {
+		return fmt.Errorf("keycloak.directory.client_id %q không hợp lệ: cần khớp %s", d.ClientID, provisionerClientRe)
+	}
+	if d.ClientID == c.Keycloak.Audience {
+		return fmt.Errorf("keycloak.directory.client_id không được trùng keycloak.audience: dùng một client riêng chỉ có quyền view-users")
+	}
+	if d.ClientID == c.Keycloak.Provisioner.ClientID {
+		return fmt.Errorf("keycloak.directory.client_id không được trùng keycloak.provisioner.client_id: provisioner có quyền manage-clients, quá rộng cho việc tra cứu người dùng; dùng một client riêng chỉ có quyền view-users")
+	}
+	if !filepath.IsAbs(d.ClientSecretFile) || strings.ContainsAny(d.ClientSecretFile, "\x00\n\r") {
+		return fmt.Errorf("keycloak.directory.client_secret_file phải là đường dẫn tuyệt đối")
+	}
+	if d.ClientSecretFile == c.Keycloak.Provisioner.ClientSecretFile {
+		return fmt.Errorf("keycloak.directory.client_secret_file không được trùng file secret của keycloak.provisioner")
+	}
+	if _, err := keycloakadmin.AdminBaseURL(c.Keycloak.Issuer); err != nil {
+		return fmt.Errorf("keycloak.issuer %q (bắt buộc hợp lệ khi bật keycloak.directory): %w", c.Keycloak.Issuer, err)
+	}
+	return nil
+}
+
 // TokenURL is the Keycloak token endpoint derived from keycloak.issuer.
 func (c *CA) TokenURL() string {
 	return strings.TrimSuffix(c.Keycloak.Issuer, "/") + "/protocol/openid-connect/token"
@@ -323,6 +368,9 @@ func (c *CA) Validate() error {
 		return err
 	}
 	if err := c.validateProvisioner(); err != nil {
+		return err
+	}
+	if err := c.validateDirectory(); err != nil {
 		return err
 	}
 	if !c.Seed.Enabled && (len(c.Seed.Servers) > 0 || len(c.Seed.Grants) > 0) {
