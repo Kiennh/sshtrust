@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients dev-keys up up-real down clean
+.PHONY: all build test lint clients dev-keys up up-real test-tunnel down clean
 
 all: test build
 
@@ -67,3 +67,7 @@ down:
 
 clean:
 	rm -rf $(BIN)
+
+# Thử Cloudflare Tunnel của CA (cần `make up-real`); xem deploy/test-tunnel.sh.
+test-tunnel:
+	bash deploy/test-tunnel.sh

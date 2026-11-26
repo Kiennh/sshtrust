@@ -37,3 +37,13 @@ URL đổi mỗi lần chạy: app iOS phải nhập lại CA URL.
 
 CA URL = `CA_PUBLIC_URL` (https); Issuer = `KEYCLOAK_ISSUER`; Client ID = `IOS_CLIENT_ID`
 (public client, PKCE S256, redirect `sshtrust://callback`).
+
+## Xử lý sự cố
+
+- CA trả 401 `token không hợp lệ`: lý do chi tiết chỉ có trong log CA, xem
+  `docker logs sshtrust-ca-1 2>&1 | grep "token rejected"` (trường `err`). Nguyên nhân thường gặp:
+  - `expected audience "sshtrust-ca" got [...]`: access token thiếu `aud: sshtrust-ca` → thêm mapper
+    Audience (Included Client Audience = `sshtrust-ca`, bật Add to access token) vào client scope của
+    client đăng nhập trong Keycloak.
+  - `id token issued by a different provider`: issuer lệch → dùng cùng một URL Keycloak ở app, CA và `.env`.
+  - `token is expired`: đăng nhập lại; kiểm tra đồng hồ máy.
