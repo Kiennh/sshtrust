@@ -39,6 +39,9 @@ Package.swift            # SPM: executable SSHTrust + sshtrust-se, library SSHTr
 Info.plist               # LSUIElement, URL scheme sshtrust, ATS chỉ cho phép mạng local
 build-app.sh             # dựng build/SSHTrust.app (có Contents/MacOS/sshtrust-se), ký ad-hoc (không Developer ID, không notarize)
 build-helper.sh          # dựng build/sshtrust-se (release, ký ad-hoc --identifier vn.evgcorp.sshtrust.se)
+project.yml              # XcodeGen -> SSHTrustMac.xcodeproj (được commit): mở trong Xcode, ký bằng Personal Team
+Base.xcconfig            # cấu hình chung của project; `#include?` Local.xcconfig (gitignore, chứa DEVELOPMENT_TEAM)
+Local.xcconfig.example   # mẫu để điền Team ID
 Sources/SSHTrustMacCore/ # logic không UI: AppModel (view-model), Stage/TrayStatus (state machine onboarding),
                          # SSHCommand (dựng/escape lệnh ssh), Connector (xin cert + mở Terminal),
                          # Backend (LiveBackend: Keycloak+CA+khóa), KeyStoreSelection (chọn SE/phần mềm, KeyStatus),
@@ -57,6 +60,39 @@ swift test                 # unit test logic (không cần mạng/UI)
 ./build-app.sh             # -> build/SSHTrust.app
 open build/SSHTrust.app    # icon xuất hiện trên menu bar
 ```
+
+### Dựng bằng Xcode (ký Personal Team)
+
+Ngoài `build-app.sh` (ký ad-hoc, vẫn là đường dự phòng), `apple/macos/SSHTrustMac.xcodeproj` dựng app có ký bằng danh tính
+"Apple Development" của Personal Team (tài khoản Apple miễn phí). Project sinh từ `project.yml` bằng XcodeGen
+(`brew install xcodegen`, rồi `cd apple/macos && xcodegen generate`); `.xcodeproj` được commit để mở được ngay, sửa `project.yml`
+thì sinh lại. Project không sao chép mã: app dùng `Sources/SSHTrust`, còn `SSHTrustMacCore` và `SSHTrustSEHelper` lấy từ package
+`Package.swift` cùng thư mục (nguồn của `swift test`), `SSHTrustKit` từ `../SSHTrustKit`.
+
+Cách dựng và chạy:
+
+1. Xcode, Settings, Accounts: đăng nhập Apple ID, sẽ có team "<tên> (Personal Team)".
+2. `open apple/macos/SSHTrustMac.xcodeproj`, chọn scheme `SSHTrustApp`, target `SSHTrustApp`, tab Signing & Capabilities, chọn
+   Team. Hoặc không bấm gì trong Xcode mà tạo `Local.xcconfig` (copy từ `Local.xcconfig.example`, đã gitignore) và điền
+   `DEVELOPMENT_TEAM = <Team ID>`. Team ID là chuỗi 10 ký tự của team; số trong ngoặc ở tên danh tính "Apple Development: ... (XXXXXXXXXX)"
+   là ID của chứng chỉ, không phải Team ID. Không ghi Team ID vào file được commit.
+3. Run (Cmd+R) hoặc dòng lệnh:
+   ```sh
+   xcodebuild -project SSHTrustMac.xcodeproj -scheme SSHTrustApp -configuration Debug build DEVELOPMENT_TEAM=<Team ID>
+   xcodebuild -project SSHTrustMac.xcodeproj -scheme SSHTrustApp -configuration Debug build CODE_SIGNING_ALLOWED=NO   # không ký
+   ```
+   Thiếu `Local.xcconfig` thì project vẫn dựng được (chỉ không ký nếu chưa chọn Team).
+
+Ghi chú:
+- Tên target/scheme là `SSHTrustApp` (sản phẩm vẫn là `SSHTrust.app`) và target helper là `SSHTrustSETool`, vì tên `SSHTrust` và
+  `sshtrust-se` đã là product của package cục bộ: đặt trùng thì `xcodebuild -scheme SSHTrust` dựng nhầm executable trần của package.
+- Helper `sshtrust-se` được dựng thành target riêng và nhúng vào `Contents/MacOS/sshtrust-se`, ký lại cùng danh tính với app.
+  Cờ test `SSHTRUST_SE_POLICY=none` (tắt xác thực) chỉ có trong bản Debug: bản Release không chứa, kiểm bằng
+  `strings -a .../SSHTrust.app/Contents/MacOS/sshtrust-se | grep SSHTRUST_SE_POLICY` (phải rỗng). Vì vậy không phát hành bản Debug.
+- Không bật App Sandbox (app mở socket trong Application Support, chạy Terminal.app và `/usr/bin/ssh`). Hardened Runtime bật cho
+  cả app và helper (helper ký và chạy được trên Secure Enclave dưới Hardened Runtime). Không có file entitlements.
+- `Info.plist` dùng chung với `build-app.sh` (LSUIElement, URL scheme `sshtrust`, ATS chỉ cho phép mạng local).
+- Cả hai đường ký đều không có attestation (xem mục Khóa).
 
 Luồng: đăng nhập (ASWebAuthenticationSession, PKCE) -> đăng ký thiết bị (tên mặc định = tên máy, gửi
 phiên bản macOS + serial như CLI) -> chờ admin duyệt (tự poll 5 giây) -> chọn `account@server` trên menu.
@@ -94,6 +130,9 @@ Luật chọn (`KeyStoreSelection.choose`, cùng cho iOS và macOS): thiết b�
   - `SecureEnclaveAccessPolicy.none` (không xác thực) chỉ được biên dịch trong bản `DEBUG`; bản release không có đường bật.
     Bản debug của `sshtrust-se` đọc `SSHTRUST_SE_POLICY=none` để test tự động; `build-helper.sh` luôn dựng release và từ chối
     binary còn chứa cờ này.
+- Ký bằng Personal Team (project Xcode) không đổi gì về attestation: App Attest cần tài khoản Apple Developer trả phí (capability),
+  Personal Team không có, nên CA vẫn ghi `attested=false` và coi là khóa phần mềm. Khóa Secure Enclave qua CryptoKit không cần
+  entitlement nên chạy giống nhau ở bản ký ad-hoc và bản ký Personal Team.
 - `SigningKey.sign` là `async throws` để khóa phần cứng có thể đòi sinh trắc học.
 
 ### ssh-agent trong app macOS (`SSHAgentServer`)
