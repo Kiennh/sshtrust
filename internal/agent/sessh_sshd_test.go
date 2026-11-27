@@ -159,6 +159,37 @@ func (f *sshdFixture) issue(t *testing.T, caKey, pubFile string, principals stri
 	return strings.TrimSuffix(pubFile, ".pub") + "-cert.pub"
 }
 
+// login runs `ssh <account>@127.0.0.1 echo SE-LOGIN-OK` against the fixture
+// through the in-process Secure Enclave agent (the production code path:
+// RunSSHWithSEAgent + SSHArgs) and returns exit code, stdout, stderr and the
+// agent socket path that was used.
+func (f *sshdFixture) login(t *testing.T, cert *ssh.Certificate, signer ssh.Signer, certPath string) (code int, stdout, stderr, sock string) {
+	t.Helper()
+	sshPath, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := api.MyServer{Name: "sshd-1", Hostname: "127.0.0.1", Port: f.port, Env: "dev"}
+	var out, errb bytes.Buffer
+	c, e := RunSSHWithSEAgent(SEAgentRun{
+		SSHPath: sshPath, Cert: cert, Signer: signer,
+		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
+		BuildArgs: func(s string) ([]string, error) {
+			sock = s
+			return SSHArgs(SSHParams{
+				Server: srv, Account: f.account, CertPath: certPath, AgentSock: s,
+				// Isolate from the developer's ~/.ssh and known_hosts.
+				Extra: []string{"-F", "/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+					"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "echo", "SE-LOGIN-OK"},
+			})
+		},
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	return c, out.String(), errb.String(), sock
+}
+
 // TestSSHLoginThroughSEAgent is the end-to-end proof for the Secure Enclave
 // path: certificate issued with ssh-keygen -s, listed by the in-process agent,
 // ssh asks it to sign, a real sshd accepts. The "hardware" key is the fake
@@ -180,31 +211,8 @@ func TestSSHLoginThroughSEAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sshPath, err := exec.LookPath("ssh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := api.MyServer{Name: "sshd-1", Hostname: "127.0.0.1", Port: fx.port, Env: "dev"}
-	run := func(cert *ssh.Certificate, signer ssh.Signer, certPath string) (code int, stdout, stderr string, sock string) {
-		t.Helper()
-		var out, errb bytes.Buffer
-		c, e := RunSSHWithSEAgent(SEAgentRun{
-			SSHPath: sshPath, Cert: cert, Signer: signer,
-			Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
-			BuildArgs: func(s string) ([]string, error) {
-				sock = s
-				return SSHArgs(SSHParams{
-					Server: srv, Account: fx.account, CertPath: certPath, AgentSock: s,
-					// Isolate from the developer's ~/.ssh and known_hosts.
-					Extra: []string{"-F", "/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-						"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "echo", "SE-LOGIN-OK"},
-				})
-			},
-		})
-		if e != nil {
-			t.Fatal(e)
-		}
-		return c, out.String(), errb.String(), sock
+	run := func(cert *ssh.Certificate, signer ssh.Signer, certPath string) (int, string, string, string) {
+		return fx.login(t, cert, signer, certPath)
 	}
 
 	code, out, errs, sock := run(cert, signer, certFile)
