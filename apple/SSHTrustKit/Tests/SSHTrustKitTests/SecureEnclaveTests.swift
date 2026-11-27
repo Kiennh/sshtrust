@@ -128,5 +128,18 @@ final class SecureEnclaveTests: XCTestCase {
         try ks.deleteAll()
         XCTAssertNil(try st.read(service: "t", account: "device_se"))
     }
+
+    func testKeyLoadsAndSignsWithAuthenticationReason() async throws {
+        let st = InMemoryStorage()
+        let plain = try seStore(st)
+        let k0 = try skipOnEnvError { try plain.userKey() }
+        let ks = SecureEnclaveKeyStore(storage: st, service: "t", accessPolicy: .none,
+                                       authenticationReasons: .init(device: "SSHTrust: đăng ký thiết bị", user: "SSHTrust: đăng nhập SSH"))
+        let k = try ks.userKey()
+        XCTAssertEqual(k.publicKey, k0.publicKey)
+        let msg = Data("m".utf8)
+        let proof = try await k.proof(for: msg)
+        XCTAssertTrue(PoP.verify(publicKey: k.publicKey, message: msg, proof: proof))
+    }
     #endif
 }

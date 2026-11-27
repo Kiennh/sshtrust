@@ -8,6 +8,7 @@ import SSHTrustKit
 ///     sshtrust-se pubkey --dir D --role device|user      in một dòng authorized_keys, tạo khóa nếu chưa có
 ///     sshtrust-se sign   --dir D --role device|user      stdin = thông điệp thô (<= 1 MiB, không rỗng);
 ///                                                        stdout = base64(r||s, 64 byte) + "\n"
+///                                                        (chỉ ký thông điệp thuộc miền của role, xem `Domain`)
 ///     sshtrust-se delete --dir D                         xóa cả hai khóa
 ///
 /// Lỗi: stdout rỗng, thông điệp tiếng Việt ở stderr. Mã thoát: 2 = người dùng hủy xác thực, 3 = không có
@@ -15,6 +16,38 @@ import SSHTrustKit
 /// ngoài `--dir`; không bao giờ in dữ liệu nhạy cảm (chỉ khóa công khai và chữ ký).
 public enum SEHelper {
     public static let maxInput = 1 << 20
+
+    /// Miền thông điệp được ký theo role, để một tiến trình lạ không dùng helper làm "máy ký tùy ý".
+    /// - device: chỉ `EnrollMessage` / `SignMessage` (tiền tố của `internal/api/types.go`).
+    /// - user: chỉ yêu cầu userauth `publickey` cho một chứng chỉ ecdsa-sha2-nistp256 của đúng khóa người dùng
+    ///   (cùng hàm kiểm `UserAuthRequest` với ssh-agent của app).
+    /// Ngoài miền thì từ chối trước khi chạm vào Secure Enclave.
+    public enum Domain: Equatable {
+        case enroll, certificate, userAuth(certificatePoint: Data)
+
+        /// Lời giải thích hiện trong hộp xác thực.
+        public var reason: String {
+            switch self {
+            case .enroll: return "SSHTrust: đăng ký thiết bị"
+            case .certificate: return "SSHTrust: xin chứng chỉ"
+            case .userAuth: return "SSHTrust: đăng nhập SSH"
+            }
+        }
+
+        public static func classify(_ message: Data, role: Role) -> Domain? {
+            switch role {
+            case .device:
+                if message.starts(with: Data("\(PoP.enrollPrefix)\n".utf8)) { return .enroll }
+                if message.starts(with: Data("\(PoP.signPrefix)\n".utf8)) { return .certificate }
+                return nil
+            case .user:
+                guard let p = UserAuthRequest.parse(message), p.algorithm == UserAuthRequest.certAlgorithm,
+                      let cert = try? SSHCertificate(blob: p.blob), cert.kind == .user, cert.keyType == p.algorithm,
+                      let point = cert.ecdsaPoint else { return nil }
+                return .userAuth(certificatePoint: point)
+            }
+        }
+    }
 
     public struct Result: Equatable, Sendable {
         public var exit: Int32
@@ -100,11 +133,11 @@ public enum SEHelper {
 
     /// - Parameters:
     ///   - readInput: đọc stdin, trả tối đa `maxInput + 1` byte (để phát hiện quá giới hạn).
-    ///   - makeStore: dựng kho khóa từ thư mục `--dir`.
+    ///   - makeStore: dựng kho khóa từ thư mục `--dir` và lời giải thích cho hộp xác thực (chỉ khi ký).
     public static func run(args: [String],
                            secureEnclaveAvailable: Bool,
                            readInput: () throws -> Data,
-                           makeStore: (URL) -> any KeyStore) async -> Result {
+                           makeStore: (URL, SecureEnclaveKeyStore.AuthenticationReasons) -> any KeyStore) async -> Result {
         let cmd: Command
         switch parse(args) {
         case .failure(let m): return .fail(ExitCode.other, m.message)
@@ -113,7 +146,23 @@ public enum SEHelper {
         if cmd.kind == .available {
             return secureEnclaveAvailable ? .ok() : .fail(ExitCode.other, SecureEnclaveError.unavailable.errorDescription ?? "")
         }
-        let store = makeStore(cmd.dir!)
+        var reasons = SecureEnclaveKeyStore.AuthenticationReasons()
+        var domain: Domain?
+        var signMessage = Data()
+        if cmd.kind == .sign {
+            // Đọc và kiểm miền TRƯỚC khi dựng kho khóa: thông điệp ngoài miền không bao giờ tới Secure Enclave.
+            do { signMessage = try readInput() } catch { return .fail(ExitCode.other, "Không đọc được thông điệp cần ký từ stdin.") }
+            guard !signMessage.isEmpty else { return .fail(ExitCode.other, "Thông điệp cần ký (stdin) đang rỗng.") }
+            guard signMessage.count <= maxInput else { return .fail(ExitCode.other, "Thông điệp cần ký quá lớn (tối đa 1 MiB).") }
+            guard let d = Domain.classify(signMessage, role: cmd.role!) else {
+                return .fail(ExitCode.other, cmd.role == .device
+                    ? "Thông điệp không phải EnrollMessage/SignMessage của SSHTrust nên khóa thiết bị từ chối ký."
+                    : "Thông điệp không phải yêu cầu xác thực SSH cho chứng chỉ ecdsa-sha2-nistp256 nên khóa người dùng từ chối ký.")
+            }
+            domain = d
+            if cmd.role == .device { reasons.device = d.reason } else { reasons.user = d.reason }
+        }
+        let store = makeStore(cmd.dir!, reasons)
         do {
             switch cmd.kind {
             case .available: return .ok()
@@ -124,11 +173,11 @@ public enum SEHelper {
                 let key = cmd.role == .device ? try store.deviceKey() : try store.userKey()
                 return .ok(key.publicKey.authorizedKey)
             case .sign:
-                let msg = try readInput()
-                guard !msg.isEmpty else { return .fail(ExitCode.other, "Thông điệp cần ký (stdin) đang rỗng.") }
-                guard msg.count <= maxInput else { return .fail(ExitCode.other, "Thông điệp cần ký quá lớn (tối đa 1 MiB).") }
                 let key = cmd.role == .device ? try store.deviceKey() : try store.userKey()
-                let rs = try await key.sign(msg)
+                if case .userAuth(let point)? = domain, point != key.publicKey.x963 {
+                    return .fail(ExitCode.other, "Chứng chỉ trong yêu cầu không thuộc khóa người dùng của thiết bị này nên không ký.")
+                }
+                let rs = try await key.sign(signMessage)
                 guard rs.count == 64 else { return .fail(ExitCode.other, "Chữ ký có độ dài bất thường.") }
                 return .ok(rs.base64EncodedString() + "\n")
             }

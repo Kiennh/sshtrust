@@ -43,7 +43,9 @@ public enum KeyStoreSelection {
         switch choose(settings: s, secureEnclaveAvailable: secureEnclaveAvailable).protection {
         case .secureEnclave:
             return SecureEnclaveKeyStore(storage: FileSecretStorage(directory: dir.seKeysDir),
-                                         accessPolicy: SecureEnclaveAccessPolicy.macOSDefault())
+                                         accessPolicy: SecureEnclaveAccessPolicy.macOSDefault(),
+                                         authenticationReasons: .init(device: "SSHTrust: đăng ký thiết bị hoặc xin chứng chỉ",
+                                                                      user: "SSHTrust: đăng nhập SSH"))
         case .software:
             return SoftwareKeychainKeyStore()
         }

@@ -165,17 +165,27 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
     private let storage: SecretStorage
     private let service: String
     private let policy: SecureEnclaveAccessPolicy
+    private let reasons: AuthenticationReasons
     private let lock = NSLock()
 
     public var protection: KeyProtection { .secureEnclave }
 
-    public init(storage: SecretStorage = KeychainStorage(), service: String = defaultService,
-                accessPolicy: SecureEnclaveAccessPolicy = .biometryCurrentSet) {
-        self.storage = storage; self.service = service; self.policy = accessPolicy
+    /// Lời giải thích hiện trong hộp Touch ID/mật khẩu mỗi lần ký (`LAContext.localizedReason`), tách theo vai trò.
+    /// nil = để hệ thống dùng chuỗi mặc định.
+    public struct AuthenticationReasons: Sendable, Equatable {
+        public var device: String?
+        public var user: String?
+        public init(device: String? = nil, user: String? = nil) { self.device = device; self.user = user }
     }
 
-    public func deviceKey() throws -> any SigningKey { try loadOrCreate("device_se") }
-    public func userKey() throws -> any UserSigningKey { try loadOrCreate("id_se") }
+    public init(storage: SecretStorage = KeychainStorage(), service: String = defaultService,
+                accessPolicy: SecureEnclaveAccessPolicy = .biometryCurrentSet,
+                authenticationReasons: AuthenticationReasons = AuthenticationReasons()) {
+        self.storage = storage; self.service = service; self.policy = accessPolicy; self.reasons = authenticationReasons
+    }
+
+    public func deviceKey() throws -> any SigningKey { try loadOrCreate("device_se", reason: reasons.device) }
+    public func userKey() throws -> any UserSigningKey { try loadOrCreate("id_se", reason: reasons.user) }
 
     /// Chưa có chứng thực phần cứng: App Attest/DeviceCheck cần tài khoản Apple Developer trả phí
     /// (capability), không dùng được với Personal Team. Trả nil nên CA ghi `attested=false`; xem
@@ -188,11 +198,16 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
         try storage.delete(service: service, account: "id_se")
     }
 
-    private func loadOrCreate(_ account: String) throws -> SecureEnclaveSigningKey {
+    private func loadOrCreate(_ account: String, reason: String?) throws -> SecureEnclaveSigningKey {
         lock.lock(); defer { lock.unlock() }
         if let blob = try readBlob(account) {
             // Không tự sinh khóa mới khi blob hỏng: đổi khóa thiết bị sẽ làm lệch định danh đã enroll.
-            do { return SecureEnclaveSigningKey(privateKey: try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)) }
+            do {
+                var ctx: LAContext?
+                if let reason { ctx = LAContext(); ctx?.localizedReason = reason }
+                return SecureEnclaveSigningKey(privateKey: try SecureEnclave.P256.Signing.PrivateKey(
+                    dataRepresentation: blob, authenticationContext: ctx))
+            }
             catch { throw SecureEnclaveError.keyInvalidated }
         }
         guard SecureEnclave.isAvailable else { throw SecureEnclaveError.unavailable }
