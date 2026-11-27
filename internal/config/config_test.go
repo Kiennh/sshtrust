@@ -15,7 +15,7 @@ import (
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "ca.yaml")
-	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(config.WithStepUp(body)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return p

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/config"
+	"github.com/evgcorp/sshtrust/internal/policy"
 )
 
 func TestCORSOrigins(t *testing.T) {
@@ -43,6 +44,12 @@ func TestShippedConfigs(t *testing.T) {
 	}
 	if len(prod.Seed.Servers) != 0 || len(prod.Seed.Grants) != 0 {
 		t.Fatal("prod example must not seed")
+	}
+	// Step-up MFA stays on in both shipped configs (M2).
+	for name, c := range map[string]*config.CA{"dev": dev, "prod": prod} {
+		if c.Policy.RequiredACR == "" || c.Policy.RequiredACR == policy.ACRNone {
+			t.Errorf("%s: required_acr = %q", name, c.Policy.RequiredACR)
+		}
 	}
 }
 

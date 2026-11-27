@@ -235,7 +235,7 @@ func (c *CA) AuditRetention() time.Duration {
 
 // Warnings lists risky but permitted settings; the CA logs them at startup.
 func (c *CA) Warnings() []string {
-	w := c.Policy.HostWarnings()
+	w := c.Policy.Warnings()
 	// admin_portal_client is always required (Validate); admin_elevated_client
 	// only with admin_api.
 	if c.Keycloak.AdminElevatedClient == "" {
@@ -392,6 +392,9 @@ func (c *CA) Validate() error {
 	if d := c.Audit.RetentionDays; d != 0 && (d < MinAuditRetentionDays || d > MaxAuditRetentionDays) {
 		return fmt.Errorf("audit.retention_days phải là 0 (giữ vĩnh viễn) hoặc trong khoảng %d..%d, nhận %d",
 			MinAuditRetentionDays, MaxAuditRetentionDays, d)
+	}
+	if err := c.Policy.ValidateRequiredACR(); err != nil {
+		return err
 	}
 	if err := c.Policy.Validate(); err != nil {
 		return err

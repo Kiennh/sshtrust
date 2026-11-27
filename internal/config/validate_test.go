@@ -20,10 +20,32 @@ func loadBody(t *testing.T, body string) (*CA, error) {
 func loadKeycloak(t *testing.T, body string) (*CA, error) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "ca.yaml")
-	if err := os.WriteFile(p, []byte("keycloak:\n  issuer: https://sso.example.test/realms/corp\n  audience: sshtrust-ca\n"+body), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(withStepUp("keycloak:\n  issuer: https://sso.example.test/realms/corp\n  audience: sshtrust-ca\n"+body)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return Load(p)
+}
+
+// WithStepUp exports withStepUp to package config_test.
+var WithStepUp = withStepUp
+
+// withStepUp adds policy.required_acr: "2" (mandatory, see
+// policy.ValidateRequiredACR) to a test config body that does not set it,
+// inside its policy: section when it has one.
+func withStepUp(body string) string {
+	const line = "  required_acr: \"2\"\n"
+	switch {
+	case strings.Contains(body, "required_acr"):
+		return body
+	case strings.HasPrefix(body, "policy:\n"):
+		return "policy:\n" + line + body[len("policy:\n"):]
+	case strings.Contains(body, "\npolicy:\n"):
+		return strings.Replace(body, "\npolicy:\n", "\npolicy:\n"+line, 1)
+	}
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	return body + "policy:\n" + line
 }
 
 // WithPortalClient exports withPortalClient to package config_test.
@@ -134,12 +156,12 @@ func TestKeycloakAdminAPI(t *testing.T) {
 		"https://sso.example.test/":            false,
 	} {
 		p := filepath.Join(t.TempDir(), "ca.yaml")
-		os.WriteFile(p, []byte("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  admin_api: true\n"+clients), 0o600)
+		os.WriteFile(p, []byte(withStepUp("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  admin_api: true\n"+clients)), 0o600)
 		if _, err := Load(p); (err == nil) != ok {
 			t.Errorf("issuer %s: err=%v, want ok=%v", issuer, err, ok)
 		}
 		// Feature off: the issuer shape is not required here.
-		os.WriteFile(p, []byte("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  admin_portal_client: sshtrust-admin\n"), 0o600)
+		os.WriteFile(p, []byte(withStepUp("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  admin_portal_client: sshtrust-admin\n")), 0o600)
 		if _, err := Load(p); err != nil {
 			t.Errorf("issuer %s without admin_api: %v", issuer, err)
 		}
@@ -268,5 +290,38 @@ func TestAdminReauthMaxAge(t *testing.T) {
 		} else if v != "abc" && !strings.Contains(err.Error(), "admin_reauth_max_age") {
 			t.Errorf("%s: error should name the field: %v", v, err)
 		}
+	}
+}
+
+// Security review M2: policy.required_acr is mandatory; turning step-up MFA
+// off takes the explicit value "none", which loads with a warning.
+func TestRequiredACRMandatory(t *testing.T) {
+	const base = "keycloak:\n  issuer: https://sso.example.test/realms/corp\n  audience: sshtrust-ca\n  admin_portal_client: sshtrust-admin\n"
+	write := func(body string) string {
+		p := filepath.Join(t.TempDir(), "ca.yaml")
+		if err := os.WriteFile(p, []byte(base+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, body := range []string{"", "policy:\n  default_ttl: 8h\n", "policy:\n  required_acr: \"\"\n", "policy:\n  required_acr: \" \"\n"} {
+		_, err := Load(write(body))
+		if err == nil || !strings.Contains(err.Error(), "policy.required_acr") {
+			t.Errorf("%q: want required_acr error, got %v", body, err)
+		}
+	}
+	c, err := Load(write("policy:\n  required_acr: none\n"))
+	if err != nil {
+		t.Fatalf("none: %v", err)
+	}
+	if !slices.ContainsFunc(c.Warnings(), func(w string) bool { return strings.Contains(w, "required_acr") }) {
+		t.Fatalf("none must warn: %v", c.Warnings())
+	}
+	c, err = Load(write("policy:\n  required_acr: \"2\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(c.Warnings(), func(w string) bool { return strings.Contains(w, "required_acr") }) {
+		t.Fatalf("acr 2 must not warn: %v", c.Warnings())
 	}
 }

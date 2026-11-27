@@ -23,7 +23,10 @@ type Config struct {
 	// Sensitive principals (glob patterns) get SensitiveTTL and require step-up MFA.
 	Sensitive    []string      `yaml:"sensitive"`
 	SensitiveTTL time.Duration `yaml:"sensitive_ttl"`
-	RequiredACR  string        `yaml:"required_acr"` // ACR value meaning "MFA done"
+	// RequiredACR: ACR value meaning "MFA done". Required (see
+	// ValidateRequiredACR): empty never disables step-up; only the explicit
+	// value ACRNone does (dev).
+	RequiredACR string `yaml:"required_acr"`
 	// SoftwareKeyTTL caps certs for devices without hardware-backed keys
 	// (MVP clients, Termius-compat mode, machines without TPM). A device
 	// counts as hardware-backed only if its attestation was verified; see
@@ -62,7 +65,37 @@ func (c *Config) Defaults() {
 	}
 }
 
+// ACRNone as policy.required_acr explicitly disables step-up MFA for
+// sensitive principals (dev only; Warnings reports it).
+const ACRNone = "none"
+
+// ValidateRequiredACR fails closed (security review M2): a missing
+// required_acr must not silently turn step-up MFA off; only the explicit
+// ACRNone does. config.CA.Validate calls it for every CA config.
+func (c *Config) ValidateRequiredACR() error {
+	if strings.TrimSpace(c.RequiredACR) == "" {
+		return fmt.Errorf("policy.required_acr bắt buộc: giá trị acr Keycloak gắn cho phiên đã qua MFA (vd \"2\"); "+
+			"principal nhạy cảm (prod, root, policy.sensitive) chỉ được cấp khi token có acr này. "+
+			"Chỉ ở dev mới được tắt step-up MFA, bằng cách ghi tường minh required_acr: %q", ACRNone)
+	}
+	if c.RequiredACR != strings.TrimSpace(c.RequiredACR) {
+		return fmt.Errorf("policy.required_acr %q không được có khoảng trắng đầu/cuối", c.RequiredACR)
+	}
+	return nil
+}
+
+// Warnings lists risky but permitted policy settings (logged at startup).
+func (c *Config) Warnings() []string {
+	var w []string
+	if c.RequiredACR == ACRNone {
+		w = append(w, "policy.required_acr: \"none\" — ĐÃ TẮT step-up MFA: principal nhạy cảm (prod, root, policy.sensitive) "+
+			"được cấp mà không cần MFA; chỉ dùng ở dev, production phải đặt acr của MFA (vd \"2\")")
+	}
+	return append(w, c.HostWarnings()...)
+}
+
 // Validate checks values that Defaults cannot fix. Call after Defaults.
+// required_acr is checked separately (ValidateRequiredACR).
 func (c *Config) Validate() error {
 	switch c.RequireAttestation {
 	case "off", "record", "enforce":
@@ -161,7 +194,9 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 		}
 	}
 	if sensitive {
-		if c.RequiredACR != "" && id.ACR != c.RequiredACR {
+		// Fail closed (M2): an empty RequiredACR (config not validated)
+		// refuses; only the explicit ACRNone skips step-up.
+		if c.RequiredACR != ACRNone && (c.RequiredACR == "" || id.ACR != c.RequiredACR) {
 			return nil, ErrStepUp
 		}
 		ttl = minDur(ttl, c.SensitiveTTL)
