@@ -191,21 +191,6 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	return fresh.AccessToken, nil
 }
 
-// CachedToken returns the stored access token only if it is still valid. It
-// never touches the network (no refresh, no OIDC discovery), so shell
-// completion can call it without delay; the caller just gets nothing when the
-// token has expired.
-func (l *Login) CachedToken() (string, error) {
-	tok, err := l.store().Load()
-	if err != nil {
-		return "", err
-	}
-	if !tok.Valid() {
-		return "", errors.New("access token đã hết hạn")
-	}
-	return tok.AccessToken, nil
-}
-
 // Save caches the token in the configured store (Keychain on macOS).
 func (l *Login) Save(t *oauth2.Token) error { return l.store().Save(t) }
 

@@ -19,7 +19,8 @@
 //	sshtrust cert [-s server[:account]]... [-p principal]...   xin chứng chỉ và nạp vào ssh-agent
 //	sshtrust status                xem thiết bị, chứng chỉ, số server truy cập được
 //	sshtrust logout
-//	sshtrust admin ...             quản trị (cần nhóm admin): devices, servers, accounts, grants, grant, users, access, audit
+//
+// Quản trị (thiết bị, server, grant, audit) chỉ làm trên admin portal; CLI không còn lệnh `admin`.
 //
 // Cấu hình: ~/.sshtrust/config.json (ca_url, issuer) hoặc SSHTRUST_CA_URL / SSHTRUST_ISSUER;
 // thư mục trạng thái đổi bằng SSHTRUST_HOME. Danh sách server được cache ở ~/.sshtrust/servers.json (0600).
@@ -122,6 +123,11 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 		fmt.Fprint(out, topHelp(root))
 		return 0
 	}
+	if args[0] == "admin" {
+		// Removed: the CA no longer accepts CLI tokens on /v1/admin/*.
+		fmt.Fprintf(errw, "lệnh admin đã bỏ; dùng admin portal\n(xem `%s --help` cho các lệnh còn lại)\n", progName)
+		return 2
+	}
 	spec, path, rest, ok := agent.Resolve(root, args)
 	if !ok {
 		fmt.Fprintf(errw, "lệnh không hợp lệ: %s\n\n%s", agent.Clean(args[0]), topHelp(root))
@@ -183,15 +189,10 @@ func report(errw io.Writer, err error) int {
 	return 1
 }
 
-// hasHandler tells commands with subcommands that also run by themselves
-// (admin devices, admin servers, admin grants) from pure groups (admin).
-func hasHandler(path []string) bool {
-	switch strings.Join(path, " ") {
-	case "admin devices", "admin servers", "admin grants":
-		return true
-	}
-	return len(path) > 0 && path[0] != "admin"
-}
+// hasHandler tells commands with subcommands that also run by themselves from
+// pure groups (which only print help). No such group exists at the moment, so
+// every resolved command has a handler.
+func hasHandler(path []string) bool { return len(path) > 0 }
 
 func topHelp(root *agent.CmdSpec) string {
 	r := *root
@@ -234,9 +235,6 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 	case "__refresh":
 		a.cmdRefresh()
 		return nil
-	}
-	if path[0] == "admin" {
-		return a.cmdAdmin(ctx, path[1:], p)
 	}
 	return fmt.Errorf("lệnh chưa được cài đặt: %s", strings.Join(path, " "))
 }

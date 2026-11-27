@@ -14,13 +14,6 @@ const (
 	ArgServer                       // server name from the user's cache
 	ArgServerAccount                // server[:account] from the user's cache
 	ArgTarget                       // [account@]server from the user's cache
-	ArgAdminServer                  // server name (admin list)
-	ArgAdminAccount                 // account of the server named by --server or the first positional
-	ArgDevicePending                // pending device id (admin)
-	ArgDeviceActive                 // non-revoked device id (admin)
-	ArgDeviceAny                    // any device id (admin)
-	ArgGrantID                      // grant id (admin)
-	ArgUsername                     // known user (admin)
 	ArgShell                        // bash|zsh|fish|powershell
 )
 
@@ -183,7 +176,7 @@ func finishParse(spec *CmdSpec, p *Parsed) error {
 	return nil
 }
 
-// HelpText renders --help for spec reached through path (["admin","servers"]).
+// HelpText renders --help for spec reached through path (["servers"]).
 func HelpText(prog string, spec *CmdSpec, path []string) string {
 	var b strings.Builder
 	full := strings.Join(append([]string{prog}, path...), " ")

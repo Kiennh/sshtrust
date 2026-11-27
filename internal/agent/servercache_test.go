@@ -81,28 +81,17 @@ func TestServerCacheFreshness(t *testing.T) {
 	}
 }
 
-func TestAdminCacheTTLAndKinds(t *testing.T) {
+func TestRemoveCachesDeletesLegacyAdminCache(t *testing.T) {
 	dir := t.TempDir()
-	if err := SaveAdminCache(dir, "servers", []string{"a"}, testNow); err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveAdminCache(dir, "users", []string{"u"}, testNow); err != nil {
-		t.Fatal(err)
-	}
-	if raw, ok := LoadAdminCache(dir, "servers", testNow.Add(10*time.Second)); !ok || string(raw) != `["a"]` {
-		t.Fatalf("servers: %s %v", raw, ok)
-	}
-	if _, ok := LoadAdminCache(dir, "users", testNow.Add(10*time.Second)); !ok {
-		t.Fatal("saving one kind must keep the others")
-	}
-	if _, ok := LoadAdminCache(dir, "servers", testNow.Add(AdminCacheTTL+time.Second)); ok {
-		t.Fatal("expired admin cache must not be used")
-	}
-	if _, ok := LoadAdminCache(dir, "devices", testNow); ok {
-		t.Fatal("unknown kind")
+	for _, f := range []string{serverCacheFile, adminCacheFile} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	RemoveCaches(dir)
-	if _, ok := LoadAdminCache(dir, "servers", testNow); ok {
-		t.Fatal("RemoveCaches must delete the admin cache")
+	for _, f := range []string{serverCacheFile, adminCacheFile} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s must be removed", f)
+		}
 	}
 }

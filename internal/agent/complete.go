@@ -15,16 +15,10 @@ type Candidate struct {
 }
 
 // CompleteData is everything the completion engine may look at. It never
-// touches the network itself: Servers comes from the local cache and the Admin
-// lookups are callbacks supplied by the CLI (cache or a short-timeout call);
-// nil callbacks simply yield no suggestions.
+// touches the network itself: Servers comes from the local cache.
 type CompleteData struct {
-	Servers      []api.MyServer
-	Now          time.Time
-	AdminServers func() []api.ServerResponse
-	AdminDevices func() []api.DeviceResponse
-	AdminGrants  func() []api.GrantResponse
-	AdminUsers   func() []api.UserSummary
+	Servers []api.MyServer
+	Now     time.Time
 }
 
 // NextWordMarker may be passed as the first argument of `__complete` to say
@@ -79,7 +73,7 @@ func Complete(root *CmdSpec, args []string, d CompleteData) []Candidate {
 		}
 	}
 
-	ctx := &completer{d: d, seen: seen, pos: pos}
+	ctx := &completer{d: d}
 	switch {
 	case pending != nil:
 		return ctx.values(pending.Value, pending.Enum, cur, "")
@@ -127,9 +121,7 @@ func Complete(root *CmdSpec, args []string, d CompleteData) []Candidate {
 }
 
 type completer struct {
-	d    CompleteData
-	seen map[string][]string
-	pos  []string
+	d CompleteData
 }
 
 func (c *completer) values(kind ArgKind, enum []string, cur, prefix string) []Candidate {
@@ -162,49 +154,6 @@ func (c *completer) values(kind ArgKind, enum []string, cur, prefix string) []Ca
 		}
 	case ArgServerAccount, ArgTarget:
 		out = c.target(kind, cur, prefix, now)
-	case ArgAdminServer:
-		if c.d.AdminServers != nil {
-			for _, s := range c.d.AdminServers() {
-				add(s.Name, cleanShort(s.Env+" "+s.Hostname, 60))
-			}
-		}
-	case ArgAdminAccount:
-		name := ""
-		if v := c.seen["server"]; len(v) > 0 {
-			name = v[len(v)-1]
-		} else if len(c.pos) > 0 {
-			name = c.pos[0]
-		}
-		if c.d.AdminServers != nil && name != "" {
-			for _, s := range c.d.AdminServers() {
-				if s.Name == name {
-					for _, a := range s.Accounts {
-						add(a, "")
-					}
-				}
-			}
-		}
-	case ArgDevicePending, ArgDeviceActive, ArgDeviceAny:
-		if c.d.AdminDevices != nil {
-			for _, dv := range c.d.AdminDevices() {
-				if (kind == ArgDevicePending && dv.Status != "pending") || (kind == ArgDeviceActive && dv.Status == "revoked") {
-					continue
-				}
-				add(dv.ID, cleanShort(dv.OwnerUsername+" · "+dv.Name+" · "+dv.Status, 60))
-			}
-		}
-	case ArgGrantID:
-		if c.d.AdminGrants != nil {
-			for _, g := range c.d.AdminGrants() {
-				add(g.ID, cleanShort(g.Principal+" ← "+g.SubjectType+":"+g.Subject, 60))
-			}
-		}
-	case ArgUsername:
-		if c.d.AdminUsers != nil {
-			for _, u := range c.d.AdminUsers() {
-				add(u.Username, "")
-			}
-		}
 	}
 	return out
 }

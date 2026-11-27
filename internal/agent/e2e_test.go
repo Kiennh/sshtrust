@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -76,19 +75,19 @@ func startAgent(t *testing.T) sshagent.Agent {
 }
 
 // TestEndToEnd drives the real client code against the real CA handlers:
-// enroll -> (pending is refused) -> admin approve -> sign -> install into
+// enroll -> (pending is refused) -> approve (via the store) -> sign -> install into
 // ssh-agent -> authenticate to an SSH server that trusts only the User CA.
 func TestEndToEnd(t *testing.T) {
 	userCA, hostCA := p256(t), p256(t)
 	pol := &policy.Config{}
 	pol.Defaults()
+	store := registry.NewMemoryStore()
 	srv := &server.Server{
 		Tokens: fakeTokens{
-			"user":  {Subject: "u1", PreferredUsername: "kien", Groups: []string{"/ssh/dev-team"}},
-			"admin": {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}, AuthTime: time.Now().Unix()},
+			"user": {Subject: "u1", PreferredUsername: "kien", Groups: []string{"/ssh/dev-team"}},
 		},
 		Issuer: ca.NewLocalIssuerFromSigners(userCA, hostCA), HostCA: hostCA.PublicKey(),
-		Store: registry.NewMemoryStore(), Policy: pol, AdminGroup: "/sshtrust/admins",
+		Store: store, Policy: pol, AdminGroup: "/sshtrust/admins",
 		Log: slog.New(slog.DiscardHandler),
 	}
 	api := httptest.NewServer(srv.Handler())
@@ -112,10 +111,10 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("pending device must be refused with 403, got %v", err)
 	}
 
-	req, _ := http.NewRequest(http.MethodPost, api.URL+"/v1/admin/devices/"+dev.ID+"/approve", nil)
-	req.Header.Set("Authorization", "Bearer admin")
-	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("approve: %v %v", resp, err)
+	// Approval is an admin-portal action (the CLI has no admin commands and the
+	// CA rejects CLI tokens on /v1/admin/*): do what the portal would do.
+	if err := store.SetDeviceStatus(ctx, dev.ID, registry.StatusActive); err != nil {
+		t.Fatal(err)
 	}
 
 	resp, cert, err := client.Sign(ctx, "user", ks, dev.ID, nil)

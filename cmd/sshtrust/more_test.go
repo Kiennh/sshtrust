@@ -137,24 +137,6 @@ func TestIncludePathAndHasInclude(t *testing.T) {
 	}
 }
 
-func TestParseExpiry(t *testing.T) {
-	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
-	if got, err := parseExpiry("8h", now); err != nil || !got.Equal(now.Add(8*time.Hour)) {
-		t.Fatalf("%v %v", got, err)
-	}
-	if got, err := parseExpiry("7d", now); err != nil || !got.Equal(now.Add(7*24*time.Hour)) {
-		t.Fatalf("%v %v", got, err)
-	}
-	if got, err := parseExpiry("2026-12-31T17:00:00+07:00", now); err != nil || got.UTC().Hour() != 10 {
-		t.Fatalf("%v %v", got, err)
-	}
-	for _, bad := range []string{"", "abc", "-1h", "2020-01-01T00:00:00Z"} {
-		if _, err := parseExpiry(bad, now); err == nil {
-			t.Errorf("%q should fail", bad)
-		}
-	}
-}
-
 func TestCompletionCommand(t *testing.T) {
 	var out, errw strings.Builder
 	if code := run(context.Background(), []string{"completion", "bash"}, &out, &errw); code != 0 {
@@ -210,9 +192,6 @@ func setupCompleteDir(t *testing.T, e *testEnv) (spawned *int) {
 	old := spawnRefresh
 	spawnRefresh = func(string) { n++ }
 	t.Cleanup(func() { spawnRefresh = old })
-	oldStore := newTokenStore
-	newTokenStore = func(dir string) agent.TokenStore { return agent.FileTokenStore{Dir: dir} }
-	t.Cleanup(func() { newTokenStore = oldStore })
 	t.Setenv("SSHTRUST_CA_URL", e.a.cfg.CAURL)
 	t.Setenv("SSHTRUST_ISSUER", e.a.cfg.Issuer)
 	return &n
@@ -275,7 +254,10 @@ func TestRunCompleteNeverFailsLoudly(t *testing.T) {
 	if out.Len() != 0 {
 		t.Fatalf("%q", out.String())
 	}
-	runComplete(dir, []string{"admin", "devices", "approve", ""}, &out)
+	runComplete(dir, []string{"admin", "devices", ""}, &out)
+	if out.Len() != 0 {
+		t.Fatalf("the removed admin group must not be suggested: %q", out.String())
+	}
 	// Corrupt cache.
 	os.WriteFile(filepath.Join(dir, "servers.json"), []byte("{"), 0o600)
 	runComplete(dir, []string{"ssh", ""}, &out)
@@ -284,200 +266,6 @@ func TestRunCompleteNeverFailsLoudly(t *testing.T) {
 	runComplete(dir, []string{""}, &out)
 	if !strings.Contains(out.String(), "servers\t") {
 		t.Fatalf("%q", out.String())
-	}
-}
-
-func TestRunCompleteAdminBranch(t *testing.T) {
-	e := newTestEnv(t)
-	e.enrollApproved()
-	e.seed()
-	setupCompleteDir(t, e)
-	run := func(args ...string) string {
-		var out strings.Builder
-		runComplete(e.a.dir, args, &out)
-		return out.String()
-	}
-	// No token stored: no suggestions (and no error).
-	if got := run("admin", "devices", "approve", ""); got != "" {
-		t.Fatalf("%q", got)
-	}
-	// Expired token: same.
-	exp := validToken("admin")
-	exp.Expiry = time.Now().Add(-time.Hour)
-	_ = agent.FileTokenStore{Dir: e.a.dir}.Save(exp)
-	if got := run("admin", "devices", "approve", ""); got != "" {
-		t.Fatalf("%q", got)
-	}
-	// A pending device is suggested for approve; the answer is then cached for 60s.
-	pending, err := e.a.ca.Enroll(context.Background(), "other", &agent.SoftwareKeyStore{Dir: t.TempDir()}, "pending-box")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = agent.FileTokenStore{Dir: e.a.dir}.Save(validToken("admin"))
-	if got := run("admin", "devices", "approve", ""); !strings.Contains(got, pending.ID) || strings.Contains(got, "test-mac\tactive") {
-		t.Fatalf("%q", got)
-	}
-	e.api.Close()
-	if got := run("admin", "devices", "approve", ""); !strings.Contains(got, pending.ID) {
-		t.Fatalf("served from the admin cache: %q", got)
-	}
-	if got := run("admin", "grant", "add", "--server", ""); got != "" {
-		// servers not cached yet and the CA is down
-		t.Fatalf("%q", got)
-	}
-	// A non-admin token gets nothing.
-	_ = agent.FileTokenStore{Dir: e.a.dir}.Save(validToken("user"))
-	os.Remove(filepath.Join(e.a.dir, "admin_cache.json"))
-	if got := run("admin", "users", "x"); got != "" {
-		t.Fatalf("%q", got)
-	}
-}
-
-func TestAdminCommands(t *testing.T) {
-	e := newTestEnv(t)
-	e.enrollApproved()
-	e.a.token = func(context.Context) (string, error) { return "admin", nil }
-	ok := func(args ...string) string {
-		t.Helper()
-		e.reset()
-		if code := e.exec(args...); code != 0 {
-			t.Fatalf("%v: exit %d\nout: %s\nerr: %s", args, code, e.out, e.errw)
-		}
-		return e.out.String()
-	}
-
-	if out := ok("admin", "servers", "add", "--name", "lab-1", "--host", "lab1.example", "--env", "dev", "--account", "ubuntu", "--account", "root", "--desc", "Lab"); !strings.Contains(out, "Đã tạo server lab-1") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "servers"); !strings.Contains(out, "lab-1") || !strings.Contains(out, "root, ubuntu") || !strings.Contains(out, "lab1.example:22") {
-		t.Fatal(out)
-	}
-	// Validation before calling the CA.
-	for _, bad := range [][]string{
-		{"admin", "servers", "add", "--name", "Lab 2", "--host", "h", "--env", "dev", "--account", "a"},
-		{"admin", "servers", "add", "--name", "lab-2", "--host", "h", "--env", "test", "--account", "a"},
-		{"admin", "servers", "add", "--name", "lab-2", "--host", "h", "--env", "dev", "--account", "Bad"},
-		{"admin", "servers", "add", "--name", "lab-2", "--host", "h", "--env", "dev", "--account", "a", "--port", "70000"},
-		{"admin", "servers", "add", "--name", "lab-2", "--env", "dev", "--account", "a"},
-	} {
-		e.reset()
-		if code := e.exec(bad...); code != 2 {
-			t.Errorf("%v: exit %d (%s)", bad, code, e.errw)
-		}
-	}
-	// Duplicate -> 409 explained.
-	e.reset()
-	if code := e.exec("admin", "servers", "add", "--name", "lab-1", "--host", "h", "--env", "dev", "--account", "a"); code != 1 || !strings.Contains(e.errw.String(), "xung đột") {
-		t.Fatalf("%d %s", code, e.errw)
-	}
-
-	// Accounts add / rm (rm confirms and says what happens).
-	if out := ok("admin", "accounts", "add", "lab-1", "deploy"); !strings.Contains(out, "deploy") {
-		t.Fatal(out)
-	}
-	e.reset()
-	e.setInput("n\n")
-	if code := e.exec("admin", "accounts", "rm", "lab-1", "deploy"); code != 130 || !strings.Contains(e.errw.String(), "THU HỒI") {
-		t.Fatalf("declined: %d %s", code, e.errw)
-	}
-	if out := ok("admin", "accounts", "rm", "lab-1", "deploy", "--yes"); strings.Contains(strings.Split(out, "\n")[0], "deploy") {
-		t.Fatal(out)
-	}
-
-	// Grants.
-	if out := ok("admin", "grant", "add", "--server", "lab-1", "--account", "ubuntu", "--user", "kien", "--expires", "8h", "--reason", "sự cố"); !strings.Contains(out, "lab-1:ubuntu") || !strings.Contains(out, "hết hạn") {
-		t.Fatal(out)
-	}
-	ok("admin", "grant", "add", "--server", "lab-1", "--account", "root", "--group", "dev-team")
-	out := ok("admin", "grants", "--server", "lab-1")
-	if !strings.Contains(out, "user:kien") || !strings.Contains(out, "group:dev-team") || !strings.Contains(out, "sự cố") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "grants", "--user", "kien"); strings.Contains(out, "group:dev-team") {
-		t.Fatal(out)
-	}
-	e.reset()
-	if code := e.exec("admin", "grants", "--user", "a", "--group", "b"); code != 2 {
-		t.Fatalf("%d", code)
-	}
-	for _, bad := range [][]string{
-		{"admin", "grant", "add", "--server", "lab-1", "--account", "ubuntu"},
-		{"admin", "grant", "add", "--server", "lab-1", "--account", "ubuntu", "--user", "a", "--group", "b"},
-		{"admin", "grant", "add", "--server", "lab-1", "--account", "ubuntu", "--user", "a", "--expires", "soon"},
-		{"admin", "grant", "add", "--account", "ubuntu", "--user", "a"},
-	} {
-		e.reset()
-		if code := e.exec(bad...); code != 2 {
-			t.Errorf("%v: exit %d (%s)", bad, code, e.errw)
-		}
-	}
-	e.reset()
-	if code := e.exec("admin", "grant", "add", "--server", "nope", "--account", "a", "--user", "u"); code != 1 || !strings.Contains(e.errw.String(), "không có server") {
-		t.Fatalf("%d %s", code, e.errw)
-	}
-	// grant rm: find id from the list, confirm, revoke.
-	grants, _ := e.a.ca.AdminGrants(context.Background(), "admin", "", "", "kien")
-	gid := grants[0].ID
-	e.reset()
-	e.setInput("n\n")
-	if code := e.exec("admin", "grant", "rm", gid); code != 130 || !strings.Contains(e.errw.String(), "lab-1:ubuntu") {
-		t.Fatalf("%d %s", code, e.errw)
-	}
-	if out := ok("admin", "grant", "rm", gid, "--yes"); !strings.Contains(out, "thu hồi 0 chứng chỉ") {
-		t.Fatal(out)
-	}
-
-	// Devices.
-	d, _ := e.a.ca.Enroll(context.Background(), "other", &agent.SoftwareKeyStore{Dir: t.TempDir()}, "box")
-	if out := ok("admin", "devices", "--status", "pending"); !strings.Contains(out, d.ID) || !strings.Contains(out, "an") || strings.Contains(out, "test-mac") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "devices", "approve", d.ID); !strings.Contains(out, "Đã duyệt") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "devices", "revoke", d.ID, "--yes"); !strings.Contains(out, "Đã thu hồi") {
-		t.Fatal(out)
-	}
-	e.reset()
-	if code := e.exec("admin", "devices", "approve"); code != 2 {
-		t.Fatalf("missing id: %d", code)
-	}
-
-	// Users / access / audit.
-	if out := ok("admin", "users"); !strings.Contains(out, "kien") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "access", "kien"); !strings.Contains(out, "Grant trực tiếp") || !strings.Contains(out, "Chứng chỉ đang dùng") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "audit", "--action", "grant.", "--server", "lab-1", "--since", "1h"); !strings.Contains(out, "grant.create") {
-		t.Fatal(out)
-	}
-	if out := ok("admin", "audit", "--csv", "--user", "kien"); !strings.HasPrefix(out, "id,") && !strings.Contains(out, "action") {
-		t.Fatal(out)
-	}
-	// Remove the server: confirmation names the consequence.
-	e.reset()
-	e.setInput("n\n")
-	if code := e.exec("admin", "servers", "rm", "lab-1"); code != 130 || !strings.Contains(e.errw.String(), "THU HỒI") || !strings.Contains(e.errw.String(), "lab-1:*") {
-		t.Fatalf("%d %s", code, e.errw)
-	}
-	if out := ok("admin", "servers", "rm", "lab-1", "--yes"); !strings.Contains(out, "Đã xóa server lab-1") {
-		t.Fatal(out)
-	}
-	e.reset()
-	if code := e.exec("admin", "servers", "rm", "lab-1", "--yes"); code != 1 {
-		t.Fatalf("already gone: %d", code)
-	}
-}
-
-func TestAdminForbiddenForNormalUser(t *testing.T) {
-	e := newTestEnv(t)
-	for _, args := range [][]string{{"admin", "devices"}, {"admin", "servers"}, {"admin", "grants"}, {"admin", "users"}, {"admin", "audit"}, {"admin", "devices", "approve", "x"}} {
-		e.reset()
-		if code := e.exec(args...); code != 1 || !strings.Contains(e.errw.String(), "cần quyền quản trị") {
-			t.Errorf("%v: %d %s", args, code, e.errw)
-		}
 	}
 }
 
@@ -492,10 +280,6 @@ func TestRunDispatchAndHelp(t *testing.T) {
 		t.Fatalf("%d %s", code, errw.String())
 	}
 	out.Reset()
-	if code := run(ctx, []string{"admin", "grant", "add", "--help"}, &out, &errw); code != 0 || !strings.Contains(out.String(), "--expires") {
-		t.Fatalf("%d %s", code, out.String())
-	}
-	out.Reset()
 	if code := run(ctx, []string{"version"}, &out, &errw); code != 0 || strings.TrimSpace(out.String()) != version {
 		t.Fatal(out.String())
 	}
@@ -506,9 +290,31 @@ func TestRunDispatchAndHelp(t *testing.T) {
 	if code := run(ctx, []string{"servers"}, &out, &errw); code != 2 || !strings.Contains(errw.String(), "Thiếu cấu hình") {
 		t.Fatalf("missing config: %d %s", code, errw.String())
 	}
-	errw.Reset()
-	if code := run(ctx, []string{"admin"}, &out, &errw); code != 2 {
-		t.Fatalf("admin group alone prints help: %d", code)
+}
+
+// The `admin` group was removed (admins use the admin portal): a clear message
+// and a usage exit code, with or without config, never "unknown command".
+func TestAdminCommandRemoved(t *testing.T) {
+	t.Setenv("SSHTRUST_HOME", t.TempDir())
+	t.Setenv("SSHTRUST_CA_URL", "")
+	t.Setenv("SSHTRUST_ISSUER", "")
+	for _, args := range [][]string{{"admin"}, {"admin", "devices"}, {"admin", "grant", "add", "--server", "x"}, {"admin", "--help"}} {
+		var out, errw strings.Builder
+		if code := run(context.Background(), args, &out, &errw); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+		if !strings.Contains(errw.String(), "lệnh admin đã bỏ; dùng admin portal") || strings.Contains(errw.String(), "không hợp lệ") || out.Len() != 0 {
+			t.Errorf("%v: stdout %q stderr %q", args, out.String(), errw.String())
+		}
+	}
+	// It is not advertised any more: not in help, not in completion.
+	var out, errw strings.Builder
+	run(context.Background(), []string{"--help"}, &out, &errw)
+	if strings.Contains(out.String(), "admin") {
+		t.Errorf("top help still mentions admin:\n%s", out.String())
+	}
+	if _, _, _, ok := agent.Resolve(commandTree(), []string{"admin"}); ok {
+		t.Error("admin must not be in the command tree")
 	}
 }
 

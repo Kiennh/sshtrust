@@ -71,74 +71,8 @@ Chứng chỉ hết hạn thì chạy "sshtrust cert -s <server>"; "sshtrust ssh
 		{Name: "completion", Desc: "In script tự động hoàn thành cho bash|zsh|fish|powershell",
 			Usage: "bash|zsh|fish|powershell", Long: agent.CompletionInstallHelp,
 			Args: []agent.ArgKind{agent.ArgShell}},
-		adminSpec(),
 		{Name: "version", Desc: "In phiên bản"},
 		{Name: "__complete", Hidden: true, Variadic: true, Args: []agent.ArgKind{agent.ArgFree}},
 		{Name: "__refresh", Hidden: true},
 	}}
-}
-
-func adminSpec() agent.CmdSpec {
-	yes := agent.FlagSpec{Name: "yes", Short: "y", Desc: "không hỏi xác nhận"}
-	return agent.CmdSpec{Name: "admin", Desc: "Quản trị: thiết bị, server, grant, người dùng, audit (cần nhóm admin)",
-		Subs: []agent.CmdSpec{
-			{Name: "devices", Desc: "Liệt kê thiết bị của mọi người dùng; approve/revoke <id>",
-				Flags: []agent.FlagSpec{
-					{Name: "status", Desc: "lọc theo trạng thái", Takes: true, Enum: []string{"pending", "active", "revoked"}},
-					{Name: "owner", Desc: "lọc theo username/sub của chủ thiết bị", Takes: true, Value: agent.ArgUsername},
-				},
-				Subs: []agent.CmdSpec{
-					{Name: "approve", Desc: "Duyệt thiết bị đang chờ", Usage: "<id>", Args: []agent.ArgKind{agent.ArgDevicePending}},
-					{Name: "revoke", Desc: "Thu hồi thiết bị (chứng chỉ đang chạy bị đưa vào KRL)", Usage: "<id> [--yes]", Args: []agent.ArgKind{agent.ArgDeviceActive}, Flags: []agent.FlagSpec{yes}},
-				}},
-			{Name: "servers", Desc: "Liệt kê server; add/rm",
-				Subs: []agent.CmdSpec{
-					{Name: "add", Desc: "Tạo server", Usage: "--name N --host H [--port 22] --env dev|staging|prod --account A [--account B] [--desc ...] [--node-client C]",
-						Flags: []agent.FlagSpec{
-							{Name: "name", Desc: "tên server (a-z, 0-9, '.', '-')", Takes: true},
-							{Name: "host", Desc: "hostname hoặc IP", Takes: true},
-							{Name: "port", Desc: "cổng SSH (mặc định 22)", Takes: true},
-							{Name: "env", Desc: "môi trường", Takes: true, Enum: []string{"dev", "staging", "prod"}},
-							{Name: "account", Desc: "account đăng nhập", Takes: true, Multi: true},
-							{Name: "desc", Desc: "mô tả", Takes: true},
-							{Name: "node-client", Desc: "client Keycloak của sshtrust-node phục vụ server này", Takes: true},
-						}},
-					{Name: "rm", Desc: "Xóa server (xóa grant và thu hồi chứng chỉ đang chạy)", Usage: "<name> [--yes]", Args: []agent.ArgKind{agent.ArgAdminServer}, Flags: []agent.FlagSpec{yes}},
-				}},
-			{Name: "accounts", Desc: "Thêm/bớt account của server",
-				Subs: []agent.CmdSpec{
-					{Name: "add", Desc: "Thêm account vào server", Usage: "<server> <account>", Args: []agent.ArgKind{agent.ArgAdminServer, agent.ArgFree}},
-					{Name: "rm", Desc: "Bớt account khỏi server (thu hồi chứng chỉ mang principal đó)", Usage: "<server> <account> [--yes]", Args: []agent.ArgKind{agent.ArgAdminServer, agent.ArgAdminAccount}, Flags: []agent.FlagSpec{yes}},
-				}},
-			{Name: "grants", Desc: "Liệt kê grant",
-				Flags: []agent.FlagSpec{
-					{Name: "server", Desc: "lọc theo server", Takes: true, Value: agent.ArgAdminServer},
-					{Name: "user", Desc: "lọc theo username", Takes: true, Value: agent.ArgUsername},
-					{Name: "group", Desc: "lọc theo role/nhóm", Takes: true},
-				}},
-			{Name: "grant", Desc: "Tạo/xóa grant",
-				Subs: []agent.CmdSpec{
-					{Name: "add", Desc: "Cho user/nhóm vào server bằng một account", Usage: "--server S --account A (--user U | --group G) [--expires 8h] [--reason ...]",
-						Flags: []agent.FlagSpec{
-							{Name: "server", Desc: "tên server", Takes: true, Value: agent.ArgAdminServer},
-							{Name: "account", Desc: "account đăng nhập", Takes: true, Value: agent.ArgAdminAccount},
-							{Name: "user", Desc: "username được cấp", Takes: true, Value: agent.ArgUsername},
-							{Name: "group", Desc: "role/nhóm được cấp", Takes: true},
-							{Name: "expires", Desc: "hết hạn sau thời lượng (90m, 8h, 7d) hoặc tại thời điểm RFC3339", Takes: true, Meta: "THỜI_LƯỢNG"},
-							{Name: "reason", Desc: "lý do (ghi vào audit)", Takes: true},
-						}},
-					{Name: "rm", Desc: "Xóa grant (thu hồi chứng chỉ còn hạn mang principal đó)", Usage: "<id> [--yes]", Args: []agent.ArgKind{agent.ArgGrantID}, Flags: []agent.FlagSpec{yes}},
-				}},
-			{Name: "users", Desc: "Người dùng đã biết (đã đăng ký thiết bị)"},
-			{Name: "access", Desc: "Quyền hiệu lực của một người dùng", Usage: "<username>", Args: []agent.ArgKind{agent.ArgUsername}},
-			{Name: "audit", Desc: "Tra cứu audit",
-				Flags: []agent.FlagSpec{
-					{Name: "user", Desc: "người dùng bị ảnh hưởng", Takes: true, Value: agent.ArgUsername},
-					{Name: "server", Desc: "tên server", Takes: true, Value: agent.ArgAdminServer},
-					{Name: "action", Desc: "hành động (vd. cert.issue, grant.; kết thúc bằng '.' = tiền tố)", Takes: true, Multi: true},
-					{Name: "since", Desc: "chỉ lấy trong khoảng này, ví dụ 24h, 7d", Takes: true, Meta: "THỜI_LƯỢNG"},
-					{Name: "limit", Desc: "số dòng tối đa (mặc định 50, tối đa 500)", Takes: true, Meta: "N"},
-					{Name: "csv", Desc: "xuất CSV (tối đa 10000 dòng) ra stdout"},
-				}},
-		}}
 }

@@ -51,6 +51,7 @@ func p256(t *testing.T) ssh.Signer {
 type testEnv struct {
 	t        *testing.T
 	api      *httptest.Server
+	store    *registry.MemoryStore // what the admin portal would write to
 	a        *app
 	out      *bytes.Buffer
 	errw     *bytes.Buffer
@@ -79,22 +80,22 @@ func newTestEnv(t *testing.T) *testEnv {
 	userCA, hostCA := p256(t), p256(t)
 	pol := &policy.Config{}
 	pol.Defaults()
+	store := registry.NewMemoryStore()
 	srv := &server.Server{
 		Tokens: fakeTokens{
 			"user":    {Subject: "u1", PreferredUsername: "kien"},
 			"other":   {Subject: "u2", PreferredUsername: "an"},
-			"admin":   {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}, AuthTime: time.Now().Unix()},
 			"nogrant": {Subject: "u3", PreferredUsername: "zed"},
 		},
 		Issuer: ca.NewLocalIssuerFromSigners(userCA, hostCA), HostCA: hostCA.PublicKey(),
-		Store: registry.NewMemoryStore(), Policy: pol, AdminGroup: "/sshtrust/admins",
+		Store: store, Policy: pol, AdminGroup: "/sshtrust/admins",
 		Log: slog.New(slog.DiscardHandler),
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
 	dir := t.TempDir() + "/state"
-	e := &testEnv{t: t, api: ts, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
+	e := &testEnv{t: t, api: ts, store: store, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
 	cfg := &clientConfig{CAURL: ts.URL, Issuer: "http://issuer.invalid", ClientID: "sshtrust-client", HostPattern: "*"}
 	a := newApp(dir, cfg, e.out, e.errw)
 	a.login.Store = agent.FileTokenStore{Dir: dir}
@@ -124,7 +125,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	return e
 }
 
-// enrollApproved enrolls and approves the test device for the "user" token.
+// enrollApproved enrolls the test device for the "user" token and activates it
+// directly in the store: approval is an admin-portal action, the CLI has none.
 func (e *testEnv) enrollApproved() {
 	e.t.Helper()
 	ctx := context.Background()
@@ -132,38 +134,46 @@ func (e *testEnv) enrollApproved() {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if err := e.a.ca.ApproveDevice(ctx, "admin", d.ID); err != nil {
+	if err := e.store.SetDeviceStatus(ctx, d.ID, registry.StatusActive); err != nil {
 		e.t.Fatal(err)
 	}
 	e.a.cfg.DeviceID = d.ID
 }
 
-// seed creates servers and grants through the admin API.
+// addServer creates a server in the store (as the admin portal would).
+func (e *testEnv) addServer(name, host string, port int, env string, accounts ...string) string {
+	e.t.Helper()
+	now := time.Now()
+	sv := &registry.Server{ID: registry.NewID(), Name: name, Hostname: host, Port: port, Env: registry.Env(env),
+		Description: "mô tả " + name, Accounts: accounts, CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateServer(context.Background(), sv); err != nil {
+		e.t.Fatal(err)
+	}
+	return sv.ID
+}
+
+// addGrant gives user a user-grant on server id (nil exp = never expires).
+func (e *testEnv) addGrant(id, account, user string, exp *time.Time) {
+	e.t.Helper()
+	g := &registry.Grant{ID: registry.NewID(), ServerID: id, Account: account, SubjectType: registry.SubjectUser,
+		Subject: user, ExpiresAt: exp, CreatedBy: "seed", CreatedAt: time.Now()}
+	if err := e.store.CreateGrant(context.Background(), g); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// seed creates servers and grants for "kien" directly in the store.
 func (e *testEnv) seed() {
 	e.t.Helper()
-	ctx := context.Background()
-	c := e.a.ca
-	mk := func(name, host string, port int, env string, accounts ...string) string {
-		s, err := c.CreateServer(ctx, "admin", api.ServerRequest{Name: name, Hostname: host, Port: port, Env: env, Accounts: accounts, Description: "mô tả " + name})
-		if err != nil {
-			e.t.Fatal(err)
-		}
-		return s.ID
-	}
-	grant := func(id, account, user string, exp *time.Time) {
-		if _, err := c.CreateGrant(ctx, "admin", api.GrantRequest{ServerID: id, Account: account, SubjectType: "user", Subject: user, ExpiresAt: exp}); err != nil {
-			e.t.Fatal(err)
-		}
-	}
-	s1 := mk("sshd-1", "10.0.0.5", 2222, "dev", "ubuntu", "deploy")
-	s2 := mk("sshd-2", "10.0.0.6", 22, "staging", "ubuntu")
-	web := mk("web.eu", "web-eu.example.com", 22, "dev", "deploy")
-	prod := mk("db-prod", "db1.prod.example.com", 22, "prod", "ubuntu")
-	grant(s1, "ubuntu", "kien", nil)
-	grant(s1, "deploy", "kien", nil)
-	grant(s2, "ubuntu", "kien", nil)
-	grant(web, "deploy", "kien", nil)
-	grant(prod, "ubuntu", "kien", nil)
+	s1 := e.addServer("sshd-1", "10.0.0.5", 2222, "dev", "ubuntu", "deploy")
+	s2 := e.addServer("sshd-2", "10.0.0.6", 22, "staging", "ubuntu")
+	web := e.addServer("web.eu", "web-eu.example.com", 22, "dev", "deploy")
+	prod := e.addServer("db-prod", "db1.prod.example.com", 22, "prod", "ubuntu")
+	e.addGrant(s1, "ubuntu", "kien", nil)
+	e.addGrant(s1, "deploy", "kien", nil)
+	e.addGrant(s2, "ubuntu", "kien", nil)
+	e.addGrant(web, "deploy", "kien", nil)
+	e.addGrant(prod, "ubuntu", "kien", nil)
 }
 
 // exec runs a full command line (parse + dispatch + error report) and returns

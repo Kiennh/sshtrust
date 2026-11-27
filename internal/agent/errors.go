@@ -71,14 +71,10 @@ func Explain(err error) string {
 	if he.Message != "" {
 		detail = " (CA: " + he.Message + ")"
 	}
-	admin := strings.HasPrefix(he.Path, "/v1/admin")
 	switch he.Status {
 	case http.StatusUnauthorized:
 		return "CA không chấp nhận phiên đăng nhập (hết hạn hoặc không hợp lệ)" + detail + "\n  bước tiếp: chạy `sshtrust login` rồi thử lại"
 	case http.StatusForbidden:
-		if admin {
-			return "cần quyền quản trị: tài khoản của bạn không thuộc nhóm admin" + detail
-		}
 		return explainForbidden(he, detail)
 	case http.StatusConflict:
 		if strings.HasPrefix(he.Path, "/v1/ssh/sign") {

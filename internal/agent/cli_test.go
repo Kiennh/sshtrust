@@ -16,14 +16,12 @@ func testTree() *CmdSpec {
 		{Name: "login", Desc: "login", Flags: []FlagSpec{{Name: "device"}}},
 		{Name: "completion", Desc: "completion", Args: []ArgKind{ArgShell}},
 		{Name: "hidden", Hidden: true},
-		{Name: "admin", Desc: "admin", Subs: []CmdSpec{
-			{Name: "devices", Desc: "devices", Flags: []FlagSpec{{Name: "status", Takes: true, Enum: []string{"pending", "active", "revoked"}}},
-				Subs: []CmdSpec{{Name: "approve", Desc: "approve", Args: []ArgKind{ArgDevicePending}}, {Name: "revoke", Desc: "revoke", Args: []ArgKind{ArgDeviceActive}}}},
-			{Name: "accounts", Desc: "accounts", Subs: []CmdSpec{{Name: "rm", Desc: "rm", Args: []ArgKind{ArgAdminServer, ArgAdminAccount}}}},
-			{Name: "grant", Desc: "grant", Subs: []CmdSpec{{Name: "add", Desc: "add", Flags: []FlagSpec{
-				{Name: "server", Takes: true, Value: ArgAdminServer}, {Name: "account", Takes: true, Value: ArgAdminAccount},
-				{Name: "user", Takes: true, Value: ArgUsername}, {Name: "env", Takes: true, Enum: []string{"dev", "prod"}}}},
-				{Name: "rm", Desc: "rm", Args: []ArgKind{ArgGrantID}}}},
+		// A nested group (generic engine coverage: nested subcommands, enum flags).
+		{Name: "group", Desc: "group", Subs: []CmdSpec{
+			{Name: "items", Desc: "items", Flags: []FlagSpec{{Name: "status", Takes: true, Enum: []string{"pending", "active", "revoked"}}},
+				Subs: []CmdSpec{{Name: "show", Desc: "show", Args: []ArgKind{ArgServer}}, {Name: "hide", Desc: "hide", Args: []ArgKind{ArgServer}}}},
+			{Name: "sub", Desc: "sub", Subs: []CmdSpec{{Name: "add", Desc: "add", Flags: []FlagSpec{
+				{Name: "server", Takes: true, Value: ArgServer}, {Name: "env", Takes: true, Enum: []string{"dev", "prod"}}}}}},
 		}},
 	}}
 }
@@ -71,7 +69,6 @@ func TestParseArgsErrors(t *testing.T) {
 		{"login", []string{"--device=maybe"}, "không nhận giá trị"},
 		{"login", []string{"extra"}, "thừa đối số"},
 		{"ssh", []string{"a", "b"}, "thừa đối số"},
-		{"devices", nil, ""},
 	}
 	for _, c := range cases {
 		spec := tree.sub(c.cmd)
@@ -87,7 +84,7 @@ func TestParseArgsErrors(t *testing.T) {
 		}
 	}
 	// A repeated single-valued flag is rejected.
-	dev := tree.sub("admin").sub("devices")
+	dev := tree.sub("group").sub("items")
 	if _, err := ParseArgs(dev, []string{"--status", "pending", "--status", "active"}); err == nil {
 		t.Fatal("non-repeatable flag given twice")
 	}
@@ -99,14 +96,14 @@ func TestParseArgsErrors(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	tree := testTree()
-	spec, path, rest, ok := Resolve(tree, []string{"admin", "devices", "approve", "abc", "--x"})
-	if !ok || spec.Name != "approve" || !reflect.DeepEqual(path, []string{"admin", "devices", "approve"}) || !reflect.DeepEqual(rest, []string{"abc", "--x"}) {
+	spec, path, rest, ok := Resolve(tree, []string{"group", "items", "show", "abc", "--x"})
+	if !ok || spec.Name != "show" || !reflect.DeepEqual(path, []string{"group", "items", "show"}) || !reflect.DeepEqual(rest, []string{"abc", "--x"}) {
 		t.Fatalf("%v %v %v %v", spec.Name, path, rest, ok)
 	}
 	if _, _, _, ok := Resolve(tree, []string{"nope"}); ok {
 		t.Fatal("unknown command")
 	}
-	if spec, _, rest, _ := Resolve(tree, []string{"servers", "approve"}); spec.Name != "servers" || len(rest) != 1 {
+	if spec, _, rest, _ := Resolve(tree, []string{"servers", "abc"}); spec.Name != "servers" || len(rest) != 1 {
 		t.Fatal("a word that is not a subcommand stays a positional")
 	}
 }

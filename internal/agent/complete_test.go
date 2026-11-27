@@ -19,35 +19,23 @@ func values(cs []Candidate) []string {
 func testData() CompleteData {
 	return CompleteData{
 		Servers: sampleServers(), Now: testNow,
-		AdminServers: func() []api.ServerResponse {
-			return []api.ServerResponse{{ID: "s1", Name: "db-prod", Env: "prod", Hostname: "h", Accounts: []string{"root", "ubuntu"}},
-				{ID: "s2", Name: "web", Env: "dev", Hostname: "w", Accounts: []string{"deploy"}}}
-		},
-		AdminDevices: func() []api.DeviceResponse {
-			return []api.DeviceResponse{{ID: "d-pending", Status: "pending", OwnerUsername: "kien", Name: "mac"},
-				{ID: "d-active", Status: "active"}, {ID: "d-revoked", Status: "revoked"}}
-		},
-		AdminGrants: func() []api.GrantResponse {
-			return []api.GrantResponse{{ID: "g1", Principal: "web:deploy", SubjectType: "user", Subject: "kien"}}
-		},
-		AdminUsers: func() []api.UserSummary { return []api.UserSummary{{Username: "kien"}, {Username: "an"}} },
 	}
 }
 
 func complete(args ...string) []string { return values(Complete(testTree(), args, testData())) }
 
 func TestCompleteSubcommandsAndFlags(t *testing.T) {
-	if got := complete(""); !reflect.DeepEqual(got, []string{"ssh", "servers", "cert", "login", "completion", "admin"}) {
+	if got := complete(""); !reflect.DeepEqual(got, []string{"ssh", "servers", "cert", "login", "completion", "group"}) {
 		t.Fatalf("top level (hidden excluded): %v", got)
 	}
 	if got := complete("s"); !reflect.DeepEqual(got, []string{"ssh", "servers"}) {
 		t.Fatalf("prefix: %v", got)
 	}
-	if got := complete("admin", ""); !reflect.DeepEqual(got, []string{"devices", "accounts", "grant"}) {
-		t.Fatalf("admin subs: %v", got)
+	if got := complete("group", ""); !reflect.DeepEqual(got, []string{"items", "sub"}) {
+		t.Fatalf("group subs: %v", got)
 	}
-	if got := complete("admin", "devices", ""); !reflect.DeepEqual(got, []string{"approve", "revoke"}) {
-		t.Fatalf("devices subs: %v", got)
+	if got := complete("group", "items", ""); !reflect.DeepEqual(got, []string{"show", "hide"}) {
+		t.Fatalf("items subs: %v", got)
 	}
 	if got := complete("servers", "--"); !reflect.DeepEqual(got, []string{"--json", "--refresh", "--help"}) {
 		t.Fatalf("flags: %v", got)
@@ -122,44 +110,21 @@ func TestCompleteAccounts(t *testing.T) {
 	}
 }
 
-func TestCompleteAdmin(t *testing.T) {
-	if got := complete("admin", "devices", "approve", ""); !reflect.DeepEqual(got, []string{"d-pending"}) {
-		t.Fatalf("approve offers only pending devices: %v", got)
-	}
-	if got := complete("admin", "devices", "revoke", ""); !reflect.DeepEqual(got, []string{"d-pending", "d-active"}) {
-		t.Fatalf("revoke offers non-revoked devices: %v", got)
-	}
-	if got := complete("admin", "devices", "--status", ""); !reflect.DeepEqual(got, []string{"pending", "active", "revoked"}) {
+func TestCompleteNestedGroupAndEnums(t *testing.T) {
+	if got := complete("group", "items", "--status", ""); !reflect.DeepEqual(got, []string{"pending", "active", "revoked"}) {
 		t.Fatalf("enum: %v", got)
 	}
-	if got := complete("admin", "grant", "rm", ""); !reflect.DeepEqual(got, []string{"g1"}) {
-		t.Fatalf("grant ids: %v", got)
-	}
-	if got := complete("admin", "grant", "add", "--server", ""); !reflect.DeepEqual(got, []string{"db-prod", "web"}) {
-		t.Fatalf("admin servers: %v", got)
-	}
-	if got := complete("admin", "grant", "add", "--user", ""); !reflect.DeepEqual(got, []string{"kien", "an"}) {
-		t.Fatalf("users: %v", got)
-	}
-	// Account of the server chosen earlier via --server.
-	if got := complete("admin", "grant", "add", "--server", "db-prod", "--account", ""); !reflect.DeepEqual(got, []string{"root", "ubuntu"}) {
-		t.Fatalf("account of --server: %v", got)
-	}
-	// ... or via the first positional.
-	if got := complete("admin", "accounts", "rm", "web", ""); !reflect.DeepEqual(got, []string{"deploy"}) {
-		t.Fatalf("account of positional server: %v", got)
-	}
-	if got := complete("admin", "accounts", "rm", ""); !reflect.DeepEqual(got, []string{"db-prod", "web"}) {
-		t.Fatalf("server positional: %v", got)
-	}
-	if got := complete("admin", "grant", "add", "--env", "p"); !reflect.DeepEqual(got, []string{"prod"}) {
+	if got := complete("group", "sub", "add", "--env", "p"); !reflect.DeepEqual(got, []string{"prod"}) {
 		t.Fatalf("enum prefix: %v", got)
+	}
+	if got := complete("group", "sub", "add", "--server", "web"); !reflect.DeepEqual(got, []string{"web.eu"}) {
+		t.Fatalf("flag value from the user's server cache: %v", got)
 	}
 }
 
 func TestCompleteIsSafeWithoutData(t *testing.T) {
-	d := CompleteData{} // no cache, no admin callbacks
-	for _, args := range [][]string{{"ssh", ""}, {"admin", "devices", "approve", ""}, {"admin", "grant", "add", "--account", ""}, {"cert", "-s", "x:"}, {"ssh", "a@"}} {
+	d := CompleteData{} // no cache
+	for _, args := range [][]string{{"ssh", ""}, {"group", "items", "show", ""}, {"cert", "-s", "x:"}, {"ssh", "a@"}} {
 		if got := Complete(testTree(), args, d); len(got) != 0 {
 			t.Errorf("%v: %v", args, got)
 		}
@@ -174,8 +139,8 @@ func TestCompleteIsSafeWithoutData(t *testing.T) {
 
 func TestCompleteNextWordMarker(t *testing.T) {
 	// PowerShell cannot pass an empty argument: --next means "start a new word".
-	a := values(Complete(testTree(), []string{NextWordMarker, "admin"}, testData()))
-	b := values(Complete(testTree(), []string{"admin", ""}, testData()))
+	a := values(Complete(testTree(), []string{NextWordMarker, "group"}, testData()))
+	b := values(Complete(testTree(), []string{"group", ""}, testData()))
 	if !reflect.DeepEqual(a, b) || len(a) == 0 {
 		t.Fatalf("%v vs %v", a, b)
 	}

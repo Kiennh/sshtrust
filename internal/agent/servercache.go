@@ -18,7 +18,9 @@ const CacheTTL = 10 * time.Minute
 
 const (
 	serverCacheFile = "servers.json"
-	adminCacheFile  = "admin_cache.json"
+	// adminCacheFile was written by the removed `sshtrust admin` completion;
+	// it is only deleted (old installs) and never read.
+	adminCacheFile = "admin_cache.json"
 )
 
 // ServerCache is ~/.sshtrust/servers.json: what GET /v1/servers returned for
@@ -67,8 +69,8 @@ func SaveServerCache(dir string, c *ServerCache) error {
 	return writeFileAtomic(filepath.Join(dir, serverCacheFile), b, 0o600)
 }
 
-// RemoveCaches deletes the server and admin caches (on login/logout: they
-// describe one particular user).
+// RemoveCaches deletes the server cache and the legacy admin cache (on
+// login/logout: they describe one particular user).
 func RemoveCaches(dir string) {
 	_ = os.Remove(filepath.Join(dir, serverCacheFile))
 	_ = os.Remove(filepath.Join(dir, adminCacheFile))
@@ -113,50 +115,4 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 // WriteFileAtomic is exported for the CLI (ssh_config, backups).
 func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return writeFileAtomic(path, data, mode)
-}
-
-// ---- admin cache: short-lived, only for autocomplete of the admin branch ----
-
-// AdminCacheTTL keeps repeated <TAB> presses from hitting the CA each time.
-const AdminCacheTTL = 60 * time.Second
-
-type adminEntry struct {
-	At   time.Time       `json:"at"`
-	Data json.RawMessage `json:"data"`
-}
-
-// LoadAdminCache returns the cached JSON for kind ("servers", "devices", ...)
-// if younger than AdminCacheTTL.
-func LoadAdminCache(dir, kind string, now time.Time) (json.RawMessage, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, adminCacheFile))
-	if err != nil {
-		return nil, false
-	}
-	var m map[string]adminEntry
-	if json.Unmarshal(b, &m) != nil {
-		return nil, false
-	}
-	e, ok := m[kind]
-	if !ok || e.At.After(now.Add(time.Minute)) || now.Sub(e.At) >= AdminCacheTTL {
-		return nil, false
-	}
-	return e.Data, true
-}
-
-// SaveAdminCache stores data under kind, keeping the other kinds.
-func SaveAdminCache(dir, kind string, data any, now time.Time) error {
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
-	m := map[string]adminEntry{}
-	if b, err := os.ReadFile(filepath.Join(dir, adminCacheFile)); err == nil {
-		_ = json.Unmarshal(b, &m)
-	}
-	m[kind] = adminEntry{At: now, Data: raw}
-	b, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(filepath.Join(dir, adminCacheFile), b, 0o600)
 }

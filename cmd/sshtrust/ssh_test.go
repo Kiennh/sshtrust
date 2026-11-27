@@ -479,13 +479,8 @@ func TestServersExpiringGrantAndMFAFlag(t *testing.T) {
 	e := newTestEnv(t)
 	e.enrollApproved()
 	exp := time.Now().Add(5 * time.Hour)
-	sv, err := e.a.ca.CreateServer(context.Background(), "admin", api.ServerRequest{Name: "tmp", Hostname: "tmp.example", Env: "dev", Accounts: []string{"root"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.a.ca.CreateGrant(context.Background(), "admin", api.GrantRequest{ServerID: sv.ID, Account: "root", SubjectType: "user", Subject: "kien", ExpiresAt: &exp}); err != nil {
-		t.Fatal(err)
-	}
+	id := e.addServer("tmp", "tmp.example", 22, "dev", "root")
+	e.addGrant(id, "root", "kien", &exp)
 	e.exec("servers")
 	if !strings.Contains(e.out.String(), "root[MFA]") || !strings.Contains(e.out.String(), "MFA") || !strings.Contains(e.out.String(), "còn 4 giờ") && !strings.Contains(e.out.String(), "còn 5 giờ") {
 		t.Fatalf("root is sensitive (MFA) and the grant expiry is shown:\n%s", e.out)
@@ -618,7 +613,8 @@ func TestLogoutClearsCaches(t *testing.T) {
 	e.enrollApproved()
 	e.seed()
 	e.exec("servers")
-	_ = agent.SaveAdminCache(e.a.dir, "servers", []int{1}, time.Now())
+	// A cache left by an older version (the removed `admin` completion).
+	_ = os.WriteFile(filepath.Join(e.a.dir, "admin_cache.json"), []byte("{}"), 0o600)
 	if err := e.a.login.Save(validToken("user")); err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +637,6 @@ func TestLogoutClearsCaches(t *testing.T) {
 func TestLogoutLocalSkipsKeycloak(t *testing.T) {
 	e := newTestEnv(t)
 	e.seed()
-	_ = agent.SaveAdminCache(e.a.dir, "servers", []int{1}, time.Now())
 	if err := e.a.login.Save(validToken("user")); err != nil {
 		t.Fatal(err)
 	}
