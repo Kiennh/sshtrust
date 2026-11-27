@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -122,7 +124,7 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 	if l.OpenURL != nil {
 		l.OpenURL(url)
 	} else {
-		openBrowser(url)
+		_ = openBrowser(url)
 	}
 
 	select {
@@ -175,7 +177,12 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", &loginRequiredError{msg: fmt.Sprintf("phiên hết hạn, chạy lại `sshtrust login`: %v", err), err: err}
 	}
-	if fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken {
+	// A refresh response may omit id_token; keep the old one (an expired
+	// id_token_hint is still fine for logout).
+	if idTokenOf(fresh) == "" {
+		fresh = withIDToken(fresh, idTokenOf(tok))
+	}
+	if fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken || idTokenOf(fresh) != idTokenOf(tok) {
 		if err := l.Save(fresh); err != nil {
 			// Still usable for this invocation; the next one will refresh again.
 			l.Out("cảnh báo: không lưu được token mới: %v\n", err)
@@ -202,8 +209,141 @@ func (l *Login) CachedToken() (string, error) {
 // Save caches the token in the configured store (Keychain on macOS).
 func (l *Login) Save(t *oauth2.Token) error { return l.store().Save(t) }
 
-// Logout removes the cached token everywhere it may live. Idempotent.
-func (l *Login) Logout() error { return l.store().Delete() }
+// logoutTimeout bounds the whole server-side part of logout (discovery,
+// revocation); the browser step does not wait for anything.
+const logoutTimeout = 5 * time.Second
+
+// Logout ends the session on Keycloak (best effort) and then always removes
+// the cached token everywhere it may live. Idempotent: with no stored token
+// nothing is contacted and no browser is opened. With local set it only
+// removes the local token (headless / SSH hosts without a browser).
+//
+// Server-side steps never fail the logout: problems are reported through Out.
+func (l *Login) Logout(ctx context.Context, local bool) error {
+	if !local {
+		// Any Load error (none stored, keychain locked) means we have nothing
+		// to present to Keycloak; Delete below still cleans up.
+		if tok, err := l.store().Load(); err == nil {
+			l.endRemoteSession(ctx, tok)
+		}
+	}
+	return l.store().Delete()
+}
+
+const ssoWarning = "không kết thúc được phiên Keycloak (%s); lần đăng nhập sau có thể không hỏi mật khẩu\n"
+
+// endRemoteSession revokes the refresh token and asks the browser to end the
+// Keycloak SSO session. It reports its outcome via l.Out and never fails.
+func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
+	ctx, cancel := context.WithTimeout(ctx, logoutTimeout)
+	defer cancel()
+	p, err := oidc.NewProvider(ctx, l.Issuer)
+	if err != nil {
+		l.Out("cảnh báo: "+ssoWarning, err)
+		return
+	}
+	var meta struct {
+		EndSession string `json:"end_session_endpoint"`
+		Revocation string `json:"revocation_endpoint"`
+	}
+	if err := p.Claims(&meta); err != nil {
+		l.Out("cảnh báo: "+ssoWarning, err)
+		return
+	}
+
+	revoked := false
+	var revokeErr error
+	switch {
+	case tok.RefreshToken == "":
+		revokeErr = errors.New("không có refresh token")
+	case meta.Revocation == "":
+		revokeErr = errors.New("Keycloak không công bố revocation_endpoint")
+	default:
+		revokeErr = l.revoke(ctx, meta.Revocation, tok.RefreshToken)
+		revoked = revokeErr == nil
+	}
+	if revokeErr != nil {
+		l.Out("cảnh báo: không thu hồi được refresh token trên Keycloak (%v)\n", revokeErr)
+	}
+
+	target, err := endSessionURL(meta.EndSession, l.ClientID, idTokenOf(tok))
+	if err != nil {
+		l.Out("cảnh báo: "+ssoWarning, err)
+		return
+	}
+	var openErr error
+	if l.OpenURL != nil {
+		l.OpenURL(target)
+	} else {
+		openErr = openBrowser(target)
+	}
+	if openErr != nil {
+		// Do not echo target: it carries the id_token_hint.
+		l.Out("cảnh báo: "+ssoWarning, fmt.Errorf("không mở được trình duyệt: %w", openErr))
+		return
+	}
+	if revoked {
+		l.Out("Đã đăng xuất cả Keycloak: thu hồi refresh token và mở trình duyệt để kết thúc phiên SSO.\n")
+	} else {
+		l.Out("Đã mở trình duyệt để kết thúc phiên SSO của Keycloak.\n")
+	}
+}
+
+// endSessionURL builds the RP-initiated logout URL. id_token_hint lets
+// Keycloak skip its confirmation page; without it (tokens stored by older
+// versions) Keycloak asks the user to confirm.
+func endSessionURL(endpoint, clientID, idToken string) (string, error) {
+	if endpoint == "" {
+		return "", errors.New("Keycloak không công bố end_session_endpoint")
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("end_session_endpoint không hợp lệ: %q", endpoint)
+	}
+	q := u.Query()
+	q.Set("client_id", clientID)
+	if idToken != "" {
+		q.Set("id_token_hint", idToken)
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// revoke implements RFC 7009 for the public client (no secret).
+func (l *Login) revoke(ctx context.Context, endpoint, refreshToken string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("revocation_endpoint không hợp lệ: %q", endpoint)
+	}
+	form := url.Values{
+		"client_id":       {l.ClientID},
+		"token":           {refreshToken},
+		"token_type_hint": {"refresh_token"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	// Use the same HTTP client go-oidc/oauth2 would (honours ctx overrides).
+	resp, err := httpClientFrom(ctx).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func httpClientFrom(ctx context.Context) *http.Client {
+	if c, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok && c != nil {
+		return c
+	}
+	return http.DefaultClient
+}
 
 func trySend[T any](ch chan T, v T) {
 	select {
@@ -218,7 +358,7 @@ func randString() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func openBrowser(url string) {
+func openBrowser(url string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
@@ -228,5 +368,5 @@ func openBrowser(url string) {
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
-	_ = cmd.Start()
+	return cmd.Start()
 }

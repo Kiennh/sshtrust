@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -62,15 +61,15 @@ func (k *KeychainTokenStore) Load() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("keychain: corrupt item: %w", err)
 	}
-	var t oauth2.Token
-	if err := json.Unmarshal(raw, &t); err != nil {
+	t, err := unmarshalToken(raw)
+	if err != nil {
 		return nil, fmt.Errorf("keychain: corrupt item: %w", err)
 	}
-	return &t, nil
+	return t, nil
 }
 
 func (k *KeychainTokenStore) Save(t *oauth2.Token) error {
-	b, err := json.Marshal(t)
+	b, err := marshalToken(t)
 	if err != nil {
 		return err
 	}

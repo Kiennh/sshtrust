@@ -28,6 +28,13 @@ type fakeOIDC struct {
 	denyOffline bool
 	denied      bool
 	tokenCalls  []url.Values
+
+	// Logout support: discovery advertises revocation_endpoint and
+	// end_session_endpoint unless noLogoutMeta; revokeStatus (default 200)
+	// is the revocation response code; revokeCalls records the form posts.
+	noLogoutMeta bool
+	revokeStatus int
+	revokeCalls  []url.Values
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
@@ -35,13 +42,31 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 	f := &fakeOIDC{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
 			"issuer":                        f.URL,
 			"authorization_endpoint":        f.URL + "/auth",
 			"token_endpoint":                f.URL + "/token",
 			"device_authorization_endpoint": f.URL + "/device",
 			"jwks_uri":                      f.URL + "/jwks",
-		})
+		}
+		f.mu.Lock()
+		if !f.noLogoutMeta {
+			doc["revocation_endpoint"] = f.URL + "/revoke"
+			doc["end_session_endpoint"] = f.URL + "/logout"
+		}
+		f.mu.Unlock()
+		json.NewEncoder(w).Encode(doc)
+	})
+	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.Method == http.MethodPost && r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
+			f.revokeCalls = append(f.revokeCalls, r.PostForm)
+		}
+		if f.revokeStatus != 0 {
+			w.WriteHeader(f.revokeStatus)
+		}
 	})
 	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -77,9 +102,15 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 		}
 		ok := func(access, refresh string) {
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]any{
+			resp := map[string]any{
 				"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300,
-			})
+			}
+			// Like Keycloak, the id_token comes with the initial grants;
+			// the refresh response here deliberately omits it.
+			if r.PostForm.Get("grant_type") != "refresh_token" {
+				resp["id_token"] = "id-token-1"
+			}
+			json.NewEncoder(w).Encode(resp)
 		}
 		if f.denyOffline && r.PostForm.Get("grant_type") != "refresh_token" {
 			if f.denied {

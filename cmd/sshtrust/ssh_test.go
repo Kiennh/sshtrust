@@ -622,12 +622,37 @@ func TestLogoutClearsCaches(t *testing.T) {
 	if err := e.a.login.Save(validToken("user")); err != nil {
 		t.Fatal(err)
 	}
+	// Issuer is unreachable here: the Keycloak part only warns, never opens
+	// a browser, and local state is still wiped.
+	e.a.login.OpenURL = func(string) { t.Error("browser must not open when discovery fails") }
 	if code := e.exec("logout"); code != 0 {
 		t.Fatalf("%d %s", code, e.errw)
+	}
+	if !strings.Contains(e.out.String(), "không kết thúc được phiên Keycloak") || !strings.Contains(e.out.String(), "Đã đăng xuất.") {
+		t.Errorf("logout output:\n%s", e.out)
 	}
 	for _, f := range []string{"servers.json", "admin_cache.json", "token.json"} {
 		if _, err := os.Stat(filepath.Join(e.a.dir, f)); err == nil {
 			t.Errorf("%s must be removed on logout (it describes one user)", f)
 		}
+	}
+}
+
+func TestLogoutLocalSkipsKeycloak(t *testing.T) {
+	e := newTestEnv(t)
+	e.seed()
+	_ = agent.SaveAdminCache(e.a.dir, "servers", []int{1}, time.Now())
+	if err := e.a.login.Save(validToken("user")); err != nil {
+		t.Fatal(err)
+	}
+	e.a.login.OpenURL = func(string) { t.Error("--local must not open the browser") }
+	if code := e.exec("logout", "--local"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if strings.Contains(e.out.String(), "Keycloak") {
+		t.Errorf("--local must not mention Keycloak:\n%s", e.out)
+	}
+	if _, err := os.Stat(filepath.Join(e.a.dir, "token.json")); err == nil {
+		t.Error("token.json must be removed")
 	}
 }

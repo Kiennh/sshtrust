@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -35,18 +34,14 @@ func (f FileTokenStore) Load() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	var t oauth2.Token
-	if err := json.Unmarshal(b, &t); err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return unmarshalToken(b)
 }
 
 func (f FileTokenStore) Save(t *oauth2.Token) error {
 	if err := os.MkdirAll(f.Dir, 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(t)
+	b, err := marshalToken(t)
 	if err != nil {
 		return err
 	}

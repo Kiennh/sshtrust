@@ -217,7 +217,7 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 	case "status":
 		return a.cmdStatus(ctx)
 	case "logout":
-		if err := a.login.Logout(); err != nil {
+		if err := a.login.Logout(ctx, p.Bool("local")); err != nil {
 			return err
 		}
 		agent.RemoveCaches(a.dir)

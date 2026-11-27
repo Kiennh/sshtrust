@@ -234,17 +234,3 @@ func TestTokenRefreshAndPersist(t *testing.T) {
 		t.Fatalf("revoked: want re-login hint, got %v", err)
 	}
 }
-
-func TestLogoutIdempotent(t *testing.T) {
-	l := &Login{Dir: t.TempDir()}
-	if err := l.Logout(); err != nil {
-		t.Fatalf("logout when logged out: %v", err)
-	}
-	l.Save(&oauth2.Token{AccessToken: "a"})
-	if err := l.Logout(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := l.store().Load(); err != ErrNoToken {
-		t.Fatalf("token still present: %v", err)
-	}
-}

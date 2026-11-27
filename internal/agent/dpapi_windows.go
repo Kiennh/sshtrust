@@ -4,7 +4,6 @@ package agent
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -68,15 +67,11 @@ func (d DPAPITokenStore) Load() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	var t oauth2.Token
-	if err := json.Unmarshal(plain, &t); err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return unmarshalToken(plain)
 }
 
 func (d DPAPITokenStore) Save(t *oauth2.Token) error {
-	plain, err := json.Marshal(t)
+	plain, err := marshalToken(t)
 	if err != nil {
 		return err
 	}
