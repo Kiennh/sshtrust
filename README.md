@@ -26,6 +26,7 @@ Phương án kỹ thuật: [SSHTrust – Phương án kỹ thuật](https://clau
 | `mobile/ios`, `mobile/android` | App mobile (giai đoạn 3) |
 | `gateway` | SSH gateway ghi phiên (giai đoạn 4) |
 | `web/admin` | Admin portal (giai đoạn 2) |
+| `docs` | [Các loại khóa và mức bảo vệ](docs/keys.md), kế hoạch (`docs/plans`) |
 
 ## Chạy thử (dev)
 
@@ -70,7 +71,16 @@ Quyền SSH được quản lý trong CA, không sửa tay trên server:
 - **Server**: tên, hostname, port, môi trường (`dev|staging|prod`), các **account** đăng nhập trên server, và `node_client` (client Keycloak của `sshtrust-node` trên máy đó).
 - **Quyền (grant)**: cho một **người dùng**, một **nhóm** (role Keycloak `/ssh/<role>`) hoặc **riêng một thiết bị** vào một account của một server, có thể kèm hạn và lý do. Chứng chỉ mang principal `<server>:<account>`. Grant thiết bị (`subject_type=device`, `subject` = ID thiết bị) chỉ đưa principal vào chứng chỉ khi ký từ đúng thiết bị đó (thuộc người gọi, đang `active`), cộng với grant người dùng/nhóm; thiết bị khác của cùng người dùng không nhận. Cấp cho thiết bị `pending` được và có hiệu lực khi thiết bị được duyệt; thiết bị `revoked` bị từ chối (409). `GET /v1/admin/grants` hỗ trợ phân trang bằng `limit` (1-500) và `cursor`, kèm header `X-Next-Cursor`, `X-Total-Count`; vắng `limit` thì trả đủ.
 - **Xóa quyền**: xóa grant (hoặc bớt account, xóa server) sẽ đưa chứng chỉ còn hạn mang principal đó vào KRL; người dùng xin lại chứng chỉ sẽ không còn principal đó. `sshtrust-node` đồng bộ file principals (`/etc/ssh/sshtrust/principals/<account>`) từ CA mỗi phút.
-- Server `prod` và account `root` là nhạy cảm: TTL ngắn, cần MFA (step-up), không cấp cho khóa phần mềm ở `prod`.
+- **Môi trường (`env`)** là thuộc tính của **từng server**, lưu trong bảng `servers` của CA (không có cấu hình môi trường riêng, không có "không gian" gộp nhiều server). Đặt khi tạo server và đổi ở admin portal (Servers → sửa; `PUT /v1/admin/servers/{id}`); dev tùy chọn gieo sẵn qua `seed.servers[].env` trong `configs/ca.dev.yaml`. Chính sách đọc `env` ở `internal/policy/access.go`:
+
+  | env | Step-up MFA | TTL chứng chỉ | Khóa phần mềm |
+  | --- | --- | --- | --- |
+  | `dev` | không (trừ account `root`) | `policy.default_ttl` | cho phép, TTL tối đa `policy.software_key_ttl` |
+  | `staging` | như `dev` (chưa có quy tắc riêng, dùng để phân biệt/lọc) | như `dev` | như `dev` |
+  | `prod` | bắt buộc, mọi account | ngắn: `policy.sensitive_ttl` | từ chối; chỉ khóa phần cứng đã được CA xác minh attestation (xem [docs/keys.md](docs/keys.md)) |
+
+  Đổi `env` (mọi chiều) là thao tác nguy hiểm: đòi đăng nhập lại bằng client nâng quyền và **thu hồi mọi chứng chỉ còn hạn** của các account trên server đó. Ngoài `env`, `policy.sensitive` / `policy.software_key_denied` (glob theo principal, mặc định `prod-*` và `root`) vẫn áp độc lập theo *tên* server: server tên `prod-*` bị coi nhạy cảm dù `env=dev`.
+- Account `root` là nhạy cảm ở mọi môi trường: TTL ngắn, cần MFA (step-up).
 
 Admin (nhóm `/sshtrust/admins`) quản lý **chỉ qua admin portal** (`web/admin`): `cd web/admin && npm install && npm run dev` → http://localhost:5173. Màn hình: Servers, Quyền, Người dùng, Thiết bị, Chứng chỉ, **Log truy cập**. Xem `web/admin/README.md`.
 
@@ -187,10 +197,7 @@ Lỗi thường gặp: trình duyệt không mở được trang đăng nhập �
 - Token Keycloak lưu trong **Keychain đăng nhập** (item `sshtrust`, qua `/usr/bin/security`, không cần cgo hay ký mã). Nếu Keychain không dùng được (khóa, phiên SSH, CI) thì tự rơi về `~/.sshtrust/token.json` (0600). `sshtrust logout` xóa cả hai, đồng thời thu hồi refresh token và mở trình duyệt để kết thúc phiên SSO Keycloak (lần `login` sau sẽ hỏi lại mật khẩu); dùng `sshtrust logout --local` trên máy không có trình duyệt để chỉ xóa cục bộ. App macOS/iOS đăng xuất theo cách tương tự.
 - `enroll` gửi phiên bản macOS (`sw_vers`) và số serial phần cứng (`ioreg`) cho CA.
 - Chứng chỉ được nạp vào `ssh-agent` của launchd (`SSH_AUTH_SOCK`) kèm thời hạn bằng thời hạn chứng chỉ; đồng thời ghi `~/.sshtrust/id_ecdsa-cert.pub` cho `ssh -i`.
-- Khóa vẫn là **phần mềm** (`key_protection: software`, TTL bị giới hạn bởi `policy.software_key_*`). Secure Enclave chưa có — xem mục dưới.
-- CA không tin `key_protection` do client tự khai: thiết bị chỉ được coi là khóa phần cứng (TTL dài, được principal prod/`software_key_denied`) khi CA đã xác minh attestation (`attested: true`). CA hiện chưa có bộ xác minh attestation thật, nên mọi thiết bị — kể cả khai `tpm`/`secure_enclave` — đều bị đối xử như khóa phần mềm.
-
-Secure Enclave cần binary ký bằng Apple Developer ID + entitlement `keychain-access-groups` (một CLI trần sẽ nhận `errSecMissingEntitlement`), nên thuộc giai đoạn 2 cùng với đóng gói `.app`/notarize.
+- Khóa của CLI `sshtrust` hiện là **phần mềm** (`key_protection: software`, TTL bị giới hạn bởi `policy.software_key_*`); Secure Enclave cho CLI cần binary ký Developer ID + entitlement `keychain-access-groups` (giai đoạn 2, cùng đóng gói `.app`/notarize). Các loại khóa, mức bảo vệ và việc CA chưa có bộ xác minh attestation (nên hiện mọi thiết bị bị đối xử như khóa phần mềm): xem [docs/keys.md](docs/keys.md).
 
 ## Phát triển
 
@@ -206,6 +213,7 @@ make clients   # build client cho 5 mục tiêu desktop
 - Host certificate (`POST /v1/hosts/sign`): **mỗi `sshtrust-node` một client Keycloak riêng** (confidential, chỉ bật Service accounts; tắt Standard flow và Direct access grants). Mỗi mục `policy.hosts` chỉ liệt kê hostname **chính xác** của node đó và ghim `subject` = sub của service account. Proof-of-possession không chứng minh quyền sở hữu hostname, nên glob dùng chung nghĩa là một node bị chiếm thì cả vùng bị chiếm; CA vẫn cho phép wildcard (dev) nhưng ghi log WARN lúc khởi động. Mẫu: `configs/ca.prod.example.yaml`.
 - KRL (`GET /v1/krl`): `krl_version` trong header tăng đơn điệu (unix giây lúc sinh); node từ chối KRL có version nhỏ hơn bản đang cài.
 - Khóa CA: giữ trong **HashiCorp Vault** (SSH secrets engine), CA chỉ quyết định ký gì.
+- Khóa: ECDSA P-256 duy nhất; `prod` chỉ nhận khóa phần cứng đã attested; CA không tin `key_protection` tự khai. Chi tiết và trạng thái cài đặt: [docs/keys.md](docs/keys.md).
 - Chưa có MDM → thiết bị mới ở trạng thái `pending`, **admin duyệt**.
 - **Ghi lại phiên** cho prod là bắt buộc → SSH gateway (giai đoạn 4).
 - Mobile: app riêng là chính; chế độ tương thích Termius/JuiceSSH (khóa phần mềm, quyền hạn chế) là tùy chọn.
