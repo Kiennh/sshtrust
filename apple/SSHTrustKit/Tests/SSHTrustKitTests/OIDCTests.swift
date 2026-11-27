@@ -116,6 +116,153 @@ final class OIDCTests: XCTestCase {
         XCTAssertNil(try store.load())
     }
 
+    // MARK: Logout
+
+    struct LogoutRig {
+        let client: OIDCClient
+        let store: KeychainTokenStore
+        let revoked: Box<[String]>
+        let discoveryHits: Box<Int>
+    }
+
+    static let discJSON = #"{"issuer":"https://kc.test/realms/evg","authorization_endpoint":"https://kc.test/auth","token_endpoint":"https://kc.test/token","end_session_endpoint":"https://kc.test/logout?x=1","revocation_endpoint":"https://kc.test/revoke"}"#
+
+    func logoutRig(token: TokenSet?, revokeStatus: Int = 200, discoveryStatus: Int = 200,
+                   timeout: TimeInterval = 5) throws -> LogoutRig {
+        let revoked = Box<[String]>([]), hits = Box(0)
+        let session = StubURLProtocol.session { req, body in
+            if req.url!.path.hasSuffix("openid-configuration") {
+                hits.value += 1
+                return (discoveryStatus, [:], Data(Self.discJSON.utf8))
+            }
+            XCTAssertEqual(req.url!.path, "/revoke")
+            revoked.value.append(String(data: body ?? Data(), encoding: .utf8) ?? "")
+            return (revokeStatus, [:], Data())
+        }
+        let store = KeychainTokenStore(storage: InMemoryStorage(), service: "t")
+        if let token { try store.save(token) }
+        let client = OIDCClient(flow: OIDCFlow(config: OIDCConfig(issuer: issuer), session: session), store: store,
+                                logoutTimeout: timeout)
+        return LogoutRig(client: client, store: store, revoked: revoked, discoveryHits: hits)
+    }
+
+    final class RecordingBrowser: BrowserAuthenticating, @unchecked Sendable {
+        var urls: [URL] = []
+        var result: Result<URL, Error>
+        var hang = false
+        init(_ r: Result<URL, Error> = .success(URL(string: "sshtrust://callback")!)) { result = r }
+        func authenticate(url: URL, callbackScheme: String) async throws -> URL {
+            urls.append(url)
+            XCTAssertEqual(callbackScheme, "sshtrust")
+            if hang { try? await Task.sleep(nanoseconds: 30_000_000_000) }
+            return try result.get()
+        }
+    }
+
+    func query(_ u: URL) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: URLComponents(url: u, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value ?? "") })
+    }
+
+    func testLogoutRevokesEndsBrowserSessionAndWipes() async throws {
+        let r = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R/1", idToken: "ID.TOKEN"))
+        let b = RecordingBrowser()
+        let out = try await r.client.logout(browser: b)
+        XCTAssertTrue(out.revoked); XCTAssertTrue(out.browserSessionEnded); XCTAssertTrue(out.warnings.isEmpty)
+        XCTAssertEqual(r.revoked.value.count, 1)
+        let form = r.revoked.value[0]
+        XCTAssertTrue(form.contains("client_id=sshtrust-client"))
+        XCTAssertTrue(form.contains("token=R%2F1"))
+        XCTAssertTrue(form.contains("token_type_hint=refresh_token"))
+        XCTAssertEqual(b.urls.count, 1)
+        let u = b.urls[0]
+        XCTAssertEqual(u.host, "kc.test"); XCTAssertEqual(u.path, "/logout")
+        let q = query(u)
+        XCTAssertEqual(q["x"], "1", "giữ query sẵn có của end_session_endpoint")
+        XCTAssertEqual(q["client_id"], "sshtrust-client")
+        XCTAssertEqual(q["id_token_hint"], "ID.TOKEN")
+        XCTAssertEqual(q["post_logout_redirect_uri"], "sshtrust://callback")
+        XCTAssertNil(try r.store.load())
+    }
+
+    func testLogoutWithoutIDTokenOmitsHint() async throws {
+        let r = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R"))
+        let b = RecordingBrowser()
+        try await r.client.logout(browser: b)
+        XCTAssertEqual(b.urls.count, 1)
+        let q = query(b.urls[0])
+        XCTAssertNil(q["id_token_hint"])
+        XCTAssertEqual(q["client_id"], "sshtrust-client")
+        XCTAssertNil(try r.store.load())
+    }
+
+    func testLogoutWipesWhenBrowserCancelsOrFails() async throws {
+        for err: Error in [OIDCError.cancelled, OIDCError.invalidResponse("boom"), URLError(.notConnectedToInternet)] {
+            let r = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R", idToken: "SECRET-ID-TOKEN"))
+            let out = try await r.client.logout(browser: RecordingBrowser(.failure(err)))
+            XCTAssertNil(try r.store.load(), "token phải bị xóa với lỗi \(err)")
+            XCTAssertTrue(out.revoked)
+            if let e = err as? OIDCError, e == .cancelled {
+                XCTAssertTrue(out.warnings.isEmpty)
+            } else {
+                XCTAssertFalse(out.browserSessionEnded); XCTAssertEqual(out.warnings.count, 1)
+                XCTAssertFalse(out.warnings[0].contains("SECRET"), "cảnh báo không được chứa token/URL")
+            }
+        }
+    }
+
+    func testLogoutWipesWhenRevokeAndDiscoveryFail() async throws {
+        let rv = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R", idToken: "I"), revokeStatus: 500)
+        let b = RecordingBrowser()
+        let out = try await rv.client.logout(browser: b)
+        XCTAssertFalse(out.revoked); XCTAssertEqual(out.warnings.count, 1)
+        XCTAssertEqual(b.urls.count, 1, "revoke lỗi vẫn phải đóng phiên trình duyệt")
+        XCTAssertNil(try rv.store.load())
+
+        let rd = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R", idToken: "I"), discoveryStatus: 503)
+        let b2 = RecordingBrowser()
+        let out2 = try await rd.client.logout(browser: b2)
+        XCTAssertTrue(b2.urls.isEmpty); XCTAssertEqual(out2.warnings.count, 1)
+        XCTAssertNil(try rd.store.load())
+    }
+
+    func testLogoutDoesNotHangWhenBrowserNeverReturns() async throws {
+        let r = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R", idToken: "I"), timeout: 0.2)
+        let b = RecordingBrowser(); b.hang = true
+        let t0 = Date()
+        let out = try await r.client.logout(browser: b)
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 5)
+        XCTAssertFalse(out.browserSessionEnded); XCTAssertEqual(out.warnings.count, 1)
+        XCTAssertNil(try r.store.load())
+    }
+
+    func testLogoutIdempotentWhenSignedOut() async throws {
+        let r = try logoutRig(token: nil)
+        let b = RecordingBrowser()
+        let out = try await r.client.logout(browser: b)
+        XCTAssertEqual(out, OIDCClient.LogoutOutcome())
+        XCTAssertTrue(b.urls.isEmpty); XCTAssertTrue(r.revoked.value.isEmpty); XCTAssertEqual(r.discoveryHits.value, 0)
+        try await r.client.logout(browser: b)
+        XCTAssertNil(try r.store.load())
+    }
+
+    func testLogoutWithoutBrowserOnlyRevokesAndWipes() async throws {
+        let r = try logoutRig(token: TokenSet(accessToken: "A", refreshToken: "R", idToken: "I"))
+        let out = try await r.client.logout()
+        XCTAssertTrue(out.revoked); XCTAssertFalse(out.browserSessionEnded)
+        XCTAssertNil(try r.store.load())
+    }
+
+    func testEndSessionURLNilWithoutEndpoint() {
+        let flow = OIDCFlow(config: OIDCConfig(issuer: issuer))
+        XCTAssertNil(flow.endSessionURL(discovery: disc, idToken: "I"))
+    }
+
+    func testDiscoveryDecodesRevocationEndpoint() throws {
+        let d = try JSONDecoder().decode(OIDCDiscovery.self, from: Data(Self.discJSON.utf8))
+        XCTAssertEqual(d.revocationEndpoint?.absoluteString, "https://kc.test/revoke")
+        XCTAssertEqual(d.endSessionEndpoint?.host, "kc.test")
+    }
+
     func testStateMismatchFromBrowser() async throws {
         let session = StubURLProtocol.session { _, _ in
             (200, [:], Data(#"{"issuer":"https://kc.test/realms/evg","authorization_endpoint":"https://kc.test/auth","token_endpoint":"https://kc.test/token"}"#.utf8))

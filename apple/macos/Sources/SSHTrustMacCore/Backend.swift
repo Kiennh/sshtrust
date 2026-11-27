@@ -51,7 +51,7 @@ public final class LiveBackend: Backend, @unchecked Sendable {
 
     public func hasSession() async -> Bool { ((try? tokens.load()) ?? nil) != nil }
     public func login() async throws { _ = try await oidc.login(browser: browser) }
-    public func logout() async throws { try await oidc.logout() }
+    public func logout() async throws { try await oidc.logout(browser: browser) }
 
     public func enroll(name: String) async throws -> DeviceResponse {
         let info = DeviceInfo(name: name, platform: "macos", osVersion: HostInfo.osVersion(), serial: HostInfo.serial())

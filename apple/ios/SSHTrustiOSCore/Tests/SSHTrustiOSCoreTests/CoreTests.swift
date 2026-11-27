@@ -130,6 +130,17 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(m.held.isEmpty); XCTAssertTrue(m.servers.isEmpty); XCTAssertTrue(b.loggedOut)
     }
 
+    func testSignOutWipesMemoryEvenWhenServerLogoutFails() async {
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
+        b.logoutError = OIDCError.cancelled
+        let m = makeModel(b, compat: true)
+        await m.start(runLoop: false)
+        _ = await m.requestCert(server: b.serverList[0], account: "deploy")
+        await m.signOut()
+        XCTAssertEqual(m.stage, .signedOut)
+        XCTAssertTrue(m.held.isEmpty); XCTAssertTrue(m.servers.isEmpty); XCTAssertTrue(b.loggedOut)
+    }
+
     func testSessionExpiredReturnsToSignedOut() async {
         let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
         b.signError = CAError.loginRequired("hết phiên")

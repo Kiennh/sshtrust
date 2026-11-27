@@ -30,6 +30,7 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var enrolledNames: [String] = []
     var signCalls: [String] = []
     var signError: Error?
+    var logoutError: Error?
     var cert: String = fixtureCert
     var exportCalls: [String] = []
     var exportPEMs: [String] = []
@@ -40,7 +41,7 @@ final class FakeBackend: Backend, @unchecked Sendable {
 
     func hasSession() async -> Bool { session }
     func login() async throws { session = true }
-    func logout() async throws { session = false; loggedOut = true }
+    func logout() async throws { loggedOut = true; if let e = logoutError { throw e }; session = false }
     func enroll(name: String) async throws -> DeviceResponse { enrolledNames.append(name); return device(enrolledID, "pending") }
     func devices() async throws -> [DeviceResponse] { deviceList }
     func servers() async throws -> [MyServer] { serverList }

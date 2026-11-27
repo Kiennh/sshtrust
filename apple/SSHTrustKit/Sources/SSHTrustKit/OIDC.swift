@@ -75,12 +75,23 @@ public struct OIDCDiscovery: Codable, Equatable, Sendable {
     public var authorizationEndpoint: URL
     public var tokenEndpoint: URL
     public var endSessionEndpoint: URL?
+    public var revocationEndpoint: URL?
+
+    public init(issuer: String, authorizationEndpoint: URL, tokenEndpoint: URL,
+                endSessionEndpoint: URL? = nil, revocationEndpoint: URL? = nil) {
+        self.issuer = issuer
+        self.authorizationEndpoint = authorizationEndpoint
+        self.tokenEndpoint = tokenEndpoint
+        self.endSessionEndpoint = endSessionEndpoint
+        self.revocationEndpoint = revocationEndpoint
+    }
 
     enum CodingKeys: String, CodingKey {
         case issuer
         case authorizationEndpoint = "authorization_endpoint"
         case tokenEndpoint = "token_endpoint"
         case endSessionEndpoint = "end_session_endpoint"
+        case revocationEndpoint = "revocation_endpoint"
     }
 }
 
@@ -213,7 +224,7 @@ public struct OIDCFlow: Sendable {
         var error_description: String?
     }
 
-    private func tokenRequest(_ endpoint: URL, _ form: [String: String], previousRefresh: String?) async throws -> TokenSet {
+    private static func formRequest(_ endpoint: URL, _ form: [String: String]) -> URLRequest {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -223,6 +234,40 @@ public struct OIDCFlow: Sendable {
         req.httpBody = Data(form.sorted { $0.key < $1.key }.map { k, v in
             k + "=" + (v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v)
         }.joined(separator: "&").utf8)
+        return req
+    }
+
+    // MARK: Logout
+
+    /// RFC 7009: thu hồi refresh token. Keycloak trả 200 kể cả khi token đã hết hạn; mọi trạng thái khác là lỗi.
+    public func revoke(refreshToken: String, discovery: OIDCDiscovery) async throws {
+        guard let endpoint = discovery.revocationEndpoint else {
+            throw OIDCError.invalidResponse("discovery không có revocation_endpoint")
+        }
+        let req = Self.formRequest(endpoint, [
+            "client_id": config.clientID, "token": refreshToken, "token_type_hint": "refresh_token",
+        ])
+        let (_, resp) = try await fetch(req, wrap: { OIDCError.invalidResponse($0) })
+        guard resp.statusCode == 200 else {
+            throw OIDCError.tokenEndpoint(status: resp.statusCode, error: "http_\(resp.statusCode)", description: "revoke")
+        }
+    }
+
+    /// URL RP-initiated logout (OIDC RP-Initiated Logout 1.0). Thiếu `idToken` (token lưu từ bản cũ) thì bỏ `id_token_hint`;
+    /// Keycloak sẽ hiện trang xác nhận đăng xuất (`client_id` vẫn gửi để `post_logout_redirect_uri` được xét).
+    public func endSessionURL(discovery: OIDCDiscovery, idToken: String?) -> URL? {
+        guard let endpoint = discovery.endSessionEndpoint,
+              var c = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { return nil }
+        var q = c.queryItems ?? []
+        q.append(.init(name: "client_id", value: config.clientID))
+        if let idToken, !idToken.isEmpty { q.append(.init(name: "id_token_hint", value: idToken)) }
+        q.append(.init(name: "post_logout_redirect_uri", value: config.redirectURI))
+        c.queryItems = q
+        return c.url
+    }
+
+    private func tokenRequest(_ endpoint: URL, _ form: [String: String], previousRefresh: String?) async throws -> TokenSet {
+        let req = Self.formRequest(endpoint, form)
         let (data, resp) = try await fetch(req, wrap: { OIDCError.invalidResponse($0) })
         let tr = try? JSONDecoder().decode(TokenResponse.self, from: data)
         guard resp.statusCode == 200 else {
@@ -252,10 +297,13 @@ public actor OIDCClient {
     private let flow: OIDCFlow
     private let store: TokenStore
     private var discoveryCache: OIDCDiscovery?
+    private let logoutTimeout: TimeInterval
 
-    public init(flow: OIDCFlow, store: TokenStore) {
+    /// `logoutTimeout`: thời gian tối đa chờ cửa sổ đăng xuất trình duyệt (kể cả bấm đồng ý hộp thoại hệ thống).
+    public init(flow: OIDCFlow, store: TokenStore, logoutTimeout: TimeInterval = 45) {
         self.flow = flow
         self.store = store
+        self.logoutTimeout = logoutTimeout
     }
 
     private func discovery() async throws -> OIDCDiscovery {
@@ -293,5 +341,79 @@ public actor OIDCClient {
         }
     }
 
-    public func logout() throws { try store.delete() }
+    /// Kết quả đăng xuất. Token cục bộ luôn đã bị xóa khi `logout` không ném lỗi; `warnings` là các bước phía server
+    /// không hoàn tất (mạng lỗi, quá thời gian chờ, thiếu endpoint…).
+    public struct LogoutOutcome: Equatable, Sendable {
+        public var revoked = false
+        public var browserSessionEnded = false
+        public var warnings: [String] = []
+    }
+
+    /// Đăng xuất: (a) thu hồi refresh token, (b) kết thúc phiên SSO Keycloak trong trình duyệt hệ thống
+    /// (RP-initiated logout, dùng chung cookie với lúc đăng nhập), (c) xóa token cục bộ.
+    /// (a), (b) là best-effort: lỗi, hủy cửa sổ hoặc quá thời gian chờ không làm hỏng đăng xuất. (c) luôn chạy.
+    /// Chưa đăng nhập: không mở trình duyệt, không gọi mạng. `browser == nil` chỉ xóa cục bộ.
+    @discardableResult
+    public func logout(browser: BrowserAuthenticating? = nil) async throws -> LogoutOutcome {
+        var out = LogoutOutcome()
+        let tok = (try? store.load()) ?? nil
+        if let tok {
+            do {
+                let disc = try await discovery()
+                if let rt = tok.refreshToken, !rt.isEmpty {
+                    do { try await flow.revoke(refreshToken: rt, discovery: disc); out.revoked = true }
+                    catch { out.warnings.append("không thu hồi được refresh token: \(Self.brief(error))") }
+                }
+                if let browser {
+                    if let url = flow.endSessionURL(discovery: disc, idToken: tok.idToken) {
+                        switch await Self.runBrowser(browser, url: url, scheme: flow.config.callbackScheme,
+                                                     timeout: logoutTimeout) {
+                        case .success: out.browserSessionEnded = true
+                        case .failure(let e as OIDCError) where e == .cancelled:
+                            // Người dùng đóng cửa sổ: Keycloak thường đã kết thúc phiên trước khi redirect, coi là thành công.
+                            out.browserSessionEnded = true
+                        case .failure(let e): out.warnings.append("không đóng được phiên trình duyệt: \(Self.brief(e))")
+                        case nil: out.warnings.append("quá thời gian chờ đóng phiên trình duyệt")
+                        }
+                    } else {
+                        out.warnings.append("Keycloak không công bố end_session_endpoint")
+                    }
+                }
+            } catch {
+                out.warnings.append("không liên lạc được Keycloak để đăng xuất: \(Self.brief(error))")
+            }
+        }
+        try store.delete()
+        return out
+    }
+
+    /// Mô tả lỗi ngắn, không kèm dữ liệu nhạy cảm (URL có id_token_hint không được đưa vào thông điệp).
+    private static func brief(_ e: Error) -> String { (e as? OIDCError)?.userMessage ?? "lỗi không xác định" }
+
+    /// Chạy trình duyệt nhưng không chờ quá `timeout`; nil khi quá hạn. Tác vụ trình duyệt bị bỏ lại (cửa sổ do người dùng đóng).
+    private static func runBrowser(_ browser: BrowserAuthenticating, url: URL, scheme: String,
+                                   timeout: TimeInterval) async -> Result<URL, Error>? {
+        await withCheckedContinuation { (cont: CheckedContinuation<Result<URL, Error>?, Never>) in
+            let once = OneShot(cont)
+            Task {
+                do { once.resume(.success(try await browser.authenticate(url: url, callbackScheme: scheme))) }
+                catch { once.resume(.failure(error)) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000))
+                once.resume(nil)
+            }
+        }
+    }
+}
+
+/// Đảm bảo continuation chỉ được resume một lần khi hai tác vụ chạy đua.
+private final class OneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cont: CheckedContinuation<Result<URL, Error>?, Never>?
+    init(_ c: CheckedContinuation<Result<URL, Error>?, Never>) { cont = c }
+    func resume(_ r: Result<URL, Error>?) {
+        lock.lock(); let c = cont; cont = nil; lock.unlock()
+        c?.resume(returning: r)
+    }
 }

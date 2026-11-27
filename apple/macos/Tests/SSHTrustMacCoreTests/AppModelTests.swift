@@ -127,6 +127,21 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.rejectedServerCount, 1)
     }
 
+    func testSignOutWipesLocalEvenWhenServerLogoutFails() async throws {
+        be.deviceList = [device("dev-1", "active")]
+        be.serverList = [srv()]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        be.logoutError = OIDCError.cancelled
+        let m = model()
+        await m.start(runLoop: false)
+        await m.connect(server: srv(), account: "deploy")
+        await m.signOut()
+        XCTAssertTrue(be.loggedOut)
+        XCTAssertEqual(m.stage, .signedOut)
+        XCTAssertTrue(m.servers.isEmpty)
+        XCTAssertTrue(dir.allCerts().isEmpty)
+    }
+
     func testSignOutClearsEverythingLocal() async throws {
         be.deviceList = [device("dev-1", "active")]
         be.serverList = [srv()]
