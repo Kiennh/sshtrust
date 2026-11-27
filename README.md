@@ -68,7 +68,7 @@ Lưu ý stack dev:
 Quyền SSH được quản lý trong CA, không sửa tay trên server:
 
 - **Server**: tên, hostname, port, môi trường (`dev|staging|prod`), các **account** đăng nhập trên server, và `node_client` (client Keycloak của `sshtrust-node` trên máy đó).
-- **Quyền (grant)**: cho một **người dùng** hoặc một **nhóm** (role Keycloak `/ssh/<role>`) vào một account của một server, có thể kèm hạn và lý do. Chứng chỉ mang principal `<server>:<account>`.
+- **Quyền (grant)**: cho một **người dùng**, một **nhóm** (role Keycloak `/ssh/<role>`) hoặc **riêng một thiết bị** vào một account của một server, có thể kèm hạn và lý do. Chứng chỉ mang principal `<server>:<account>`. Grant thiết bị (`subject_type=device`, `subject` = ID thiết bị) chỉ đưa principal vào chứng chỉ khi ký từ đúng thiết bị đó (thuộc người gọi, đang `active`), cộng với grant người dùng/nhóm; thiết bị khác của cùng người dùng không nhận. Cấp cho thiết bị `pending` được và có hiệu lực khi thiết bị được duyệt; thiết bị `revoked` bị từ chối (409). `GET /v1/admin/grants` hỗ trợ phân trang bằng `limit` (1-500) và `cursor`, kèm header `X-Next-Cursor`, `X-Total-Count`; vắng `limit` thì trả đủ.
 - **Xóa quyền**: xóa grant (hoặc bớt account, xóa server) sẽ đưa chứng chỉ còn hạn mang principal đó vào KRL; người dùng xin lại chứng chỉ sẽ không còn principal đó. `sshtrust-node` đồng bộ file principals (`/etc/ssh/sshtrust/principals/<account>`) từ CA mỗi phút.
 - Server `prod` và account `root` là nhạy cảm: TTL ngắn, cần MFA (step-up), không cấp cho khóa phần mềm ở `prod`.
 
