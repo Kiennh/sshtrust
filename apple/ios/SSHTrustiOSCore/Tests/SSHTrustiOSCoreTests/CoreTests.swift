@@ -70,6 +70,23 @@ final class CoreTests: XCTestCase {
         m.query = "web"; XCTAssertEqual(m.rows.count, 1)
     }
 
+    func testRefreshServersSendsDeviceIDAndWarnsWhenUnrecognized() async {
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
+        let m = makeModel(b)
+        await m.start(runLoop: false)
+        await m.refreshServers()
+        XCTAssertEqual(Set(b.serversDeviceIDs), ["dev-1"])
+        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)
+
+        b.serversUnrecognized = true
+        await m.refreshServers(quiet: true)
+        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)   // quiet: không cảnh báo
+        await m.refreshServers()
+        XCTAssertEqual(m.servers.count, 1)
+        XCTAssertEqual(m.banner?.kind, .info)
+        XCTAssertTrue(m.banner?.text.contains("dev-1") == true && m.banner?.text.contains("đăng ký lại") == true)
+    }
+
     func testRequestCertUsesServerColonAccountAndReuses() async {
         let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]
         b.serverList = [srv(accounts: [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")])]

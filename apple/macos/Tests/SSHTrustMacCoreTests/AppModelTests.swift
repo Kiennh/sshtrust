@@ -127,6 +127,25 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.rejectedServerCount, 1)
     }
 
+    func testRefreshServersSendsDeviceIDAndWarnsWhenUnrecognized() async throws {
+        be.deviceList = [device("dev-1", "active")]
+        be.serverList = [srv()]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        let m = model()
+        await m.start(runLoop: false)
+        await m.refreshServers(force: true)
+        XCTAssertEqual(Set(be.serversDeviceIDs), ["dev-1"])
+        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)
+
+        be.serversUnrecognized = true
+        await m.refreshServers(force: true, quiet: true)
+        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)   // quiet: không cảnh báo
+        await m.refreshServers(force: true)
+        XCTAssertEqual(m.servers.count, 1)
+        XCTAssertEqual(m.banner?.kind, .info)
+        XCTAssertTrue(m.banner?.text.contains("dev-1") == true && m.banner?.text.contains("đăng ký lại") == true)
+    }
+
     func testSignOutWipesLocalEvenWhenServerLogoutFails() async throws {
         be.deviceList = [device("dev-1", "active")]
         be.serverList = [srv()]

@@ -34,6 +34,8 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var session = true
     var deviceList: [DeviceResponse] = []
     var serverList: [MyServer] = []
+    var serversUnrecognized = false
+    var serversDeviceIDs: [String] = []
     var enrolledID = "dev-1"
     var signCalls: [String] = []
     var signError: Error?
@@ -50,7 +52,10 @@ final class FakeBackend: Backend, @unchecked Sendable {
     func logout() async throws { loggedOut = true; if let e = logoutError { throw e }; session = false }
     func enroll(name: String) async throws -> DeviceResponse { enrolled += 1; return device(enrolledID, "pending") }
     func devices() async throws -> [DeviceResponse] { if let e = devicesError { throw e }; return deviceList }
-    func servers() async throws -> [MyServer] { serverList }
+    func servers(deviceID: String) async throws -> ServerListing {
+        serversDeviceIDs.append(deviceID)
+        return ServerListing(servers: serverList, deviceUnrecognized: serversUnrecognized)
+    }
     func sign(deviceID: String, principal: String) async throws -> IssuedCert {
         signCalls.append(principal)
         if let e = signError { throw e }

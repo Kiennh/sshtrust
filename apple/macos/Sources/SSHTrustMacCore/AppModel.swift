@@ -151,10 +151,12 @@ public final class AppModel: ObservableObject {
         if !quiet { busy = "Đang tải danh sách server…" }
         defer { if !quiet { busy = nil } }
         do {
-            let list = try await b.servers()
+            let r = try await b.servers(deviceID: settings.deviceID)
+            let list = r.servers
             servers = list
             lastFetch = now()
             try? dir.saveServerCache(ServerCache(caURL: settings.caURL, fetchedAt: now(), servers: list))
+            if r.deviceUnrecognized && !quiet { info(ServerListing.unrecognizedWarning(deviceID: settings.deviceID)) }
         } catch {
             if isLoginRequired(error) { await sessionExpired(error) } else if !quiet { fail(error) }
         }

@@ -21,6 +21,20 @@ public struct SignedCertificate: Sendable {
     public let certificate: SSHCertificate
 }
 
+/// Danh sách server kèm cờ báo CA không nhận thiết bị (đã xóa hoặc không thuộc tài khoản này):
+/// khi đó danh sách chỉ có quyền cấp cho người dùng/nhóm, thiếu quyền cấp riêng cho thiết bị.
+public struct ServerListing: Sendable, Equatable {
+    public var servers: [MyServer]
+    public var deviceUnrecognized: Bool
+    public init(servers: [MyServer], deviceUnrecognized: Bool = false) {
+        self.servers = servers; self.deviceUnrecognized = deviceUnrecognized
+    }
+    /// Cảnh báo tiếng Việt, giống CLI.
+    public static func unrecognizedWarning(deviceID: String) -> String {
+        "CA không nhận thiết bị \(deviceID) (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; hãy đăng ký lại thiết bị."
+    }
+}
+
 /// Client của sshtrust-ca. Token được truyền vào từng lời gọi (lấy từ `OIDCClient.validAccessToken`).
 public struct CAClient: Sendable {
     public let baseURL: URL
@@ -87,11 +101,24 @@ public struct CAClient: Sendable {
         }
     }
 
-    /// GET /v1/servers (q lọc phía server).
-    public func servers(token: String, query: String = "") async throws -> [MyServer] {
+    /// GET /v1/servers (q lọc phía server). `deviceId` không rỗng thì CA gộp cả server cấp riêng cho thiết bị đó
+    /// (`via: "device"`); thiết bị không thuộc người gọi/không tồn tại/sai định dạng đều là 404.
+    public func servers(token: String, query: String = "", deviceId: String? = nil) async throws -> [MyServer] {
         var items: [URLQueryItem] = []
         if !query.isEmpty { items.append(.init(name: "q", value: query)) }
+        if let d = deviceId, !d.isEmpty { items.append(.init(name: "device_id", value: d)) }
         return try await sendList("GET", "/v1/servers", query: items, token: token)
+    }
+
+    /// Như `servers` nhưng chịu được 404 do `deviceId`: thử lại không có device_id và đặt
+    /// `deviceUnrecognized` để app cảnh báo (cùng cách `fetchServers` của CLI Go). Lỗi khác ném nguyên.
+    public func serverListing(token: String, query: String = "", deviceId: String?) async throws -> ServerListing {
+        do {
+            return ServerListing(servers: try await servers(token: token, query: query, deviceId: deviceId))
+        } catch let e as CAError {
+            guard let d = deviceId, !d.isEmpty, e.code == "not_found" else { throw e }
+            return ServerListing(servers: try await servers(token: token, query: query), deviceUnrecognized: true)
+        }
     }
 
     /// GET /v1/audit/me.

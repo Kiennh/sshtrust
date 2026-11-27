@@ -142,8 +142,10 @@ public final class AppModel: ObservableObject {
         if !quiet { busy = "Đang tải danh sách server…" }
         defer { if !quiet { busy = nil } }
         do {
-            servers = try await b.servers()
+            let r = try await b.servers(deviceID: settings.deviceID)
+            servers = r.servers
             lastFetch = now()
+            if r.deviceUnrecognized && !quiet { info(ServerListing.unrecognizedWarning(deviceID: settings.deviceID)) }
         } catch {
             if isLoginRequired(error) { sessionExpired(error) } else if !quiet { fail(error) }
         }

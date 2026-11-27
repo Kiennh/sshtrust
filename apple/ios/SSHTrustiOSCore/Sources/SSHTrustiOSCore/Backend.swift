@@ -26,7 +26,8 @@ public protocol Backend: Sendable {
     func logout() async throws
     func enroll(name: String) async throws -> DeviceResponse
     func devices() async throws -> [DeviceResponse]
-    func servers() async throws -> [MyServer]
+    /// `deviceID` của thiết bị đã enroll trên máy (rỗng nếu chưa có) để thấy cả server cấp riêng cho thiết bị.
+    func servers(deviceID: String) async throws -> ServerListing
     func sign(deviceID: String, principal: String) async throws -> IssuedCert
     func audit(_ q: AuditQuery) async throws -> AuditPage
     func userPublicKey() throws -> SSHPublicKey
@@ -69,7 +70,9 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     }
 
     public func devices() async throws -> [DeviceResponse] { try await ca.devices(token: try await oidc.validAccessToken()) }
-    public func servers() async throws -> [MyServer] { try await ca.servers(token: try await oidc.validAccessToken()) }
+    public func servers(deviceID: String) async throws -> ServerListing {
+        try await ca.serverListing(token: try await oidc.validAccessToken(), deviceId: deviceID)
+    }
     public func audit(_ q: AuditQuery) async throws -> AuditPage { try await ca.auditMe(token: try await oidc.validAccessToken(), query: q) }
 
     public func sign(deviceID: String, principal: String) async throws -> IssuedCert {

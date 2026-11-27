@@ -55,6 +55,18 @@ final class ModelTests: XCTestCase {
     }
 }
 
+/// Hộp có khóa để handler của StubURLProtocol (chạy trên luồng khác) ghi lại lời gọi.
+final class Locked<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: T
+    init(_ v: T) { self.v = v }
+    var value: T { lock.lock(); defer { lock.unlock() }; return v }
+    func mutate(_ f: (inout T) -> Void) { lock.lock(); defer { lock.unlock() }; f(&v) }
+}
+extension Locked where T == [String] {
+    func append(_ s: String) { mutate { $0.append(s) } }
+}
+
 final class CAClientTests: XCTestCase {
     let base = URL(string: "https://ca.test/")!
     let fixedNow = Date(timeIntervalSince1970: 1767225600)
@@ -145,6 +157,50 @@ final class CAClientTests: XCTestCase {
         XCTAssertEqual(ds.count, 0)
         let pub = try await c.userCAPublicKey()
         XCTAssertTrue(pub.hasPrefix("ecdsa-sha2-nistp256"))
+    }
+
+    func testServersSendsDeviceID() async throws {
+        let hits = Locked<[String]>([])
+        let c = client { req, _ in
+            hits.append(req.url?.query ?? "")
+            return (200, [:], Data("[]".utf8))
+        }
+        _ = try await c.servers(token: "T", deviceId: "d 1&x")
+        _ = try await c.servers(token: "T", query: "web", deviceId: "d-1")
+        _ = try await c.servers(token: "T", deviceId: "")
+        _ = try await c.servers(token: "T", deviceId: nil)
+        XCTAssertEqual(hits.value, ["device_id=d%201%26x", "q=web&device_id=d-1", "", ""])
+    }
+
+    func testServerListingRetriesWithoutDeviceOn404() async throws {
+        let hits = Locked<[String]>([])
+        let c = client { req, _ in
+            hits.append(req.url?.query ?? "")
+            if req.url?.query?.contains("device_id") == true { return (404, [:], Data(#"{"error":"not found"}"#.utf8)) }
+            return (200, [:], Data("[]".utf8))
+        }
+        let r = try await c.serverListing(token: "T", deviceId: "d-gone")
+        XCTAssertTrue(r.deviceUnrecognized)
+        XCTAssertEqual(hits.value, ["device_id=d-gone", ""])
+        XCTAssertTrue(ServerListing.unrecognizedWarning(deviceID: "d-gone").contains("đăng ký lại"))
+    }
+
+    func testServerListingDoesNotRetryOtherErrors() async throws {
+        let hits = Locked<Int>(0)
+        let c = client { _, _ in hits.mutate { $0 += 1 }; return (500, [:], Data(#"{"error":"boom"}"#.utf8)) }
+        do { _ = try await c.serverListing(token: "T", deviceId: "d-1"); XCTFail("phải lỗi") } catch {}
+        XCTAssertEqual(hits.value, 1)
+        // 404 khi không gửi device_id không được thử lại.
+        let hits2 = Locked<Int>(0)
+        let c2 = client { _, _ in hits2.mutate { $0 += 1 }; return (404, [:], Data(#"{"error":"nf"}"#.utf8)) }
+        do { _ = try await c2.serverListing(token: "T", deviceId: ""); XCTFail("phải lỗi") } catch {}
+        XCTAssertEqual(hits2.value, 1)
+    }
+
+    func testServerListingOK() async throws {
+        let c = client { _, _ in (200, [:], Data("[]".utf8)) }
+        let r = try await c.serverListing(token: "T", deviceId: "d-1")
+        XCTAssertFalse(r.deviceUnrecognized)
     }
 
     func testErrorMapping() async throws {
