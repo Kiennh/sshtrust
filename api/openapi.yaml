@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.4.0
+  version: 0.4.1
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -27,6 +27,13 @@ info:
     Chính sách: principal của server `env=prod` và của account `root` (mọi server) là *nhạy cảm*
     (cần step-up MFA `acr = policy.required_acr`, TTL ≤ `policy.sensitive_ttl`); principal của server
     `env=prod` không bao giờ cấp cho thiết bị khóa phần mềm. TTL chứng chỉ không vượt `expires_at` của grant.
+
+    **Khóa được chứng nhận (0.4.1).** Mọi khóa (`device_public_key`, `ssh_public_key`, `host_public_key`) phải là đúng
+    một khóa `ecdsa-sha2-nistp256` thường (không nhận certificate, RSA, DSA, Ed25519, đường cong khác) ⇒ 400.
+    Ưu đãi khóa phần cứng (principal prod / `software_key_denied`, TTL trên `software_key_ttl`) chỉ áp dụng khi
+    `ssh_public_key` CHÍNH LÀ khóa thiết bị đã attested (`device_public_key`, so khớp nguyên dạng wire). Khóa khác — kể
+    cả khi proof của thiết bị attested hợp lệ — luôn bị xử lý như khóa phần mềm. Client muốn quyền prod phải xin cert
+    cho chính khóa thiết bị (Secure Enclave/TPM), không cho khóa người dùng sinh riêng.
 
     **Thu hồi.** Xóa grant / xóa server / bớt account khỏi server ⇒ CA đưa serial của mọi cert còn hạn
     mang principal bị ảnh hưởng vào KRL (`GET /v1/krl`); grant user chỉ ảnh hưởng cert của user đó,
@@ -123,11 +130,11 @@ components:
       type: object
       required: [name, platform, device_public_key, key_protection, timestamp, proof]
       properties:
-        name: { type: string }
+        name: { type: string, maxLength: 64, description: "Tối đa 64 byte UTF-8, một dòng; không ký tự điều khiển (kể cả xuống dòng, tab), không ký tự định dạng ẩn (Unicode Cf: bidi, zero-width) ⇒ 400" }
         platform: { type: string, enum: [windows, macos, linux, android, ios] }
-        os_version: { type: string }
-        serial: { type: string }
-        device_public_key: { type: string, description: authorized_keys format, ecdsa-sha2-nistp256 }
+        os_version: { type: string, maxLength: 64, description: "Tối đa 64 byte, cùng quy tắc ký tự như name" }
+        serial: { type: string, maxLength: 128, description: "Tối đa 128 byte, cùng quy tắc ký tự như name" }
+        device_public_key: { type: string, maxLength: 1024, description: "authorized_keys format, đúng một khóa ecdsa-sha2-nistp256 thường (không certificate, không loại khác) ⇒ ngược lại 400" }
         key_protection: { type: string, enum: [software, tpm, secure_enclave, android_keystore, fido2], description: "Chỉ là khai báo của client; giá trị ngoài enum → 400. Policy chỉ coi là khóa phần cứng khi attested=true, ngược lại xử lý như software." }
         attestation: { type: string, description: base64, platform specific }
         timestamp: { type: integer, format: int64, description: unix seconds, ±120s }
@@ -150,7 +157,13 @@ components:
       required: [device_id, ssh_public_key, timestamp, proof]
       properties:
         device_id: { type: string }
-        ssh_public_key: { type: string }
+        ssh_public_key:
+          type: string
+          maxLength: 1024
+          description: >
+            Khóa cần chứng nhận, authorized_keys format: đúng một khóa ecdsa-sha2-nistp256 thường (không certificate, không
+            RSA/DSA/Ed25519/đường cong khác) ⇒ ngược lại 400. Chỉ khi khóa này trùng khóa thiết bị đã attested mới được ưu
+            đãi khóa phần cứng; khóa khác bị xử lý như khóa phần mềm (TTL ≤ software_key_ttl, không cấp principal prod).
         principals:
           type: array
           maxItems: 32
@@ -624,7 +637,7 @@ components:
     Conflict: { description: Trùng, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     TooManyRequests:
       description: >
-        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, /v1/hosts/sign 10/phút,
+        Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, POST /v1/devices 20/giờ, /v1/hosts/sign 10/phút,
         /v1/admin/directory/users 60/phút) hoặc theo IP
         (IPv6: theo /64; /install.sh, /i/{token} và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
         bằng rate_limits.install_per_minute và rate_limits.node_binary_per_minute). Giới hạn đếm
@@ -714,10 +727,16 @@ paths:
     post:
       summary: Enroll this device
       security: [{ keycloak: [] }]
+      description: >
+        Giới hạn (0.4.1): tối đa 20 lần/giờ mỗi sub (kiểm tra trước khi đọc body, 429 kèm Retry-After); mỗi người dùng tối đa
+        5 thiết bị đang `pending` — thiết bị thứ 6 ⇒ 409 cho tới khi admin duyệt hoặc người dùng tự thu hồi bớt
+        (không áp dụng khi CA bật auto_approve).
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/EnrollRequest" } } } }
       responses:
         "201": { description: enrolled, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
-        "409": { description: already enrolled }
+        "400": { description: "JSON sai, name/os_version/serial vượt giới hạn hoặc chứa ký tự cấm, device_public_key không phải ecdsa-sha2-nistp256, proof sai/hết hạn", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Thiết bị đã đăng ký, hoặc đã có 5 thiết bị đang chờ duyệt", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
     get:
       summary: List my devices
       security: [{ keycloak: [] }]
@@ -858,21 +877,39 @@ paths:
   /v1/admin/devices:
     get:
       summary: Mọi thiết bị (kèm owner_username, owner_sub), mới → cũ
+      description: >
+        Trả tối đa `limit` thiết bị (0.4.1; mặc định và tối đa 1000) sau khi lọc; còn thiếu thì có header
+        `X-SSHTrust-Truncated: true` — thu hẹp bằng status/owner.
       security: [{ keycloak: [] }]
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [pending, active, revoked] } }
         - { name: owner, in: query, schema: { type: string }, description: "Khớp chính xác owner_username hoặc owner_sub" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 1000 }, description: "Ngoài 1..1000 ⇒ 400" }
       responses:
-        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Device" } } } } }
+        "200":
+          description: ok
+          headers:
+            X-SSHTrust-Truncated: { schema: { type: string, enum: ["true"] }, description: "Có khi danh sách bị cắt ở limit" }
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Device" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/admin/users:
     get:
       summary: Người dùng đã biết (suy ra từ thiết bị đã enroll), sắp theo username
+      description: >
+        Sắp theo username rồi sub (thứ tự byte). Trả tối đa `limit` người dùng (0.4.1; mặc định và tối đa 1000); còn thiếu
+        thì có header `X-SSHTrust-Truncated: true`.
       security: [{ keycloak: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 1000 }, description: "Ngoài 1..1000 ⇒ 400" }
       responses:
-        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/UserSummary" } } } } }
+        "200":
+          description: ok
+          headers:
+            X-SSHTrust-Truncated: { schema: { type: string, enum: ["true"] }, description: "Có khi danh sách bị cắt ở limit" }
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/UserSummary" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/admin/users/{username}/access:

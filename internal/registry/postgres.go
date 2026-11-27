@@ -56,6 +56,94 @@ func (p *PostgresStore) CreateDevice(ctx context.Context, d *Device) error {
 	return err
 }
 
+// deviceOwnerLockClass namespaces the per-owner advisory lock taken by
+// CreateDeviceLimited.
+const deviceOwnerLockClass = 0x55a2
+
+func (p *PostgresStore) CreateDeviceLimited(ctx context.Context, d *Device, maxPending int) error {
+	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
+		return ErrInvalidDevice
+	}
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if d.Status == StatusPending && maxPending > 0 {
+			// Serialise enrollments of one owner so that concurrent requests
+			// (possibly on other replicas) cannot all pass the count.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, deviceOwnerLockClass, d.OwnerSub); err != nil {
+				return err
+			}
+			var n int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM devices WHERE owner_sub=$1 AND status='pending'`, d.OwnerSub).Scan(&n); err != nil {
+				return err
+			}
+			if n >= maxPending {
+				return ErrTooManyPending
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO devices
+			(id, owner_sub, owner_username, name, platform, os_version, serial, public_key, key_protection, attested, status)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			d.ID, d.OwnerSub, d.OwnerUsername, d.Name, d.Platform, d.OSVersion, d.Serial,
+			d.PublicKey, d.KeyProtection, d.Attested, d.Status)
+		return err
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return ErrExists
+	}
+	return err
+}
+
+func (p *PostgresStore) ListDevicesFiltered(ctx context.Context, f DeviceFilter) ([]*Device, error) {
+	var limit *int
+	if f.Limit > 0 {
+		limit = &f.Limit
+	}
+	rows, err := p.db.Query(ctx, `SELECT `+deviceCols+` FROM devices
+		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR owner_username = $2 OR owner_sub = $2)
+		ORDER BY created_at DESC, id LIMIT $3`, string(f.Status), f.Owner, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Device
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) ListDeviceOwners(ctx context.Context, limit int) ([]DeviceOwner, error) {
+	var lim *int
+	if limit > 0 {
+		lim = &limit
+	}
+	// Byte order (COLLATE "C"), like the memory store and the former Go sort.
+	rows, err := p.db.Query(ctx, `SELECT owner_sub, username, n, n_active, last_seen FROM (
+			SELECT owner_sub,
+				(array_agg(owner_username ORDER BY created_at DESC, id))[1] AS username,
+				count(*) AS n, count(*) FILTER (WHERE status = 'active') AS n_active,
+				max(COALESCE(last_seen_at, created_at)) AS last_seen
+			FROM devices GROUP BY owner_sub) o
+		ORDER BY username COLLATE "C", owner_sub COLLATE "C" LIMIT $1`, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DeviceOwner
+	for rows.Next() {
+		var o DeviceOwner
+		if err := rows.Scan(&o.Sub, &o.Username, &o.Devices, &o.ActiveDevices, &o.LastSeenAt); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
 func (p *PostgresStore) GetDevice(ctx context.Context, id string) (*Device, error) {
 	return scanDevice(p.db.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id=$1`, id))
 }

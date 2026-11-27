@@ -125,13 +125,20 @@ func (f *accessFixture) enrollDevice(t *testing.T, token string, prot registry.K
 	return device, d.ID
 }
 
+// sign asks for a certificate on a fresh (software) user key.
 func (f *accessFixture) sign(t *testing.T, token string, device ssh.Signer, deviceID string, principals []string) *httptest.ResponseRecorder {
 	t.Helper()
-	userKey := signer(t)
+	return f.signKey(t, token, device, deviceID, signer(t).PublicKey(), principals)
+}
+
+// signKey asks for a certificate on key, with a valid proof by device.
+// Hardware-key privileges need key == the attested device key itself.
+func (f *accessFixture) signKey(t *testing.T, token string, device ssh.Signer, deviceID string, key ssh.PublicKey, principals []string) *httptest.ResponseRecorder {
+	t.Helper()
 	ts := f.now.Unix()
-	p, _ := api.Prove(device, api.SignMessage(ts, deviceID, userKey.PublicKey()))
+	p, _ := api.Prove(device, api.SignMessage(ts, deviceID, key))
 	return do(t, f.h, "POST", "/v1/ssh/sign", token, api.SignRequest{
-		DeviceID: deviceID, SSHPublicKey: string(ssh.MarshalAuthorizedKey(userKey.PublicKey())),
+		DeviceID: deviceID, SSHPublicKey: string(ssh.MarshalAuthorizedKey(key)),
 		Principals: principals, Timestamp: ts, Proof: p,
 	})
 }
@@ -343,7 +350,12 @@ func TestSignProdGrantSoftwareKeyAndStepUp(t *testing.T) {
 		t.Fatalf("unattested tpm got prod principal: %d %s", rec.Code, rec.Body)
 	}
 	hw, hwID := f.enrollAttested(t, "kien", registry.KeyTPM)
-	rec := f.sign(t, "kien", hw, hwID, []string{"db1:app"})
+	// M1: a key other than the attested device key is a software key, even
+	// with a valid proof by the attested device.
+	if rec := f.sign(t, "kien", hw, hwID, []string{"db1:app"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("other key on attested tpm got prod principal: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.signKey(t, "kien", hw, hwID, hw.PublicKey(), []string{"db1:app"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tpm: %d %s", rec.Code, rec.Body)
 	}
@@ -352,7 +364,7 @@ func TestSignProdGrantSoftwareKeyAndStepUp(t *testing.T) {
 	}
 	// lan has no MFA (acr) -> step-up required.
 	lanDev, lanID := f.enrollAttested(t, "lan", registry.KeyTPM)
-	rec = f.sign(t, "lan", lanDev, lanID, []string{"db1:app"})
+	rec = f.signKey(t, "lan", lanDev, lanID, lanDev.PublicKey(), []string{"db1:app"})
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "step-up") {
 		t.Fatalf("lan: %d %s", rec.Code, rec.Body)
 	}

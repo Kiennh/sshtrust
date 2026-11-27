@@ -17,7 +17,11 @@ import (
 // single misbehaving token from flooding signing or the audit table; a
 // shared limiter (e.g. at the load balancer) is needed for exact quotas.
 type Limits struct {
-	SignPerMinute      int // POST /v1/ssh/sign per Keycloak sub
+	SignPerMinute int // POST /v1/ssh/sign per Keycloak sub
+	// EnrollPerHour: POST /v1/devices per Keycloak sub. Enrolling is rare;
+	// this bounds how fast one account can fill the devices table (pending
+	// devices are further capped per owner, see maxPendingDevicesPerOwner).
+	EnrollPerHour      int
 	HostSignPerMinute  int // POST /v1/hosts/sign per sub
 	DenyAuditPerMinute int // denial audit events stored per sub (rest: log only)
 	// DirectorySearchPerMinute: GET /v1/admin/directory/users per admin sub.
@@ -49,6 +53,7 @@ type Limits struct {
 
 const (
 	defaultSignPerMinute       = 30
+	defaultEnrollPerHour       = 20
 	defaultHostSignPerMinute   = 10
 	defaultDenyAuditPerMinute  = 20
 	defaultDirectoryPerMinute  = 60
@@ -78,6 +83,7 @@ func (l *Limits) applyDefaults() {
 		}
 	}
 	set(&l.SignPerMinute, defaultSignPerMinute)
+	set(&l.EnrollPerHour, defaultEnrollPerHour)
 	set(&l.HostSignPerMinute, defaultHostSignPerMinute)
 	set(&l.DenyAuditPerMinute, defaultDenyAuditPerMinute)
 	set(&l.DirectorySearchPerMinute, defaultDirectoryPerMinute)
@@ -204,6 +210,8 @@ func (l *windowLimiter) allow(key string, now time.Time) (ok, first bool) {
 
 type limiters struct {
 	sign, hostSign, denyAudit *windowLimiter
+	// enroll: POST /v1/devices, keyed by sub, hourly window.
+	enroll *windowLimiter
 	// directory: GET /v1/admin/directory/users, keyed by admin sub.
 	directory *windowLimiter
 	// install: /install.sh + /dl/SHA256SUMS; binary: /dl/sshtrust-node-*.
@@ -236,6 +244,7 @@ func (l *limiters) node(failed bool) nodeBudget {
 func newLimiters(l Limits) *limiters {
 	return &limiters{
 		sign:       newWindowLimiter(l.SignPerMinute, time.Minute),
+		enroll:     newWindowLimiter(l.EnrollPerHour, time.Hour),
 		hostSign:   newWindowLimiter(l.HostSignPerMinute, time.Minute),
 		denyAudit:  newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
 		directory:  newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),

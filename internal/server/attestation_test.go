@@ -79,13 +79,15 @@ func signProdAfterEnroll(t *testing.T, verifier AttestationVerifier, prot string
 	dev := decode[api.DeviceResponse](t, rec)
 	f.mustDo(t, http.StatusNoContent, "POST", "/v1/admin/devices/"+dev.ID+"/approve", "admin", nil)
 
-	rec2 := f.sign(t, "kien", device, dev.ID, []string{"db1:app"})
+	// Certificates on the device key itself: the only key whose protection
+	// the attestation vouches for (M1).
+	rec2 := f.signKey(t, "kien", device, dev.ID, device.PublicKey(), []string{"db1:app"})
 	var ttl time.Duration
 	if rec2.Code == http.StatusOK {
 		ttl = decode[api.SignResponse](t, rec2).ValidUntil.Sub(f.now)
 	}
 	// Non-prod principal: always allowed, TTL shows how the key is treated.
-	rec3 := f.sign(t, "kien", device, dev.ID, []string{"dev-team"})
+	rec3 := f.signKey(t, "kien", device, dev.ID, device.PublicKey(), []string{"dev-team"})
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("dev-team: %d %s", rec3.Code, rec3.Body)
 	}

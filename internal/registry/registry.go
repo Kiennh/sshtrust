@@ -112,7 +112,29 @@ var (
 	// ErrWrongStatus: TransitionDeviceStatus found the device in another
 	// status than expected; nothing changed.
 	ErrWrongStatus = errors.New("registry: device not in the expected status")
+	// ErrTooManyPending: CreateDeviceLimited refused a pending device because
+	// its owner already has the maximum number of pending devices.
+	ErrTooManyPending = errors.New("registry: too many pending devices for this owner")
 )
+
+// DeviceFilter selects devices for ListDevicesFiltered. Zero fields match
+// everything.
+type DeviceFilter struct {
+	Status DeviceStatus
+	// Owner matches owner_username or owner_sub exactly.
+	Owner string
+	// Limit caps the number of devices returned (<= 0: no cap).
+	Limit int
+}
+
+// DeviceOwner summarises the devices of one owner_sub.
+type DeviceOwner struct {
+	Sub           string
+	Username      string // owner_username of the owner's newest device
+	Devices       int
+	ActiveDevices int
+	LastSeenAt    time.Time // newest last_seen_at (created_at if never seen)
+}
 
 // Store is the persistence interface of the CA. Implementations must be safe
 // for concurrent use; the CA itself keeps no state between requests.
@@ -126,6 +148,17 @@ type Store interface {
 // DeviceStore holds devices and the audit trail of issued certificates.
 type DeviceStore interface {
 	CreateDevice(ctx context.Context, d *Device) error
+	// CreateDeviceLimited is CreateDevice that, when d is pending, refuses it
+	// with ErrTooManyPending if d.OwnerSub already has maxPending (> 0)
+	// pending devices. Count and insert are atomic per owner, also across CA
+	// replicas sharing the database.
+	CreateDeviceLimited(ctx context.Context, d *Device, maxPending int) error
+	// ListDevicesFiltered returns devices matching f, newest first (created_at
+	// DESC, then id), at most f.Limit.
+	ListDevicesFiltered(ctx context.Context, f DeviceFilter) ([]*Device, error)
+	// ListDeviceOwners summarises devices per owner_sub, ordered by username
+	// then sub, at most limit (<= 0: no cap).
+	ListDeviceOwners(ctx context.Context, limit int) ([]DeviceOwner, error)
 	GetDevice(ctx context.Context, id string) (*Device, error)
 	ListDevices(ctx context.Context, ownerSub string) ([]*Device, error) // ownerSub "" = all
 	SetDeviceStatus(ctx context.Context, id string, s DeviceStatus) error

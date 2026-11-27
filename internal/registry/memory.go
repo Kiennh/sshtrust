@@ -40,6 +40,107 @@ func (m *MemoryStore) CreateDevice(_ context.Context, d *Device) error {
 	return nil
 }
 
+func (m *MemoryStore) CreateDeviceLimited(_ context.Context, d *Device, maxPending int) error {
+	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
+		return ErrInvalidDevice
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.devices[d.ID]; ok {
+		return ErrExists
+	}
+	if d.Status == StatusPending && maxPending > 0 {
+		n := 0
+		for _, x := range m.devices {
+			if x.OwnerSub == d.OwnerSub && x.Status == StatusPending {
+				n++
+			}
+		}
+		if n >= maxPending {
+			return ErrTooManyPending
+		}
+	}
+	cp := *d
+	m.devices[d.ID] = &cp
+	return nil
+}
+
+// sortDevicesNewest orders like the Postgres queries: created_at DESC, id.
+func sortDevicesNewest(ds []*Device) {
+	sort.Slice(ds, func(i, j int) bool {
+		if !ds[i].CreatedAt.Equal(ds[j].CreatedAt) {
+			return ds[i].CreatedAt.After(ds[j].CreatedAt)
+		}
+		return ds[i].ID < ds[j].ID
+	})
+}
+
+func (m *MemoryStore) ListDevicesFiltered(_ context.Context, f DeviceFilter) ([]*Device, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*Device
+	for _, d := range m.devices {
+		if f.Status != "" && d.Status != f.Status {
+			continue
+		}
+		if f.Owner != "" && d.OwnerUsername != f.Owner && d.OwnerSub != f.Owner {
+			continue
+		}
+		cp := *d
+		out = append(out, &cp)
+	}
+	sortDevicesNewest(out)
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) ListDeviceOwners(_ context.Context, limit int) ([]DeviceOwner, error) {
+	m.mu.RLock()
+	ds := make([]*Device, 0, len(m.devices))
+	for _, d := range m.devices {
+		ds = append(ds, d)
+	}
+	m.mu.RUnlock()
+	sortDevicesNewest(ds) // newest first: its username wins
+	bySub := map[string]*DeviceOwner{}
+	var order []*DeviceOwner
+	for _, d := range ds {
+		o, ok := bySub[d.OwnerSub]
+		if !ok {
+			o = &DeviceOwner{Sub: d.OwnerSub, Username: d.OwnerUsername}
+			bySub[d.OwnerSub] = o
+			order = append(order, o)
+		}
+		o.Devices++
+		if d.Status == StatusActive {
+			o.ActiveDevices++
+		}
+		seen := d.LastSeenAt
+		if seen.IsZero() {
+			seen = d.CreatedAt
+		}
+		if seen.After(o.LastSeenAt) {
+			o.LastSeenAt = seen
+		}
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].Username != order[j].Username {
+			return order[i].Username < order[j].Username
+		}
+		return order[i].Sub < order[j].Sub
+	})
+	if limit > 0 && len(order) > limit {
+		order = order[:limit]
+	}
+	out := make([]DeviceOwner, len(order))
+	for i, o := range order {
+		out[i] = *o
+	}
+	return out, nil
+}
+
 func (m *MemoryStore) GetDevice(_ context.Context, id string) (*Device, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

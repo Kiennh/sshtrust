@@ -116,7 +116,7 @@ func (s *Server) rateLimited(w http.ResponseWriter, l *windowLimiter, what, key 
 	if first {
 		s.Log.Warn("rate limited", "what", what, "key", key)
 	}
-	w.Header().Set("Retry-After", "60")
+	w.Header().Set("Retry-After", strconv.Itoa(int(l.window/time.Second)))
 	writeErr(w, http.StatusTooManyRequests, "quá nhiều yêu cầu, hãy thử lại sau ít phút")
 	return true
 }
@@ -372,14 +372,23 @@ func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
+	// Before reading the body (security review M3).
+	if s.rateLimited(w, s.lim.enroll, "devices.enroll", id.Subject) {
+		return
+	}
 	var req api.EnrollRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad json")
 		return
 	}
-	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(req.DevicePublicKey))
+	if err := validateEnrollText(&req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	pub, err := parseP256Key(req.DevicePublicKey)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad device_public_key")
+		writeErr(w, http.StatusBadRequest, "device_public_key không hợp lệ: cần đúng một khóa "+ssh.KeyAlgoECDSA256+
+			" dạng authorized_keys (không nhận certificate hay loại khóa khác)")
 		return
 	}
 	if err := api.VerifyProof(pub, api.EnrollMessage(req.Timestamp, pub), req.Timestamp, req.Proof, s.Now()); err != nil {
@@ -421,9 +430,17 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		KeyProtection: keyProt, Attested: attested,
 		Status: status, CreatedAt: s.Now(), LastSeenAt: s.Now(),
 	}
-	if err := s.Store.CreateDevice(r.Context(), d); err != nil {
+	if err := s.Store.CreateDeviceLimited(r.Context(), d, maxPendingDevicesPerOwner); err != nil {
 		if errors.Is(err, registry.ErrExists) {
 			writeErr(w, http.StatusConflict, "device already enrolled")
+			return
+		}
+		if errors.Is(err, registry.ErrTooManyPending) {
+			s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
+				TargetType: "device", TargetID: d.ID, DeviceID: d.ID, User: id.PreferredUsername, UserSub: id.Subject,
+				Detail: map[string]any{"reason": "too many pending devices", "max_pending": maxPendingDevicesPerOwner}})
+			writeErr(w, http.StatusConflict, "bạn đã có "+strconv.Itoa(maxPendingDevicesPerOwner)+
+				" thiết bị đang chờ duyệt; hãy chờ admin duyệt hoặc tự thu hồi bớt thiết bị đang chờ rồi đăng ký lại")
 			return
 		}
 		if errors.Is(err, registry.ErrInvalidDevice) {
@@ -607,7 +624,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.SignRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSignBody)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad json")
 		return
 	}
@@ -616,9 +633,10 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	sshPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(req.SSHPublicKey))
+	sshPub, err := parseP256Key(req.SSHPublicKey)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad ssh_public_key")
+		writeErr(w, http.StatusBadRequest, "ssh_public_key không hợp lệ: cần đúng một khóa "+ssh.KeyAlgoECDSA256+
+			" dạng authorized_keys (không nhận certificate hay loại khóa khác)")
 		return
 	}
 	deny := func(deviceID, reason string, detail map[string]any) {
@@ -659,9 +677,13 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	dec, err := s.Policy.DecideAccess(id, d, req.Principals, grants, now)
+	// Hardware-key privileges only for the attested device key itself
+	// (security review M1); any other key is treated as a software key.
+	keyIsDevice := policy.KeyIsDeviceKey(d, sshPub)
+	dec, err := s.Policy.DecideCert(id, d, sshPub, req.Principals, grants, now)
 	if err != nil {
-		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": d.Attested, "acr": id.ACR})
+		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": d.Attested,
+			"key_is_device_key": keyIsDevice, "acr": id.ACR})
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -690,7 +712,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	// the per-server lock shared with those mutations (see
 	// registry.AccessStore.AccessForRecheck): any mutation is either visible
 	// here or commits after and revokes the recorded cert itself.
-	if why, err := s.recheckIssuance(r.Context(), id, d.ID, dec, grants, now); err != nil {
+	if why, err := s.recheckIssuance(r.Context(), id, d.ID, sshPub, dec, grants, now); err != nil {
 		if rerr := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
 			s.Log.Error("revoke unchecked cert failed", "serial", cert.Serial, "err", rerr)
 		}
@@ -712,7 +734,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
 		User: id.PreferredUsername, UserSub: id.Subject, DeviceID: d.ID,
 		Detail: map[string]any{"key_id": keyID, "principals": dec.Principals, "ttl": dec.TTL.String(),
-			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": d.Attested, "hardware_backed": policy.HardwareBacked(d), "acr": id.ACR}}); err != nil {
+			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": d.Attested, "key_is_device_key": keyIsDevice,
+			"hardware_backed": policy.HardwareBackedKey(d, sshPub), "acr": id.ACR}}); err != nil {
 		if rerr := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
 			s.Log.Error("revoke unaudited cert failed", "serial", cert.Serial, "err", rerr)
 		}
@@ -830,7 +853,7 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 // now fails, grants fewer principals, or a shorter TTL (e.g. the server just
 // became prod). Expiry is evaluated at the original decision time: the TTL
 // is already capped to grant expiry.
-func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, deviceID string, dec *policy.Decision, grants []registry.Access, at time.Time) (string, error) {
+func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, deviceID string, certKey ssh.PublicKey, dec *policy.Decision, grants []registry.Access, at time.Time) (string, error) {
 	var lock []string
 	for _, g := range grants {
 		if slices.Contains(dec.Principals, api.ServerPrincipal(g.Server.Name, g.Grant.Account)) {
@@ -845,7 +868,7 @@ func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, device
 	if err != nil {
 		return "", err
 	}
-	again, err := s.Policy.DecideAccess(id, d, dec.Principals, fresh, at)
+	again, err := s.Policy.DecideCert(id, d, certKey, dec.Principals, fresh, at)
 	if err != nil {
 		return err.Error(), nil
 	}

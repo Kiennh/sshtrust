@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -604,6 +603,26 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 
 // ---- admin: devices and users ----
 
+// maxAdminList is the default and maximum of the limit parameter of
+// GET /v1/admin/devices and /v1/admin/users (security review M3): the
+// response never holds more rows; X-SSHTrust-Truncated: true says rows
+// were left out.
+const maxAdminList = 1000
+
+// adminListLimit parses the optional limit query parameter (1..maxAdminList,
+// default maxAdminList).
+func adminListLimit(r *http.Request) (int, error) {
+	v := r.URL.Query().Get("limit")
+	if v == "" {
+		return maxAdminList, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > maxAdminList {
+		return 0, bad("limit phải là số nguyên trong khoảng 1..%d", maxAdminList)
+	}
+	return n, nil
+}
+
 func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 	status, owner := r.URL.Query().Get("status"), r.URL.Query().Get("owner")
 	if status != "" && !validDeviceStatus(status) {
@@ -614,20 +633,24 @@ func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "owner không hợp lệ")
 		return
 	}
-	ds, err := s.Store.ListDevices(r.Context(), "")
+	limit, err := adminListLimit(r)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	// One extra row tells whether the list was cut.
+	ds, err := s.Store.ListDevicesFiltered(r.Context(), registry.DeviceFilter{
+		Status: registry.DeviceStatus(status), Owner: owner, Limit: limit + 1})
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	sort.SliceStable(ds, func(i, j int) bool { return ds[i].CreatedAt.After(ds[j].CreatedAt) })
-	out := []api.DeviceResponse{}
+	if len(ds) > limit {
+		ds = ds[:limit]
+		w.Header().Set("X-SSHTrust-Truncated", "true")
+	}
+	out := make([]api.DeviceResponse, 0, len(ds))
 	for _, d := range ds {
-		if status != "" && string(d.Status) != status {
-			continue
-		}
-		if owner != "" && d.OwnerUsername != owner && d.OwnerSub != owner {
-			continue
-		}
 		resp := toDeviceResponse(d)
 		resp.OwnerUsername, resp.OwnerSub = d.OwnerUsername, d.OwnerSub
 		out = append(out, resp)
@@ -636,36 +659,25 @@ func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
-	ds, err := s.Store.ListDevices(r.Context(), "")
+	limit, err := adminListLimit(r)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	owners, err := s.Store.ListDeviceOwners(r.Context(), limit+1)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	bySub := map[string]*api.UserSummary{}
-	for _, d := range ds {
-		u, ok := bySub[d.OwnerSub]
-		if !ok {
-			u = &api.UserSummary{Username: d.OwnerUsername, Sub: d.OwnerSub}
-			bySub[d.OwnerSub] = u
-		}
-		u.Devices++
-		if d.Status == registry.StatusActive {
-			u.ActiveDevices++
-		}
-		if d.LastSeenAt.After(u.LastSeenAt) {
-			u.LastSeenAt = d.LastSeenAt
-		}
+	if len(owners) > limit {
+		owners = owners[:limit]
+		w.Header().Set("X-SSHTrust-Truncated", "true")
 	}
-	out := make([]api.UserSummary, 0, len(bySub))
-	for _, u := range bySub {
-		out = append(out, *u)
+	out := make([]api.UserSummary, 0, len(owners))
+	for _, o := range owners {
+		out = append(out, api.UserSummary{Username: o.Username, Sub: o.Sub, Devices: o.Devices,
+			ActiveDevices: o.ActiveDevices, LastSeenAt: o.LastSeenAt})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Username != out[j].Username {
-			return out[i].Username < out[j].Username
-		}
-		return out[i].Sub < out[j].Sub
-	})
 	writeJSON(w, http.StatusOK, out)
 }
 
