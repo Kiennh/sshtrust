@@ -1,0 +1,10 @@
+// Sao thành Local.xcconfig (file đó bị gitignore, đừng commit) rồi điền Team ID của bạn.
+//
+// Lấy Team ID cho Personal Team (tài khoản Apple miễn phí):
+//   - Xcode > Settings > Accounts: đăng nhập Apple ID, chọn "<tên> (Personal Team)".
+//   - Team ID là chuỗi 10 ký tự chữ-số in hoa. Xem ở developer.apple.com/account (mục Membership details), hoặc
+//     sau khi chọn Team trong Signing & Capabilities rồi build, xem: codesign -dv build/SSHTrust.app 2>&1 | grep TeamIdentifier
+//   - CHÚ Ý: số trong ngoặc ở tên danh tính ("Apple Development: ... (XXXXXXXXXX)") là ID của chứng chỉ, KHÔNG phải Team ID.
+//
+// Cũng có thể không dùng file này mà truyền trên dòng lệnh: xcodebuild ... DEVELOPMENT_TEAM=<id>
+DEVELOPMENT_TEAM = XXXXXXXXXX

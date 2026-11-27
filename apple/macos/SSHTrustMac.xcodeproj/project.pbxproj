@@ -1,0 +1,517 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		05479339092251D2B8096A25 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD3567659ED93B0352E2938F /* Views.swift */; };
+		617D3529742B412F2E8737D9 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54579683D1C97A97F0EFDBD8 /* main.swift */; };
+		6886B981CF7166000A26011F /* SSHTrustKit in Frameworks */ = {isa = PBXBuildFile; productRef = E71D8205C6393756D8F1956D /* SSHTrustKit */; };
+		8EFA4D927A879DA7A0E13742 /* SSHTrustSEHelper in Frameworks */ = {isa = PBXBuildFile; productRef = 5A09D5F9CBCCA4039DA7C6D9 /* SSHTrustSEHelper */; };
+		BA1F348C7C5690679854F50C /* SSHTrustSETool in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = F2726D3376648EC3DB434754 /* SSHTrustSETool */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		C9490AA10FC70C239D7628C7 /* SSHTrustMacCore in Frameworks */ = {isa = PBXBuildFile; productRef = 21299BFF4432072A7873B071 /* SSHTrustMacCore */; };
+		D0C95C4325E35B29FAF32CFE /* SSHTrustKit in Frameworks */ = {isa = PBXBuildFile; productRef = 2411A1D7AA743BFDB031545C /* SSHTrustKit */; };
+		F50BED30D1C6F3C118048E88 /* SSHTrustApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B65687563558ABEA3CEACC4 /* SSHTrustApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		514DC31BD31F68FD85A528CC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0603F0E9F0C25B9071472047 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BD59325A71679CAF79A9444D;
+			remoteInfo = SSHTrustSETool;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		724016230C5CFB34AF2B2E7F /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				BA1F348C7C5690679854F50C /* SSHTrustSETool in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		276FD26AA5118B966E73F3C2 /* SSHTrustKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SSHTrustKit; path = ../SSHTrustKit; sourceTree = SOURCE_ROOT; };
+		52E5F144F1D156E3B9D1F593 /* macos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = macos; path = .; sourceTree = SOURCE_ROOT; };
+		54579683D1C97A97F0EFDBD8 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		9B65687563558ABEA3CEACC4 /* SSHTrustApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTrustApp.swift; sourceTree = "<group>"; };
+		AB3DACE63DAE70AC027A833F /* SSHTrustApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHTrustApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AD3567659ED93B0352E2938F /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		F2726D3376648EC3DB434754 /* SSHTrustSETool */ = {isa = PBXFileReference; includeInIndex = 0; path = SSHTrustSETool; sourceTree = BUILT_PRODUCTS_DIR; };
+		"TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8653047D1A713B514330AA1C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8EFA4D927A879DA7A0E13742 /* SSHTrustSEHelper in Frameworks */,
+				D0C95C4325E35B29FAF32CFE /* SSHTrustKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E29DAA1605D86A884E9FA884 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C9490AA10FC70C239D7628C7 /* SSHTrustMacCore in Frameworks */,
+				6886B981CF7166000A26011F /* SSHTrustKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B182BCB7F4C407D30D766C07 /* sshtrust-se */ = {
+			isa = PBXGroup;
+			children = (
+				54579683D1C97A97F0EFDBD8 /* main.swift */,
+			);
+			path = "sshtrust-se";
+			sourceTree = "<group>";
+		};
+		B5A18089BCAA6B0EFF5C714B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AB3DACE63DAE70AC027A833F /* SSHTrustApp.app */,
+				F2726D3376648EC3DB434754 /* SSHTrustSETool */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B5F901EE5E9D8D759F71318D /* SSHTrust */ = {
+			isa = PBXGroup;
+			children = (
+				9B65687563558ABEA3CEACC4 /* SSHTrustApp.swift */,
+				AD3567659ED93B0352E2938F /* Views.swift */,
+			);
+			path = SSHTrust;
+			sourceTree = "<group>";
+		};
+		C5D8EC15F6436A3A82C9F030 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				B5F901EE5E9D8D759F71318D /* SSHTrust */,
+				B182BCB7F4C407D30D766C07 /* sshtrust-se */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		DEA6D41FB93D641D31A7CB30 = {
+			isa = PBXGroup;
+			children = (
+				ED7B20C982AD3110C85B5166 /* Packages */,
+				C5D8EC15F6436A3A82C9F030 /* Sources */,
+				B5A18089BCAA6B0EFF5C714B /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		ED7B20C982AD3110C85B5166 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				52E5F144F1D156E3B9D1F593 /* macos */,
+				276FD26AA5118B966E73F3C2 /* SSHTrustKit */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		"TEMP_52E241E9-F5F1-4073-8718-33D7BDDFC11E" /* macos */ = {
+			isa = PBXGroup;
+			children = (
+				"TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */,
+			);
+			path = macos;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BD59325A71679CAF79A9444D /* SSHTrustSETool */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BA99E2EA3452A18547C2AE79 /* Build configuration list for PBXNativeTarget "SSHTrustSETool" */;
+			buildPhases = (
+				8353C1C6FA97006CD8F06B69 /* Sources */,
+				8653047D1A713B514330AA1C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SSHTrustSETool;
+			packageProductDependencies = (
+				5A09D5F9CBCCA4039DA7C6D9 /* SSHTrustSEHelper */,
+				2411A1D7AA743BFDB031545C /* SSHTrustKit */,
+			);
+			productName = SSHTrustSETool;
+			productReference = F2726D3376648EC3DB434754 /* SSHTrustSETool */;
+			productType = "com.apple.product-type.tool";
+		};
+		F2C9AB4FB7C06C629391392E /* SSHTrustApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E031124A0BDF75DDFF769EFC /* Build configuration list for PBXNativeTarget "SSHTrustApp" */;
+			buildPhases = (
+				36F64B1D5E8840AB1302B518 /* Sources */,
+				E29DAA1605D86A884E9FA884 /* Frameworks */,
+				724016230C5CFB34AF2B2E7F /* Embed Dependencies */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				22F72D63F869DE17A6B1CFAB /* PBXTargetDependency */,
+			);
+			name = SSHTrustApp;
+			packageProductDependencies = (
+				21299BFF4432072A7873B071 /* SSHTrustMacCore */,
+				E71D8205C6393756D8F1956D /* SSHTrustKit */,
+			);
+			productName = SSHTrustApp;
+			productReference = AB3DACE63DAE70AC027A833F /* SSHTrustApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		0603F0E9F0C25B9071472047 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					BD59325A71679CAF79A9444D = {
+						ProvisioningStyle = Automatic;
+					};
+					F2C9AB4FB7C06C629391392E = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 619BE5883C32F023B90DA10E /* Build configuration list for PBXProject "SSHTrustMac" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = DEA6D41FB93D641D31A7CB30;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				BF205678C19E742EEAA18953 /* XCLocalSwiftPackageReference "../SSHTrustKit" */,
+				D8292E2CC6B50B3F0B4124E9 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B5A18089BCAA6B0EFF5C714B /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BD59325A71679CAF79A9444D /* SSHTrustSETool */,
+				F2C9AB4FB7C06C629391392E /* SSHTrustApp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		36F64B1D5E8840AB1302B518 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F50BED30D1C6F3C118048E88 /* SSHTrustApp.swift in Sources */,
+				05479339092251D2B8096A25 /* Views.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8353C1C6FA97006CD8F06B69 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				617D3529742B412F2E8737D9 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		22F72D63F869DE17A6B1CFAB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BD59325A71679CAF79A9444D /* SSHTrustSETool */;
+			targetProxy = 514DC31BD31F68FD85A528CC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1A62B3C181A1F63CEB8BDEF3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.se;
+				PRODUCT_NAME = "sshtrust-se";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		1C67FB168CADA050BE4CBB71 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.se;
+				PRODUCT_NAME = "sshtrust-se";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		486ADD7317B42D1DD6E39C98 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		4EC283D2DBBFBB3E8824C53C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.mac;
+				PRODUCT_NAME = SSHTrust;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		8486765EA3338ACB1C26F1FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.mac;
+				PRODUCT_NAME = SSHTrust;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		D82191D53452DDE71AE18382 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		619BE5883C32F023B90DA10E /* Build configuration list for PBXProject "SSHTrustMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				486ADD7317B42D1DD6E39C98 /* Debug */,
+				D82191D53452DDE71AE18382 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BA99E2EA3452A18547C2AE79 /* Build configuration list for PBXNativeTarget "SSHTrustSETool" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1C67FB168CADA050BE4CBB71 /* Debug */,
+				1A62B3C181A1F63CEB8BDEF3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E031124A0BDF75DDFF769EFC /* Build configuration list for PBXNativeTarget "SSHTrustApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8486765EA3338ACB1C26F1FC /* Debug */,
+				4EC283D2DBBFBB3E8824C53C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		BF205678C19E742EEAA18953 /* XCLocalSwiftPackageReference "../SSHTrustKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../SSHTrustKit;
+		};
+		D8292E2CC6B50B3F0B4124E9 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		21299BFF4432072A7873B071 /* SSHTrustMacCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SSHTrustMacCore;
+		};
+		2411A1D7AA743BFDB031545C /* SSHTrustKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SSHTrustKit;
+		};
+		5A09D5F9CBCCA4039DA7C6D9 /* SSHTrustSEHelper */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SSHTrustSEHelper;
+		};
+		E71D8205C6393756D8F1956D /* SSHTrustKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SSHTrustKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 0603F0E9F0C25B9071472047 /* Project object */;
+}

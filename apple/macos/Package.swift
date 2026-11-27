@@ -10,6 +10,8 @@ let package = Package(
         .library(name: "SSHTrustMacCore", targets: ["SSHTrustMacCore"]),
         // Binary phụ cho CLI Go (khóa Secure Enclave qua stdin/stdout). Dựng bằng build-helper.sh.
         .executable(name: "sshtrust-se", targets: ["sshtrust-se"]),
+        // Lõi của sshtrust-se; project Xcode (project.yml) dựng binary phụ từ library này để nhúng vào .app.
+        .library(name: "SSHTrustSEHelper", targets: ["SSHTrustSEHelper"]),
     ],
     dependencies: [
         .package(path: "../SSHTrustKit"),

@@ -1,0 +1,82 @@
+# XcodeGen -> SSHTrustMac.xcodeproj. Sinh lại: `xcodegen generate` (cần /opt/homebrew/bin/xcodegen).
+# Tên target/scheme KHÔNG trùng tên product của package cục bộ (`SSHTrust`, `sshtrust-se`): trùng thì xcodebuild/Xcode chọn nhầm
+# scheme tự sinh của package và dựng executable trần thay vì .app. Vì vậy target app là `SSHTrustApp` (PRODUCT_NAME vẫn là
+# SSHTrust nên ra SSHTrust.app) và target helper là `SSHTrustSETool` (PRODUCT_NAME sshtrust-se).
+# Không sao chép mã: app dùng Sources/SSHTrust, thư viện SSHTrustMacCore và SSHTrustSEHelper lấy từ package cục bộ
+# (Package.swift cùng thư mục, vẫn là nguồn chạy `swift test` và build-app.sh), SSHTrustKit từ ../SSHTrustKit.
+name: SSHTrustMac
+options:
+  bundleIdPrefix: vn.evgcorp.sshtrust
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+packages:
+  SSHTrustMac:
+    path: .
+  SSHTrustKit:
+    path: ../SSHTrustKit
+# Ký: Automatic. DEVELOPMENT_TEAM không ghi ở đây; điền trong Local.xcconfig (xem Local.xcconfig.example) hoặc chọn
+# Team trong Xcode.
+configFiles:
+  Debug: Base.xcconfig
+  Release: Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  # Binary phụ cho CLI Go và (qua nhúng) cho app. Bản Release không có cờ SSHTRUST_SE_POLICY (`#if DEBUG` trong SEHelper).
+  SSHTrustSETool:
+    type: tool
+    platform: macOS
+    sources: [Sources/sshtrust-se]
+    dependencies:
+      - package: SSHTrustMac
+        product: SSHTrustSEHelper
+      - package: SSHTrustKit
+        product: SSHTrustKit
+    settings:
+      base:
+        PRODUCT_NAME: sshtrust-se
+        PRODUCT_BUNDLE_IDENTIFIER: vn.evgcorp.sshtrust.se
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+  SSHTrustApp:
+    type: application
+    platform: macOS
+    sources: [Sources/SSHTrust]
+    dependencies:
+      - package: SSHTrustMac
+        product: SSHTrustMacCore
+      - package: SSHTrustKit
+        product: SSHTrustKit
+      # Nhúng helper vào Contents/MacOS/sshtrust-se, ký lại cùng danh tính với app.
+      - target: SSHTrustSETool
+        embed: true
+        codeSign: true
+        link: false
+        copy:
+          destination: executables
+    settings:
+      base:
+        PRODUCT_NAME: SSHTrust
+        PRODUCT_BUNDLE_IDENTIFIER: vn.evgcorp.sshtrust.mac
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        # App cần mở socket trong Application Support, chạy Terminal.app và /usr/bin/ssh nên KHÔNG bật App Sandbox.
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        # Không dùng entitlements: Personal Team không cấp được capability bị hạn chế (App Attest...).
+        CODE_SIGN_ENTITLEMENTS: ""
+schemes:
+  SSHTrustApp:
+    build:
+      targets:
+        SSHTrustApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release

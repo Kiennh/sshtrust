@@ -1,0 +1,5 @@
+// Cấu hình chung của project Xcode (SSHTrustMac.xcodeproj), áp cho mọi configuration.
+// Danh tính ký KHÔNG nằm trong file được commit: tạo Local.xcconfig (đã gitignore) từ Local.xcconfig.example
+// rồi điền DEVELOPMENT_TEAM. Thiếu file thì `#include?` bỏ qua và project vẫn build (chưa có team: chọn trong
+// Xcode, Signing & Capabilities, hoặc dựng với CODE_SIGNING_ALLOWED=NO).
+#include? "Local.xcconfig"
