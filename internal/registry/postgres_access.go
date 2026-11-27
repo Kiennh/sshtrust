@@ -112,11 +112,13 @@ func lockServerTx(ctx context.Context, tx pgx.Tx, serverID string, shared bool) 
 	return err
 }
 
-// revokePrincipalTx is RevokeCertsWithPrincipal inside tx.
-func revokePrincipalTx(ctx context.Context, tx pgx.Tx, principal, username string, now time.Time) (int64, error) {
+// revokePrincipalTx is RevokeCertsWithPrincipal inside tx; deviceID != ""
+// further restricts it to certs issued to that device.
+func revokePrincipalTx(ctx context.Context, tx pgx.Tx, principal, username, deviceID string, now time.Time) (int64, error) {
 	tag, err := tx.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE
 		WHERE principals @> ARRAY[$1]::text[] AND valid_until > $2 AND NOT revoked
-		  AND ($3 = '' OR key_id = $3 || '@' || device_id)`, principal, now, username)
+		  AND ($3 = '' OR key_id = $3 || '@' || device_id)
+		  AND ($4 = '' OR device_id = $4)`, principal, now, username, deviceID)
 	if err != nil {
 		return 0, err
 	}
@@ -199,7 +201,7 @@ func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Ti
 			return err
 		}
 		for _, a := range res.RevokedAccounts {
-			n, err := revokePrincipalTx(ctx, tx, serverPrincipal(cur.Name, a), "", now)
+			n, err := revokePrincipalTx(ctx, tx, serverPrincipal(cur.Name, a), "", "", now)
 			if err != nil {
 				return err
 			}
@@ -237,7 +239,7 @@ func (p *PostgresStore) DeleteServer(ctx context.Context, id string, now time.Ti
 		res = &ServerMutation{RemovedAccounts: slices.Clone(s.Accounts), RevokedAccounts: slices.Clone(s.Accounts),
 			DeletedGrants: append([]string{}, ids...)}
 		for _, a := range s.Accounts {
-			n, err := revokePrincipalTx(ctx, tx, serverPrincipal(s.Name, a), "", now)
+			n, err := revokePrincipalTx(ctx, tx, serverPrincipal(s.Name, a), "", "", now)
 			if err != nil {
 				return err
 			}
@@ -261,6 +263,8 @@ func (p *PostgresStore) CreateGrant(ctx context.Context, g *Grant) error {
 		return ErrExists
 	case "23503": // server or account deleted concurrently
 		return ErrNotFound
+	case "23514":
+		return ErrInvalidGrant
 	}
 	return err
 }
@@ -269,10 +273,27 @@ func (p *PostgresStore) GetGrant(ctx context.Context, id string) (*Grant, error)
 	return scanGrant(p.db.QueryRow(ctx, `SELECT `+grantCols+` FROM grants g WHERE g.id=$1`, id))
 }
 
+const grantFilterWhere = `($1 = '' OR g.server_id = $1) AND ($2 = '' OR g.subject_type = $2) AND ($3 = '' OR g.subject = $3)`
+
+// ListGrants pages with a keyset on (created_at, id) (index grants_created_idx):
+// LIMIT NULL = no limit.
 func (p *PostgresStore) ListGrants(ctx context.Context, f GrantFilter) ([]*Grant, error) {
+	var afterAt *time.Time
+	afterID := ""
+	if f.After != nil {
+		t := f.After.CreatedAt
+		afterAt, afterID = &t, f.After.ID
+	}
+	var limit *int64
+	if f.Limit > 0 {
+		l := int64(f.Limit)
+		limit = &l
+	}
 	rows, err := p.db.Query(ctx, `SELECT `+grantCols+` FROM grants g
-		WHERE ($1 = '' OR g.server_id = $1) AND ($2 = '' OR g.subject_type = $2) AND ($3 = '' OR g.subject = $3)
-		ORDER BY g.created_at, g.id`, f.ServerID, string(f.SubjectType), f.Subject)
+		WHERE `+grantFilterWhere+`
+		  AND ($4::timestamptz IS NULL OR (g.created_at, g.id) > ($4::timestamptz, $5::text))
+		ORDER BY g.created_at, g.id
+		LIMIT $6`, f.ServerID, string(f.SubjectType), f.Subject, afterAt, afterID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -286,6 +307,13 @@ func (p *PostgresStore) ListGrants(ctx context.Context, f GrantFilter) ([]*Grant
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+func (p *PostgresStore) CountGrants(ctx context.Context, f GrantFilter) (int64, error) {
+	var n int64
+	err := p.db.QueryRow(ctx, `SELECT count(*) FROM grants g WHERE `+grantFilterWhere,
+		f.ServerID, string(f.SubjectType), f.Subject).Scan(&n)
+	return n, err
 }
 
 func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Time) (*Grant, string, int64, error) {
@@ -315,11 +343,8 @@ func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Tim
 		if err != nil {
 			return err
 		}
-		username := ""
-		if g.SubjectType == SubjectUser {
-			username = g.Subject
-		}
-		n, err = revokePrincipalTx(ctx, tx, serverPrincipal(server, g.Account), username, now)
+		username, deviceID := revokeScope(g)
+		n, err = revokePrincipalTx(ctx, tx, serverPrincipal(server, g.Account), username, deviceID, now)
 		return err
 	})
 	if err != nil {
@@ -327,11 +352,11 @@ func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Tim
 	}
 	return g, server, n, nil
 }
-func (p *PostgresStore) AccessFor(ctx context.Context, username string, roles []string, now time.Time) ([]Access, error) {
-	return accessFor(ctx, p.db, username, roles, now)
+func (p *PostgresStore) AccessFor(ctx context.Context, username string, roles []string, deviceID string, now time.Time) ([]Access, error) {
+	return accessFor(ctx, p.db, username, roles, deviceID, now)
 }
 
-func (p *PostgresStore) AccessForRecheck(ctx context.Context, username string, roles []string, now time.Time, lockServers []string) ([]Access, error) {
+func (p *PostgresStore) AccessForRecheck(ctx context.Context, username string, roles []string, deviceID string, now time.Time, lockServers []string) ([]Access, error) {
 	var out []Access
 	ids := slices.Clone(lockServers)
 	slices.Sort(ids) // fixed order: no lock-order deadlocks between re-checks
@@ -343,7 +368,7 @@ func (p *PostgresStore) AccessForRecheck(ctx context.Context, username string, r
 			}
 		}
 		var err error
-		out, err = accessFor(ctx, tx, username, roles, now)
+		out, err = accessFor(ctx, tx, username, roles, deviceID, now)
 		return err
 	})
 	return out, err
@@ -353,16 +378,17 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-func accessFor(ctx context.Context, q querier, username string, roles []string, now time.Time) ([]Access, error) {
+func accessFor(ctx context.Context, q querier, username string, roles []string, deviceID string, now time.Time) ([]Access, error) {
 	if roles == nil {
 		roles = []string{}
 	}
 	rows, err := q.Query(ctx, `SELECT `+grantCols+`, `+serverCols+`
 		FROM grants g JOIN servers s ON s.id = g.server_id
 		WHERE ((g.subject_type = 'user' AND $1 <> '' AND g.subject = $1)
-		    OR (g.subject_type = 'group' AND g.subject = ANY($2)))
+		    OR (g.subject_type = 'group' AND g.subject = ANY($2))
+		    OR (g.subject_type = 'device' AND $4 <> '' AND g.subject = $4))
 		  AND (g.expires_at IS NULL OR g.expires_at > $3)
-		ORDER BY g.created_at, g.id`, username, roles, now)
+		ORDER BY g.created_at, g.id`, username, roles, now, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +412,7 @@ func (p *PostgresStore) RevokeCertsWithPrincipal(ctx context.Context, principal,
 	var n int64
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var err error
-		n, err = revokePrincipalTx(ctx, tx, principal, username, now)
+		n, err = revokePrincipalTx(ctx, tx, principal, username, "", now)
 		return err
 	})
 	return n, err

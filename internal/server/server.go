@@ -220,8 +220,10 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		}
 		h.Set("Access-Control-Allow-Origin", origin)
 		// Let the admin portal read pagination headers of the CSV export and
-		// the re-authentication challenge (reauth.go).
-		h.Set("Access-Control-Expose-Headers", "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, WWW-Authenticate")
+		// of GET /v1/admin/grants, and the re-authentication challenge
+		// (reauth.go).
+		h.Set("Access-Control-Expose-Headers", "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, "+
+			api.HeaderNextCursor+", "+api.HeaderTotalCount+", WWW-Authenticate")
 		if preflight {
 			h.Add("Vary", "Access-Control-Request-Method")
 			h.Add("Vary", "Access-Control-Request-Headers")
@@ -594,7 +596,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.Now()
-	grants, err := s.Store.AccessFor(r.Context(), id.PreferredUsername, s.Policy.Roles(id), now)
+	// Device grants count only for d.ID, whose key just proved possession.
+	grants, err := s.Store.AccessFor(r.Context(), id.PreferredUsername, s.Policy.Roles(id), d.ID, now)
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -777,7 +780,7 @@ func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, device
 			lock = append(lock, g.Server.ID)
 		}
 	}
-	fresh, err := s.Store.AccessForRecheck(ctx, id.PreferredUsername, s.Policy.Roles(id), at, lock)
+	fresh, err := s.Store.AccessForRecheck(ctx, id.PreferredUsername, s.Policy.Roles(id), deviceID, at, lock)
 	if err != nil {
 		return "", err
 	}

@@ -3,9 +3,13 @@ package registry
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -42,7 +46,22 @@ type SubjectType string
 const (
 	SubjectUser  SubjectType = "user"  // Subject = Keycloak preferred_username
 	SubjectGroup SubjectType = "group" // Subject = role, i.e. group name under policy.group_prefix
+	// SubjectDevice: Subject = device ID (Device.ID). The principal goes only
+	// into certificates requested from that very device (proven by the
+	// proof-of-possession of /v1/ssh/sign), never to other devices of the
+	// same owner.
+	SubjectDevice SubjectType = "device"
 )
+
+// ValidSubjectType reports whether t is a known grant subject type (matches
+// the CHECK constraint on grants.subject_type).
+func ValidSubjectType(t SubjectType) bool {
+	switch t {
+	case SubjectUser, SubjectGroup, SubjectDevice:
+		return true
+	}
+	return false
+}
 
 // Grant lets Subject log into Account on ServerID. Unique per
 // (ServerID, Account, SubjectType, Subject).
@@ -72,12 +91,76 @@ type GrantFilter struct {
 	ServerID    string
 	SubjectType SubjectType
 	Subject     string
+	// After continues after this position of the (created_at, id) order
+	// (keyset pagination); nil = from the start. Ignored by CountGrants.
+	After *GrantCursor
+	// Limit caps the number of grants returned; 0 = no limit. Ignored by
+	// CountGrants.
+	Limit int
+}
+
+// GrantCursor is a position in the (CreatedAt, ID) ascending order of grants.
+type GrantCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+const grantCursorPrefix = "g1."
+
+var grantIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// Encode returns the opaque cursor string: base64url (no padding) of
+// "g1.<unix-nanoseconds>.<grant-id>".
+func (c GrantCursor) Encode() string {
+	return c.encodeRaw(grantCursorPrefix + strconv.FormatInt(c.CreatedAt.UnixNano(), 10) + "." + c.ID)
+}
+
+func (GrantCursor) encodeRaw(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+// ParseGrantCursor accepts exactly the strings Encode produces (canonical
+// form only) and returns ErrBadCursor for anything else.
+func ParseGrantCursor(s string) (*GrantCursor, error) {
+	if s == "" || len(s) > 96 {
+		return nil, ErrBadCursor
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	if err != nil {
+		return nil, ErrBadCursor
+	}
+	rest, ok := strings.CutPrefix(string(b), grantCursorPrefix)
+	if !ok {
+		return nil, ErrBadCursor
+	}
+	ns, id, ok := strings.Cut(rest, ".")
+	if !ok || !grantIDRe.MatchString(id) {
+		return nil, ErrBadCursor
+	}
+	n, err := strconv.ParseInt(ns, 10, 64)
+	if err != nil || n < 0 {
+		return nil, ErrBadCursor
+	}
+	c := &GrantCursor{CreatedAt: time.Unix(0, n).UTC(), ID: id}
+	if c.Encode() != s { // rejects "+1", "01", other non-canonical spellings
+		return nil, ErrBadCursor
+	}
+	return c, nil
+}
+
+// after reports whether g comes strictly after c in (CreatedAt, ID) order.
+func (c *GrantCursor) after(g *Grant) bool {
+	if !g.CreatedAt.Equal(c.CreatedAt) {
+		return g.CreatedAt.After(c.CreatedAt)
+	}
+	return g.ID > c.ID
 }
 
 // ErrNodeClientInUse: another server already uses this node_client. Each
 // sshtrust-node client serves exactly one server, so a node never merges
 // principals of two servers into one account's principals file.
 var ErrNodeClientInUse = errors.New("registry: node_client already assigned to another server")
+
+// ErrInvalidGrant: subject_type/subject out of range (Postgres CHECK).
+var ErrInvalidGrant = errors.New("registry: invalid grant")
 
 // RevokePlan returns the accounts of before whose principals must be revoked
 // when the server changes from before to after (policy.ServerRevokePlan).
@@ -114,21 +197,29 @@ type AccessStore interface {
 	// subject_type, subject) and ErrNotFound if the server or account is gone.
 	CreateGrant(ctx context.Context, g *Grant) error
 	GetGrant(ctx context.Context, id string) (*Grant, error)
-	ListGrants(ctx context.Context, f GrantFilter) ([]*Grant, error) // ordered by created_at, id
+	// ListGrants returns grants matching f ordered by (created_at, id),
+	// starting after f.After and at most f.Limit of them (0 = all).
+	ListGrants(ctx context.Context, f GrantFilter) ([]*Grant, error)
+	// CountGrants counts grants matching f's ServerID/SubjectType/Subject
+	// (After and Limit ignored).
+	CountGrants(ctx context.Context, f GrantFilter) (int64, error)
 	// DeleteGrant deletes the grant and atomically revokes live certs
 	// carrying its principal: only the subject's certs for a user grant,
-	// everyone's for a group grant (membership lives in Keycloak). Returns
-	// the grant, its server name ("" if the server is gone) and the count.
+	// only certs issued to that device for a device grant, everyone's for a
+	// group grant (membership lives in Keycloak). Returns the grant, its
+	// server name ("" if the server is gone) and the count.
 	DeleteGrant(ctx context.Context, id string, now time.Time) (g *Grant, server string, revoked int64, err error)
 	// AccessFor returns grants not expired at now whose subject is exactly
-	// username (type user) or one of roles (type group), with their servers.
-	AccessFor(ctx context.Context, username string, roles []string, now time.Time) ([]Access, error)
+	// username (type user), one of roles (type group) or deviceID (type
+	// device; deviceID "" = no device grants), with their servers. The
+	// caller must have proven possession of deviceID's key.
+	AccessFor(ctx context.Context, username string, roles []string, deviceID string, now time.Time) ([]Access, error)
 	// AccessForRecheck is AccessFor serialised against DeleteGrant,
 	// UpdateServer and DeleteServer of lockServers (PostgreSQL: shared
 	// per-server advisory lock in the same transaction; Memory: the store
 	// mutex). /v1/ssh/sign calls it after RecordCert so that a concurrent
 	// mutation either is visible here or revokes the recorded cert.
-	AccessForRecheck(ctx context.Context, username string, roles []string, now time.Time, lockServers []string) ([]Access, error)
+	AccessForRecheck(ctx context.Context, username string, roles []string, deviceID string, now time.Time, lockServers []string) ([]Access, error)
 }
 
 // NewID returns a random 128-bit identifier as 32 lowercase hex chars.
@@ -153,6 +244,20 @@ func revokeAccounts(removed, planned []string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// revokeScope returns the (username, deviceID) restriction of the
+// revocation triggered by deleting g: user grants touch only that user's
+// certs, device grants only certs issued to that device, group grants
+// everyone's.
+func revokeScope(g *Grant) (username, deviceID string) {
+	switch g.SubjectType {
+	case SubjectUser:
+		return g.Subject, ""
+	case SubjectDevice:
+		return "", g.Subject
+	}
+	return "", ""
 }
 
 // keyIDOwnedBy reports whether keyID is exactly "<username>@<deviceID>".

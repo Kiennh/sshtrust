@@ -164,7 +164,7 @@ func (m *MemoryStore) HostCerts() []HostCert {
 func (m *MemoryStore) RevokeCertsWithPrincipal(_ context.Context, principal, username string, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.revokePrincipalLocked(principal, username, now), nil
+	return m.revokePrincipalLocked(principal, username, "", now), nil
 }
 
 func (m *MemoryStore) LiveCertsForOwner(_ context.Context, sub string, now time.Time) ([]*IssuedCert, error) {
@@ -215,14 +215,18 @@ func (m *MemoryStore) nodeClientTaken(client, exceptID string) bool {
 }
 
 // revokePrincipalLocked revokes live certs with principal; username != ""
-// limits it to that user's certs. Caller holds m.mu.
-func (m *MemoryStore) revokePrincipalLocked(principal, username string, now time.Time) int64 {
+// limits it to that user's certs, deviceID != "" to certs issued to that
+// device. Caller holds m.mu.
+func (m *MemoryStore) revokePrincipalLocked(principal, username, deviceID string, now time.Time) int64 {
 	var n int64
 	for _, c := range m.certs {
 		if c.Revoked || !c.ValidUntil.After(now) || !slices.Contains(c.Principals, principal) {
 			continue
 		}
 		if username != "" && !keyIDOwnedBy(c.KeyID, username, c.DeviceID) {
+			continue
+		}
+		if deviceID != "" && c.DeviceID != deviceID {
 			continue
 		}
 		c.Revoked = true
@@ -282,7 +286,7 @@ func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, 
 	}
 	slices.Sort(res.DeletedGrants)
 	for _, a := range res.RevokedAccounts {
-		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(cur.Name, a), "", now)
+		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(cur.Name, a), "", "", now)
 	}
 	m.servers[s.ID] = upd
 	return res, nil
@@ -305,11 +309,16 @@ func (m *MemoryStore) DeleteServer(_ context.Context, id string, now time.Time) 
 	}
 	slices.Sort(res.DeletedGrants)
 	for _, a := range s.Accounts {
-		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(s.Name, a), "", now)
+		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(s.Name, a), "", "", now)
 	}
 	return s, res, nil
 }
 func (m *MemoryStore) CreateGrant(_ context.Context, g *Grant) error {
+	// Mirror the Postgres CHECK constraints so tests catch bad values.
+	if !ValidSubjectType(g.SubjectType) || g.Subject == "" ||
+		(g.SubjectType == SubjectDevice && !grantIDRe.MatchString(g.Subject)) {
+		return ErrInvalidGrant
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.servers[g.ServerID]
@@ -338,19 +347,38 @@ func (m *MemoryStore) GetGrant(_ context.Context, id string) (*Grant, error) {
 	return cloneGrant(g), nil
 }
 
+func (f *GrantFilter) match(g *Grant) bool {
+	return (f.ServerID == "" || g.ServerID == f.ServerID) &&
+		(f.SubjectType == "" || g.SubjectType == f.SubjectType) &&
+		(f.Subject == "" || g.Subject == f.Subject)
+}
+
 func (m *MemoryStore) ListGrants(_ context.Context, f GrantFilter) ([]*Grant, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var out []*Grant
 	for _, g := range m.grants {
-		if (f.ServerID == "" || g.ServerID == f.ServerID) &&
-			(f.SubjectType == "" || g.SubjectType == f.SubjectType) &&
-			(f.Subject == "" || g.Subject == f.Subject) {
+		if f.match(g) && (f.After == nil || f.After.after(g)) {
 			out = append(out, cloneGrant(g))
 		}
 	}
 	sortGrants(out)
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
 	return out, nil
+}
+
+func (m *MemoryStore) CountGrants(_ context.Context, f GrantFilter) (int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var n int64
+	for _, g := range m.grants {
+		if f.match(g) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (m *MemoryStore) DeleteGrant(_ context.Context, id string, now time.Time) (*Grant, string, int64, error) {
@@ -365,11 +393,8 @@ func (m *MemoryStore) DeleteGrant(_ context.Context, id string, now time.Time) (
 	if !ok {
 		return g, "", 0, nil
 	}
-	username := ""
-	if g.SubjectType == SubjectUser {
-		username = g.Subject
-	}
-	return g, sv.Name, m.revokePrincipalLocked(serverPrincipal(sv.Name, g.Account), username, now), nil
+	username, deviceID := revokeScope(g)
+	return g, sv.Name, m.revokePrincipalLocked(serverPrincipal(sv.Name, g.Account), username, deviceID, now), nil
 }
 
 func (m *MemoryStore) RevokeSerial(_ context.Context, serial uint64) error {
@@ -385,11 +410,11 @@ func (m *MemoryStore) RevokeSerial(_ context.Context, serial uint64) error {
 
 // AccessForRecheck: every MemoryStore method holds m.mu, so the re-check is
 // already serialised with mutations.
-func (m *MemoryStore) AccessForRecheck(ctx context.Context, username string, roles []string, now time.Time, _ []string) ([]Access, error) {
-	return m.AccessFor(ctx, username, roles, now)
+func (m *MemoryStore) AccessForRecheck(ctx context.Context, username string, roles []string, deviceID string, now time.Time, _ []string) ([]Access, error) {
+	return m.AccessFor(ctx, username, roles, deviceID, now)
 }
 
-func (m *MemoryStore) AccessFor(_ context.Context, username string, roles []string, now time.Time) ([]Access, error) {
+func (m *MemoryStore) AccessFor(_ context.Context, username string, roles []string, deviceID string, now time.Time) ([]Access, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var gs []*Grant
@@ -398,7 +423,8 @@ func (m *MemoryStore) AccessFor(_ context.Context, username string, roles []stri
 			continue
 		}
 		if (g.SubjectType == SubjectUser && username != "" && g.Subject == username) ||
-			(g.SubjectType == SubjectGroup && slices.Contains(roles, g.Subject)) {
+			(g.SubjectType == SubjectGroup && slices.Contains(roles, g.Subject)) ||
+			(g.SubjectType == SubjectDevice && deviceID != "" && g.Subject == deviceID) {
 			gs = append(gs, g)
 		}
 	}

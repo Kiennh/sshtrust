@@ -564,7 +564,7 @@ func TestCORS(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized || rec.Header().Get("Access-Control-Allow-Origin") != "https://admin.evg.vn" ||
-		rec.Header().Get("Access-Control-Expose-Headers") != "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, WWW-Authenticate" {
+		rec.Header().Get("Access-Control-Expose-Headers") != "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, X-Next-Cursor, X-Total-Count, WWW-Authenticate" {
 		t.Fatalf("get: %d %v", rec.Code, rec.Header())
 	}
 	if e := decode[api.ErrorResponse](t, rec); e.Error != "thiếu bearer token" {
@@ -624,7 +624,7 @@ func TestSeedFromDevConfigIdempotent(t *testing.T) {
 		t.Fatalf("grants %+v", gs)
 	}
 	id := &authn.Identity{Subject: "u1", PreferredUsername: "kien", Groups: []string{"/ssh/dev-team"}}
-	acc, _ := f.srv.accessOf(context.Background(), id, f.now)
+	acc, _ := f.srv.accessOf(context.Background(), id, nil, f.now)
 	if len(acc) != 1 || acc[0].Principal != "sshd-1:ubuntu-dev" {
 		t.Fatalf("access %+v", acc)
 	}

@@ -20,8 +20,9 @@ type ServerAccess struct {
 	Server    registry.Server
 	Account   string
 	Principal string // api.ServerPrincipal(Server.Name, Account)
-	// Via: "user", or "group:<role>"; "user" wins over groups, then the
-	// lexically first role.
+	// Via: "user", "device" (granted to the requesting device), or
+	// "group:<role>"; "user" wins, then "device", then the lexically first
+	// role.
 	Via string
 	// GrantIDs of every grant giving this access, sorted.
 	GrantIDs []string
@@ -66,12 +67,30 @@ func (c *Config) ServerHardwareKeyRequired(s *registry.Server, account string) b
 	return s.Env == registry.EnvProd || matches(api.ServerPrincipal(s.Name, account), c.SoftwareKeyDenied)
 }
 
-// ServerAccess evaluates grants for id at now. Grants are re-checked here even
-// though the store pre-filters them: subject must match exactly (username or
-// role, no globbing), the grant must not be expired, and the account must
-// still exist on the server. Result is sorted by server name, then account.
+// ServerAccess evaluates the user and group grants for id at now, without
+// any device: device grants never match (see ServerAccessOn).
 func (c *Config) ServerAccess(id *authn.Identity, grants []registry.Access, now time.Time) []ServerAccess {
+	return c.ServerAccessOn(id, nil, grants, now)
+}
+
+// deviceGrantsApply reports whether device grants to d may count for id: d
+// is id's own device and active. The caller must have proven possession of
+// d's key (/v1/ssh/sign) or at least that d belongs to id (GET /v1/servers,
+// display only).
+func deviceGrantsApply(id *authn.Identity, d *registry.Device) bool {
+	return d != nil && d.ID != "" && id.Subject != "" && d.OwnerSub == id.Subject && d.Status == registry.StatusActive
+}
+
+// ServerAccessOn evaluates grants for id at now, on device d (nil = no
+// device). Grants are re-checked here even though the store pre-filters
+// them: subject must match exactly (username, role, or d.ID, no globbing),
+// the grant must not be expired, and the account must still exist on the
+// server. A device grant matches only d itself, only when d belongs to id
+// and is active; never another device of the same owner. Result is sorted
+// by server name, then account.
+func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants []registry.Access, now time.Time) []ServerAccess {
 	roles := c.Roles(id)
+	onDevice := deviceGrantsApply(id, d)
 	byPrincipal := map[string]*ServerAccess{}
 	for i := range grants {
 		g, s := &grants[i].Grant, &grants[i].Server
@@ -79,6 +98,8 @@ func (c *Config) ServerAccess(id *authn.Identity, grants []registry.Access, now 
 		switch {
 		case g.SubjectType == registry.SubjectUser && id.PreferredUsername != "" && g.Subject == id.PreferredUsername:
 			via = "user"
+		case g.SubjectType == registry.SubjectDevice && onDevice && g.Subject == d.ID:
+			via = "device"
 		case g.SubjectType == registry.SubjectGroup && slices.Contains(roles, g.Subject):
 			via = "group:" + g.Subject
 		default:
@@ -119,7 +140,8 @@ func (c *Config) ServerAccess(id *authn.Identity, grants []registry.Access, now 
 	return out
 }
 
-// viaRank orders grant sources: "user" first, then roles lexically.
+// viaRank orders grant sources: "user" first, then "device" (lexically
+// before "group:"), then roles lexically.
 func viaRank(v string) string {
 	if v == "user" {
 		return ""

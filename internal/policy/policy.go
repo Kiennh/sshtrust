@@ -102,8 +102,8 @@ type candidate struct {
 
 // DecideAccess applies the policy. Allowed principals are the legacy
 // principals from Keycloak groups / the ssh_principals claim, plus
-// "<server>:<account>" for every grant in grants that is valid for id at now
-// (see ServerAccess). requested may be empty (= all allowed principals);
+// "<server>:<account>" for every grant in grants that is valid for id on d at
+// now (see ServerAccessOn: device grants count only for d itself). requested may be empty (= all allowed principals);
 // otherwise it is intersected with the allowed set.
 //
 // Sensitive principals (legacy Sensitive patterns, prod servers, root
@@ -126,7 +126,8 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	for _, p := range c.principalsFor(id) {
 		cands = append(cands, candidate{principal: p, sensitive: matches(p, c.Sensitive), hwOnly: matches(p, c.SoftwareKeyDenied)})
 	}
-	for _, a := range c.ServerAccess(id, grants, now) {
+	// d is id's active device here (checked above).
+	for _, a := range c.ServerAccessOn(id, d, grants, now) {
 		cands = append(cands, candidate{principal: a.Principal, sensitive: a.Sensitive, hwOnly: a.HardwareKeyRequired, expiresAt: a.ExpiresAt})
 	}
 

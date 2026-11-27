@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,12 +18,21 @@ import (
 )
 
 // grantEvent builds the audit event of a grant mutation. For user grants the
-// affected user is the subject; group grants record the role in detail.
-func grantEvent(action string, g *registry.Grant, server string, detail map[string]any) registry.AuditEvent {
+// affected user is the subject; group grants record the role in detail;
+// device grants record the device (and its owner when d, the device
+// record, is known).
+func grantEvent(action string, g *registry.Grant, server string, d *registry.Device, detail map[string]any) registry.AuditEvent {
 	detail["subject_type"], detail["subject"] = g.SubjectType, g.Subject
 	e := registry.AuditEvent{Action: action, TargetType: "grant", TargetID: g.ID, Server: server, Account: g.Account, Detail: detail}
-	if g.SubjectType == registry.SubjectUser {
+	switch g.SubjectType {
+	case registry.SubjectUser:
 		e.User = g.Subject
+	case registry.SubjectDevice:
+		e.DeviceID = g.Subject
+		if d != nil {
+			e.User, e.UserSub = d.OwnerUsername, d.OwnerSub
+			detail["owner_username"], detail["device_name"] = d.OwnerUsername, d.Name
+		}
 	}
 	return e
 }
@@ -39,8 +50,29 @@ func (s *Server) myServers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "q quá dài hoặc chứa ký tự không hợp lệ")
 		return
 	}
+	// Optional ?device_id=: also list grants to that device. Display only
+	// (no proof of possession here; /v1/ssh/sign decides), so the device
+	// must merely belong to the caller; someone else's device, an unknown
+	// one and a malformed ID all answer the same 404.
+	var dev *registry.Device
+	if qs := r.URL.Query(); qs.Has("device_id") {
+		did := qs.Get("device_id")
+		if !idRe.MatchString(did) {
+			writeErr(w, http.StatusNotFound, "không tìm thấy thiết bị")
+			return
+		}
+		d, err := s.Store.GetDevice(r.Context(), did)
+		if errors.Is(err, registry.ErrNotFound) || (err == nil && d.OwnerSub != id.Subject) {
+			writeErr(w, http.StatusNotFound, "không tìm thấy thiết bị")
+			return
+		} else if err != nil {
+			s.internal(w, err)
+			return
+		}
+		dev = d
+	}
 	now := s.Now()
-	acc, err := s.accessOf(r.Context(), id, now)
+	acc, err := s.accessOf(r.Context(), id, dev, now)
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -69,13 +101,18 @@ func (s *Server) myServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// accessOf loads and evaluates the grants of id exactly as sign does.
-func (s *Server) accessOf(ctx context.Context, id *authn.Identity, now time.Time) ([]policy.ServerAccess, error) {
-	grants, err := s.Store.AccessFor(ctx, id.PreferredUsername, s.Policy.Roles(id), now)
+// accessOf loads and evaluates the grants of id on device d (nil = none)
+// exactly as sign does.
+func (s *Server) accessOf(ctx context.Context, id *authn.Identity, d *registry.Device, now time.Time) ([]policy.ServerAccess, error) {
+	deviceID := ""
+	if d != nil {
+		deviceID = d.ID
+	}
+	grants, err := s.Store.AccessFor(ctx, id.PreferredUsername, s.Policy.Roles(id), deviceID, now)
 	if err != nil {
 		return nil, err
 	}
-	return s.Policy.ServerAccess(id, grants, now), nil
+	return s.Policy.ServerAccessOn(id, d, grants, now), nil
 }
 
 // ---- admin: servers ----
@@ -322,13 +359,60 @@ func (s *Server) auditMutationError(r *http.Request, e registry.AuditEvent, err 
 
 // ---- admin: grants ----
 
-func toGrantResponse(g *registry.Grant, serverName string, now time.Time) api.GrantResponse {
-	return api.GrantResponse{
+func toGrantResponse(g *registry.Grant, serverName string, d *registry.Device, now time.Time) api.GrantResponse {
+	out := api.GrantResponse{
 		ID: g.ID, ServerID: g.ServerID, Server: serverName, Account: g.Account,
 		Principal: api.ServerPrincipal(serverName, g.Account), SubjectType: string(g.SubjectType),
 		Subject: g.Subject, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now), Reason: g.Reason,
 		CreatedBy: g.CreatedBy, CreatedAt: g.CreatedAt,
 	}
+	if g.SubjectType == registry.SubjectDevice && d != nil {
+		out.DeviceOwner, out.DeviceName, out.DeviceStatus = d.OwnerUsername, d.Name, string(d.Status)
+	}
+	return out
+}
+
+// grantDevices loads the device records of the device grants in gs (missing
+// devices are simply absent from the map).
+func (s *Server) grantDevices(ctx context.Context, gs []*registry.Grant) (map[string]*registry.Device, error) {
+	out := map[string]*registry.Device{}
+	for _, g := range gs {
+		if g.SubjectType != registry.SubjectDevice {
+			continue
+		}
+		if _, ok := out[g.Subject]; ok {
+			continue
+		}
+		d, err := s.Store.GetDevice(ctx, g.Subject)
+		if errors.Is(err, registry.ErrNotFound) {
+			out[g.Subject] = nil
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		out[g.Subject] = d
+	}
+	return out, nil
+}
+
+// parseGrantPage reads ?limit= and ?cursor= of GET /v1/admin/grants. Without
+// limit there is no pagination (and cursor is refused).
+func parseGrantPage(q url.Values) (limit int, after *registry.GrantCursor, err error) {
+	if q.Has("limit") {
+		limit, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || limit < 1 || limit > api.GrantsMaxLimit {
+			return 0, nil, bad("limit phải là số nguyên trong khoảng 1..%d", api.GrantsMaxLimit)
+		}
+	}
+	if q.Has("cursor") {
+		if limit == 0 {
+			return 0, nil, bad("cursor chỉ dùng kèm limit")
+		}
+		if after, err = registry.ParseGrantCursor(q.Get("cursor")); err != nil {
+			return 0, nil, bad("cursor không hợp lệ")
+		}
+	}
+	return limit, after, nil
 }
 
 func (s *Server) adminListGrants(w http.ResponseWriter, r *http.Request) {
@@ -338,20 +422,47 @@ func (s *Server) adminListGrants(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "server_id không hợp lệ")
 		return
 	}
-	if f.SubjectType != "" && f.SubjectType != registry.SubjectUser && f.SubjectType != registry.SubjectGroup {
-		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group")
+	if f.SubjectType != "" && !registry.ValidSubjectType(f.SubjectType) {
+		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group | device")
 		return
 	}
 	if len(f.Subject) > 128 || !validText(f.Subject, 128) {
 		writeErr(w, http.StatusBadRequest, "subject không hợp lệ")
 		return
 	}
-	gs, err := s.Store.ListGrants(r.Context(), f)
+	limit, after, err := parseGrantPage(q)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	ctx := r.Context()
+	total, err := s.Store.CountGrants(ctx, f)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	names, err := s.serverNames(r.Context())
+	// One extra row tells whether another page exists.
+	f.After = after
+	if limit > 0 {
+		f.Limit = limit + 1
+	}
+	gs, err := s.Store.ListGrants(ctx, f)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	next := ""
+	if limit > 0 && len(gs) > limit {
+		gs = gs[:limit]
+		last := gs[len(gs)-1]
+		next = registry.GrantCursor{CreatedAt: last.CreatedAt, ID: last.ID}.Encode()
+	}
+	names, err := s.serverNames(ctx)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	devs, err := s.grantDevices(ctx, gs)
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -359,7 +470,11 @@ func (s *Server) adminListGrants(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	out := make([]api.GrantResponse, 0, len(gs))
 	for _, g := range gs {
-		out = append(out, toGrantResponse(g, names[g.ServerID], now))
+		out = append(out, toGrantResponse(g, names[g.ServerID], devs[g.Subject], now))
+	}
+	w.Header().Set(api.HeaderTotalCount, strconv.FormatInt(total, 10))
+	if next != "" {
+		w.Header().Set(api.HeaderNextCursor, next)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -374,6 +489,26 @@ func (s *Server) serverNames(ctx context.Context) (map[string]string, error) {
 		m[sv.ID] = sv.Name
 	}
 	return m, nil
+}
+
+// checkGrantDevice loads the device of a device grant: it must exist and
+// not be revoked (pending is allowed: the grant takes effect once the
+// device is approved, itself a dangerous operation). Writes the error.
+func (s *Server) checkGrantDevice(w http.ResponseWriter, r *http.Request, deviceID string) (*registry.Device, bool) {
+	d, err := s.Store.GetDevice(r.Context(), deviceID)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeDeviceNotFound, "không tìm thấy thiết bị "+deviceID)
+		return nil, false
+	} else if err != nil {
+		s.internal(w, err)
+		return nil, false
+	}
+	if d.Status == registry.StatusRevoked {
+		writeErrCode(w, http.StatusConflict, api.ErrCodeDeviceRevoked,
+			"thiết bị "+deviceID+" đã bị thu hồi; không cấp quyền cho thiết bị đã thu hồi")
+		return nil, false
+	}
+	return d, true
 }
 
 func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
@@ -401,10 +536,20 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// User grants only to users that exist and are enabled in Keycloak (when
-	// keycloak.admin_api is on; looked up with the admin's own token). Group
-	// grants and seed grants are unchanged.
-	if req.SubjectType == api.SubjectUser && !s.checkGrantUser(w, r, req.Subject) {
-		return
+	// keycloak.admin_api is on; looked up with the admin's own token). Device
+	// grants only to enrolled, non-revoked devices (no Keycloak lookup).
+	// Group grants and seed grants are unchanged.
+	var dev *registry.Device
+	switch req.SubjectType {
+	case api.SubjectUser:
+		if !s.checkGrantUser(w, r, req.Subject) {
+			return
+		}
+	case api.SubjectDevice:
+		var ok bool
+		if dev, ok = s.checkGrantDevice(w, r, req.Subject); !ok {
+			return
+		}
 	}
 	g := &registry.Grant{
 		ID: registry.NewID(), ServerID: sv.ID, Account: req.Account,
@@ -426,8 +571,8 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	_ = s.audit(r, grantEvent(api.ActionGrantCreate, g, sv.Name, map[string]any{"expires_at": g.ExpiresAt, "reason": g.Reason}))
-	writeJSON(w, http.StatusCreated, toGrantResponse(g, sv.Name, now))
+	_ = s.audit(r, grantEvent(api.ActionGrantCreate, g, sv.Name, dev, map[string]any{"expires_at": g.ExpiresAt, "reason": g.Reason}))
+	writeJSON(w, http.StatusCreated, toGrantResponse(g, sv.Name, dev, now))
 }
 
 func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
@@ -445,7 +590,15 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	_ = s.audit(r, grantEvent(api.ActionGrantDelete, g, serverName, map[string]any{"server_id": g.ServerID, "revoked_certs": n}))
+	// Owner of a device grant's device, for the audit record only
+	// (best-effort: the deletion already committed).
+	var dev *registry.Device
+	if g.SubjectType == registry.SubjectDevice {
+		if d, err := s.Store.GetDevice(context.WithoutCancel(r.Context()), g.Subject); err == nil {
+			dev = d
+		}
+	}
+	_ = s.audit(r, grantEvent(api.ActionGrantDelete, g, serverName, dev, map[string]any{"server_id": g.ServerID, "revoked_certs": n}))
 	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: n})
 }
 
@@ -529,18 +682,36 @@ func (s *Server) adminUserAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := api.UserAccessResponse{Username: username, Subs: []string{}, Grants: []api.UserGrant{}, LiveCerts: []api.CertRecord{}}
+	var devIDs []string
 	for _, d := range ds {
-		if d.OwnerUsername == username && !slices.Contains(out.Subs, d.OwnerSub) {
+		if d.OwnerUsername != username {
+			continue
+		}
+		devIDs = append(devIDs, d.ID)
+		if !slices.Contains(out.Subs, d.OwnerSub) {
 			out.Subs = append(out.Subs, d.OwnerSub)
 		}
 	}
 	slices.Sort(out.Subs)
+	slices.Sort(devIDs)
 	gs, err := s.Store.ListGrants(ctx, registry.GrantFilter{SubjectType: registry.SubjectUser, Subject: username})
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
+	for _, did := range devIDs {
+		dgs, err := s.Store.ListGrants(ctx, registry.GrantFilter{SubjectType: registry.SubjectDevice, Subject: did})
+		if err != nil {
+			s.internal(w, err)
+			return
+		}
+		gs = append(gs, dgs...)
+	}
 	for _, g := range gs {
+		via, deviceID := "user", ""
+		if g.SubjectType == registry.SubjectDevice {
+			via, deviceID = "device", g.Subject
+		}
 		sv, err := s.Store.GetServer(ctx, g.ServerID)
 		if errors.Is(err, registry.ErrNotFound) {
 			continue
@@ -551,7 +722,7 @@ func (s *Server) adminUserAccess(w http.ResponseWriter, r *http.Request) {
 		out.Grants = append(out.Grants, api.UserGrant{
 			GrantID: g.ID, ServerID: sv.ID, Server: sv.Name, Hostname: sv.Hostname, Port: sv.Port,
 			Env: string(sv.Env), Account: g.Account, Principal: api.ServerPrincipal(sv.Name, g.Account),
-			Via: "user", ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now),
+			Via: via, DeviceID: deviceID, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now),
 			Sensitive:           s.Policy.ServerSensitive(sv, g.Account),
 			HardwareKeyRequired: s.Policy.ServerHardwareKeyRequired(sv, g.Account),
 		})

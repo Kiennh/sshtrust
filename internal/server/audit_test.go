@@ -488,7 +488,7 @@ func (s grantVanishesAfterRecord) RecordCert(ctx context.Context, c *registry.Is
 	return s.MemoryStore.RecordCert(ctx, c)
 }
 
-func (s grantVanishesAfterRecord) AccessForRecheck(ctx context.Context, u string, roles []string, now time.Time, lock []string) ([]registry.Access, error) {
+func (s grantVanishesAfterRecord) AccessForRecheck(ctx context.Context, u string, roles []string, deviceID string, now time.Time, lock []string) ([]registry.Access, error) {
 	if !*s.recorded {
 		panic("re-check before RecordCert")
 	}

@@ -134,8 +134,12 @@ func validateGrantRequest(req *api.GrantRequest, now time.Time) error {
 		if !roleRe.MatchString(req.Subject) {
 			return bad("subject (role) không hợp lệ: chỉ ghi tên nhóm ngay dưới group_prefix, cần khớp %s", roleRe)
 		}
+	case api.SubjectDevice:
+		if !idRe.MatchString(req.Subject) {
+			return bad("subject (ID thiết bị) không hợp lệ: cần đúng 32 ký tự hex thường")
+		}
 	default:
-		return bad("subject_type phải là user | group")
+		return bad("subject_type phải là user | group | device")
 	}
 	if req.ExpiresAt != nil {
 		if !req.ExpiresAt.After(now) {

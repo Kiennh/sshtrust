@@ -115,6 +115,11 @@ const (
 const (
 	SubjectUser  = "user"
 	SubjectGroup = "group"
+	// SubjectDevice: Subject = device ID (DeviceResponse.ID). The principal
+	// goes only into certificates signed for that very device (proof of
+	// possession of its key) while it is active and owned by the caller;
+	// never to the owner's other devices.
+	SubjectDevice = "device"
 )
 
 // ---- user: GET /v1/servers ----
@@ -134,9 +139,10 @@ type MyServer struct {
 type MyAccount struct {
 	Account   string `json:"account"`
 	Principal string `json:"principal"` // "<server>:<account>"
-	// Via is the grant source: "user" (granted to the caller by username) or
-	// "group:<role>". With several grants, "user" wins, then the first role
-	// in lexical order.
+	// Via is the grant source: "user" (granted to the caller by username),
+	// "device" (granted to the device given as ?device_id=), or
+	// "group:<role>". With several grants, "user" wins, then "device", then
+	// the first role in lexical order.
 	Via string `json:"via"`
 	// ExpiresAt is the latest expiry over all matching grants; absent = no expiry.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -296,8 +302,8 @@ type ServerUpdateResponse struct {
 type GrantRequest struct {
 	ServerID    string     `json:"server_id"`
 	Account     string     `json:"account"`
-	SubjectType string     `json:"subject_type"` // "user" | "group"
-	Subject     string     `json:"subject"`      // preferred_username, or role (group under policy.group_prefix)
+	SubjectType string     `json:"subject_type"` // "user" | "group" | "device"
+	Subject     string     `json:"subject"`      // preferred_username, role (group under policy.group_prefix), or device ID
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Reason      string     `json:"reason,omitempty"`
 }
@@ -315,7 +321,24 @@ type GrantResponse struct {
 	Reason      string     `json:"reason"`
 	CreatedBy   string     `json:"created_by"`
 	CreatedAt   time.Time  `json:"created_at"`
+	// Display fields of device grants (absent for user/group grants, and
+	// when the device record is missing): the device's owner
+	// (preferred_username at enrollment), name and current status.
+	DeviceOwner  string `json:"device_owner,omitempty"`
+	DeviceName   string `json:"device_name,omitempty"`
+	DeviceStatus string `json:"device_status,omitempty"`
 }
+
+// Pagination of GET /v1/admin/grants (?limit=&cursor=). Without limit the
+// whole list is returned (as before pagination existed).
+const (
+	GrantsMaxLimit = 500
+	// HeaderNextCursor: opaque cursor of the next page; absent on the last
+	// page and when limit is absent.
+	HeaderNextCursor = "X-Next-Cursor"
+	// HeaderTotalCount: number of grants matching the filters (all pages).
+	HeaderTotalCount = "X-Total-Count"
+)
 
 // ---- admin: users ----
 
@@ -346,8 +369,9 @@ type UserSummary struct {
 }
 
 // UserAccessResponse is GET /v1/admin/users/{username}/access. Grants lists
-// only grants to the username itself: group membership lives in Keycloak and
-// is unknown to the CA until the user presents a token. LiveCerts shows what
+// grants to the username itself and grants to devices enrolled under that
+// username (via "device"): group membership lives in Keycloak and is
+// unknown to the CA until the user presents a token. LiveCerts shows what
 // the user can actually use right now (including group-derived principals).
 type UserAccessResponse struct {
 	Username  string       `json:"username"`
@@ -365,7 +389,8 @@ type UserGrant struct {
 	Env                 string     `json:"env"`
 	Account             string     `json:"account"`
 	Principal           string     `json:"principal"`
-	Via                 string     `json:"via"` // always "user" here
+	Via                 string     `json:"via"`                 // "user", or "device" (grant to DeviceID, a device of this user)
+	DeviceID            string     `json:"device_id,omitempty"` // device grants only
 	ExpiresAt           *time.Time `json:"expires_at,omitempty"`
 	Expired             bool       `json:"expired"`
 	Sensitive           bool       `json:"sensitive"`
@@ -552,6 +577,12 @@ const (
 	// must only be in tokens of keycloak.admin_elevated_client. Every admin
 	// request with such a token is refused until Keycloak is fixed.
 	ErrCodePortalTokenOverprivileged = "portal_token_overprivileged"
+	// ErrCodeDeviceNotFound (HTTP 400): POST /v1/admin/grants with
+	// subject_type=device names no enrolled device.
+	ErrCodeDeviceNotFound = "device_not_found"
+	// ErrCodeDeviceRevoked (HTTP 409): POST /v1/admin/grants with
+	// subject_type=device names a revoked device.
+	ErrCodeDeviceRevoked = "device_revoked"
 )
 
 // MaxClockSkew bounds how old a proof timestamp may be.

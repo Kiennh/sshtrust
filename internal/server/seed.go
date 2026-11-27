@@ -71,6 +71,10 @@ func (s *Server) ApplySeed(ctx context.Context, seed config.Seed) error {
 		if err := validateGrantRequest(&req, s.Now()); err != nil {
 			return fmt.Errorf("seed.grants[%d]: %w", i, err)
 		}
+		if req.SubjectType == api.SubjectDevice {
+			// Device IDs only exist after enrollment; grant them in the portal.
+			return fmt.Errorf("seed.grants[%d]: seed không hỗ trợ subject_type=device; cấp quyền thiết bị qua admin portal", i)
+		}
 		if !sv.HasAccount(sg.Account) {
 			return fmt.Errorf("seed.grants[%d]: account %q không có trên server %q", i, sg.Account, sg.Server)
 		}
@@ -86,7 +90,7 @@ func (s *Server) ApplySeed(ctx context.Context, seed config.Seed) error {
 		case err != nil:
 			return fmt.Errorf("seed.grants[%d]: %w", i, err)
 		default:
-			e := grantEvent(api.ActionGrantCreate, g, sv.Name, map[string]any{"reason": g.Reason})
+			e := grantEvent(api.ActionGrantCreate, g, sv.Name, nil, map[string]any{"reason": g.Reason})
 			s.seedAudit(ctx, e)
 		}
 	}

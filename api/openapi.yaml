@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.3.2
+  version: 0.4.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -11,8 +11,18 @@ info:
     `<server.name>:<account>` (tên server `^[a-z0-9][a-z0-9.-]{0,62}$`, account `^[a-z_][a-z0-9_-]{0,31}$`,
     nên dấu `:` không mơ hồ). Chứng chỉ của user = principal cũ từ nhóm Keycloak `<group_prefix><role>`
     (giữ tương thích; tên chứa `:` bị bỏ) ∪ `<server>:<account>` của mọi grant còn hiệu lực khớp
-    **chính xác** username (`subject_type=user`) hoặc role (`subject_type=group`). sshtrust-node ghi
+    **chính xác** username (`subject_type=user`) hoặc role (`subject_type=group`), hoặc (0.4.0) ID của **chính thiết bị
+    đang xin cert** (`subject_type=device`, xem bên dưới). sshtrust-node ghi
     `<server>:<account>` vào AuthorizedPrincipalsFile của `<account>` (lấy từ `GET /v1/node/principals`).
+
+    **Grant thiết bị (0.4.0).** `subject_type=device`, `subject` = ID thiết bị (`DeviceResponse.id`, 32 ký tự hex thường).
+    Principal của grant này chỉ vào chứng chỉ khi `POST /v1/ssh/sign` được gọi cho đúng thiết bị đó (device_id đã chứng
+    minh bằng proof-of-possession khóa thiết bị), thiết bị thuộc chính người gọi (owner_sub = sub của token) và đang
+    `active`; KHÔNG cấp cho thiết bị khác của cùng người dùng. Cộng (hợp) với grant user/group như cũ. Quy tắc nhạy cảm
+    (prod/root ⇒ step-up MFA và TTL ngắn; prod không cấp cho khóa phần mềm) và giới hạn TTL theo expires_at giữ nguyên.
+    Tạo grant thiết bị: thiết bị phải tồn tại (400 `code: device_not_found`) và chưa bị thu hồi (409
+    `code: device_revoked`); thiết bị `pending` được phép (có hiệu lực sau khi duyệt). Không tra Keycloak. Thiết bị bị
+    thu hồi sau đó: grant vẫn còn nhưng không cấp gì (thiết bị không active).
 
     Chính sách: principal của server `env=prod` và của account `root` (mọi server) là *nhạy cảm*
     (cần step-up MFA `acr = policy.required_acr`, TTL ≤ `policy.sensitive_ttl`); principal của server
@@ -20,7 +30,7 @@ info:
 
     **Thu hồi.** Xóa grant / xóa server / bớt account khỏi server ⇒ CA đưa serial của mọi cert còn hạn
     mang principal bị ảnh hưởng vào KRL (`GET /v1/krl`); grant user chỉ ảnh hưởng cert của user đó,
-    grant group ảnh hưởng mọi user. User xin cert mới sẽ có ít principal hơn.
+    grant device chỉ ảnh hưởng cert cấp cho thiết bị đó, grant group ảnh hưởng mọi user. User xin cert mới sẽ có ít principal hơn.
 
     **Lỗi.** Mọi lỗi trả `{"error": "<thông điệp>"}` (kèm `code` máy đọc được khi có, xem schema Error);
     thông điệp của endpoint mới bằng tiếng Việt.
@@ -34,8 +44,9 @@ info:
     **CORS.** Tắt mặc định; bật bằng `cors_origins` (origin chính xác). Chỉ cho phép header
     `Authorization`, `Content-Type`; phương thức GET, POST, PUT, DELETE; không dùng cookie.
     Phản hồi cho origin được phép có
-    `Access-Control-Expose-Headers: X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, WWW-Authenticate`
-    (đọc được header phân trang khi xuất CSV audit và challenge đăng nhập lại của thao tác nguy hiểm).
+    `Access-Control-Expose-Headers: X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, X-Next-Cursor, X-Total-Count, WWW-Authenticate`
+    (đọc được header phân trang khi xuất CSV audit và của `GET /v1/admin/grants`, và challenge đăng nhập lại của
+    thao tác nguy hiểm).
 
     **Keycloak Admin API bằng token của admin (0.3.0, `keycloak.admin_api`).** CA không có service account
     riêng: tạo/xóa/xoay client node và tra cứu người dùng đều gọi Keycloak Admin API bằng CHÍNH access token
@@ -97,14 +108,15 @@ components:
         error: { type: string, description: Thông điệp tiếng Việt cho người dùng }
         code:
           type: string
-          enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged]
+          enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked]
           description: >
             Lý do máy đọc được (chỉ có ở một số lỗi). reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
             auth_time_missing (403): token admin không có claim auth_time — sửa cấu hình Keycloak (client scope "basic").
             keycloak_forbidden (403): Keycloak từ chối Admin API vì tài khoản admin thiếu role realm-management
             (manage-clients hoặc view-users). portal_token_overprivileged (403): token thường của admin portal
             (azp = admin_portal_client) mang realm-management/manage-clients — Keycloak cấu hình sai, mọi request admin
-            bằng token đó bị từ chối tới khi sửa.
+            bằng token đó bị từ chối tới khi sửa. device_not_found (400) / device_revoked (409): POST /v1/admin/grants
+            với subject_type=device chỉ tới thiết bị không có / đã bị thu hồi.
         max_age_seconds: { type: integer, description: "Chỉ với code=reauth_required: tuổi tối đa của lần đăng nhập (admin_reauth_max_age)" }
         elevated: { type: boolean, description: "Chỉ với code=reauth_required: true ⇒ phải đăng nhập lại bằng client nâng quyền (keycloak.admin_elevated_client); token portal thường không dùng được" }
     EnrollRequest:
@@ -347,14 +359,16 @@ components:
       properties:
         server_id: { type: string, pattern: "^[0-9a-f]{32}$" }
         account: { type: string, pattern: "^[a-z_][a-z0-9_-]{0,31}$", description: "Phải thuộc accounts của server (400 nếu không)" }
-        subject_type: { type: string, enum: [user, group] }
+        subject_type: { type: string, enum: [user, group, device] }
         subject:
           type: string
           description: >
             user: preferred_username, `^[a-z0-9][a-z0-9._@+-]{0,127}$`; khi bật keycloak.admin_api
             (features.user_directory) username còn phải có thật và đang bật trên Keycloak.
             group: tên role = tên nhóm Keycloak ngay dưới policy.group_prefix (vd. "dev-team" cho /ssh/dev-team),
-            `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. So khớp chính xác, không glob.
+            `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
+            device: ID thiết bị `^[0-9a-f]{32}$`; thiết bị phải tồn tại (400 device_not_found) và chưa bị thu hồi
+            (409 device_revoked); pending được phép. So khớp chính xác, không glob.
         expires_at: { type: string, format: date-time, description: "Tùy chọn; phải ở tương lai, tối đa 10 năm; CA làm tròn xuống giây" }
         reason: { type: string, maxLength: 500 }
       example: { server_id: 0123456789abcdef0123456789abcdef, account: ubuntu-dev, subject_type: group, subject: dev-team, reason: "onboarding" }
@@ -367,13 +381,16 @@ components:
         server: { type: string, description: tên server }
         account: { type: string }
         principal: { type: string, example: "sshd-1:ubuntu-dev" }
-        subject_type: { type: string, enum: [user, group] }
-        subject: { type: string }
+        subject_type: { type: string, enum: [user, group, device] }
+        subject: { type: string, description: "username, role, hoặc ID thiết bị (subject_type=device)" }
         expires_at: { type: string, format: date-time }
         expired: { type: boolean }
         reason: { type: string }
         created_by: { type: string, description: "username admin, hoặc 'seed'" }
         created_at: { type: string, format: date-time }
+        device_owner: { type: string, description: "Chỉ grant device: username chủ thiết bị (preferred_username lúc đăng ký). Vắng với user/group hoặc khi không còn bản ghi thiết bị" }
+        device_name: { type: string, description: "Chỉ grant device: tên thiết bị do client đặt lúc đăng ký" }
+        device_status: { type: string, enum: [pending, active, revoked], description: "Chỉ grant device: trạng thái hiện tại của thiết bị (chỉ active mới được cấp cert)" }
     MyServer:
       type: object
       required: [id, name, hostname, port, env, description, accounts]
@@ -391,7 +408,7 @@ components:
       properties:
         account: { type: string }
         principal: { type: string, example: "sshd-1:ubuntu-dev" }
-        via: { type: string, description: "'user' hoặc 'group:<role>'; nhiều grant thì 'user' ưu tiên, sau đó role nhỏ nhất theo thứ tự từ điển", example: "group:dev-team" }
+        via: { type: string, description: "'user', 'device' (grant cho thiết bị truyền ở ?device_id=) hoặc 'group:<role>'; nhiều grant thì 'user' ưu tiên, rồi 'device', sau đó role nhỏ nhất theo thứ tự từ điển", example: "group:dev-team" }
         expires_at: { type: string, format: date-time, description: "Hạn muộn nhất trong các grant khớp; vắng mặt = không hết hạn" }
         sensitive: { type: boolean, description: "Cần step-up MFA (acr) và TTL ngắn" }
         hardware_key_required: { type: boolean, description: "Không cấp cho thiết bị khóa phần mềm (server prod)" }
@@ -424,8 +441,9 @@ components:
       type: object
       required: [username, subs, grants, live_certs]
       description: >
-        grants chỉ gồm grant cấp trực tiếp cho username (thành viên nhóm nằm ở Keycloak, CA không biết
-        trước khi user trình token). live_certs phản ánh quyền thực tế đang dùng, kể cả từ nhóm.
+        grants gồm grant cấp trực tiếp cho username (via=user) và grant cho các thiết bị đăng ký dưới username đó
+        (via=device, kèm device_id; chỉ có hiệu lực trên đúng thiết bị đó) — thành viên nhóm nằm ở Keycloak, CA không biết
+        trước khi user trình token. live_certs phản ánh quyền thực tế đang dùng, kể cả từ nhóm.
       properties:
         username: { type: string }
         subs: { type: array, items: { type: string } }
@@ -443,7 +461,8 @@ components:
               env: { type: string }
               account: { type: string }
               principal: { type: string }
-              via: { type: string, enum: [user] }
+              via: { type: string, enum: [user, device] }
+              device_id: { type: string, description: "Chỉ via=device: ID thiết bị được cấp" }
               expires_at: { type: string, format: date-time }
               expired: { type: boolean }
               sensitive: { type: boolean }
@@ -508,7 +527,8 @@ components:
           description: >
             Chi tiết theo action, không chứa token/khóa. cert.deny/host_cert.deny: reason;
             cert.issue: key_id, principals, ttl, valid_until; server.update: before + giá trị mới, removed_accounts,
-            revoked_certs; grant.*: subject_type, subject, expires_at, reason, revoked_certs;
+            revoked_certs; grant.*: subject_type, subject, expires_at, reason, revoked_certs (grant device: device_id của
+            sự kiện = subject, user/user_sub = chủ thiết bị, detail thêm owner_username, device_name);
             ssh.*: key_id, ca_fingerprint, ca_fingerprint_ok, cert_valid_at_login; khi verified: principal_ok, cert_revoked;
             khi chưa verified: claimed_user, claimed_device. server.update/delete: deleted_grants (số grant bị xóa theo),
             deleted_grant_ids (khi ≤ 20). install_session.create (target_type server): session_id, node_client, ttl_seconds,
@@ -768,14 +788,20 @@ paths:
   /v1/servers:
     get:
       summary: Server mà người gọi được vào (theo grant còn hiệu lực), kèm account được dùng
-      description: Cùng logic với /v1/ssh/sign (khớp chính xác username/role, bỏ grant hết hạn). Sắp xếp theo tên server, rồi account. Không có grant ⇒ [].
+      description: >
+        Cùng logic với /v1/ssh/sign (khớp chính xác username/role, bỏ grant hết hạn). Sắp xếp theo tên server, rồi account.
+        Không có grant ⇒ []. Grant thiết bị chỉ được liệt kê khi truyền device_id (0.4.0): thiết bị của chính người gọi,
+        đang active; chỉ để hiển thị — /v1/ssh/sign mới quyết định (cần proof của thiết bị). Client cũ không truyền
+        device_id vẫn chạy như trước (không thấy grant thiết bị).
       security: [{ keycloak: [] }]
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Lọc không phân biệt hoa thường theo name/hostname/description" }
+        - { name: device_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" }, description: "Tùy chọn: thêm grant cấp cho thiết bị này (via=device). Thiết bị không có, không thuộc người gọi hoặc sai định dạng ⇒ 404 (không phân biệt)" }
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/MyServer" } } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: "device_id không phải thiết bị của người gọi", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/audit/me:
     get:
       summary: Nhật ký của chính người gọi
@@ -1017,14 +1043,28 @@ paths:
         "502": { description: "Keycloak lỗi hoặc không chấp nhận token admin (thông điệp nói rõ secret có thể đã đổi hay chưa)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/grants:
     get:
-      summary: Danh sách grant (cả đã hết hạn, xem trường expired), cũ → mới
+      summary: Danh sách grant (cả đã hết hạn, xem trường expired), cũ → mới (created_at, rồi id)
+      description: >
+        Thân response luôn là mảng Grant. Không có limit ⇒ trả đủ mọi grant khớp bộ lọc (như trước 0.4.0).
+        Có limit (0.4.0) ⇒ phân trang keyset theo (created_at, id): trả tối đa limit phần tử; còn trang sau thì header
+        X-Next-Cursor chứa cursor mờ (opaque) để gọi lại với ?cursor=, cùng bộ lọc và limit; trang cuối không có header
+        này. X-Total-Count = tổng số grant khớp bộ lọc (mọi trang; đếm riêng nên có thể lệch nếu grant đổi giữa các trang).
+        Cursor chỉ đi kèm limit; cursor sai/không do CA cấp ⇒ 400. Grant tạo giữa lúc đang lật trang xuất hiện ở trang
+        cuối (created_at mới hơn); grant bị xóa không làm trang sau lặp hay sót phần tử khác.
       security: [{ keycloak: [] }]
       parameters:
         - { name: server_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
-        - { name: subject_type, in: query, schema: { type: string, enum: [user, group] } }
-        - { name: subject, in: query, schema: { type: string, maxLength: 128 }, description: Khớp chính xác }
+        - { name: subject_type, in: query, schema: { type: string, enum: [user, group, device] } }
+        - { name: subject, in: query, schema: { type: string, maxLength: 128 }, description: "Khớp chính xác (với device: ID thiết bị)" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 }, description: "Bật phân trang; vắng ⇒ trả đủ. Ngoài 1..500 hoặc không phải số nguyên ⇒ 400" }
+        - { name: cursor, in: query, schema: { type: string }, description: "Giá trị X-Next-Cursor của trang trước; chỉ dùng kèm limit (không có limit ⇒ 400)" }
       responses:
-        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Grant" } } } } }
+        "200":
+          description: ok
+          headers:
+            X-Total-Count: { schema: { type: integer }, description: "Tổng số grant khớp bộ lọc (bỏ qua limit/cursor)" }
+            X-Next-Cursor: { schema: { type: string }, description: "Chỉ khi có limit và còn trang sau" }
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Grant" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1035,21 +1075,22 @@ paths:
         thay đổi và trước khi tra Keycloak). subject_type=user và keycloak.admin_api bật (features.user_directory): CA tra
         Keycloak username chính xác bằng token của admin; không có hoặc bị vô hiệu hóa ⇒ 400; admin thiếu view-users ⇒
         403 keycloak_forbidden; Keycloak lỗi ⇒ 502 và KHÔNG tạo grant (fail-closed). Tắt ⇒ chỉ kiểm tra định dạng
-        username. Grant group không tra Keycloak.
+        username. Grant group không tra Keycloak. subject_type=device: không tra Keycloak; thiết bị phải tồn tại
+        (400 code device_not_found) và chưa bị thu hồi (409 code device_revoked), pending được phép.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/GrantRequest" } } } }
       responses:
         "201": { description: created, content: { application/json: { schema: { $ref: "#/components/schemas/Grant" } } } }
-        "400": { description: "Đầu vào không hợp lệ, account không thuộc server, hoặc (thư mục người dùng bật) username không có / bị vô hiệu hóa trên Keycloak", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "400": { description: "Đầu vào không hợp lệ, account không thuộc server, (thư mục người dùng bật) username không có / bị vô hiệu hóa trên Keycloak, hoặc thiết bị không có (code device_not_found)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/ReauthRequired" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { description: "Không có server (hoặc server/account vừa bị xóa)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "Đã có grant cùng (server, account, subject_type, subject)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Đã có grant cùng (server, account, subject_type, subject) (không có code), hoặc thiết bị đã bị thu hồi (code device_revoked)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "Thư mục người dùng bật nhưng không kiểm tra được Keycloak (hoặc Keycloak không chấp nhận token admin); grant chưa được tạo", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/grants/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     delete:
-      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant group ⇒ của mọi user)
+      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant device ⇒ chỉ cert cấp cho thiết bị đó; grant group ⇒ của mọi user)
       security: [{ keycloak: [] }]
       responses:
         "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
