@@ -149,10 +149,12 @@ main() {
     local cause=$1 fix=${2:-'xem chi tiết ở trên, sửa rồi chạy lại đúng lệnh cài (cài lại an toàn)'}
     close_line
     if [ "${SESSION:-0}" = 1 ]; then
-      # The link is single use and the CA rotated the node's secret when the script was fetched, so
-      # "run the same command again" is wrong whatever the cause; say what is true instead.
-      printf '\nLƯU Ý (chế độ phiên, link /i/): link này đã dùng và CA đã xoay secret của node ngay khi tải script. Nếu node đã được cài từ trước thì secret nó đang dùng không còn hiệu lực: node sẽ ngừng đồng bộ (KRL/principals không cập nhật) cho tới khi cài lại thành công. Chạy lại cùng lệnh sẽ không được; cần tạo lệnh cài MỚI trong admin portal sau khi xử lý nguyên nhân.\n' >&2
-      fix='xử lý nguyên nhân ở trên rồi tạo lệnh cài MỚI trong admin portal (link /i/ đã dùng, secret của node đã đổi)'
+      # The link is single use (already consumed by the download), so "run the same command again" is
+      # wrong whatever the cause. The CA does NOT rotate the node's secret when a session is created
+      # (it only reads it), so the Keycloak secret is unchanged and an already installed node keeps
+      # working; say what is true instead.
+      printf '\nLƯU Ý (chế độ phiên, link /i/): link này đã dùng. Secret của node trên Keycloak KHÔNG đổi: node cũ (nếu đã cài từ trước) vẫn chạy bình thường với secret cũ, không mất gì. Chạy lại cùng lệnh sẽ không được; chỉ cần tạo lệnh cài MỚI trong admin portal sau khi xử lý nguyên nhân.\n' >&2
+      fix='xử lý nguyên nhân ở trên rồi tạo lệnh cài MỚI trong admin portal (link /i/ đã dùng; secret của node trên Keycloak không đổi)'
     fi
     printf '\n✘ LỖI ở bước %s: %s — %s\n' "$STEP_NAME" "$cause" "$fix" >&2
     FAIL_SHOWN=1

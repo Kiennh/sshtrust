@@ -750,7 +750,7 @@ s_session_dry_run() {
     ARGS=$flag VERBOSE=0 session_run >/tmp/out 2>&1; rc=$?
     expect "$flag: refused (exit non-zero)" test $rc != 0
     expect "$flag: summary names the cause and /install.sh" grep -qE '^✘ LỖI ở bước khởi động: Link /i/<token> chỉ dùng để cài thật.*/install\.sh.* — ' <(last_line /tmp/out)
-    expect "$flag: says the secret was already rotated and a new command is needed" grep -q 'CA đã xoay secret của node' /tmp/out
+    expect "$flag: says the link is used up, the Keycloak secret is unchanged and a new command is needed" grep -q 'Secret của node trên Keycloak KHÔNG đổi' /tmp/out
     expect "$flag: no secret in the output" bash -c '! grep -qF -f /root/.needle /tmp/out'
     expect "$flag: no OS line / no step ran" hasnt /tmp/out '[1/12]'
   done
@@ -798,7 +798,7 @@ s_session_trial_fail() {
   expect "exit non-zero" test $rc != 0
   expect "✘ summary names the step (last line)" grep -qE '^✘ LỖI ở bước Chạy thử đồng bộ với CA: ' <(last_line /tmp/out)
   expect "wrong secret not in the output" hasnt /tmp/out 'WrongSecret-0000000000000000'
-  expect "session note: the link is used up, secret rotated, new command needed" grep -q 'link này đã dùng và CA đã xoay secret' /tmp/out
+  expect "session note: the link is used up, Keycloak secret unchanged, new command needed" grep -q 'link này đã dùng. Secret của node trên Keycloak KHÔNG đổi' /tmp/out
   expect "session: never tells the user to re-run the same command" hasnt /tmp/out 'chạy lại đúng lệnh cài'
   expect "session: summary points to a new command" grep -q 'tạo lệnh cài MỚI trong admin portal' <(last_line /tmp/out)
   expect "running node's secret file untouched" test "$(cat /etc/sshtrust/node-client-secret)" = "$SESSION_SECRET"

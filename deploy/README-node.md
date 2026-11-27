@@ -25,6 +25,56 @@ Ghi chú:
 - **Chưa làm:** gia hạn host certificate (`POST /v1/hosts/sign`) còn là TODO trong `cmd/sshtrust-node/main.go`; node chưa tự gia hạn host cert.
 - Node **không giữ khóa CA** và không ký gì; mọi quyết định cấp hay thu hồi nằm ở CA.
 
+## Luồng cài một server mới
+
+Từ lúc admin đăng nhập tới lúc node chạy (A–E). Giai đoạn B và C là thao tác nguy hiểm: admin phải **đăng nhập lại bằng client nâng quyền** (`prompt=login` + MFA) để lấy token ngắn hạn có `manage-clients`, và token đó phải còn trong `admin_reauth_max_age` (mục "Thao tác nguy hiểm: client nâng quyền").
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Admin as Admin (portal)
+  participant KC as Keycloak
+  participant CA as CA SSHTrust
+  participant Node as Server (node)
+  Note over Admin,KC: A. Admin đăng nhập (token thường)
+  Admin->>KC: đăng nhập + MFA (client portal thường)
+  KC-->>Admin: access token thường (auth_time, nhóm admin, view-users; không có manage-clients)
+  Note over Admin,CA: B. Tạo server (cần token nâng quyền)
+  Admin->>KC: đăng nhập lại (client nâng quyền, prompt=login + MFA)
+  KC-->>Admin: token ngắn hạn mang manage-clients
+  Admin->>CA: POST /v1/admin/servers (provision_node_client) kèm token nâng quyền
+  CA->>CA: kiểm tra azp + auth_time, ghi server vào DB
+  CA->>KC: tạo client node (token của admin)
+  KC-->>CA: client + secret
+  CA-->>Admin: 201 server (secret hiện một lần)
+  Note over Admin,CA: C. Tạo phiên cài (cần token nâng quyền)
+  Admin->>KC: đăng nhập lại (client nâng quyền, prompt=login + MFA)
+  KC-->>Admin: token ngắn hạn mang manage-clients
+  Admin->>CA: POST /v1/admin/servers/{id}/install-sessions kèm token nâng quyền
+  CA->>CA: kiểm tra azp + auth_time
+  CA->>KC: đọc secret hiện tại (không xoay)
+  KC-->>CA: secret
+  CA->>CA: mã hóa AES-GCM (khóa từ install token), lưu hash + ciphertext
+  CA-->>Admin: lệnh curl https://CA/i/{token} | sudo bash
+  Note over Admin,Node: D. Chạy lệnh trên server thật
+  Admin->>Node: dán lệnh vào terminal server
+  Node->>CA: GET /i/{token} (không cần xác thực)
+  CA->>CA: dùng phiên một lần, giải mã secret (không gọi Keycloak)
+  CA-->>Node: script cài đã nhúng secret
+  Node->>Node: cài User CA, KRL, sshd drop-in, principals, systemd; secret vào file 0600
+  Note over Node,CA: E. Node vận hành
+  Node->>KC: xin token (client_credentials)
+  KC-->>Node: access token
+  Node->>CA: đồng bộ principals/KRL, gửi log đăng nhập
+  CA-->>Node: principals, KRL
+```
+
+- **A. Đăng nhập (token thường).** Admin đăng nhập portal bằng client portal thường (`keycloak.admin_portal_client`, ví dụ `sshtrust-admin`), MFA nếu realm bắt buộc. Access token mang `auth_time`, nhóm admin và chỉ role `view-users` của `realm-management`; **không có `manage-clients`**. Token này đủ cho mọi thao tác đọc, tìm người dùng, thu hồi; CA chỉ nhận `/v1/admin/*` từ token của hai client admin (token CLI `sshtrust-client` bị từ chối).
+- **B. Tạo server.** Portal đăng nhập lại bằng client nâng quyền (`keycloak.admin_elevated_client`, ví dụ `sshtrust-admin-elevated`; Keycloak đòi mật khẩu + MFA vì `prompt=login`) và nhận token ngắn hạn có `manage-clients`. CA kiểm token **trước khi ghi gì**: không phải client nâng quyền hoặc `auth_time` quá `admin_reauth_max_age` thì trả **401 `reauth_required`** (kèm `elevated: true` khi cần client nâng quyền), chưa ghi gì. Token thiếu role `realm-management` thì Keycloak từ chối và CA trả **403 `keycloak_forbidden`**. CA ghi server vào DB rồi tạo client node bằng token của admin; **Keycloak lỗi khi tạo client thì CA rollback (xóa) server vừa ghi**, không để server mồ côi. Secret client chỉ hiện một lần trong response 201.
+- **C. Tạo phiên cài.** Cùng yêu cầu như B (token nâng quyền còn mới; quá hạn hoặc sai client: 401 `reauth_required`, chưa ghi gì; thiếu role: 403 `keycloak_forbidden`). CA **đọc** secret hiện tại của client node (không xoay, node cũ không bị ảnh hưởng), mã hóa AES-GCM bằng khóa dẫn xuất từ install token và lưu hash + ciphertext. Install token (trong lệnh `curl .../i/<token>`) **chỉ xuất hiện trong response tạo phiên**; DB chỉ có hash và ciphertext nên không tự lấy lại được: mất lệnh thì tạo phiên mới. Lệnh này là credential (xem mục link `/i/`).
+- **D. Chạy lệnh trên server.** `GET /i/<token>` không cần xác thực (token là bí mật bearer, 15 phút, một lần); CA đánh dấu phiên đã dùng, giải mã secret và trả script, không gọi Keycloak. Script kiểm máy, cài binary `sshtrust-node`, User CA, KRL, drop-in sshd, principals và unit systemd; secret đi qua stdin vào `/etc/sshtrust/node-client-secret` (`root:root` `0600`) rồi chạy thử đồng bộ trước khi sshd tin CA (mục "Cài đặt").
+- **E. Node vận hành.** Node xin access token bằng `client_credentials` với client riêng của nó rồi đồng bộ principals/KRL mỗi phút và gửi log đăng nhập; không giữ khóa CA, và CA hay Keycloak sập thì giữ nguyên trạng thái cũ.
+
 ## Cài đặt
 
 ### Cài nhanh bằng một lệnh
@@ -38,18 +88,19 @@ curl -fsSL https://ca.local/i/<token> | sudo bash
 ```
 
 CA thay sáu giá trị ngay trong script trước khi phục vụ: URL CA, token endpoint Keycloak, vân tay User CA, **client ID, tên server và client secret** của node.
-Mỗi lần lấy script CA **xoay secret** của client node, nên secret nhúng luôn là bản mới nhất (lấy lại link thì secret cũ hết hiệu lực). Trong script secret chỉ nằm trong
+**Tạo phiên cài KHÔNG xoay secret của node.** CA dùng token nâng quyền của chính admin đó gọi Keycloak Admin API để **đọc** secret hiện tại của client node (xem mục "Keycloak Admin API bằng token của admin"), mã hóa AES-GCM bằng khóa dẫn xuất từ install token rồi chỉ lưu hash của token và ciphertext (DB không có secret rõ, cũng không có token). `GET /i/<token>` chỉ giải mã và trả script, **không gọi Keycloak**. Hệ quả: node cũ không bị vô hiệu khi tạo phiên, link hết hạn hay không bao giờ được dùng không làm hỏng gì, và cài lại node dùng đúng secret đang có. Muốn đổi secret thì admin dùng thao tác riêng, nguy hiểm: `POST /v1/admin/servers/{id}/node-client/rotate-secret` (đòi đăng nhập lại; trả secret mới một lần; sau đó phải cài lại hoặc cập nhật secret trên node đang chạy). Trong script secret chỉ nằm trong
 biến shell (không export) và đi qua stdin vào `/etc/sshtrust/node-client-secret` (`root:root` `0600`): không vào dòng lệnh hay môi trường của tiến trình con, unit systemd, log hay
 đầu ra của `--dry-run`. Mặc định gửi log đăng nhập (`SSHTRUST_SHIP_LOGINS=1`) và **không** cứng hóa sshd (`SSHTRUST_HARDEN=0`); người dùng nâng cao vẫn ghi đè được bằng biến
 `SSHTRUST_*` đặt sau `sudo`. Cài lại (node đã có): secret mới được ghi ra file tạm và chỉ thay secret đang dùng **sau khi** bước chạy thử đồng bộ thành công; cài hỏng không
-làm hỏng cấu hình node đang chạy (lưu ý: CA đã xoay secret ở phía Keycloak, nên node cũ vẫn phải được cài lại cho thành công thì mới đồng bộ tiếp được).
+làm hỏng cấu hình node đang chạy; vì secret trên Keycloak không đổi nên node cũ vẫn đồng bộ bình thường kể cả khi lần cài lại thất bại.
 
 **Giới hạn và lưu ý bảo mật của link `/i/`:**
 
-- **URL `/i/<token>` là bí mật bearer** (ai có URL trong 15 phút và chưa ai dùng là lấy được script mang secret, và việc lấy đó xoay secret của node). **Tắt log đường dẫn `/i/*` ở reverse proxy/WAF/cloudflared**, không cho proxy/WAF ghi body response của `/i/` (body chứa secret), không gửi link qua chat/email (bộ quét link tự mở và **tiêu thụ token**), không đưa vào lịch sử shell chia sẻ hay ticket.
+- **URL `/i/<token>` là bí mật bearer** (ai có URL trong 15 phút và chưa ai dùng là lấy được script mang secret của node). **Tắt log đường dẫn `/i/*` ở reverse proxy/WAF/cloudflared**, không cho proxy/WAF ghi body response của `/i/` (body chứa secret), không gửi link qua chat/email (bộ quét link tự mở và **tiêu thụ token**), không đưa vào lịch sử shell chia sẻ hay ticket.
+- **Link `/i/` là CREDENTIAL, không chỉ là link tải:** script nó phục vụ chứa secret **ĐANG DÙNG** của node (không phải secret dùng một lần). Bộ mở link tự động (unfurler của chat, bộ quét email, proxy bảo mật) gửi `GET` tới URL; một `GET` như vậy vừa **tiêu thụ link** vừa đưa secret vào hệ thống đó. **Tuyệt đối không dán link vào chat, ticket, email, wiki hay công cụ ghi lại nội dung**; chỉ dán thẳng vào terminal của server đích. Nghi link đã lộ (kể cả đã được dùng) thì coi secret node là lộ và **xoay ngay bằng `rotate-secret`** (cài lại node sau đó bằng phiên mới).
 - **Không lưu, chép hay chia sẻ script** đã tải: nó chứa secret. Nên chạy thẳng `curl ... | sudo bash`. Chạy từ file thì script in cảnh báo lớn "xóa file sau khi chạy" (không dừng). Chạy với `xtrace` (`bash -x`, `set -x`, `SHELLOPTS=xtrace`) bị **từ chối trước khi đọc secret** (xtrace in secret ra log).
-- **Link dùng một lần, secret đã xoay ngay khi tải:** mọi lỗi sau đó (thiếu sshd, xung đột cấu hình, đồng bộ thử thất bại...) làm secret nhúng thành vô dụng và **không chạy lại cùng lệnh được**; script nói rõ điều này và bạn phải **tạo lệnh cài mới trong admin portal**. Nếu node đã cài từ trước thì secret nó đang dùng đã hết hiệu lực: node ngừng đồng bộ (KRL/principals không cập nhật) cho tới khi cài lại thành công. File của node cũ trên đĩa không bị đổi bởi cài hỏng (secret mới chỉ thay sau khi chạy thử đạt), nhưng điều đó không cứu được phía Keycloak. Không có cơ chế "pending" hay hoàn tác secret phía CA; đây là giới hạn đã chấp nhận.
-- **`--dry-run` và `--uninstall` không dùng được với link `/i/`:** script từ chối ngay, trước khi đọc secret (secret đã bị xoay lúc tải, nên đừng dùng link để thử). Dùng `/install.sh` cho hai việc đó.
+- **Link dùng một lần, nhưng secret không bị xoay:** link hết hạn hoặc không bao giờ được dùng thì không có hậu quả gì (secret trên Keycloak vẫn như cũ, node cũ vẫn chạy). Mọi lỗi sau khi tải script (thiếu sshd, xung đột cấu hình, đồng bộ thử thất bại...) làm link đã tiêu thụ nên **không chạy lại cùng lệnh được**; script nói rõ điều này và bạn chỉ cần **tạo lệnh cài mới trong admin portal** sau khi xử lý nguyên nhân. Node đã cài từ trước vẫn đồng bộ bình thường với secret cũ, và file của nó trên đĩa không bị đổi bởi cài hỏng (secret chỉ thay sau khi chạy thử đạt). Rủi ro còn lại của link là lộ bearer trong 15 phút (xem trên): ai lấy được link trước bạn có được script mang secret của node, và secret đó vẫn là secret đang dùng, nên nếu nghi lộ phải xoay bằng thao tác rotate-secret riêng.
+- **`--dry-run` và `--uninstall` không dùng được với link `/i/`:** script từ chối ngay, trước khi đọc secret (link đã bị tiêu thụ khi tải script, nên đừng dùng link để thử). Dùng `/install.sh` cho hai việc đó.
 - Kiểm tra không phá hủy (root, hệ điều hành, kiến trúc, systemd, có `sshd`) chạy đầu tiên, trước khi cài bất kỳ gói nào; nhưng vì link đã bị dùng nên nếu máy không đạt thì vẫn cần lệnh mới. Hãy kiểm máy mục tiêu (`/install.sh` kèm `--dry-run`) trước khi tạo link thật.
 - **Rate limit:** sau cloudflared/reverse proxy, CA thấy mọi client cùng một IP nên hạn mức theo IP dùng chung; hãy giới hạn tốc độ `/i/*` và `/dl/*` ở proxy.
 
@@ -205,93 +256,114 @@ Mỗi node một client riêng: confidential, chỉ bật **Service accounts** (
 audience `sshtrust-ca`. Trong CA: server có `node_client` = client ID này (API `/v1/admin/servers`), và (khuyến nghị)
 mục `policy.hosts` ghim `subject`. Node nhận principal từ `GET /v1/node/principals` và gửi sự kiện tới `POST /v1/node/events`.
 
-## Tự tạo client Keycloak cho node (tùy chọn)
+## Keycloak Admin API bằng token của admin (tùy chọn)
 
-Mặc định **TẮT**: admin tự tạo client Keycloak cho mỗi node rồi điền `node_client` khi tạo server. Khi bật `keycloak.provisioner`, lúc tạo server (có yêu cầu provision) CA gọi Keycloak Admin API tạo client của node (confidential, chỉ Service accounts, mapper audience `sshtrust-ca`) và xóa nó khi xóa server. Secret của client chỉ hiện **một lần** trong portal (response của `POST /v1/admin/servers`); CA không lưu.
+Mặc định **TẮT**: admin tự tạo client Keycloak cho mỗi node rồi điền `node_client` khi tạo server, và tự gõ `username` khi thêm quyền. Khi bật `keycloak.admin_api: true`, CA gọi Keycloak Admin API bằng **chính access token của admin đang đăng nhập admin portal** (token đi kèm request tới CA). Bật `admin_api` thì **bắt buộc** khai thêm hai client: `keycloak.admin_portal_client` (portal thường, ví dụ `sshtrust-admin`, chỉ mang `view-users`) và `keycloak.admin_elevated_client` (client nâng quyền, ví dụ `sshtrust-admin-elevated`, mang thêm `manage-clients` trong token ngắn hạn). Hai client phải khác nhau. **Không còn service account `provisioner`/`directory`, không còn `client_secret_file` nào trên CA.** CA từ chối khởi động nếu cấu hình còn `keycloak.provisioner` hoặc `keycloak.directory` (bản cũ).
 
-### Thiết lập client provisioner trong Keycloak
+CA chỉ gọi các endpoint sau (`/admin/realms/<realm>`), mỗi lần là thay mặt đúng một admin:
 
-1. Realm > Clients > Create client: Client ID `sshtrust-provisioner` (khác `keycloak.audience`), **Client authentication = On** (confidential).
-2. Authentication flow: chỉ bật **Service accounts roles**; tắt Standard flow, Direct access grants, Implicit flow.
-3. Tab Service accounts roles > Assign role > lọc theo clients > `realm-management` > chọn **`manage-clients`** và không gì khác. Các lệnh CA gọi (`internal/keycloakadmin`): `POST /clients`, `GET /clients?clientId=...`, `GET /clients/{id}/client-secret`, **`POST /clients/{id}/client-secret`** (xoay secret mỗi lần phát link cài `/i/`), `DELETE /clients/{id}`. Trong Keycloak `manage-clients` đã bao gồm quyền xem/liệt kê client nên không cần thêm `view-clients`; nếu bản Keycloak của bạn trả 403 ở bước tìm client thì mới thêm `view-clients` (đừng thêm `realm-admin`, `manage-users`...). Mục này đọc từ mã, chưa kiểm chứng trên Keycloak thật.
-4. Tab Credentials: sao chép Client secret vào file do root sở hữu, quyền 0600, rồi mount vào container/pod CA:
+| Việc | Endpoint | Role `realm-management` cần |
+| --- | --- | --- |
+| Tạo/xóa client node khi tạo/xóa server | `POST /clients`, `GET /clients?clientId=...`, `DELETE /clients/{id}` | `manage-clients` (token nâng quyền) |
+| Đọc secret hiện tại của node khi admin tạo phiên cài `/i/` (không xoay) | `GET /clients/{id}/client-secret` | `manage-clients` (token nâng quyền) |
+| Xoay secret node (thao tác riêng `rotate-secret`, đòi đăng nhập lại) | `POST /clients/{id}/client-secret` | `manage-clients` (token nâng quyền) |
+| Tìm người dùng khi thêm quyền; kiểm tra username khi tạo grant | `GET /users?search=...`, `GET /users?username=...&exact=true` | `view-users` (token thường đủ) |
 
-```sh
-install -m 0600 -o root -g root /dev/null /etc/sshtrust/keycloak-provisioner.secret
-printf '%s' '<secret>' > /etc/sshtrust/keycloak-provisioner.secret
+Secret của client node hiện **một lần** trong portal (response của `POST /v1/admin/servers`, và của `rotate-secret`); CA không lưu secret rõ: với phiên cài `/i/` chỉ giữ ciphertext AES-GCM mà khóa nằm ở install token (không lưu ở CA), và chỉ tới khi phiên hết hạn hay đã dùng. Keycloak lỗi thì thao tác trả lỗi (fail-closed), không ảnh hưởng node, chứng chỉ hay grant đã có.
+
+### Thao tác nguy hiểm: client nâng quyền
+
+Vấn đề cần tránh: nếu token portal thường mang `manage-clients`, kẻ nào có token đó (XSS trên portal, token bị lấy từ trình duyệt) gọi thẳng Keycloak Admin API và **bỏ qua kiểm tra `auth_time` của CA** (CA không đứng giữa lời gọi đó). Vì vậy quyền `manage-clients` **không nằm trong token portal thường**:
+
+- **Hai client OIDC public (PKCE S256) cho portal.** `admin_portal_client` (ví dụ `sshtrust-admin`): scope mapping chỉ `view-users`. `admin_elevated_client` (ví dụ `sshtrust-admin-elevated`): scope mapping `manage-clients` + `view-users`, `fullScopeAllowed=false`, `access.token.lifespan` ngắn (dev 300 giây), **không** `offline_access`, có mapper `groups` và audience `sshtrust-ca` như client thường, **không refresh token**, redirect URI chỉ `/auth/popup-callback` và **flow đăng nhập riêng không có bước Cookie** (bắt buộc, xem "Cấu hình bắt buộc cho client nâng quyền"). Portal chỉ dùng client nâng quyền khi cần thao tác nguy hiểm, và **đăng nhập lại** (`prompt=login`, Keycloak áp MFA nếu realm bắt buộc) thay vì tái dùng phiên.
+- **CA chỉ nhận `/v1/admin/*` từ token có `azp` thuộc hai client này** (token của `sshtrust-client` CLI hay client khác bị từ chối). Thao tác nguy hiểm (danh sách do CA định nghĩa, xem `api/openapi.yaml`; hiện 8 thao tác: tạo server có provision client node, đổi `node_client`, xóa server, tạo phiên cài, tạo grant, `rotate-secret`, duyệt thiết bị, đổi env của server) còn đòi `azp == admin_elevated_client` **và** `auth_time` trong vòng `admin_reauth_max_age` (cùng cấp `admin_group`, ví dụ `5m`; dev: `ADMIN_REAUTH_MAX_AGE`). Sai client hoặc quá hạn: 401 `reauth_required` (kèm `elevated: true` khi cần client nâng quyền), chưa ghi gì. Token không có `auth_time`: 403 `auth_time_missing`.
+- **Quyền của user và quyền của token tách nhau.** Nhóm admin vẫn giữ role `manage-clients` + `view-users` (quyền của USER); token chỉ mang role khi scope mapping của client cho phép. Keycloak Admin API kiểm role trong **token**, nên token portal thường (không có `manage-clients`) bị Keycloak từ chối 403 khi tạo/xoay/xóa client, kể cả khi gọi thẳng. Đã kiểm chứng trên Keycloak 26.0 (xem "Mức kiểm chứng").
+- **`sshtrust-client` (CLI) và mọi client có audience `sshtrust-ca`** phải đặt `fullScopeAllowed=false` (và không có client scope `roles`) để token của chúng không mang role `realm-management`.
+
+### Thiết lập trong Keycloak (dev và prod đều cần đủ 5 điều kiện)
+
+1. **Cấp role cho nhóm admin SSHTrust, không cấp rộng hơn.** Groups > `sshtrust` > `admins` > Role mapping > Assign role > lọc theo clients > `realm-management` > chọn **`manage-clients`** và **`view-users`**, không gì khác (không `realm-admin`, `manage-users`, `manage-realm`; không gán vào role mặc định của realm hay cho từng người ngoài nhóm). Trong Keycloak hai role này đã gồm quyền xem/liệt kê cần thiết (`view-users` kéo theo `query-users`, `query-groups`). Phạm vi thực tế = thành viên nhóm `admin_group`. Đây là quyền của người dùng; token chỉ mang role khi bước 2 cho phép.
+2. **Giới hạn role trong token từng client (scope mapping, tắt "Full scope allowed").** Với **cả hai** client admin: Clients > client > Client scopes > `<client>-dedicated` > Scope: **tắt "Full scope allowed"**, rồi Assign role của `realm-management` theo bảng: `sshtrust-admin` chỉ **`view-users`**; `sshtrust-admin-elevated` **`manage-clients`** và **`view-users`**. Client phải có client scope mặc định `roles` (mapper "client roles"). Token khi đó chỉ mang các role đó (giao với role người dùng có). Client nâng quyền: Access Token Lifespan ngắn (Advanced > Advanced settings, dev 300 giây), không gán `offline_access`, không bật Direct access grants/Implicit. **Mọi client khác có audience `sshtrust-ca`** (ví dụ `sshtrust-client` CLI, client node, app iOS) đặt "Full scope allowed" **tắt** và **không** gán scope mapping `realm-management`. Bật "Full scope allowed" ở client portal làm sụp đổ thiết kế (token mang mọi role của user, kể cả `manage-clients`). Người không thuộc nhóm đăng nhập được nhưng token không có role, nên Keycloak trả 403.
+3. **Claim `auth_time` trong access token của cả hai client.** Từ Keycloak 25 claim này do client scope `basic` (mapper "auth time") cung cấp; hai client phải có `basic` trong default client scopes. Keycloak cũ hơn (theo hiểu biết, chưa kiểm chứng) luôn đặt sẵn `auth_time`. Chỉ có khi đăng nhập bằng Authorization Code (portal dùng PKCE); luồng `password` (direct grant) không có `auth_time`.
+4. **Redirect URI của client nâng quyền thu hẹp đúng trang popup, không `/*`:** chỉ `<origin>/auth/popup-callback` cho từng origin portal (dev `http://localhost:5173/auth/popup-callback`, `http://localhost:5174/auth/popup-callback`; prod thêm `<ADMIN_PUBLIC_URL>/auth/popup-callback`). Web origins như client portal. Client thường (`sshtrust-admin`) vẫn dùng `<origin>/*` hoặc đường dẫn `/auth/callback` của nó.
+5. **BẮT BUỘC cho prod: client nâng quyền KHÔNG được lấy token bằng SSO ngầm** (xem mục ngay dưới). Thiếu điều kiện này thì client nâng quyền gần như vô nghĩa (rủi ro M-A).
+
+#### Cấu hình bắt buộc cho client nâng quyền: luồng đăng nhập không có bước Cookie (M-A)
+
+Vấn đề: mặc định flow `browser` của Keycloak có bước **Cookie** (SSO). Script chạy trong trang portal (XSS) hay extension trình duyệt tự gọi `/auth?client_id=sshtrust-admin-elevated&prompt=none` (PKCE tự tạo, redirect tới trang popup hợp lệ) sẽ nhận code, đổi ra token có `manage-clients` **mà không cần nhập lại mật khẩu**; Keycloak Admin API không xét `auth_time` nên gọi thẳng Keycloak vẫn được. Cách chặn: gán cho riêng client nâng quyền một flow đăng nhập **không có Cookie**, nên SSO hiện có không đủ và phải nhập lại mật khẩu (và OTP nếu đã cấu hình) mỗi lần:
+
+1. **Flow `browser-reauth` cho client nâng quyền.** Authentication > Flows > Duplicate flow `browser` thành `browser-reauth`, rồi **xóa** các bước `Cookie`, `Kerberos` và `Identity Provider Redirector` (và `Organization` nếu có); giữ subflow `forms` với `Username Password Form` **Required** và `Browser - Conditional OTP` **Conditional** (`Condition - user configured` Required + `OTP Form` Required). Rồi Clients > `sshtrust-admin-elevated` > Advanced > Authentication flow overrides > **Browser Flow = `browser-reauth`**. Flow `browser` chung của realm giữ nguyên (client portal thường vẫn SSO ngầm bình thường). Cần MFA mạnh hơn OTP (WebAuthn) thì thay bước OTP bằng bước tương ứng trong flow này.
+2. **Không cấp refresh token cho client nâng quyền:** Advanced > OpenID Connect Compatibility Modes > **Use refresh tokens = Off** (attribute `use.refresh.tokens=false`); thêm `client.session.idle.timeout`/`client.session.max.lifespan` ngắn (dev 300 giây) để phiên client này hết nhanh. Token chỉ sống `access.token.lifespan` rồi lấy lại bằng đăng nhập mới.
+3. **Redirect URI hẹp** như điều kiện 4 ở trên.
+
+Realm mẫu `deploy/keycloak/evg-dev-realm.json` đã có đủ: flow `browser-reauth` (+ `browser-reauth forms`, `browser-reauth Conditional OTP`) gán qua `authenticationFlowBindingOverrides.browser` (phải là **id** của flow, nên flow có id cố định `5b1f7d3e-8c6a-4f0e-9a2d-3e7c1b0a4d55`), `use.refresh.tokens=false`, `client.session.*` 300 giây, redirect URI hẹp. Vì Keycloak import `authenticationFlows` thì **không tự thêm các flow mặc định**, file chứa luôn bản sao các flow mặc định của Keycloak 26.0 (`browser`, `direct grant`, `registration`, `reset credentials`, ...); nâng phiên bản Keycloak thì tạo lại bản sao này (partial-export) nếu flow mặc định đổi.
+
+**Cách kiểm tra (làm trên prod sau mỗi lần đổi realm):** đăng nhập portal bình thường (có SSO cookie), rồi trong CÙNG trình duyệt mở URL (thay `<sso>`, `<realm>`, `<origin>`; `code_challenge` là chuỗi bất kỳ 43 ký tự `A-Za-z0-9-_`):
+
+```
+https://<sso>/realms/<realm>/protocol/openid-connect/auth?client_id=sshtrust-admin-elevated&response_type=code&scope=openid&redirect_uri=<origin>/auth/popup-callback&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256&state=x&prompt=none
 ```
 
-   (Nếu CA chạy bằng user không phải root, đặt chủ file là user đó, vẫn 0600; hoặc dùng Secret của Kubernetes/Docker secret mount.) CA đọc lại file mỗi lần lấy token, nên xoay secret chỉ cần ghi đè file.
-5. Trong cấu hình CA (xem `configs/ca.prod.example.yaml`), bỏ comment:
+Kết quả đúng: bị chuyển hướng về `<origin>/auth/popup-callback?error=login_required&...` (**không có `code=`**). Có `code=` nghĩa là client nâng quyền vẫn dùng được SSO: cấu hình SAI, không đưa prod. Đối chứng (chứng tỏ cookie còn hợp lệ): cùng URL với `client_id=sshtrust-admin` và `redirect_uri=<origin>/auth/callback` phải trả `code=`. Bỏ `&prompt=none` thì client nâng quyền phải hiện form đăng nhập (không tự đăng nhập).
+
+Audience: token của admin vẫn có `aud` `sshtrust-ca` (mapper audience trên cả hai client) để CA chấp nhận; Keycloak tự thêm `realm-management` vào `aud` vì có role của client đó trong token (audience resolve). CA không cần và không dùng audience này.
+
+Trong cấu hình CA (xem `configs/ca.prod.example.yaml`):
 
 ```yaml
 keycloak:
-  provisioner:
-    client_id: "sshtrust-provisioner"
-    client_secret_file: /etc/sshtrust/keycloak-provisioner.secret
+  admin_api: true
+  admin_portal_client: "sshtrust-admin"
+  admin_elevated_client: "sshtrust-admin-elevated"
+admin_reauth_max_age: 5m
 ```
 
-   Cần cả hai khóa (hoặc bỏ cả hai để tắt), `client_secret_file` là đường dẫn tuyệt đối, `keycloak.issuer` phải là https. `${ENV}` được mở rộng trong hai khóa này.
+Dev: đặt `ADMIN_API=true` trong `.env`, tùy chọn `ADMIN_REAUTH_MAX_AGE=5m`, `ADMIN_CLIENT_ID` (portal thường, mặc định `sshtrust-admin`) và `ADMIN_ELEVATED_CLIENT_ID` (mặc định `sshtrust-admin-elevated`). `make up` ghi `admin_api`, `admin_portal_client` (= `ADMIN_CLIENT_ID`), `admin_elevated_client` (= `ADMIN_ELEVATED_CLIENT_ID`) dưới `keycloak:` và `admin_reauth_max_age` vào `deploy/.generated/ca.yaml`; `make real-config` dừng với thông báo tiếng Việt nếu hai giá trị trùng nhau hoặc sai định dạng (`^[A-Za-z0-9._-]{1,100}$`). Compose truyền `VITE_OIDC_ELEVATED_CLIENT_ID` (= `ADMIN_ELEVATED_CLIENT_ID`) vào bundle portal. Realm mẫu `deploy/keycloak/evg-dev-realm.json` đã cấu hình đúng như trên: nhóm `/sshtrust/admins` giữ hai role, `sshtrust-admin` chỉ scope mapping `view-users`, `sshtrust-admin-elevated` mang `manage-clients` + `view-users`, mọi client khác `fullScopeAllowed=false`. `.env` còn `PROVISIONER_*` / `DIRECTORY_*` thì `make up` dừng với hướng dẫn chuyển đổi.
 
-### Lưu ý bảo mật
+**Dọn bản cũ (dev):** xóa tay file `deploy/dev-secrets/keycloak-provisioner.secret` và `deploy/dev-secrets/keycloak-directory.secret` (không còn dùng; `make real-config` cảnh báo nếu còn), và xóa client `sshtrust-provisioner` / `sshtrust-directory` (cùng service account) trên Keycloak dev nếu còn. Realm đã import từ bản trước **không tự cập nhật**: import lại realm mẫu (xóa realm `evg-dev` rồi import, hoặc `make down` rồi `up` với Keycloak dev có import), hoặc sửa tay theo bước 2 và 5 (bỏ `manage-clients` khỏi `sshtrust-admin`, tạo `sshtrust-admin-elevated` kèm flow `browser-reauth`, tắt full scope ở `sshtrust-client`).
 
-- `manage-clients` **rộng**: có thể sửa/xóa BẤT KỲ client nào trong realm (đổi redirect URI, secret, bật flow...). Ai chiếm được secret provisioner hoặc CA là chiếm được quyền đó. Khuyến nghị: đặt SSHTrust trong **realm riêng**, hoặc dùng Keycloak **fine-grained admin permissions** để giới hạn client provisioner vào các client do SSHTrust tạo; bật và theo dõi **admin events** của realm (CREATE/UPDATE/DELETE trên CLIENT).
-- Reverse proxy/WAF/log tập trung **không được ghi response body** của `POST /v1/admin/servers` (chứa secret client một lần). Không bật access log kèm body cho đường dẫn này.
-- Secret provisioner không để trong repo, compose hay biến môi trường prod; chỉ ở file 0600.
+**Nâng cấp từ bản cũ:** (1) xóa `PROVISIONER_*`/`DIRECTORY_*` khỏi `.env` hoặc `keycloak.provisioner`/`keycloak.directory` khỏi cấu hình CA, đặt `admin_api: true` cùng `admin_portal_client` và `admin_elevated_client`; (2) làm 5 bước trên (**bắt buộc gỡ `manage-clients` khỏi token của client portal thường** nếu trước đó đã gán, và **gán flow `browser-reauth` cho client nâng quyền** rồi chạy phép kiểm tra `prompt=none`); (3) trên Keycloak xóa client `sshtrust-provisioner`/`sshtrust-directory` (và service account của chúng) cùng các file secret tương ứng; (4) admin đăng xuất rồi đăng nhập lại portal để token mới có đúng role và `auth_time`; (5) áp migration `migrations/0007_install_session_secret.sql` (thêm cột ciphertext cho phiên cài) và tạo phiên cài mới sau khi nâng cấp: bản này không xoay secret khi tạo phiên nên node đang chạy không bị ảnh hưởng, còn link `/i/` tạo bằng bản cũ (secret đã xoay lúc tạo, không có ciphertext) nên bỏ và thay bằng link mới.
+
+### Hệ quả bảo mật
+
+- **Quyền `manage-clients` gắn với tài khoản người và chỉ nằm trong token nâng quyền ngắn hạn**, không còn trong một secret dùng chung trên CA và không còn trong token portal thường: lộ CA, file cấu hình hay token portal thường không cho sửa client Keycloak; mọi thao tác trong Keycloak admin events mang danh tính admin thật; quyền bị thu hồi khi gỡ người đó khỏi nhóm (token còn sống tối đa `access.token.lifespan`, dev 300 giây) và thao tác nguy hiểm còn đòi đăng nhập lại có MFA (nếu realm bật).
+- **Token nâng quyền không lấy được bằng SSO ngầm (M-A):** nhờ flow `browser-reauth` (không có bước Cookie), XSS/extension gọi `prompt=none` cho client nâng quyền chỉ nhận `login_required`; muốn token `manage-clients` phải nhập mật khẩu (và OTP). Đây là **yêu cầu bắt buộc** cho prod, kiểm bằng phép thử `prompt=none` ở trên. Kẻ chiếm được trang portal vẫn có thể bắt người dùng nhập mật khẩu trong popup giả (phishing trong trang); CSP và popup chỉ mở tới origin Keycloak giảm rủi ro đó nhưng không loại bỏ.
+- **Vẫn rộng trong cửa sổ token nâng quyền:** `manage-clients` cho phép sửa/xóa BẤT KỲ client nào trong realm (đổi redirect URI, secret, bật flow...), và `view-users` đọc được danh sách người dùng của cả realm. Kẻ có token nâng quyền còn sống (tối đa `access.token.lifespan`) gọi thẳng Keycloak được, **không qua CA** nên không bị `auth_time`/azp của CA chặn. Khuyến nghị: đặt SSHTrust trong **realm riêng**, hoặc dùng Keycloak **fine-grained admin permissions** để giới hạn nhóm admin vào các client do SSHTrust tạo; bật và theo dõi **admin events** (CREATE/UPDATE/DELETE trên CLIENT).
+- **Rủi ro H1 còn lại nếu Keycloak prod không ràng buộc scope:** thiết kế dựa vào hai điều kiện ở Keycloak (scope mapping của client portal thường không có `manage-clients`; "Full scope allowed" tắt ở mọi client có audience `sshtrust-ca`). CA không kiểm được cấu hình Keycloak; nếu prod để "Full scope allowed" bật hoặc gán `manage-clients` cho client thường, token thường lại mang `manage-clients` và quay về trạng thái bị chặn phát hành. Hãy kiểm sau mỗi lần đổi realm (giải mã access token của client thường: `resource_access.realm-management.roles` không được có `manage-clients`).
+- **Portal (XSS):** token nằm trong trình duyệt của admin; XSS trên portal lấy được token thường và, nếu admin đang trong cửa sổ nâng quyền, cả token nâng quyền. Giảm thiểu: serve portal với **CSP chặt** (`default-src 'self'`, không `unsafe-inline`/`unsafe-eval` cho script, `connect-src` chỉ CA và Keycloak, `frame-ancestors 'none'`), không nhúng script bên thứ ba, giữ token nâng quyền trong bộ nhớ (không `localStorage`) và bỏ ngay sau thao tác, giữ `access.token.lifespan` của client nâng quyền ngắn, không dùng chung origin với ứng dụng khác. Cấu hình nginx mẫu hiện chỉ đặt `X-Frame-Options`, `Referrer-Policy`, `X-Content-Type-Options`; **chưa có CSP** (việc dở).
+- **Phiên cài không xoay secret:** lộ link `/i/` trong cửa sổ 15 phút làm lộ secret đang dùng của node (không phải secret dùng một lần), nhưng DB của CA chỉ giữ hash + ciphertext nên đọc DB không đủ để lấy secret (cần thêm install token). Xoay secret chỉ qua `rotate-secret`, nằm trong danh sách thao tác đòi token nâng quyền + đăng nhập lại. Link `/i/` đã dán vào chat/ticket phải coi là lộ (unfurler gọi GET).
+- Reverse proxy/WAF/log tập trung **không được ghi response body** của `POST /v1/admin/servers` (chứa secret client một lần), của `/i/*` (chứa secret node) và của endpoint tìm người dùng (chứa thông tin người dùng).
+- CA giới hạn thêm phía mình: tìm người dùng tối thiểu 2 ký tự, tối đa 20 kết quả, 60 lần/phút cho mỗi admin. Đây là giảm thiểu, không thay thế việc giới hạn quyền ở Keycloak.
 
 ### Khi lỗi và ranh giới
 
 - Client ID đã tồn tại trong Keycloak: CA trả **409** và **không bao giờ** nhận (adopt) client có sẵn; chọn `node_client` khác, hoặc tạo server không provision và dùng client tự tạo.
 - Xóa server chỉ xóa client do SSHTrust tạo, nhận biết bằng attribute `sshtrust_server_id` khớp server; client tạo tay không bị xóa.
-- Đổi hoặc xóa `node_client` của server (PUT): CA xóa client cũ nếu nó do SSHTrust tạo cho chính server này (không bao giờ xóa client tạo tay); client mới không tự tạo, phải tự tạo. Keycloak lỗi thì client cũ còn hiệu lực cho tới khi xóa tay (response có `old_node_client_note`). File secret provisioner có quyền group/other chỉ bị cảnh báo, hãy để 0600. Token service account bị từ chối ở endpoint người dùng/admin (403). Provisioning bị từ chối nếu `node_client` trùng `client` của rule `policy.hosts` chưa ghim `subject`.
-- Keycloak/provisioner lỗi: thao tác trả lỗi, không ảnh hưởng node đang chạy (node chỉ dùng client riêng của nó).
-- Dev: `PROVISIONER_CLIENT_ID` và `PROVISIONER_CLIENT_SECRET` trong `.env` (cả hai hoặc bỏ trống cả hai); `make up` ghi `deploy/dev-secrets/keycloak-provisioner.secret` và thêm `keycloak.provisioner` vào `ca.yaml` sinh ra. Realm mẫu `deploy/keycloak/evg-dev-realm.json` không chứa client này (không đặt secret cứng); tạo tay theo các bước trên.
+- Đổi hoặc xóa `node_client` của server (PUT): CA xóa client cũ nếu nó do SSHTrust tạo cho chính server này (không bao giờ xóa client tạo tay); client mới không tự tạo, phải tự tạo. Keycloak lỗi thì client cũ còn hiệu lực cho tới khi xóa tay (response có `old_node_client_note`).
+- Token thiếu role (admin chưa vào nhóm, hoặc token cũ trước khi cấp role): Keycloak trả 403, CA báo lỗi `keycloak_forbidden`; đăng nhập lại portal. Token thường dùng cho thao tác nguy hiểm, hoặc quá `admin_reauth_max_age`: 401 `reauth_required`, đăng nhập lại bằng client nâng quyền. Không có `auth_time`: 403 `auth_time_missing`.
+- Keycloak không phản hồi: thao tác lỗi, tạo grant user bị từ chối (fail-closed); không ảnh hưởng node đang chạy (node chỉ dùng client riêng của nó).
 
-## Thư mục người dùng Keycloak (tùy chọn)
+**Mức kiểm chứng:** trên Keycloak 26.0 (container dev tạm, import `evg-dev-realm.json`, đăng nhập Authorization Code + PKCE S256 bằng user `kien`, gọi thẳng Admin API):
 
-Mặc định **TẮT**. Khi bật `keycloak.directory`, admin portal tìm người dùng Keycloak khi thêm quyền (grant), và `POST /v1/admin/grants` cho subject kiểu user kiểm tra `username` có tồn tại (và đang bật) trên Keycloak trước khi tạo grant. Keycloak lỗi thì CA từ chối (fail-closed, 502), không tạo grant. Tắt thì CA chỉ kiểm tra định dạng username như trước.
+| Token của client | `resource_access.realm-management` | Tạo / đọc secret / xoay / xóa client | Tìm user | Tạo user |
+| --- | --- | --- | --- | --- |
+| `sshtrust-admin` (portal thường) | `view-users`, `query-users`, `query-groups` | **403** (tạo), **403** (đọc secret, xoay) | 200 | 403 |
+| `sshtrust-admin-elevated` | thêm `manage-clients` | 201 / 200 / 200 / 204 | 200 | 403 |
+| `sshtrust-client` (CLI) | không có | **403** | 403 | không thử |
 
-CA chỉ gọi hai endpoint Keycloak Admin API: `GET /admin/realms/<realm>/users?search=...` (tìm) và `GET /admin/realms/<realm>/users?username=...&exact=true` (kiểm tra khi tạo grant).
+Cả ba token có `auth_time` và `exp - iat` = 300 giây; hai token admin có `aud` = `[sshtrust-ca, realm-management]`, token CLI chỉ `sshtrust-ca`. Kết luận then chốt: **Keycloak Admin API kiểm role trong token chứ không phải role của user**, nên user thuộc nhóm có `manage-clients` mà token client thường không mang role đó vẫn bị 403 (nếu hành vi này khác ở bản Keycloak của bạn, thiết kế mất tác dụng; phương án thay thế: nhóm admin tách `/sshtrust/admins-elevated` chỉ có quyền `manage-clients` hoặc fine-grained admin permissions). Kiểm chứng riêng cho M-A (Keycloak 26.0 tạm, import đúng `evg-dev-realm.json` với flow `browser-reauth`), trong cùng một trình duyệt giả lập có SSO cookie hợp lệ từ đăng nhập `sshtrust-admin`:
 
-**Khác với provisioner:** `keycloak.provisioner` (manage-clients, tạo/xóa client của node) và `keycloak.directory` (view-users, chỉ đọc danh sách người dùng) là hai client, hai secret, hai file **riêng**. CA từ chối khởi động nếu `directory.client_id` trùng `keycloak.audience` hoặc `provisioner.client_id`, hoặc hai `client_secret_file` trùng nhau. Không dùng provisioner (quá rộng) hay `sshtrust-ca` cho việc tra cứu.
+| Phép thử | Kết quả |
+| --- | --- |
+| Đối chứng: `prompt=none` cho `sshtrust-admin` | 302 kèm `code` (cookie hợp lệ) |
+| `prompt=none` cho `sshtrust-admin-elevated`, redirect `/auth/popup-callback` | 302 `error=login_required`, **không có code** |
+| `/auth` (không prompt) cho client nâng quyền khi đã có SSO | hiện form đăng nhập |
+| Đăng nhập nhập mật khẩu cho client nâng quyền (redirect popup) | token có `manage-clients`, **không có refresh token**, `exp - iat` = 300, tạo client 201, xóa 204 |
+| Client nâng quyền với redirect `/cb` (không liệt kê) | 400 (bị từ chối) |
+| Client nâng quyền với `http://localhost:5173/auth/popup-callback` | đăng nhập thành công |
+| Token portal thường tạo client / tìm user | 403 / 200 |
 
-### Thiết lập client directory trong Keycloak
-
-1. Realm (realm của `keycloak.issuer`) > Clients > Create client: Client ID `sshtrust-directory` (khác `keycloak.audience` và client provisioner), **Client authentication = On** (confidential).
-2. Authentication flow: chỉ bật **Service accounts roles**; tắt Standard flow, Direct access grants, Implicit flow.
-3. Tab Service accounts roles > Assign role > lọc theo clients > `realm-management` > chọn **`view-users`** và không gì khác (không `manage-users`, `manage-clients`, `realm-admin`). Trong Keycloak `view-users` đã gồm `query-users`; nếu bản Keycloak của bạn trả 403 ở `GET /users?search=` thì kiểm tra lại role đã gán cho đúng service account (đừng nâng lên `manage-users`).
-4. Tab Credentials: sao chép Client secret vào file riêng, quyền 0600, rồi mount vào container/pod CA:
-
-```sh
-install -m 0600 -o root -g root /dev/null /etc/sshtrust/keycloak-directory.secret
-printf '%s' '<secret>' > /etc/sshtrust/keycloak-directory.secret
-```
-
-   (CA chạy bằng user không phải root thì đặt chủ file là user đó, vẫn 0600; hoặc dùng Secret của Kubernetes/Docker secret mount.) CA đọc lại file mỗi lần lấy token, nên xoay secret chỉ cần ghi đè file.
-5. Trong cấu hình CA (xem `configs/ca.prod.example.yaml`), bỏ comment:
-
-```yaml
-keycloak:
-  directory:
-    client_id: "sshtrust-directory"
-    client_secret_file: /etc/sshtrust/keycloak-directory.secret
-```
-
-   Cần cả hai khóa (hoặc bỏ cả hai để tắt), `client_secret_file` là đường dẫn tuyệt đối, `keycloak.issuer` phải là https (http chỉ với loopback). `${ENV}` được mở rộng trong hai khóa này. Khởi động lại CA để áp dụng.
-6. Kiểm tra: mở admin portal > thêm quyền cho user > gõ ≥2 ký tự, danh sách gợi ý hiện ra; thử grant cho username không tồn tại phải bị từ chối.
-
-**Tắt:** xóa (hoặc comment) khối `keycloak.directory`, khởi động lại CA; có thể xóa client `sshtrust-directory` và file secret trên Keycloak/server.
-
-### Rủi ro và giới hạn
-
-- `view-users` cho phép **liệt kê và đọc thông tin người dùng của cả realm** (username, email, tên...). Ai chiếm được secret directory hoặc CA là đọc được danh sách đó. Khuyến nghị: đặt SSHTrust trong **realm riêng**, secret chỉ ở file 0600, theo dõi log đăng nhập của service account này trên Keycloak.
-- Phía CA đã giới hạn: từ khóa tìm kiếm tối thiểu 2 ký tự, tối đa 20 kết quả, 60 lần/phút cho mỗi admin; chỉ admin (nhóm `admin_group`) gọi được. Đây là giảm thiểu phía CA, không thay thế việc giới hạn quyền ở Keycloak.
-- Reverse proxy/log tập trung không nên ghi response body của endpoint tìm người dùng của admin (chứa thông tin người dùng).
-- Keycloak không phản hồi hoặc client directory bị từ chối: tìm kiếm trả lỗi và tạo grant user bị từ chối; không ảnh hưởng node, chứng chỉ đã cấp hay grant đã có.
-
-**Mức kiểm chứng:** các bước và danh sách role ở trên **đọc từ mã** (`internal/config`, `internal/keycloakadmin`, fake Keycloak trong `kctest`) và từ hành vi Keycloak đã biết, **chưa kiểm chứng trên Keycloak thật**; chưa chạy `make up` với Docker cho tính năng này.
-
-**Dev:** `DIRECTORY_CLIENT_ID` và `DIRECTORY_CLIENT_SECRET` trong `.env` (cả hai hoặc bỏ trống cả hai; secret phải khác `PROVISIONER_CLIENT_SECRET`, id khác `PROVISIONER_CLIENT_ID` và `CA_AUDIENCE`); `make up` ghi `deploy/dev-secrets/keycloak-directory.secret` (0600, bị `.gitignore`) và thêm `keycloak.directory` vào `deploy/.generated/ca.yaml` (thư mục `deploy/dev-secrets` đã được mount vào CA ở `/secrets`). Realm mẫu `deploy/keycloak/evg-dev-realm.json` có sẵn client `sshtrust-directory` và service account chỉ với `view-users` nhưng **không có secret**: sau khi import, lấy secret ở tab Credentials rồi đặt vào `.env`.
+Realm khởi động bình thường với flow tùy biến (import cần `id` cố định cho flow). **Chưa kiểm chứng:** `prompt=login`, nhánh OTP (realm dev không bật MFA/OTP; user `kien` không có OTP nên nhánh Conditional bị bỏ qua), và popup thật trong trình duyệt (chỉ giả lập bằng HTTP). **Chưa kiểm chứng:** Keycloak thật của bạn (phiên bản, fine-grained permissions, MFA), và việc Admin API có chấp nhận token khi bỏ `realm-management` khỏi `aud` hay không (không thử).
 
 ## Quyền file
 
