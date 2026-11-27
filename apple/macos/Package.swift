@@ -8,6 +8,8 @@ let package = Package(
     products: [
         .executable(name: "SSHTrust", targets: ["SSHTrust"]),
         .library(name: "SSHTrustMacCore", targets: ["SSHTrustMacCore"]),
+        // Binary phụ cho CLI Go (khóa Secure Enclave qua stdin/stdout). Dựng bằng build-helper.sh.
+        .executable(name: "sshtrust-se", targets: ["sshtrust-se"]),
     ],
     dependencies: [
         .package(path: "../SSHTrustKit"),
@@ -19,9 +21,25 @@ let package = Package(
             dependencies: [.product(name: "SSHTrustKit", package: "SSHTrustKit")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Lõi của sshtrust-se (tách khỏi main.swift để test được); chỉ phụ thuộc SSHTrustKit.
+        .target(
+            name: "SSHTrustSEHelper",
+            dependencies: [.product(name: "SSHTrustKit", package: "SSHTrustKit")],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .executableTarget(
+            name: "sshtrust-se",
+            dependencies: ["SSHTrustSEHelper", .product(name: "SSHTrustKit", package: "SSHTrustKit")],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .executableTarget(
             name: "SSHTrust",
             dependencies: ["SSHTrustMacCore", .product(name: "SSHTrustKit", package: "SSHTrustKit")],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "SSHTrustSEHelperTests",
+            dependencies: ["SSHTrustSEHelper", .product(name: "SSHTrustKit", package: "SSHTrustKit")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

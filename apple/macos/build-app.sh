@@ -10,6 +10,9 @@ APP="build/SSHTrust.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SSHTrust"
+# Binary phụ cho CLI Go: luôn bản release đã ký (kể cả khi app dựng debug) vì bản debug có cờ tắt xác thực.
+./build-helper.sh >/dev/null
+cp build/sshtrust-se "$APP/Contents/MacOS/sshtrust-se"
 cp Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # Ad-hoc (-): đủ để chạy nội bộ trên máy này. Chưa có Developer ID nên không có Secure Enclave/notarize.
