@@ -4,6 +4,7 @@ import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { serverUpdateIsDangerous } from '../lib/dangerous';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
+import { ENVS, ENV_CHANGE_NOTE, ENV_INFO } from '../lib/envInfo';
 import { suggestNodeClient, validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
 import { ShownErrorBox } from './ElevateAction';
 import { Alert, Check, Field, Modal, ctl } from './ui';
@@ -123,17 +124,27 @@ export function ServerForm({ server, onClose }: Props) {
               </Field>
               <Field label="Môi trường" className="col-6 col-sm-3 col-md-3">
                 <select className="form-select" value={v.env} onChange={(e) => set('env', e.target.value as Env)}>
-                  <option value="dev">dev</option>
-                  <option value="staging">staging</option>
-                  <option value="prod">prod</option>
+                  {ENVS.map((e) => (
+                    <option key={e} value={e}>
+                      {e}
+                    </option>
+                  ))}
                 </select>
               </Field>
             </div>
-            {v.env === 'prod' && (
-              <Alert kind="warn">
-                Môi trường prod: mọi quyền vào server này đều nhạy cảm (step-up MFA, cert TTL ngắn, bắt buộc khóa phần cứng).
-              </Alert>
-            )}
+            <Alert kind={ENV_INFO[v.env].sensitive ? 'warn' : 'info'}>
+              <strong>{ENV_INFO[v.env].title}</strong>
+              <ul className="mb-0 mt-1 ps-3">
+                {ENV_INFO[v.env].rules.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+              <div className="small text-secondary mt-2">
+                Môi trường là thuộc tính của từng server, lưu trong CA và chỉ đổi ở form này (hoặc <code>PUT /v1/admin/servers/{'{id}'}</code>); ngưỡng TTL
+                và mức MFA đặt trong cấu hình CA (<code>policy</code>).
+              </div>
+            </Alert>
+            {!creating && v.env !== server.env && <Alert kind="warn">{ENV_CHANGE_NOTE}</Alert>}
             <Field label="Mô tả" error={errors.description}>
               <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
             </Field>
