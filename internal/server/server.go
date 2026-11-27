@@ -509,9 +509,66 @@ func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	detail := map[string]any{"previous_status": d.Status}
+	// The device is already active: a lookup failure must not turn the
+	// approval into an error, but the audit says the grants were not shown.
+	if err := s.deviceGrantSummary(r.Context(), d.ID, detail); err != nil {
+		s.Log.Error("approve: device grant lookup failed", "device_id", d.ID, "err", err)
+		detail["device_grants_error"] = "lookup failed"
+	}
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceApprove, TargetType: "device", TargetID: d.ID, DeviceID: d.ID,
-		User: d.OwnerUsername, UserSub: d.OwnerSub, Detail: map[string]any{"previous_status": d.Status}})
+		User: d.OwnerUsername, UserSub: d.OwnerSub, Detail: detail})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxApproveGrantPrincipals caps device_grant_principals in the
+// device.approve audit detail.
+const maxApproveGrantPrincipals = 20
+
+// deviceGrantSummary records in detail which device grants become effective
+// now that deviceID is active (security review L1): device_grants = number of
+// grants with subject_type device on deviceID not expired at s.Now(), and
+// device_grant_principals = their sorted "<server>:<account>" principals, at
+// most maxApproveGrantPrincipals, with device_grant_principals_truncated.
+// Written even when zero so the audit shows the check happened. Grant IDs,
+// reasons and creators are left out (GET /v1/admin/grants has them). Two
+// queries (grants of the device, server names), no per-grant lookup. It is
+// a snapshot just after the transition, not part of it.
+func (s *Server) deviceGrantSummary(ctx context.Context, deviceID string, detail map[string]any) error {
+	gs, err := s.Store.ListGrants(ctx, registry.GrantFilter{SubjectType: registry.SubjectDevice, Subject: deviceID})
+	if err != nil {
+		return err
+	}
+	now := s.Now()
+	var active []*registry.Grant
+	for _, g := range gs {
+		if g.SubjectType == registry.SubjectDevice && g.Subject == deviceID && g.ActiveAt(now) {
+			active = append(active, g)
+		}
+	}
+	principals := []string{}
+	if len(active) > 0 {
+		names, err := s.serverNames(ctx)
+		if err != nil {
+			return err
+		}
+		for _, g := range active {
+			name := names[g.ServerID]
+			if name == "" {
+				name = g.ServerID // server deleted concurrently (its grants go with it)
+			}
+			principals = append(principals, api.ServerPrincipal(name, g.Account))
+		}
+		slices.Sort(principals)
+	}
+	truncated := len(principals) > maxApproveGrantPrincipals
+	if truncated {
+		principals = principals[:maxApproveGrantPrincipals]
+	}
+	detail["device_grants"] = len(active)
+	detail["device_grant_principals"] = principals
+	detail["device_grant_principals_truncated"] = truncated
+	return nil
 }
 
 // revokeUser revokes every device and certificate of a user (e.g. when the

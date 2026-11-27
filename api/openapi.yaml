@@ -765,6 +765,10 @@ paths:
       description: >
         Chỉ pending → active, nguyên tử: thiết bị đã active hoặc đã bị thu hồi ⇒ 409 (một lần duyệt muộn không bao giờ
         mở lại thiết bị đã thu hồi). Thao tác nguy hiểm: cần đăng nhập gần đây (và token client nâng quyền nếu cấu hình).
+        Grant cấp riêng cho thiết bị (subject_type=device) có hiệu lực ngay khi duyệt, nên audit `device.approve` ghi
+        `detail.device_grants` (số grant thiết bị chưa hết hạn), `device_grant_principals` (tối đa 20 principal
+        `<server>:<account>`, đã sắp xếp) và `device_grant_principals_truncated`, kể cả khi bằng 0; tra cứu lỗi thì
+        `device_grants_error` (việc duyệt vẫn thành công). Portal tra trước qua `GET /v1/admin/grants?subject_type=device&subject=<id>`.
       security: [{ keycloak: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
