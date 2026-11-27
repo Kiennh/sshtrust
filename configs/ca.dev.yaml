@@ -2,7 +2,8 @@
 listen: ":8443"
 
 keycloak:
-  # keycloak.admin_api KHÔNG khai ở đây: `make real-config` chèn vào deploy/.generated/ca.yaml khi .env đặt
+  # keycloak.admin_portal_client KHÔNG khai ở đây: `make real-config` LUÔN chèn vào deploy/.generated/ca.yaml
+  # (= ADMIN_CLIENT_ID, bắt buộc ở mọi cấu hình). keycloak.admin_api / admin_elevated_client chỉ được chèn khi .env đặt
   # ADMIN_API=true (xem .env.example). keycloak.provisioner / keycloak.directory không còn được hỗ trợ.
   issuer: "http://keycloak:8080/realms/evg-dev"   # prod: realm công ty (xem configs/ca.prod.example.yaml)
   audience: "sshtrust-ca"

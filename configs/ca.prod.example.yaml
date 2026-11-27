@@ -13,15 +13,17 @@ keycloak:
   #     tài khoản admin cần role realm-management/manage-clients;
   #   - thư mục người dùng: tìm người dùng khi thêm quyền, và CA TỪ CHỐI grant cho username không có hoặc
   #     bị vô hiệu hóa trên Keycloak (Keycloak lỗi ⇒ 502, không tạo grant): cần realm-management/view-users.
-  # Tách quyền (bắt buộc khi admin_api: true): hai client Keycloak khác nhau, đều khác audience.
-  #   admin_portal_client: client thường của admin portal; token chỉ mang realm-management/view-users.
-  #     Khi đặt, mọi /v1/admin/* chỉ nhận token có azp là client này hoặc client nâng quyền (token CLI bị 403).
-  #   admin_elevated_client: client "nâng quyền", token ngắn hạn mang manage-clients, chỉ lấy qua đăng nhập lại.
-  #     Khi đặt, thao tác nguy hiểm đòi azp = client này VÀ auth_time gần đây (thiếu ⇒ 401 reauth_required, elevated=true).
+  # Client admin (khác audience):
+  #   admin_portal_client: BẮT BUỘC ở mọi cấu hình (kể cả admin_api tắt; thiếu ⇒ CA từ chối khởi động). Client thường
+  #     của admin portal; token chỉ mang realm-management/view-users. Mọi /v1/admin/* chỉ nhận token có azp là client
+  #     này hoặc client nâng quyền; token client CLI (sshtrust-client) luôn bị 403. Client phải tồn tại trên Keycloak.
+  #   admin_elevated_client: bắt buộc khi admin_api: true, phải khác admin_portal_client. Client "nâng quyền", token ngắn
+  #     hạn mang manage-clients, chỉ lấy qua đăng nhập lại. Thao tác nguy hiểm đòi azp = client này VÀ auth_time gần đây
+  #     (thiếu ⇒ 401 reauth_required, elevated=true).
   # Cả hai client phải đưa claim auth_time (client scope "basic") vào access token. Admin thiếu role ⇒ 403
   # keycloak_forbidden. issuer phải dùng https. Khóa cũ keycloak.provisioner / keycloak.directory ⇒ CA từ chối khởi động.
+  admin_portal_client: "sshtrust-admin"
   # admin_api: true
-  # admin_portal_client: "sshtrust-admin"
   # admin_elevated_client: "sshtrust-admin-elevated"
 
 database:

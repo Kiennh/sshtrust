@@ -77,11 +77,13 @@ migrate:
 	$(COMPOSE) up -d --wait postgres
 	$(COMPOSE) exec -T postgres sshtrust-migrate
 
-# Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). ADMIN_API=true thêm
-# keycloak.admin_api: true (CA gọi Keycloak Admin API bằng token của CHÍNH admin đang đăng nhập; không còn service
-# account provisioner/directory) cùng keycloak.admin_portal_client (= ADMIN_CLIENT_ID, portal thường) và
-# keycloak.admin_elevated_client (= ADMIN_ELEVATED_CLIENT_ID, client nâng quyền; hai giá trị phải khác nhau và
-# khớp regex ^[A-Za-z0-9._-]{1,100}$); ADMIN_REAUTH_MAX_AGE (vd 5m) đặt admin_reauth_max_age. PROVISIONER_* / DIRECTORY_*
+# Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). LUÔN ghi
+# keycloak.admin_portal_client (= ADMIN_CLIENT_ID, mặc định sshtrust-admin; CA từ chối khởi động nếu thiếu, và chỉ nhận
+# /v1/admin/* từ token của client này hoặc client nâng quyền; token client CLI luôn bị 403) kể cả khi ADMIN_API tắt;
+# giá trị phải khớp regex ^[A-Za-z0-9._-]{1,100}$. ADMIN_API=true thêm keycloak.admin_api: true (CA gọi Keycloak Admin
+# API bằng token của CHÍNH admin đang đăng nhập; không còn service account provisioner/directory) cùng
+# keycloak.admin_elevated_client (= ADMIN_ELEVATED_CLIENT_ID, client nâng quyền; phải khác ADMIN_CLIENT_ID và khớp cùng
+# regex); ADMIN_REAUTH_MAX_AGE (vd 5m) đặt admin_reauth_max_age. PROVISIONER_* / DIRECTORY_*
 # cũ trong .env bị TỪ CHỐI (không lặng lẽ bỏ qua). Mục `seed` (server/grant dev, đòi
 # seed.enabled: true) bị CẮT BỎ: với Keycloak thật không có dữ liệu mẫu dev; tạo server/grant qua API admin.
 real-config:
@@ -129,8 +131,8 @@ real-config:
 	  echo "$$reauth" | grep -q -E '^([0-9]+(ms|s|m|h))+$$' || { echo "ADMIN_REAUTH_MAX_AGE phải là khoảng thời gian Go, ví dụ 5m, 90s, 1h."; exit 1; }; \
 	fi; \
 	pc="$${ADMIN_CLIENT_ID:-sshtrust-admin}"; ec="$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}"; \
+	echo "$$pc" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_CLIENT_ID (client portal thường, luôn ghi vào keycloak.admin_portal_client) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự)."; exit 1; }; \
 	if [ "$$api" = true ]; then \
-	  echo "$$pc" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_CLIENT_ID (client portal thường) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự) khi ADMIN_API=true."; exit 1; }; \
 	  echo "$$ec" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_ELEVATED_CLIENT_ID (client nâng quyền) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự) khi ADMIN_API=true."; exit 1; }; \
 	  [ "$$pc" != "$$ec" ] || { echo "ADMIN_CLIENT_ID và ADMIN_ELEVATED_CLIENT_ID phải KHÁC nhau: client nâng quyền (manage-clients, token ngắn hạn) tách khỏi client portal thường."; exit 1; }; \
 	fi; \
@@ -152,7 +154,7 @@ real-config:
 	      /^  (admin_api|admin_portal_client|admin_elevated_client):/ { next } \
 	      reauth != "" && /^admin_reauth_max_age:/ { next } \
 	      { print } \
-	      /^  audience:/ && api == "true" { print "  admin_api: true"; print "  admin_portal_client: \"" pc "\""; print "  admin_elevated_client: \"" ec "\"" } \
+	      /^  audience:/ { print "  admin_portal_client: \"" pc "\""; if (api == "true") { print "  admin_api: true"; print "  admin_elevated_client: \"" ec "\"" } } \
 	      /^admin_group:/ && reauth != "" { print "admin_reauth_max_age: " reauth }' \
 	  > deploy/.generated/ca.yaml.tmp; \
 	if grep -q -E '^[[:space:]]*(seed:|servers:|grants:|enabled: true)' deploy/.generated/ca.yaml.tmp; then \
