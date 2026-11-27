@@ -225,3 +225,45 @@ func TestFindSSHErrorIsHelpful(t *testing.T) {
 		t.Fatalf("Windows hint should mention OpenSSH Client: %v", err)
 	}
 }
+
+func TestSSHArgsAgentMode(t *testing.T) {
+	args, err := SSHArgs(SSHParams{
+		Server: goodServer(), Account: "ubuntu", KeyPath: "/s/unused", CertPath: "/s/certs/a-cert.pub",
+		AgentSock: "/tmp/sshtrust-1/a", Extra: []string{"-v", "uptime"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Join(args, " ")
+	for _, want := range []string{"-o IdentityAgent=/tmp/sshtrust-1/a", "-o ForwardAgent=no", "-o IdentitiesOnly=yes",
+		"-o IdentityFile=/s/certs/a-cert.pub", "-- host.example.com uptime"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("args lack %q: %s", want, line)
+		}
+	}
+	// ssh asks for a private key file when CertificateFile is combined with
+	// IdentityFile=<.pub>; the working form has no CertificateFile and never
+	// names the key file.
+	for _, bad := range []string{"CertificateFile", "/s/unused"} {
+		if strings.Contains(line, bad) {
+			t.Errorf("agent args must not contain %q: %s", bad, line)
+		}
+	}
+	// Agent options come before user-supplied ones: ssh keeps the first value.
+	if strings.Index(line, "IdentityAgent") > strings.Index(line, "-v") {
+		t.Errorf("agent options must precede user options: %s", line)
+	}
+	// Hostile socket paths are rejected like any other path; '$' because ssh
+	// expands ${VAR} in IdentityAgent.
+	for _, sock := range []string{"/tmp/a\"b", "/tmp/${HOME}/a", "/tmp/a\nb"} {
+		if _, err := SSHArgs(SSHParams{Server: goodServer(), Account: "u", CertPath: "/c", AgentSock: sock}); err == nil {
+			t.Errorf("socket path %q accepted", sock)
+		}
+	}
+	// Without AgentSock nothing about agents is added (software keys unchanged).
+	plain, _ := SSHArgs(SSHParams{Server: goodServer(), Account: "ubuntu", KeyPath: "/k", CertPath: "/c"})
+	if strings.Contains(strings.Join(plain, " "), "IdentityAgent") || strings.Contains(strings.Join(plain, " "), "ForwardAgent") ||
+		!strings.Contains(strings.Join(plain, " "), "CertificateFile=/c") {
+		t.Errorf("software args changed: %v", plain)
+	}
+}

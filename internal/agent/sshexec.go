@@ -97,8 +97,9 @@ func CertCovers(cert *ssh.Certificate, pub ssh.PublicKey, principal string, now 
 type SSHParams struct {
 	Server     api.MyServer
 	Account    string
-	KeyPath    string // private key (IdentityFile)
+	KeyPath    string // private key (IdentityFile); unused with AgentSock
 	CertPath   string // certificate for <server>:<account>
+	AgentSock  string // set for Secure Enclave keys: socket of the in-process agent (IdentityAgent)
 	KnownHosts string // sshtrust known_hosts (host CA); empty = not configured
 	Extra      []string
 }
@@ -164,16 +165,24 @@ func sshValue(p string) (string, error) {
 //
 //	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
 //	[-o UserKnownHostsFile=...] <ssh options> -- HOSTNAME [remote command]
+//
+// With AgentSock (Secure Enclave key) there is no private key file and no
+// CertificateFile: the options are
+//
+//	-o IdentityAgent=SOCK -o ForwardAgent=no -o IdentitiesOnly=yes -o IdentityFile=C
+//
+// where C is the certificate file itself. ssh then matches the agent's key by
+// the certificate blob (verified against OpenSSH 10.3 + sshd; the
+// IdentityFile=<.pub> + CertificateFile form makes ssh ask for a private key
+// file). The agent options come first: ssh keeps the first value of an option,
+// so they win over ~/.ssh/config; the agent is never forwarded because it
+// signs with a key that needs the user's presence.
 func SSHArgs(p SSHParams) ([]string, error) {
 	if err := ValidServer(p.Server); err != nil {
 		return nil, err
 	}
 	if !api.AccountRe.MatchString(p.Account) {
 		return nil, fmt.Errorf("account không hợp lệ: %q", Clean(p.Account))
-	}
-	key, err := sshValue(p.KeyPath)
-	if err != nil {
-		return nil, err
 	}
 	cert, err := sshValue(p.CertPath)
 	if err != nil {
@@ -182,9 +191,27 @@ func SSHArgs(p SSHParams) ([]string, error) {
 	args := []string{
 		"-p", fmt.Sprint(p.Server.Port),
 		"-l", p.Account,
-		"-o", "IdentitiesOnly=yes",
-		"-o", "IdentityFile=" + key,
-		"-o", "CertificateFile=" + cert,
+	}
+	if p.AgentSock != "" {
+		if strings.Contains(p.AgentSock, "$") { // ssh expands ${VAR} in IdentityAgent
+			return nil, fmt.Errorf("đường dẫn agent chứa ký tự không an toàn: %q", p.AgentSock)
+		}
+		sock, err := sshValue(p.AgentSock)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-o", "IdentityAgent="+sock, "-o", "ForwardAgent=no",
+			"-o", "IdentitiesOnly=yes", "-o", "IdentityFile="+cert)
+	} else {
+		key, err := sshValue(p.KeyPath)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args,
+			"-o", "IdentitiesOnly=yes",
+			"-o", "IdentityFile="+key,
+			"-o", "CertificateFile="+cert,
+		)
 	}
 	if p.KnownHosts != "" {
 		kh, err := sshValue(p.KnownHosts)
