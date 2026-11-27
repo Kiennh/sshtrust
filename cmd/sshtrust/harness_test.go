@@ -73,7 +73,8 @@ type pickCall struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	t.Setenv("SSH_AUTH_SOCK", "") // cert issuance must never touch the real agent
+	t.Setenv("SSH_AUTH_SOCK", "")                // cert issuance must never touch the real agent
+	t.Setenv(agent.KeyProtectionEnv, "software") // tests never look for the Secure Enclave helper
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

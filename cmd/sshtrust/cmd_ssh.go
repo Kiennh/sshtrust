@@ -155,6 +155,9 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	if _, err := os.Stat(kh); err != nil {
 		kh = ""
 	}
+	if se, ok := a.ks.(*agent.SecureEnclaveKeyStore); ok {
+		return a.connectSE(se, srv, account, certPath, kh, extra, printOnly)
+	}
 	args, err := agent.SSHArgs(agent.SSHParams{Server: srv, Account: account, KeyPath: a.ks.UserKeyPath(), CertPath: certPath, KnownHosts: kh, Extra: extra})
 	if err != nil {
 		return err
@@ -169,6 +172,57 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 		return err
 	}
 	return a.execSSH(prog, args)
+}
+
+// printAgentSock stands in for the temporary agent socket in `--print` output:
+// the real socket only exists while ssh runs.
+const printAgentSock = "/tmp/sshtrust-agent/a"
+
+// connectSE runs ssh for a Secure Enclave key. The key cannot be read from a
+// file, so ssh runs as a child while an in-process ssh-agent serves the
+// certificate and signs through the Secure Enclave (every connection asks the
+// user for Touch ID or the login password).
+func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, account, certPath, kh string, extra []string, printOnly bool) error {
+	signer, _, err := se.UserKey()
+	if err != nil {
+		return err
+	}
+	cert, err := agent.ReadCert(certPath)
+	if err != nil {
+		return fmt.Errorf("không đọc được chứng chỉ: %w", err)
+	}
+	if !agent.CertCovers(cert, signer.PublicKey(), api.ServerPrincipal(srv.Name, account), a.now(), 0) {
+		return errors.New("chứng chỉ không khớp khóa Secure Enclave hiện tại — chạy `sshtrust ssh` lại để xin chứng chỉ mới")
+	}
+	params := func(sock string) agent.SSHParams {
+		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, Extra: extra}
+	}
+	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s:%d)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), srv.Hostname, srv.Port)
+	if printOnly {
+		args, err := agent.SSHArgs(params(printAgentSock))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.out, agent.DisplayCommand("ssh", args))
+		fmt.Fprintln(a.errw, "Lưu ý: khóa Secure Enclave cần agent tạm do sshtrust mở nên lệnh trên chỉ để tham khảo; chạy không có --print để kết nối.")
+		return nil
+	}
+	prog, err := a.findSSH()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(a.errw, "Khóa Secure Enclave: sẽ hỏi Touch ID hoặc mật khẩu để ký phiên SSH.")
+	code, err := a.runSSHAgent(agent.SEAgentRun{
+		SSHPath: prog, Cert: cert, Signer: signer,
+		BuildArgs: func(sock string) ([]string, error) { return agent.SSHArgs(params(sock)) },
+	})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return errExit(code)
+	}
+	return nil
 }
 
 // ensureCert guarantees certs/<server>__<account>-cert.pub holds a certificate

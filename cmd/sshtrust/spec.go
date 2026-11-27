@@ -64,10 +64,19 @@ Chứng chỉ hết hạn thì chạy "sshtrust cert -s <server>"; "sshtrust ssh
 		{Name: "login", Desc: "Đăng nhập Keycloak",
 			Flags: []agent.FlagSpec{{Name: "device", Desc: "dùng Device Authorization Grant (máy không có trình duyệt)"}}},
 		{Name: "enroll", Desc: "Đăng ký thiết bị này với CA",
+			Long: `Loại khóa được chọn một lần lúc đăng ký rồi giữ nguyên (khóa thiết bị là định danh ở CA):
+  macOS: khóa trong Secure Enclave nếu có binary "sshtrust-se" cạnh sshtrust và máy hỗ trợ
+         (Touch ID hoặc mật khẩu đăng nhập); nếu không, dùng khóa phần mềm và báo rõ lý do.
+  Linux, Windows: khóa phần mềm.
+Đặt SSHTRUST_KEY_PROTECTION=software để luôn dùng khóa phần mềm. Muốn đổi loại khóa: chạy
+"sshtrust logout --forget-device", nhờ quản trị viên thu hồi thiết bị cũ, rồi đăng ký lại.`,
 			Flags: []agent.FlagSpec{{Name: "name", Desc: "tên thiết bị (mặc định: hostname)", Takes: true, Meta: "TÊN"}}},
 		{Name: "logout", Desc: "Đăng xuất Keycloak (thu hồi token, kết thúc phiên SSO) và xóa token/cache cục bộ",
-			Long:  "Mở trình duyệt để kết thúc phiên SSO trên Keycloak, nên lần `sshtrust login` sau sẽ hỏi lại mật khẩu.\nLỗi mạng/Keycloak chỉ cảnh báo, token cục bộ luôn bị xóa.",
-			Flags: []agent.FlagSpec{{Name: "local", Desc: "chỉ xóa token/cache cục bộ, không liên hệ Keycloak (máy không có trình duyệt)"}}},
+			Long: "Mở trình duyệt để kết thúc phiên SSO trên Keycloak, nên lần `sshtrust login` sau sẽ hỏi lại mật khẩu.\nLỗi mạng/Keycloak chỉ cảnh báo, token cục bộ luôn bị xóa.",
+			Flags: []agent.FlagSpec{
+				{Name: "local", Desc: "chỉ xóa token/cache cục bộ, không liên hệ Keycloak (máy không có trình duyệt)"},
+				{Name: "forget-device", Desc: "quên luôn thiết bị: xóa khóa (kể cả trong Secure Enclave), chứng chỉ và device_id trên máy này"},
+			}},
 		{Name: "completion", Desc: "In script tự động hoàn thành cho bash|zsh|fish|powershell",
 			Usage: "bash|zsh|fish|powershell", Long: agent.CompletionInstallHelp,
 			Args: []agent.ArgKind{agent.ArgShell}},

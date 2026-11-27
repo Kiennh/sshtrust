@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -14,6 +15,12 @@ import (
 // cmdSyncConfig writes ~/.sshtrust/ssh_config (never ~/.ssh/config unless
 // --install is given and confirmed).
 func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
+	if a.ks.Protection() == agent.ProtectionSecureEnclave {
+		// The generated Host blocks name a private key file; a Secure Enclave
+		// key has none and ssh would fail the login. ssh only gets signatures
+		// from the agent that `sshtrust ssh` serves while it runs.
+		return errors.New("khóa Secure Enclave không dùng được với `ssh <server>.sshtrust` thuần OpenSSH (ssh cần agent tạm do sshtrust mở): dùng `sshtrust ssh <server>`")
+	}
 	servers, err := a.loadServers(ctx, p.Bool("refresh"))
 	if err != nil {
 		return err

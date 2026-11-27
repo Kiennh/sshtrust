@@ -18,12 +18,13 @@
 //
 //	sshtrust cert [-s server[:account]]... [-p principal]...   xin chứng chỉ và nạp vào ssh-agent
 //	sshtrust status                xem thiết bị, chứng chỉ, số server truy cập được
-//	sshtrust logout
+//	sshtrust logout [--local] [--forget-device]   --forget-device xóa luôn khóa (kể cả Secure Enclave) và device_id
 //
 // Quản trị (thiết bị, server, grant, audit) chỉ làm trên admin portal; CLI không còn lệnh `admin`.
 //
 // Cấu hình: ~/.sshtrust/config.json (ca_url, issuer) hoặc SSHTRUST_CA_URL / SSHTRUST_ISSUER;
-// thư mục trạng thái đổi bằng SSHTRUST_HOME. Danh sách server được cache ở ~/.sshtrust/servers.json (0600).
+// thư mục trạng thái đổi bằng SSHTRUST_HOME; SSHTRUST_KEY_PROTECTION=software tắt khóa Secure Enclave lúc enroll (macOS);
+// SSHTRUST_SE_HELPER trỏ tới sshtrust-se ở chỗ khác (mặc định: cạnh sshtrust). Danh sách server được cache ở ~/.sshtrust/servers.json (0600).
 // Chứng chỉ theo từng <server>:<account> nằm ở ~/.sshtrust/certs/.
 package main
 
@@ -53,6 +54,10 @@ type clientConfig struct {
 	ClientID    string `json:"client_id"`
 	HostPattern string `json:"host_pattern"` // for @cert-authority, e.g. "*.evg.internal"
 	DeviceID    string `json:"device_id,omitempty"`
+	// KeyProtection is the key type the device was enrolled with (software,
+	// secure_enclave). Empty in state written by older versions means software.
+	// It never changes for an enrolled device: the device key is its identity.
+	KeyProtection string `json:"key_protection,omitempty"`
 }
 
 var version = "dev"
@@ -65,7 +70,7 @@ type app struct {
 	dir   string
 	cfg   *clientConfig
 	login *agent.Login
-	ks    *agent.SoftwareKeyStore
+	ks    agent.DesktopKeyStore
 	ca    *agent.CAClient
 
 	out, errw io.Writer
@@ -77,7 +82,12 @@ type app struct {
 	pick        func(title string, items []agent.PickItem, query string) (int, error)
 	execSSH     func(path string, args []string) error
 	findSSH     func() (string, error)
-	sign        func(ctx context.Context, token string, principals []string) (*api.SignResponse, *ssh.Certificate, error)
+	// runSSHAgent runs ssh as a child behind the in-process agent (Secure
+	// Enclave keys, which ssh cannot read from a file) and returns its status.
+	runSSHAgent func(run agent.SEAgentRun) (int, error)
+	// chooseKS picks the key type of a device that is not enrolled yet.
+	chooseKS func(ctx context.Context) (agent.DesktopKeyStore, error)
+	sign     func(ctx context.Context, token string, principals []string) (*api.SignResponse, *ssh.Certificate, error)
 }
 
 func main() {
@@ -85,6 +95,21 @@ func main() {
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
+}
+
+// errExit asks for a silent exit with this status (ssh's own exit code when it
+// ran as a child).
+type errExit int
+
+func (e errExit) Error() string { return fmt.Sprintf("ssh kết thúc với mã %d", int(e)) }
+
+// enrolledProtection is the key type to open for the current state: only an
+// enrolled device has one recorded (software when the field is absent).
+func enrolledProtection(cfg *clientConfig) string {
+	if cfg.DeviceID == "" {
+		return ""
+	}
+	return cfg.KeyProtection
 }
 
 // errUsage marks a command-line mistake: exit code 2.
@@ -97,13 +122,17 @@ func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
 		Out: func(f string, a ...any) { fmt.Fprintf(out, f, a...) }}
 	a := &app{
 		dir: dir, cfg: cfg, login: login,
-		ks:  &agent.SoftwareKeyStore{Dir: dir},
+		ks:  agent.KeyStoreFor(dir, enrolledProtection(cfg)),
 		ca:  &agent.CAClient{BaseURL: strings.TrimRight(cfg.CAURL, "/")},
 		out: out, errw: errw, in: bufio.NewReader(os.Stdin), now: time.Now,
 		interactive: agent.IsInteractive,
 		pick:        agent.PickInteractive,
 		execSSH:     execProgram,
 		findSSH:     agent.FindSSH,
+		runSSHAgent: agent.RunSSHWithSEAgent,
+	}
+	a.chooseKS = func(ctx context.Context) (agent.DesktopKeyStore, error) {
+		return agent.ChooseEnrollKeyStore(ctx, dir, func(msg string) { fmt.Fprintln(a.errw, msg) })
 	}
 	a.token = login.Token
 	a.sign = func(ctx context.Context, token string, principals []string) (*api.SignResponse, *ssh.Certificate, error) {
@@ -175,9 +204,12 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 // report prints err in Vietnamese and maps it to an exit code.
 func report(errw io.Writer, err error) int {
 	var eu errUsage
+	var ex errExit
 	switch {
 	case err == nil:
 		return 0
+	case errors.As(err, &ex):
+		return int(ex)
 	case errors.Is(err, agent.ErrCancelled):
 		fmt.Fprintln(errw, "Đã hủy.")
 		return 130
@@ -223,6 +255,9 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 		}
 		agent.RemoveCaches(a.dir)
 		fmt.Fprintln(a.out, "Đã đăng xuất.")
+		if p.Bool("forget-device") {
+			return a.forgetDevice(ctx)
+		}
 		return nil
 	case "servers":
 		return a.cmdServers(ctx, p)
@@ -267,15 +302,26 @@ func (a *app) cmdEnroll(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if a.cfg.DeviceID == "" {
+		// Not enrolled yet: the key type is chosen now and then kept. An
+		// enrolled device keeps the type it was enrolled with.
+		if a.ks, err = a.chooseKS(ctx); err != nil {
+			return err
+		}
+	}
 	d, err := a.ca.Enroll(ctx, tok, a.ks, name)
 	if err != nil {
 		return err
 	}
 	a.cfg.DeviceID = d.ID
+	a.cfg.KeyProtection = a.ks.Protection()
 	if err := saveConfig(a.dir, a.cfg); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "Đã đăng ký thiết bị %s (%s), trạng thái: %s\n", d.Name, d.ID, d.Status)
+	if a.cfg.KeyProtection == agent.ProtectionSecureEnclave {
+		fmt.Fprintln(a.out, "Khóa thiết bị nằm trong Secure Enclave (không xuất được); mỗi lần xin chứng chỉ hoặc kết nối SSH sẽ hỏi Touch ID/mật khẩu.")
+	}
 	if d.Status == "pending" {
 		fmt.Fprintln(a.out, "Chờ quản trị viên duyệt trước khi xin chứng chỉ.")
 	}
@@ -325,6 +371,8 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	fmt.Fprintf(a.out, "Chứng chỉ %s, principals %v, hết hạn %s\n", cert.KeyId, resp.Principals, resp.ValidUntil.Local().Format(time.DateTime))
 	if loaded {
 		fmt.Fprintln(a.out, "Đã nạp vào ssh-agent.")
+	} else if raw == nil {
+		fmt.Fprintln(a.out, "Khóa Secure Enclave không nạp được vào ssh-agent của hệ thống; dùng `sshtrust ssh <server>` (sshtrust tự mở agent tạm).")
 	} else if !untrustedAgent { // the warning above already explained `ssh -i`
 		fmt.Fprintf(a.out, "Dùng: ssh -i %s user@host\n", a.ks.UserKeyPath())
 	}
@@ -338,6 +386,9 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 
 func (a *app) cmdStatus(ctx context.Context) error {
 	fmt.Fprintf(a.out, "CA: %s\nKeycloak: %s\nThiết bị: %s\n", a.cfg.CAURL, a.cfg.Issuer, orNone(a.cfg.DeviceID))
+	if a.cfg.DeviceID != "" {
+		fmt.Fprintf(a.out, "Loại khóa: %s\n", a.ks.Protection())
+	}
 	if c, err := agent.ReadCert(a.ks.UserKeyPath() + "-cert.pub"); err == nil {
 		until := time.Unix(int64(c.ValidBefore), 0)
 		state := "còn hạn"
@@ -404,6 +455,28 @@ func saveConfig(dir string, cfg *clientConfig) error {
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+}
+
+// forgetDevice wipes this machine's device identity: the keys (for Secure
+// Enclave through the helper's `delete`), the per-server certificates and the
+// device_id/key_protection in config.json. The device stays registered at the
+// CA until an admin revokes it; enrolling again creates a new one.
+func (a *app) forgetDevice(ctx context.Context) error {
+	if a.cfg.DeviceID == "" && a.cfg.KeyProtection == "" {
+		fmt.Fprintln(a.out, "Máy này chưa đăng ký thiết bị, không có khóa nào để xóa.")
+		return nil
+	}
+	if err := a.ks.Forget(ctx); err != nil {
+		fmt.Fprintf(a.errw, "cảnh báo: không xóa hết được khóa: %v\n", err)
+	}
+	_ = os.RemoveAll(filepath.Join(a.dir, "certs"))
+	a.cfg.DeviceID, a.cfg.KeyProtection = "", ""
+	if err := saveConfig(a.dir, a.cfg); err != nil {
+		return err
+	}
+	a.ks = agent.KeyStoreFor(a.dir, "")
+	fmt.Fprintln(a.out, "Đã xóa khóa và thông tin thiết bị trên máy này. Thiết bị vẫn còn trên CA: nhờ quản trị viên thu hồi trên admin portal; chạy `sshtrust enroll` để đăng ký lại.")
+	return nil
 }
 
 func orNone(s string) string {
