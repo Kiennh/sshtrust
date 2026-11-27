@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { InstallSession, Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
+import { useFeatures } from '../auth/useFeatures';
 import { buildUninstallCommand } from '../lib/installCommand';
+import { installLinkWarning } from '../lib/installLinkWarning';
+import { canRotateNodeSecret } from '../lib/nodeSecret';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import {
   describeInstallSessionError,
@@ -38,6 +41,7 @@ export function InstallSessionCard({
   onDone?: () => void;
 }) {
   const { api } = useAuth();
+  const { features } = useFeatures();
   const dangerous = useDangerous('install-session');
   const { run } = dangerous;
   const [live, setLive] = useState<Live | null>(null);
@@ -92,6 +96,8 @@ export function InstallSessionCard({
 
   const uninstall = buildUninstallCommand(publicUrl);
   const announcement = live ? phaseAnnouncement(phase) : '';
+  const warning = installLinkWarning(features, server);
+  const canRotate = canRotateNodeSecret(features, server);
 
   return (
     <div>
@@ -107,12 +113,6 @@ export function InstallSessionCard({
         Lệnh dùng <strong>một lần</strong> và chạy bằng <strong>quyền root</strong> trên server đích (Ubuntu 20.04+ hoặc Rocky Linux
         8/9). Mỗi server chỉ có một lệnh còn hiệu lực: tạo lệnh mới sẽ hủy lệnh cũ chưa dùng (không ảnh hưởng gì khác).
       </Alert>
-      <Alert kind="warn" strong>
-        Không gửi lệnh này qua chat/email/ticket: ai có URL trước khi hết hạn đều lấy được secret của node, và trình xem trước
-        link hoặc bộ quét thư có thể mở URL làm lệnh mất hiệu lực (tạo lệnh mới là được; node đang chạy không bị ảnh hưởng).
-        Chỉ dán thẳng vào terminal của server đích.
-      </Alert>
-
       <ErrorBox message={error} />
 
       {!live && (
@@ -134,6 +134,17 @@ export function InstallSessionCard({
       {live && (
         <>
           <CopyBlock label="Lệnh cài (dùng một lần)" text={live.session.command} disabled={expired} />
+          {!expired && (
+            <Alert kind="warn" strong>
+              <strong>{warning.headline}</strong>
+              <ul className="mb-1 mt-1 ps-3">
+                {warning.points.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+              <span className="small">{warning.suspicion}</span>
+            </Alert>
+          )}
           <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
             {expired ? (
               <span className="badge bg-red-lt">Đã hết hạn</span>
@@ -156,9 +167,17 @@ export function InstallSessionCard({
       )}
 
       <p className="small text-secondary">
-        Lệnh hết hạn hoặc bị thay không làm hỏng gì. Muốn đổi secret (nghi bị lộ) dùng nút <strong>Tạo lại secret</strong> ở đầu
-        trang: secret cũ mất hiệu lực ngay và mọi lệnh chưa dùng bị hủy. Lệnh cài chỉ dùng được với client do SSHTrust tạo cho
-        server này (client tạo tay bị CA từ chối).
+        Lệnh hết hạn hoặc bị thay không làm hỏng gì: node đang chạy vẫn hoạt động. Nhưng lệnh đã bị <strong>mở</strong> (kể cả
+        bởi trình xem trước link) thì secret trong đó coi như đã lộ, vì phiên cài không đổi secret.{' '}
+        {canRotate ? (
+          <>
+            Muốn đổi secret (nghi bị lộ) dùng nút <strong>Tạo lại secret</strong> ở đầu trang: secret cũ mất hiệu lực ngay và
+            mọi lệnh chưa dùng bị hủy.
+          </>
+        ) : (
+          <>Muốn đổi secret, nhờ quản trị Keycloak đặt lại secret của client node.</>
+        )}{' '}
+        Lệnh cài chỉ dùng được với client do SSHTrust tạo cho server này (client tạo tay bị CA từ chối).
       </p>
 
       <p className="mb-1">Kết quả mong đợi (cuối đầu ra của lệnh):</p>

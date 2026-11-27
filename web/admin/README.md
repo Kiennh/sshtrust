@@ -122,7 +122,13 @@ Ghi chú:
     kèm đồng hồ đếm ngược; hết hạn thì lệnh bị tô xám, nút sao chép bị vô hiệu, có "Tạo lệnh mới" (hủy lệnh cũ chưa
     dùng). Lệnh dùng một lần, chạy bằng root, chỉ nằm trong bộ nhớ của component (không storage/URL/log); portal
     không bao giờ thấy secret của node. Tạo phiên (CA 0.3) KHÔNG xoay secret: CA đọc secret hiện tại của client, node
-    đang chạy vẫn hoạt động; lệnh hết hạn, bị thay hoặc bị bộ quét link mở không làm hỏng gì (tạo lệnh mới). Chỉ dùng
+    đang chạy vẫn hoạt động; lệnh hết hạn hoặc bị thay không làm hỏng gì (tạo lệnh mới). NHƯNG GET đầu tiên vào `/i/<token>`
+    (kể cả của trình xem trước/unfurl của chat, email, ticket) tiêu phiên và nhận secret ĐANG DÙNG của node, secret đó vẫn
+    còn hiệu lực. Rủi ro này được chấp nhận và chỉ giảm bằng cảnh báo nổi bật ngay dưới ô lệnh (chỉ hiện khi lệnh chưa hết
+    hạn; nội dung và logic ở `src/lib/installLinkWarning.ts`, có test): không dán vào chat/email/ticket có xem trước link
+    (Slack, Teams, Zalo...), chỉ dán vào terminal server; nghi ngờ lộ (đã dán nơi khác, hoặc lệnh báo phiên đã dùng/hết
+    hạn dù chưa chạy) thì bấm "Tạo lại secret" — chỉ nhắc nút này khi nó hiện thật (`canRotateNodeSecret`), ngược lại
+    nhắc nhờ quản trị Keycloak đổi secret. Chỉ dùng
     được với client do SSHTrust tạo cho đúng server (client tạo tay => 409 hiện thông điệp của CA). Tạo server có bật
     "tự tạo client Keycloak" thì lệnh được tạo tự động và `node_client_secret` không hiển thị. Lỗi 409/502 hiển thị thông điệp tiếng Việt của CA. Hạn dùng tính từ `ttl_seconds`
     kể từ lúc nhận phản hồi (không phụ thuộc lệch đồng hồ); trình đọc màn hình chỉ được báo khi sắp hết hạn/hết hạn.
