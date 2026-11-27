@@ -101,5 +101,7 @@ describe('nhãn action audit', () => {
     expect(ACTION_LABELS['install_session.create']).toBe('Tạo lệnh cài node');
     expect(ACTION_LABELS['install_session.consume']).toBeTruthy();
     expect(ACTION_GROUPS.some((g) => g.prefix === 'install_session.')).toBe(true);
+    expect(ACTION_LABELS['node_client.rotate_secret']).toBe('Tạo lại secret của node');
+    expect(ACTION_GROUPS.some((g) => g.prefix === 'node_client.')).toBe(true);
   });
 });

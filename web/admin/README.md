@@ -36,6 +36,7 @@ npm run dev                    # http://localhost:5173 (cổng cố định, str
 | `VITE_CA_URL` | có | URL gốc của sshtrust-ca |
 | `VITE_OIDC_ISSUER` | có | Issuer của realm Keycloak |
 | `VITE_OIDC_CLIENT_ID` | có | Client OIDC public (`sshtrust-admin`) |
+| `VITE_OIDC_ELEVATED_CLIENT_ID` | không | Client OIDC public nâng quyền cho thao tác nguy hiểm (xem "Xác thực và bảo mật"); khác `VITE_OIDC_CLIENT_ID`; bắt buộc khi CA đã cấu hình client nâng quyền |
 | `VITE_ADMIN_GROUP` | không | Nhóm quản trị đọc từ claim `groups` (mặc định `/sshtrust/admins`) |
 
 Mọi biến `VITE_*` bị nhúng vào bundle nên **không đặt secret**. Thiếu biến => trang báo lỗi cấu hình.
@@ -58,7 +59,45 @@ npm run build    # tsc --noEmit + vite build => dist/
   verifier tạm thời nằm trong `sessionStorage` để sống qua lần chuyển hướng.
 - Nhóm `/sshtrust/admins` được đọc từ claim `groups` của access token **chỉ để ẩn/hiện giao diện**; CA vẫn kiểm
   tra lại ở mọi `/v1/admin/*`. Người không thuộc nhóm thấy thông báo không có quyền.
-- 401 => đăng nhập lại; 403 => thông báo không đủ quyền; lỗi khác hiển thị trường `error` tiếng Việt của CA.
+- 401 thường => đăng nhập lại; 403 => thông báo không đủ quyền; lỗi khác hiển thị trường `error` tiếng Việt của CA.
+- CA không còn dùng service account: mọi lần CA gọi Keycloak (tìm người dùng, tạo/xóa client của node, tạo phiên cài)
+  dùng CHÍNH access token của admin đang đăng nhập. Tài khoản admin cần quyền trên Keycloak: `view-users` (tìm người
+  dùng) và `manage-clients` (tự tạo/xóa client, tạo phiên cài), cùng thuộc client `realm-management`. Thiếu quyền => CA
+  trả 403 `keycloak_forbidden`; token thiếu claim `auth_time` => 403 `auth_time_missing`; token của client portal thường mang `realm-management`
+  (cấu hình Keycloak sai, CA chặn mọi `/v1/admin/*`) => 403 `portal_token_overprivileged`. Ba mã này là lỗi
+  cấu hình/quyền: portal hiển thị thông điệp nêu rõ quyền cần có, KHÔNG kích hoạt đăng nhập lại.
+- Thao tác nguy hiểm (8, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
+  (`provision_node_client`), đổi `node_client` hoặc ĐỔI `env` khi sửa server, xóa server, tạo phiên cài, tạo lại secret
+  của node, tạo quyền (mọi grant), duyệt thiết bị. CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
+  `GET /v1/admin/features` (mặc định 300 giây) và, khi cấu hình client nâng quyền, nếu token không phải của client đó.
+  Phân biệt rõ với 401 thường:
+  - **Token nâng quyền (khuyến nghị, `VITE_OIDC_ELEVATED_CLIENT_ID`)**: token của portal thường (`VITE_OIDC_CLIENT_ID`)
+    chỉ có `view-users`; token mang `manage-clients` thuộc client public thứ hai (ví dụ `sshtrust-admin-elevated`), ngắn
+    hạn, chỉ lấy khi đăng nhập lại. `createApi` nhận `getElevatedToken`: endpoint nguy hiểm gửi token này, endpoint khác
+    gửi token thường (`needsElevatedToken`); chưa có token nâng quyền thì gửi token thường và CA từ chối bằng 401
+    `reauth_required` (có thể kèm `elevated: true`).
+  - Lấy token: `AuthProvider.elevate()` mở cửa sổ **popup** (`UserManager` thứ hai, `signinPopup` với `prompt=login`,
+    `max_age=0`, PKCE; user và state chỉ ở bộ nhớ, không `automaticSilentRenew`, không storage). Trang và form đang nhập
+    được GIỮ NGUYÊN và thao tác tự chạy tiếp ngay khi có token (`runWithReauth` trong `src/lib/reauthFlow.ts`). Token
+    được kiểm tra cùng `sub` với phiên thường (chống đăng nhập nhầm tài khoản khác), giữ trong `ElevatedTokenHolder`
+    (`src/lib/elevated.ts`) tới khi sắp hết hạn (exp còn < 20 giây hoặc `auth_time` quá `reauth_max_age_seconds`) rồi bỏ;
+    đăng xuất cũng xóa. Popup phải được phép gọi từ cú bấm "Đăng nhập lại"; bị chặn => hộp thoại báo cho phép pop-up
+    rồi bấm lại (KHÔNG chuyển hướng toàn trang, vì token chỉ ở bộ nhớ: tải lại trang là mất cả phiên thường lẫn token
+    nâng quyền, không dựng lại được cả hai trong một lần quay về).
+  - Kiểm tra trước (chỉ để UX): `useDangerous().run(op)` (`src/lib/useDangerous.tsx`) hiện `ReauthDialog` khi chưa có token
+    nâng quyền còn dùng được, chưa gửi request. CA mới là nơi quyết định: 401 `code: reauth_required` (portal đọc body,
+    không phụ thuộc header `WWW-Authenticate`) => `ApiError.code` (+ `elevated`), client KHÔNG gọi `onUnauthorized`;
+    `run` lấy token rồi thử lại **đúng một lần** (vẫn bị từ chối thì báo lỗi, không lặp). CA đòi `elevated: true` mà
+    portal chưa đặt `VITE_OIDC_ELEVATED_CLIENT_ID` => báo lỗi cấu hình.
+  - Không đặt `VITE_OIDC_ELEVATED_CLIENT_ID` (hành vi cũ, dùng khi CA chưa cấu hình client nâng quyền): kiểm tra trước theo
+    `auth_time` của token thường (`authTimeFromAccessToken`); xác nhận => `reauthenticate()` gọi
+    `signinRedirect({ prompt: 'login', max_age: 0 })`; `state` chỉ là đường dẫn đã qua `safeReturnPath` kèm cờ `reauth`;
+    quay về hiện "Đã xác thực lại — hãy thực hiện lại thao tác", thao tác KHÔNG tự lặp lại và form mất.
+  - Keycloak cho client nâng quyền (`sshtrust-admin-elevated`): public, Standard flow, PKCE `S256`, Valid redirect URIs
+    **`http://localhost:5173/auth/popup-callback`** (và origin production tương ứng), Web origins `http://localhost:5173`,
+    audience `sshtrust-ca`, claim `groups`, `auth_time`; chỉ client này (không phải `sshtrust-admin`) được gán
+    `manage-clients`. Trang `/auth/popup-callback` chỉ chuyển URL về cửa sổ chính (`PopupCallback`), không đổi code
+    lấy token.
 - Hành động phá hủy (xóa server, bớt account, xóa quyền, thu hồi thiết bị/người dùng) luôn qua hộp xác nhận nêu rõ
   đối tượng và hậu quả, hiển thị `revoked_certs` trả về; xóa server và thu hồi người dùng bắt gõ lại tên.
 
@@ -67,10 +106,10 @@ npm run build    # tsc --noEmit + vite build => dist/
 | Đường dẫn | Chức năng | Endpoint |
 | --- | --- | --- |
 | `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
-| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
+| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
 | `/grants` | Ma trận account x chủ thể theo server; xem theo user/nhóm; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
-| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt, thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
+| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
 | `/audit` | Log truy cập, bộ lọc trên URL, phân trang con trỏ, chi tiết JSON, xuất CSV | `GET /v1/admin/audit` |
 
@@ -82,23 +121,35 @@ Ghi chú:
     `POST /v1/admin/servers/{id}/install-sessions` và hiện `command` (`curl -fsSL https://<ca>/i/<token> | sudo bash`)
     kèm đồng hồ đếm ngược; hết hạn thì lệnh bị tô xám, nút sao chép bị vô hiệu, có "Tạo lệnh mới" (hủy lệnh cũ chưa
     dùng). Lệnh dùng một lần, chạy bằng root, chỉ nằm trong bộ nhớ của component (không storage/URL/log); portal
-    không bao giờ thấy secret của node. Tạo server có bật "tự tạo client Keycloak" thì lệnh được tạo tự động và
-    `node_client_secret` không hiển thị. Lỗi 409/502 hiển thị thông điệp tiếng Việt của CA. Hạn dùng tính từ `ttl_seconds`
+    không bao giờ thấy secret của node. Tạo phiên (CA 0.3) KHÔNG xoay secret: CA đọc secret hiện tại của client, node
+    đang chạy vẫn hoạt động; lệnh hết hạn, bị thay hoặc bị bộ quét link mở không làm hỏng gì (tạo lệnh mới). Chỉ dùng
+    được với client do SSHTrust tạo cho đúng server (client tạo tay => 409 hiện thông điệp của CA). Tạo server có bật
+    "tự tạo client Keycloak" thì lệnh được tạo tự động và `node_client_secret` không hiển thị. Lỗi 409/502 hiển thị thông điệp tiếng Việt của CA. Hạn dùng tính từ `ttl_seconds`
     kể từ lúc nhận phản hồi (không phụ thuộc lệch đồng hồ); trình đọc màn hình chỉ được báo khi sắp hết hạn/hết hạn.
   - `install_sessions` tắt: hướng dẫn 4 bước cũ, lệnh `curl -fsSL <public_url>/install.sh | sudo SSHTRUST_CLIENT_ID=<node_client> SSHTRUST_SERVER=<tên> SSHTRUST_CLIENT_SECRET_FILE=/etc/sshtrust/node-client-secret bash`
     (kèm dry-run) dựng bởi `src/lib/installCommand.ts`, giá trị chỉ nhận `[A-Za-z0-9._:-]`, lạ thì không hiện lệnh;
     chưa có `node_client` thì báo cần đặt trước; secret đặt vào file trên server, không qua portal.
+  - Nút "Tạo lại secret" (đầu trang `/servers/:id`; chỉ hiện khi `features.node_client_provisioning` và server có
+    `node_client`, logic `canRotateNodeSecret` trong `src/lib/nodeSecret.ts`) gọi
+    `POST /v1/admin/servers/{id}/node-client/rotate-secret` (không body). Là thao tác nguy hiểm: dùng `ConfirmDialog` với
+    `reauth="node-secret-rotate"` (kiểm tra `auth_time` trước + xử lý 401 `reauth_required`), bắt gõ lại tên server,
+    nêu hậu quả: secret cũ mất hiệu lực NGAY, node đang chạy ngừng đồng bộ cho tới khi cài lại/cập nhật secret, mọi
+    lệnh cài chưa dùng bị hủy. Thành công: hiện secret mới MỘT lần bằng `SecretField` (che mặc định) cùng số
+    `cancelled_install_sessions`; secret chỉ nằm trong state của hộp thoại (đóng hoặc rời trang là mất, không
+    storage/URL/log). 409 (client không do SSHTrust tạo, thiếu `node_client`, `policy.hosts`...) và 502 hiện nguyên
+    `error` của CA; 403 `keycloak_forbidden` nêu cần `manage-clients`.
   - Cả hai luồng có mục "Gỡ cài đặt" (`--uninstall` từ `/install.sh`).
 - Form "Thêm quyền": khi `GET /v1/admin/features` có `user_directory: true` và loại chủ thể là "Người dùng", ô Username
   thành combobox (`UserPicker`, logic thuần ở `src/lib/directorySearch.ts`): gõ >= 2 ký tự, debounce 250ms, hủy/bỏ
   kết quả cũ khi gõ tiếp, gọi `GET /v1/admin/directory/users?q=&limit=10`. Bắt buộc chọn một mục (không submit được giá
   trị gõ tự do; lỗi "Chọn người dùng từ danh sách."); prefill từ nút "Cấp" trong ma trận coi như đã chọn (CA vẫn kiểm
-  tra lại). Lỗi 429/502/409 hiện thông điệp tiếng Việt. `user_directory` tắt hoặc features chưa tải: giữ ô nhập tự do
+  tra lại). Lỗi 429/502/409 hiện thông điệp tiếng Việt; 403 `keycloak_forbidden` nêu rõ tài khoản admin cần `view-users`. `user_directory` tắt hoặc features chưa tải: giữ ô nhập tự do
   + gợi ý từ `GET /v1/admin/users`; loại "Nhóm" không đổi. Tab "Theo người dùng / nhóm" luôn là ô nhập tự do (để xem/
   thu hồi grant của user đã bị xóa khỏi Keycloak).
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
-- Log: bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
+- Log: nhãn tiếng Việt cho action ở `src/lib/auditFilter.ts` (gồm `install_session.create/consume`,
+  `node_client.rotate_secret`; nhóm lọc "Lệnh cài node", "Client của node"). Bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
   `result`, `source`, `range`=`1h|24h|7d|30d|all|custom`, `from`, `to`) nên chia sẻ link được; không bao giờ chứa
   token. Mặc định 24 giờ qua. Sự kiện node có `verified:false` được đánh dấu "chưa xác minh".
 - Xuất CSV: CA cắt ở 10.000 dòng; khi bị cắt portal cảnh báo và (nếu đọc được header `X-SSHTrust-Next-Cursor`)
@@ -109,7 +160,8 @@ Ghi chú:
 ```
 src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
 src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
-src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền
+src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền,
+                kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
 src/pages/      các màn hình
-src/components/ hộp thoại xác nhận, form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
+src/components/ hộp thoại xác nhận và đăng nhập lại (ReauthDialog), form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
 ```

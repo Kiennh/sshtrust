@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { InstallSession, Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { buildUninstallCommand } from '../lib/installCommand';
+import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import {
   describeInstallSessionError,
   formatRemaining,
@@ -37,6 +38,8 @@ export function InstallSessionCard({
   onDone?: () => void;
 }) {
   const { api } = useAuth();
+  const dangerous = useDangerous('install-session');
+  const { run } = dangerous;
   const [live, setLive] = useState<Live | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
@@ -52,11 +55,12 @@ export function InstallSessionCard({
   }, []);
 
   const create = useCallback(async () => {
-    setBusy(true);
     setError(undefined);
+    setBusy(true);
     try {
-      const session = await api.createInstallSession(server.id);
-      if (!mounted.current) return;
+      // Lệnh cài chứa thông tin xác thực của node: thao tác nguy hiểm (token nâng quyền/đăng nhập gần đây).
+      const session = await run(() => api.createInstallSession(server.id));
+      if (!mounted.current || session === CANCELLED) return;
       const received = Date.now();
       setNow(received);
       setLive({ session, deadline: sessionDeadline(session, received) });
@@ -65,7 +69,7 @@ export function InstallSessionCard({
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [api, server.id]);
+  }, [api, server.id, run]);
 
   useEffect(() => {
     if (autoStart && !started.current) {
@@ -91,19 +95,22 @@ export function InstallSessionCard({
 
   return (
     <div>
+      {dangerous.dialog}
       <h3 className="h4 mb-2">Cài node</h3>
       <p>
-        Chạy một lệnh trên server <strong>{server.name}</strong> ({server.hostname}); lệnh đã nhúng sẵn thông tin xác thực
-        của node nên không cần đặt secret thủ công.
+        Chạy một lệnh trên server <strong>{server.name}</strong> ({server.hostname}); lệnh dùng sẵn secret <strong>hiện tại</strong> của
+        client node nên không cần đặt secret thủ công. Tạo lệnh <strong>không đổi secret</strong>: node đang chạy vẫn hoạt động bình
+        thường.
       </p>
 
       <Alert kind="warn">
         Lệnh dùng <strong>một lần</strong> và chạy bằng <strong>quyền root</strong> trên server đích (Ubuntu 20.04+ hoặc Rocky Linux
-        8/9). Tạo lệnh mới sẽ hủy lệnh cũ chưa dùng.
+        8/9). Mỗi server chỉ có một lệnh còn hiệu lực: tạo lệnh mới sẽ hủy lệnh cũ chưa dùng (không ảnh hưởng gì khác).
       </Alert>
       <Alert kind="warn" strong>
-        Không gửi lệnh này qua chat/email/ticket: trình xem trước link hoặc bộ quét thư có thể mở URL và làm lệnh mất hiệu
-        lực (và đổi secret của node). Chỉ dán thẳng vào terminal của server đích.
+        Không gửi lệnh này qua chat/email/ticket: ai có URL trước khi hết hạn đều lấy được secret của node, và trình xem trước
+        link hoặc bộ quét thư có thể mở URL làm lệnh mất hiệu lực (tạo lệnh mới là được; node đang chạy không bị ảnh hưởng).
+        Chỉ dán thẳng vào terminal của server đích.
       </Alert>
 
       <ErrorBox message={error} />
@@ -149,7 +156,9 @@ export function InstallSessionCard({
       )}
 
       <p className="small text-secondary">
-        Chạy lại lệnh mới trên node đã cài sẽ <strong>xoay secret</strong> của node (secret cũ ngừng hiệu lực).
+        Lệnh hết hạn hoặc bị thay không làm hỏng gì. Muốn đổi secret (nghi bị lộ) dùng nút <strong>Tạo lại secret</strong> ở đầu
+        trang: secret cũ mất hiệu lực ngay và mọi lệnh chưa dùng bị hủy. Lệnh cài chỉ dùng được với client do SSHTrust tạo cho
+        server này (client tạo tay bị CA từ chối).
       </p>
 
       <p className="mb-1">Kết quả mong đợi (cuối đầu ra của lệnh):</p>

@@ -2,6 +2,7 @@
 // kiểm tra truy vấn, debounce + hủy kết quả cũ, ánh xạ lỗi sang tiếng Việt, chọn bắt buộc khi submit.
 
 import { ApiError } from '../api/client';
+import { describeKeycloakAccessError } from './reauth';
 import type { DirectoryUser, SubjectType } from '../api/types';
 
 export const DIRECTORY_MIN_QUERY = 2;
@@ -74,6 +75,9 @@ export function directoryErrorMessage(e: unknown): string {
           : 'Tra cứu quá nhanh, vui lòng thử lại sau ít giây.';
       case 502:
         return 'Không tra cứu được Keycloak. Thử lại sau hoặc báo quản trị hệ thống.';
+      case 403:
+        // keycloak_forbidden: tài khoản admin thiếu view-users trên Keycloak; auth_time_missing: token thiếu claim.
+        return describeKeycloakAccessError(e.code, e.message, 'directory') ?? e.message;
       case 409:
         return 'CA chưa bật thư mục người dùng Keycloak. Tải lại trang để dùng ô nhập thủ công.';
       default:

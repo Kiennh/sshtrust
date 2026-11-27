@@ -1,4 +1,5 @@
 import { buildQuery } from '../lib/query';
+import { needsElevatedToken } from '../lib/dangerous';
 import { CSV_MAX_ROWS, countCsvRecords } from '../lib/csv';
 import type {
   ApiErrorBody,
@@ -14,6 +15,7 @@ import type {
   GrantFilter,
   GrantRequest,
   InstallSession,
+  NodeClientSecretResponse,
   RevocationResponse,
   Server,
   ServerCreateResponse,
@@ -28,11 +30,25 @@ export class ApiError extends Error {
   readonly status: number;
   /** Giây chờ theo header Retry-After (429); vắng nếu CA không gửi hoặc trình duyệt không đọc được (CORS). */
   readonly retryAfter?: number;
-  constructor(status: number, message: string, retryAfter?: number) {
+  /** Mã máy đọc được trong body lỗi của CA (vd. reauth_required, keycloak_forbidden, auth_time_missing). */
+  readonly code?: string;
+  /** Chỉ có khi code = reauth_required: số giây tối đa kể từ lần đăng nhập CA chấp nhận. */
+  readonly maxAgeSeconds?: number;
+  /** Chỉ có khi code = reauth_required: CA đòi token của client nâng quyền (azp) chứ không chỉ auth_time mới. */
+  readonly elevated?: boolean;
+  constructor(
+    status: number,
+    message: string,
+    retryAfter?: number,
+    extra?: { code?: string; maxAgeSeconds?: number; elevated?: boolean },
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.retryAfter = retryAfter;
+    this.code = extra?.code;
+    this.maxAgeSeconds = extra?.maxAgeSeconds;
+    this.elevated = extra?.elevated;
   }
 }
 
@@ -40,7 +56,15 @@ export interface ClientOptions {
   baseUrl: string;
   /** Trả access token hiện tại (có thể làm mới); null nếu chưa đăng nhập. */
   getToken: () => Promise<string | null> | string | null;
-  /** Gọi khi CA trả 401 (token thiếu/hết hạn): UI đăng nhập lại. */
+  /**
+   * Token NÂNG QUYỀN còn dùng được (chỉ ở bộ nhớ) hoặc null. Thao tác nguy hiểm (`lib/dangerous.ts`) gửi token này
+   * thay cho token thường; null/vắng => gửi token thường (như khi CA chưa cấu hình client nâng quyền).
+   */
+  getElevatedToken?: () => Promise<string | null> | string | null;
+  /**
+   * Gọi khi CA trả 401 thường (token thiếu/hết hạn): UI đăng nhập lại. KHÔNG gọi với 401 `reauth_required`
+   * (token còn hợp lệ nhưng đăng nhập quá cũ cho thao tác nguy hiểm): nơi gọi hỏi người dùng rồi mới đăng nhập lại.
+   */
   onUnauthorized?: () => void;
   fetchImpl?: typeof fetch;
 }
@@ -54,7 +78,22 @@ export interface CsvExport {
   nextCursor?: string;
 }
 
+export const CODE_REAUTH_REQUIRED = 'reauth_required';
+export const CODE_KEYCLOAK_FORBIDDEN = 'keycloak_forbidden';
+export const CODE_AUTH_TIME_MISSING = 'auth_time_missing';
+/** 403: token của client portal thường mang realm-management/manage-clients (cấu hình Keycloak sai, CA chặn mọi /v1/admin/*). */
+export const CODE_PORTAL_TOKEN_OVERPRIVILEGED = 'portal_token_overprivileged';
+
+/** Ba mã 403 là lỗi cấu hình/quyền Keycloak của tài khoản admin: hiển thị `error` của CA, không đăng nhập lại. */
+function isKeycloakAccessCode(code: string | undefined): boolean {
+  return code === CODE_KEYCLOAK_FORBIDDEN || code === CODE_AUTH_TIME_MISSING || code === CODE_PORTAL_TOKEN_OVERPRIVILEGED;
+}
+
 function messageFor(status: number, body: ApiErrorBody | null): string {
+  if (status === 401 && body?.code === CODE_REAUTH_REQUIRED) {
+    return 'Thao tác này cần xác thực lại: hãy đăng nhập lại rồi thực hiện lại.';
+  }
+  if (status === 403 && isKeycloakAccessCode(body?.code) && body?.error?.trim()) return body.error.trim();
   if (status === 401) return 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.';
   if (status === 403) return 'Bạn không đủ quyền thực hiện thao tác này.';
   const m = body?.error?.trim();
@@ -68,8 +107,9 @@ export function createApi(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch: typeof fetch = opts.fetchImpl ?? ((...a) => fetch(...a));
 
-  async function send(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
-    const token = await opts.getToken();
+  /** `danger`: thao tác có điều kiện (POST server provision, PUT server đổi node_client/env) có nguy hiểm không. */
+  async function send(method: string, path: string, body?: unknown, signal?: AbortSignal, danger = false): Promise<Response> {
+    const token = (needsElevatedToken(method, path, danger) ? await opts.getElevatedToken?.() : null) ?? (await opts.getToken());
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     const init: RequestInit = { method, headers, credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) };
@@ -92,15 +132,25 @@ export function createApi(opts: ClientOptions) {
       } catch {
         parsed = null;
       }
-      if (res.status === 401) opts.onUnauthorized?.();
+      const code = typeof parsed?.code === 'string' ? parsed.code : undefined;
+      const reauth = res.status === 401 && code === CODE_REAUTH_REQUIRED;
+      // 401 thường => phiên hỏng, đăng nhập lại ngay. 401 reauth_required => token vẫn đúng, chỉ cần xác thực lại
+      // cho thao tác nguy hiểm: không chuyển hướng ngầm, để UI giải thích và hỏi người dùng.
+      if (res.status === 401 && !reauth) opts.onUnauthorized?.();
       const ra = Number(res.headers.get('Retry-After'));
-      throw new ApiError(res.status, messageFor(res.status, parsed), Number.isFinite(ra) && ra > 0 ? ra : undefined);
+      const maxAge = Number(parsed?.max_age_seconds);
+      const elevated = reauth && parsed?.elevated === true;
+      throw new ApiError(res.status, messageFor(res.status, parsed), Number.isFinite(ra) && ra > 0 ? ra : undefined, {
+        code,
+        maxAgeSeconds: reauth && Number.isFinite(maxAge) && maxAge > 0 ? maxAge : undefined,
+        elevated: elevated || undefined,
+      });
     }
     return res;
   }
 
-  async function json<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const res = await send(method, path, body, signal);
+  async function json<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, danger = false): Promise<T> {
+    const res = await send(method, path, body, signal, danger);
     try {
       return (await res.json()) as T;
     } catch {
@@ -120,17 +170,29 @@ export function createApi(opts: ClientOptions) {
     // servers
     listServers: () => json<Server[]>('GET', '/v1/admin/servers'),
     getServer: (id: string) => json<Server>('GET', `/v1/admin/servers/${enc(id)}`),
-    createServer: (req: ServerRequest) => json<ServerCreateResponse>('POST', '/v1/admin/servers', req),
-    updateServer: (id: string, req: ServerRequest) =>
-      json<ServerUpdateResponse>('PUT', `/v1/admin/servers/${enc(id)}`, req),
+    /** provision_node_client=true là thao tác nguy hiểm (token nâng quyền). */
+    createServer: (req: ServerRequest) =>
+      json<ServerCreateResponse>('POST', '/v1/admin/servers', req, undefined, req.provision_node_client === true),
+    /** `dangerous`: node_client hoặc env đổi (xem serverUpdateIsDangerous) => dùng token nâng quyền. */
+    updateServer: (id: string, req: ServerRequest, opts: { dangerous?: boolean } = {}) =>
+      json<ServerUpdateResponse>('PUT', `/v1/admin/servers/${enc(id)}`, req, undefined, opts.dangerous === true),
     deleteServer: (id: string) => json<ServerDeleteResponse>('DELETE', `/v1/admin/servers/${enc(id)}`),
-    /** Tạo phiên cài node (lệnh dùng một lần); phiên cũ chưa dùng của server bị hủy. ttl_seconds: 60..3600. */
+    /**
+     * Tạo phiên cài node (lệnh dùng một lần); phiên cũ chưa dùng của server bị hủy. ttl_seconds: 60..3600.
+     * KHÔNG xoay secret của node: CA đọc secret hiện tại; node đang chạy không bị ảnh hưởng.
+     */
     createInstallSession: (id: string, ttlSeconds?: number) =>
       json<InstallSession>(
         'POST',
         `/v1/admin/servers/${enc(id)}/install-sessions`,
         ttlSeconds === undefined ? undefined : { ttl_seconds: ttlSeconds },
       ),
+    /**
+     * Xoay (tạo lại) client secret của node do SSHTrust tạo: secret cũ mất hiệu lực NGAY, phiên cài chưa dùng bị hủy.
+     * Không có body. Thao tác nguy hiểm (401 reauth_required). Secret mới chỉ có trong phản hồi này.
+     */
+    rotateNodeClientSecret: (id: string) =>
+      json<NodeClientSecretResponse>('POST', `/v1/admin/servers/${enc(id)}/node-client/rotate-secret`),
 
     // grants
     listGrants: (f: GrantFilter = {}) =>

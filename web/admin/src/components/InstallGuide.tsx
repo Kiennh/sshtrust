@@ -99,8 +99,8 @@ export function InstallGuide({
     <div>
       {features && (
         <Alert kind="info">
-          Bật <code>keycloak.provisioner</code> và <code>public_url</code> trên CA để dùng lệnh cài một dòng; dưới đây
-          là hướng dẫn thủ công.
+          Bật tính năng tự tạo client Keycloak cho node và đặt <code>public_url</code> trên CA để dùng lệnh cài một
+          dòng; dưới đây là hướng dẫn thủ công.
         </Alert>
       )}
       <ol className="list-unstyled d-flex flex-wrap gap-2 mb-3 p-0">
@@ -190,8 +190,9 @@ export function InstallGuide({
                 Enter (không hiển thị khi dán).
               </p>
               <Alert kind="warn" strong>
-                Secret chỉ hiện một lần, đóng hộp thoại là mất; mất thì xoay
-                secret ở Keycloak.
+                Secret chỉ hiện một lần, đóng hộp thoại là mất; mất thì dùng
+                "Tạo lại secret" ở trang server (secret cũ mất hiệu lực) hoặc
+                tạo lệnh cài mới (dùng secret hiện tại).
               </Alert>
               <SecretField label="Client secret" secret={nodeClientSecret} />
             </>

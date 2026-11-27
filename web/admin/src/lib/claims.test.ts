@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeJwtPayload, groupsFromAccessToken, isAdminGroup } from './claims';
+import { authTimeFromAccessToken, decodeJwtPayload, groupsFromAccessToken, isAdminGroup } from './claims';
 
 function jwt(payload: unknown): string {
   const b64 = (o: unknown) =>
@@ -32,5 +32,15 @@ describe('claims', () => {
     expect(isAdminGroup(['/sshtrust/admins/sub'], '/sshtrust/admins')).toBe(false);
     expect(isAdminGroup([], '/sshtrust/admins')).toBe(false);
     expect(isAdminGroup(['x'], '')).toBe(false);
+  });
+
+  it('authTimeFromAccessToken đọc auth_time (giây); thiếu/sai kiểu/hỏng => undefined', () => {
+    expect(authTimeFromAccessToken(jwt({ auth_time: 1_700_000_000 }))).toBe(1_700_000_000);
+    expect(authTimeFromAccessToken(jwt({ sub: 'x' }))).toBeUndefined();
+    expect(authTimeFromAccessToken(jwt({ auth_time: '1700000000' }))).toBeUndefined();
+    expect(authTimeFromAccessToken(jwt({ auth_time: 0 }))).toBeUndefined();
+    expect(authTimeFromAccessToken(jwt({ auth_time: -5 }))).toBeUndefined();
+    expect(authTimeFromAccessToken(jwt({ auth_time: null }))).toBeUndefined();
+    expect(authTimeFromAccessToken('abc')).toBeUndefined();
   });
 });

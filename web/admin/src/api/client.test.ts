@@ -49,6 +49,55 @@ describe('createApi', () => {
     expect(onUnauthorized).toHaveBeenCalledOnce();
   });
 
+  it('401 reauth_required KHÁC 401 thường: không gọi onUnauthorized, mang code và max_age_seconds', async () => {
+    const { api, onUnauthorized } = setup(() =>
+      jsonRes({ error: 'cần đăng nhập lại', code: 'reauth_required', max_age_seconds: 300 }, 401, {
+        'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", max_age="300"',
+      }),
+    );
+    const err = (await api.deleteServer('s1').catch((e: unknown) => e)) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(401);
+    expect(err.code).toBe('reauth_required');
+    expect(err.maxAgeSeconds).toBe(300);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('401 thường (kể cả code lạ) vẫn gọi onUnauthorized', async () => {
+    for (const body of [{ error: 'expired' }, { error: 'x', code: 'something_else' }]) {
+      const { api, onUnauthorized } = setup(() => jsonRes(body, 401));
+      const err = (await api.listServers().catch((e: unknown) => e)) as ApiError;
+      expect(err.code).toBe((body as { code?: string }).code);
+      expect(err.maxAgeSeconds).toBeUndefined();
+      expect(onUnauthorized).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('reauth_required với max_age_seconds không hợp lệ: bỏ giá trị, vẫn là reauth', async () => {
+    const { api, onUnauthorized } = setup(() => jsonRes({ error: 'x', code: 'reauth_required', max_age_seconds: 'abc' }, 401));
+    const err = (await api.createGrant({} as never).catch((e: unknown) => e)) as ApiError;
+    expect(err.code).toBe('reauth_required');
+    expect(err.maxAgeSeconds).toBeUndefined();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('403 keycloak_forbidden / auth_time_missing: hiển thị error của CA, không đăng nhập lại', async () => {
+    for (const code of ['keycloak_forbidden', 'auth_time_missing']) {
+      const { api, onUnauthorized } = setup(() => jsonRes({ error: `CA nói ${code}`, code }, 403));
+      const err = (await api.searchDirectoryUsers('kien').catch((e: unknown) => e)) as ApiError;
+      expect(err.status).toBe(403);
+      expect(err.code).toBe(code);
+      expect(err.message).toBe(`CA nói ${code}`);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    }
+  });
+
+  it('code reauth_required trên 403 không đổi nghĩa: vẫn là 403 thường', async () => {
+    const { api, onUnauthorized } = setup(() => jsonRes({ error: 'x', code: 'reauth_required' }, 403));
+    await expect(api.listServers()).rejects.toMatchObject({ status: 403, message: expect.stringContaining('không đủ quyền') });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
   it('403 báo không đủ quyền và không gọi onUnauthorized', async () => {
     const { api, onUnauthorized } = setup(() => jsonRes({ error: 'forbidden' }, 403));
     await expect(api.listServers()).rejects.toMatchObject({ status: 403, message: expect.stringContaining('không đủ quyền') });
@@ -158,6 +207,118 @@ describe('createApi', () => {
       const { api } = setup(() => jsonRes({ error: 'thông điệp từ CA' }, status));
       await expect(api.createInstallSession('s1')).rejects.toMatchObject({ status, message: 'thông điệp từ CA' });
     }
+  });
+
+  it('rotateNodeClientSecret: POST không body, mã hóa id, trả secret mới', async () => {
+    const out = { node_client: 'sshtrust-node-db1', node_client_secret: 'NEW', cancelled_install_sessions: 2 };
+    const { api, calls, onUnauthorized } = setup(() => jsonRes(out));
+    expect(await api.rotateNodeClientSecret('a/b')).toEqual(out);
+    expect(calls[0]!.url).toBe('http://ca.test/v1/admin/servers/a%2Fb/node-client/rotate-secret');
+    expect(calls[0]!.init.method).toBe('POST');
+    expect(calls[0]!.init.body).toBeUndefined();
+    expect((calls[0]!.init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+    expect(calls[0]!.init.cache).toBe('no-store');
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('rotateNodeClientSecret: 401 reauth_required không gọi onUnauthorized, mang code và max_age', async () => {
+    const { api, onUnauthorized } = setup(() => jsonRes({ error: 'cần đăng nhập lại', code: 'reauth_required', max_age_seconds: 300 }, 401));
+    await expect(api.rotateNodeClientSecret('s1')).rejects.toMatchObject({ status: 401, code: 'reauth_required', maxAgeSeconds: 300 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('rotateNodeClientSecret: 401 thường vẫn gọi onUnauthorized', async () => {
+    const { api, onUnauthorized } = setup(() => jsonRes({ error: 'token không hợp lệ' }, 401));
+    await expect(api.rotateNodeClientSecret('s1')).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('rotateNodeClientSecret: 409 giữ nguyên thông điệp của CA, 403 keycloak_forbidden mang code', async () => {
+    const a = setup(() => jsonRes({ error: 'client không do SSHTrust tạo cho server này' }, 409));
+    await expect(a.api.rotateNodeClientSecret('s1')).rejects.toMatchObject({ status: 409, message: 'client không do SSHTrust tạo cho server này' });
+    const b = setup(() => jsonRes({ error: 'Keycloak từ chối', code: 'keycloak_forbidden' }, 403));
+    await expect(b.api.rotateNodeClientSecret('s1')).rejects.toMatchObject({ status: 403, code: 'keycloak_forbidden' });
+    expect(b.onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  describe('token nâng quyền', () => {
+    const authOf = (c: { init: RequestInit }) => (c.init.headers as Record<string, string>).Authorization;
+    function setupElevated(elevated: string | null) {
+      const calls: { url: string; init: RequestInit }[] = [];
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        return jsonRes({});
+      }) as unknown as typeof fetch;
+      const getElevatedToken = vi.fn(() => elevated);
+      const api = createApi({ baseUrl: 'http://ca.test', getToken: () => 'NORMAL', getElevatedToken, fetchImpl });
+      return { api, calls, getElevatedToken };
+    }
+
+    it('thao tác nguy hiểm gửi token nâng quyền, thao tác khác gửi token thường', async () => {
+      const { api, calls } = setupElevated('ELEV');
+      await api.deleteServer('s1');
+      await api.createInstallSession('s1');
+      await api.createGrant({ server_id: 's1', account: 'a', subject_type: 'user', subject: 'u' });
+      await api.rotateNodeClientSecret('s1');
+      await api.approveDevice('d1');
+      await api.createServer({ name: 'n', hostname: 'h', env: 'dev', provision_node_client: true, node_client: 'c' });
+      await api.updateServer('s1', { name: 'n', hostname: 'h', env: 'prod' }, { dangerous: true });
+      expect(calls.map(authOf)).toEqual(Array(7).fill('Bearer ELEV'));
+      const before = calls.length;
+      await api.listServers();
+      await api.getFeatures();
+      await api.deleteGrant('g1');
+      await api.revokeDevice('d1');
+      await api.revokeUser('sub1');
+      await api.createServer({ name: 'n', hostname: 'h', env: 'dev' });
+      await api.updateServer('s1', { name: 'n', hostname: 'h', env: 'dev' });
+      expect(calls.slice(before).map(authOf)).toEqual(Array(7).fill('Bearer NORMAL'));
+    });
+
+    it('chưa có token nâng quyền (hoặc không cấu hình) => token thường, hành vi cũ', async () => {
+      const a = setupElevated(null);
+      await a.api.deleteServer('s1');
+      expect(authOf(a.calls[0]!)).toBe('Bearer NORMAL');
+      const calls: { url: string; init: RequestInit }[] = [];
+      const api = createApi({
+        baseUrl: 'http://ca.test',
+        getToken: () => 'NORMAL',
+        fetchImpl: (async (url: string, init: RequestInit) => {
+          calls.push({ url, init });
+          return jsonRes({});
+        }) as unknown as typeof fetch,
+      });
+      await api.deleteServer('s1');
+      expect(authOf(calls[0]!)).toBe('Bearer NORMAL');
+    });
+
+    it('thao tác thường không đọc token nâng quyền', async () => {
+      const { api, getElevatedToken } = setupElevated('ELEV');
+      await api.listServers();
+      expect(getElevatedToken).not.toHaveBeenCalled();
+    });
+
+    it('401 reauth_required elevated:true => ApiError mang elevated, không gọi onUnauthorized', async () => {
+      const { api, onUnauthorized } = setup(() =>
+        jsonRes({ error: 'cần token nâng quyền', code: 'reauth_required', max_age_seconds: 300, elevated: true }, 401),
+      );
+      await expect(api.deleteServer('s1')).rejects.toMatchObject({ status: 401, code: 'reauth_required', elevated: true, maxAgeSeconds: 300 });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+
+    it('403 portal_token_overprivileged: hiện nguyên error của CA ở mọi endpoint, không gọi onUnauthorized', async () => {
+      const body = { error: 'token của client portal mang manage-clients', code: 'portal_token_overprivileged' };
+      const { api, onUnauthorized } = setup(() => jsonRes(body, 403));
+      await expect(api.listServers()).rejects.toMatchObject({ status: 403, code: 'portal_token_overprivileged', message: body.error });
+      await expect(api.getFeatures()).rejects.toMatchObject({ message: body.error });
+      await expect(api.deleteServer('s1')).rejects.toMatchObject({ message: body.error });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+
+    it('elevated chỉ tính với reauth_required', async () => {
+      const { api } = setup(() => jsonRes({ error: 'x', elevated: true }, 409));
+      await expect(api.deleteServer('s1')).rejects.toMatchObject({ status: 409, elevated: undefined });
+    });
   });
 
   it('searchDirectoryUsers: GET đúng đường dẫn, q được mã hóa, limit và signal được truyền', async () => {

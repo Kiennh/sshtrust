@@ -1,0 +1,38 @@
+import { isReauthRequired } from './apiErrors';
+
+/** Kết quả khi người dùng hủy hoặc trang chuyển hướng: thao tác KHÔNG chạy (hoặc không chạy lại). */
+export const CANCELLED = Symbol('dangerous-cancelled');
+
+export interface ReauthFlowDeps {
+  /** Portal có client nâng quyền không (VITE_OIDC_ELEVATED_CLIENT_ID). */
+  elevatedEnabled: boolean;
+  /** Kiểm tra trước (chỉ UX): cần lấy/đăng nhập lại trước khi gửi? */
+  needsPrompt: () => Promise<boolean>;
+  /**
+   * Hỏi người dùng rồi lấy token nâng quyền (popup) hoặc đăng nhập lại (chuyển hướng).
+   * true => đã có token mới, tiếp tục; false => hủy hoặc đang chuyển hướng.
+   */
+  acquire: (rejectedByServer: boolean, maxAgeSeconds?: number) => Promise<boolean>;
+}
+
+export const ELEVATED_NOT_CONFIGURED =
+  'CA yêu cầu token nâng quyền nhưng portal chưa cấu hình VITE_OIDC_ELEVATED_CLIENT_ID. Báo quản trị hệ thống.';
+
+/**
+ * Chạy thao tác nguy hiểm: (1) kiểm tra trước, (2) gửi, (3) nếu CA trả 401 reauth_required thì lấy token mới và thử
+ * lại ĐÚNG MỘT lần (lần hai vẫn bị từ chối => ném lỗi, không lặp vô hạn). Lỗi khác ném nguyên.
+ */
+export async function runWithReauth<T>(op: () => Promise<T>, d: ReauthFlowDeps): Promise<T | typeof CANCELLED> {
+  if (await d.needsPrompt()) {
+    if (!(await d.acquire(false))) return CANCELLED;
+  }
+  try {
+    return await op();
+  } catch (e) {
+    if (!isReauthRequired(e)) throw e;
+    // CA đòi token nâng quyền mà portal không có client nâng quyền: đăng nhập lại cùng client không giúp được.
+    if (e.elevated && !d.elevatedEnabled) throw new Error(ELEVATED_NOT_CONFIGURED);
+    if (!(await d.acquire(true, e.maxAgeSeconds))) return CANCELLED;
+    return await op();
+  }
+}

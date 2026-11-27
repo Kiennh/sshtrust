@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
+import { PopupCallback } from './auth/PopupCallback';
+import { POPUP_CALLBACK_PATH } from './auth/AuthProvider';
 import { CenterCard } from './components/ui';
 import { loadConfig, type AppConfig } from './config';
 import { followColorScheme } from './lib/theme';
@@ -21,7 +23,9 @@ try {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {config ? (
+    {config && window.location.pathname === POPUP_CALLBACK_PATH ? (
+      <PopupCallback config={config} />
+    ) : config ? (
       <BrowserRouter>
         <App config={config} />
       </BrowserRouter>

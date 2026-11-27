@@ -129,6 +129,7 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
         <ConfirmDialog
           title="Duyệt thiết bị"
           confirmLabel="Duyệt"
+          reauth="device-approve"
           run={async () => {
             await api.approveDevice(device.id);
             return <>Đã duyệt thiết bị {device.name}.</>;

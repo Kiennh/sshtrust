@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { errorMessage } from '../api/client';
+import { describeApiError } from '../lib/apiErrors';
+import { CANCELLED, useDangerous } from '../lib/useDangerous';
+import { serverUpdateIsDangerous } from '../lib/dangerous';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
 import { suggestNodeClient, validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
@@ -16,6 +18,7 @@ interface Props {
 
 export function ServerForm({ server, onClose }: Props) {
   const { api } = useAuth();
+  const dangerous = useDangerous('server-client');
   const creating = !server;
   const [v, setV] = useState<ServerFormValues>({
     name: server?.name ?? '',
@@ -56,7 +59,6 @@ export function ServerForm({ server, onClose }: Props) {
     }
     setErrors(errs);
     if (Object.keys(errs).length) return;
-    setBusy(true);
     setApiError(undefined);
     const req = {
       name: v.name,
@@ -67,89 +69,102 @@ export function ServerForm({ server, onClose }: Props) {
       accounts,
       node_client: v.node_client.trim(),
     };
+    const doProvision = creating && provisionAvailable && canProvision(features, req.node_client) && provision;
+    // Nguy hiểm: tự tạo client Keycloak khi tạo server, hoặc đổi node_client/env khi sửa. CA vẫn quyết định.
+    const dangerousOp = doProvision || (!creating && serverUpdateIsDangerous(server, req));
+    setBusy(true);
     try {
-      if (server) {
-        const r = await api.updateServer(server.id, req);
-        onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs });
-      } else {
-        const doProvision = provisionAvailable && canProvision(features, req.node_client) && provision;
+      const call = async () => {
+        if (server) {
+          const r = await api.updateServer(server.id, req, { dangerous: dangerousOp });
+          return () => onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs });
+        }
         const { node_client_secret, ...created } = await api.createServer(doProvision ? { ...req, provision_node_client: true } : req);
-        onClose(created, undefined, node_client_secret);
+        return () => onClose(created, undefined, node_client_secret);
+      };
+      const done = dangerousOp ? await dangerous.run(call) : await call();
+      if (done === CANCELLED) {
+        setBusy(false);
+        return;
       }
+      done();
     } catch (e) {
-      setApiError(errorMessage(e));
+      setApiError(describeApiError(e, 'clients'));
       setBusy(false);
     }
   }
 
   return (
-    <Modal title={creating ? 'Tạo server' : `Sửa server ${server.name}`} onClose={() => !busy && onClose(null)} wide>
-      <form onSubmit={submit} noValidate>
-        <div className="modal-body">
-          <Field label="Tên (không đổi được sau khi tạo)" error={errors.name}>
-            <input
-              className={ctl(errors.name)}
-              value={v.name}
-              disabled={!creating}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              required
-            />
-          </Field>
-          <div className="row g-3 mb-3">
-            <Field label="Hostname / IP" error={errors.hostname} className="col-sm-6 col-md-6">
-              <input className={ctl(errors.hostname)} value={v.hostname} onChange={(e) => set('hostname', e.target.value)} spellCheck={false} required />
+    <>
+      <Modal title={creating ? 'Tạo server' : `Sửa server ${server.name}`} onClose={() => !busy && onClose(null)} wide>
+        <form onSubmit={submit} noValidate>
+          <div className="modal-body">
+            <Field label="Tên (không đổi được sau khi tạo)" error={errors.name}>
+              <input
+                className={ctl(errors.name)}
+                value={v.name}
+                disabled={!creating}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                required
+              />
             </Field>
-            <Field label="Cổng" error={errors.port} className="col-6 col-sm-3 col-md-3">
-              <input className={ctl(errors.port)} value={v.port} onChange={(e) => set('port', e.target.value)} inputMode="numeric" />
-            </Field>
-            <Field label="Môi trường" className="col-6 col-sm-3 col-md-3">
-              <select className="form-select" value={v.env} onChange={(e) => set('env', e.target.value as Env)}>
-                <option value="dev">dev</option>
-                <option value="staging">staging</option>
-                <option value="prod">prod</option>
-              </select>
-            </Field>
-          </div>
-          {v.env === 'prod' && (
-            <Alert kind="warn">
-              Môi trường prod: mọi quyền vào server này đều nhạy cảm (step-up MFA, cert TTL ngắn, bắt buộc khóa phần cứng).
-            </Alert>
-          )}
-          <Field label="Mô tả" error={errors.description}>
-            <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
-          </Field>
-          <Field label="Node client (Keycloak client ID của sshtrust-node; cần để hiện lệnh cài đặt)" error={errors.node_client}>
-            <input className={ctl(errors.node_client)} value={v.node_client} onChange={(e) => {
-                setClientEdited(true);
-                set('node_client', e.target.value);
-              }} spellCheck={false} />
-          </Field>
-          {provisionAvailable && (
-            <div className="mb-3">
-              <Check disabled={!canProvision(features, v.node_client)} checked={provision && canProvision(features, v.node_client)} onChange={setProvision}>
-                Tự tạo client Keycloak cho node (xóa theo khi xóa server)
-              </Check>
-              {!canProvision(features, v.node_client) && <div className="form-hint">Nhập node client để bật tùy chọn này.</div>}
+            <div className="row g-3 mb-3">
+              <Field label="Hostname / IP" error={errors.hostname} className="col-sm-6 col-md-6">
+                <input className={ctl(errors.hostname)} value={v.hostname} onChange={(e) => set('hostname', e.target.value)} spellCheck={false} required />
+              </Field>
+              <Field label="Cổng" error={errors.port} className="col-6 col-sm-3 col-md-3">
+                <input className={ctl(errors.port)} value={v.port} onChange={(e) => set('port', e.target.value)} inputMode="numeric" />
+              </Field>
+              <Field label="Môi trường" className="col-6 col-sm-3 col-md-3">
+                <select className="form-select" value={v.env} onChange={(e) => set('env', e.target.value as Env)}>
+                  <option value="dev">dev</option>
+                  <option value="staging">staging</option>
+                  <option value="prod">prod</option>
+                </select>
+              </Field>
             </div>
-          )}
-          {creating && (
-            <Field label="Account ban đầu (phân tách bằng dấu phẩy hoặc khoảng trắng; có thể thêm sau)" error={errors.accounts}>
-              <input className={ctl(errors.accounts)} value={accountsText} onChange={(e) => setAccountsText(e.target.value)} spellCheck={false} />
+            {v.env === 'prod' && (
+              <Alert kind="warn">
+                Môi trường prod: mọi quyền vào server này đều nhạy cảm (step-up MFA, cert TTL ngắn, bắt buộc khóa phần cứng).
+              </Alert>
+            )}
+            <Field label="Mô tả" error={errors.description}>
+              <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
             </Field>
-          )}
-          <ErrorBox message={apiError} />
-        </div>
-        <div className="modal-footer">
-          <button type="button" className="btn" disabled={busy} onClick={() => onClose(null)}>
-            Hủy
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Đang lưu…' : creating ? 'Tạo server' : 'Lưu'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+            <Field label="Node client (Keycloak client ID của sshtrust-node; cần để hiện lệnh cài đặt)" error={errors.node_client}>
+              <input className={ctl(errors.node_client)} value={v.node_client} onChange={(e) => {
+                  setClientEdited(true);
+                  set('node_client', e.target.value);
+                }} spellCheck={false} />
+            </Field>
+            {provisionAvailable && (
+              <div className="mb-3">
+                <Check disabled={!canProvision(features, v.node_client)} checked={provision && canProvision(features, v.node_client)} onChange={setProvision}>
+                  Tự tạo client Keycloak cho node (xóa theo khi xóa server)
+                </Check>
+                {!canProvision(features, v.node_client) && <div className="form-hint">Nhập node client để bật tùy chọn này.</div>}
+              </div>
+            )}
+            {creating && (
+              <Field label="Account ban đầu (phân tách bằng dấu phẩy hoặc khoảng trắng; có thể thêm sau)" error={errors.accounts}>
+                <input className={ctl(errors.accounts)} value={accountsText} onChange={(e) => setAccountsText(e.target.value)} spellCheck={false} />
+              </Field>
+            )}
+            <ErrorBox message={apiError} />
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn" disabled={busy} onClick={() => onClose(null)}>
+              Hủy
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? 'Đang lưu…' : creating ? 'Tạo server' : 'Lưu'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {dangerous.dialog}
+    </>
   );
 }

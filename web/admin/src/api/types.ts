@@ -1,4 +1,4 @@
-// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.2.1). Đổi hợp đồng API => sửa ở đây.
+// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.3.x). Đổi hợp đồng API => sửa ở đây.
 
 export type Env = 'dev' | 'staging' | 'prod';
 export type DeviceStatus = 'pending' | 'active' | 'revoked';
@@ -7,6 +7,17 @@ export type AuditResult = 'ok' | 'denied' | 'error';
 
 export interface ApiErrorBody {
   error?: string;
+  /**
+   * Mã máy đọc được của CA: `reauth_required` (401, kèm max_age_seconds), `keycloak_forbidden` và
+   * `auth_time_missing` và `portal_token_overprivileged` (403). Không dựa vào header WWW-Authenticate (CORS không expose).
+   */
+  code?: string;
+  max_age_seconds?: number;
+  /**
+   * Chỉ với reauth_required: CA đòi token của client nâng quyền (azp) + auth_time mới. (Hợp đồng đề xuất cùng CA;
+   * chưa có trong openapi.yaml tại thời điểm viết.)
+   */
+  elevated?: boolean;
 }
 
 export interface Device {
@@ -62,16 +73,23 @@ export interface Features {
   node_client_provisioning: boolean;
   /** Origin công khai của CA phục vụ /install.sh; vắng khi CA tắt cài node. */
   public_url?: string;
-  /** true khi CA bật keycloak.provisioner và có public_url: dùng được lệnh cài một dòng (install-sessions). */
+  /** true khi CA cho phép tự tạo client Keycloak và có public_url: dùng được lệnh cài một dòng (install-sessions). */
   install_sessions?: boolean;
   /**
-   * true khi CA bật keycloak.directory: GET /v1/admin/directory/users dùng được và POST /v1/admin/grants
+   * true khi CA cho phép tra cứu người dùng Keycloak: GET /v1/admin/directory/users dùng được và POST /v1/admin/grants
    * (subject_type=user) chỉ nhận username có thật, đang bật trên Keycloak. false/vắng: ô nhập username tự do.
    */
   user_directory?: boolean;
+  /**
+   * Thời gian tối đa (giây) kể từ lần đăng nhập mà thao tác nguy hiểm (tạo server có tự tạo client, đổi
+   * node_client, xóa server, tạo phiên cài, tạo lại secret của node, tạo quyền) còn được CA chấp nhận; quá hạn =>
+   * 401 reauth_required.
+   * Vắng/0: portal không kiểm tra trước (CA vẫn quyết định).
+   */
+  reauth_max_age_seconds?: number;
 }
 
-/** GET /v1/admin/directory/users: người dùng Keycloak đang bật (không có service account). */
+/** GET /v1/admin/directory/users: người dùng Keycloak đang bật (Keycloak, bằng chính token của admin đang đăng nhập). */
 export interface DirectoryUser {
   username: string;
   display_name?: string;
@@ -87,6 +105,17 @@ export interface InstallSession {
   install_url: string;
   expires_at: string;
   ttl_seconds: number;
+}
+
+/**
+ * POST /v1/admin/servers/{id}/node-client/rotate-secret 200 (no-store): secret MỚI của client node, trả duy nhất
+ * một lần. Chỉ giữ trong bộ nhớ của component; không lưu storage/URL/log.
+ */
+export interface NodeClientSecretResponse {
+  node_client: string;
+  node_client_secret: string;
+  /** Số phiên cài chưa dùng bị hủy (chúng mang secret cũ). */
+  cancelled_install_sessions: number;
 }
 
 export interface ServerUpdateResponse {

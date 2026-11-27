@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { errorMessage } from '../api/client';
+import { describeApiError } from '../lib/apiErrors';
+import type { KeycloakAccess, ReauthPurpose } from '../lib/reauth';
+import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { Alert, ErrorBox, Field, Modal } from './ui';
 
 /** Kết quả có sắc thái: warn khi thành công nhưng cần người dùng lưu ý. */
@@ -20,11 +22,16 @@ interface Props {
   confirmText?: string;
   /** Thực hiện hành động; giá trị trả về (nếu có) hiển thị làm kết quả. */
   run: () => Promise<ReactNode | ConfirmOutcome | void>;
+  /** Thao tác nguy hiểm: yêu cầu đăng nhập gần đây / token nâng quyền (kiểm tra trước + reauth_required của CA, thử lại một lần). */
+  reauth?: ReauthPurpose;
+  /** Thao tác gọi Keycloak qua CA: 403 keycloak_forbidden nêu rõ quyền cần có. */
+  keycloak?: KeycloakAccess;
   /** done = true khi hành động đã thành công => nơi gọi làm mới dữ liệu. */
   onClose: (done: boolean) => void;
 }
 
-export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, run, onClose }: Props) {
+export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, reauth, keycloak = 'clients', run, onClose }: Props) {
+  const dangerous = useDangerous(reauth);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<{ node: ReactNode; kind: 'ok' | 'warn' } | null>(null);
@@ -33,13 +40,15 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
   const canConfirm = !busy && (!confirmText || typed === confirmText);
 
   async function go() {
-    setBusy(true);
     setError(undefined);
+    setBusy(true);
     try {
-      const node = await run();
+      // Thao tác nguy hiểm: token nâng quyền/đăng nhập lại + thử lại đúng một lần khi CA trả reauth_required.
+      const node = reauth ? await dangerous.run(run) : await run();
+      if (node === CANCELLED) return;
       setResult(isOutcome(node) ? { node: node.node, kind: node.kind } : { node: node ?? null, kind: 'ok' });
     } catch (e) {
-      setError(errorMessage(e));
+      setError(describeApiError(e, keycloak));
     } finally {
       setBusy(false);
     }
@@ -61,30 +70,33 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
   }
 
   return (
-    <Modal title={title} status={danger ? 'danger' : undefined} onClose={() => !busy && onClose(false)}>
-      <div className="modal-body">
-        <div className="mb-3">{children}</div>
-        {confirmText && (
-          <Field label={<>Gõ <code>{confirmText}</code> để xác nhận</>}>
-            <input className="form-control" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
-          </Field>
-        )}
-        <ErrorBox message={error} />
-      </div>
-      <div className="modal-footer">
-        <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
-          Hủy
-        </button>
-        <button
-          type="button"
-          className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`}
-          disabled={!canConfirm}
-          onClick={go}
-        >
-          {busy ? 'Đang xử lý…' : confirmLabel}
-        </button>
-      </div>
-    </Modal>
+    <>
+      <Modal title={title} status={danger ? 'danger' : undefined} onClose={() => !busy && onClose(false)}>
+        <div className="modal-body">
+          <div className="mb-3">{children}</div>
+          {confirmText && (
+            <Field label={<>Gõ <code>{confirmText}</code> để xác nhận</>}>
+              <input className="form-control" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+            </Field>
+          )}
+          <ErrorBox message={error} />
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
+            Hủy
+          </button>
+          <button
+            type="button"
+            className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`}
+            disabled={!canConfirm}
+            onClick={go}
+          >
+            {busy ? 'Đang xử lý…' : confirmLabel}
+          </button>
+        </div>
+      </Modal>
+      {dangerous.dialog}
+    </>
   );
 }
 

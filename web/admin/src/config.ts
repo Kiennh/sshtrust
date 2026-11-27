@@ -2,6 +2,8 @@ export interface AppConfig {
   caUrl: string;
   oidcIssuer: string;
   oidcClientId: string;
+  /** Client OIDC nâng quyền (token ngắn hạn cho thao tác nguy hiểm); vắng => đăng nhập lại cùng client như cũ. */
+  oidcElevatedClientId?: string;
   adminGroup: string;
 }
 
@@ -28,10 +30,15 @@ export function loadConfig(env: Env): AppConfig {
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`${k} phải là http(s).`);
   }
+  const elevated = env.VITE_OIDC_ELEVATED_CLIENT_ID?.trim() || undefined;
+  if (elevated && elevated === oidcClientId) {
+    throw new Error('VITE_OIDC_ELEVATED_CLIENT_ID phải khác VITE_OIDC_CLIENT_ID (hai client Keycloak riêng).');
+  }
   return {
     caUrl: caUrl.replace(/\/+$/, ''),
     oidcIssuer,
     oidcClientId,
+    ...(elevated ? { oidcElevatedClientId: elevated } : {}),
     adminGroup: env.VITE_ADMIN_GROUP?.trim() || '/sshtrust/admins',
   };
 }

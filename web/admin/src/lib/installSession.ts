@@ -1,4 +1,5 @@
-import { ApiError, errorMessage } from '../api/client';
+import { ApiError } from '../api/client';
+import { describeApiError } from './apiErrors';
 import type { Features, InstallSession } from '../api/types';
 
 export type InstallFlow = 'loading' | 'session' | 'manual';
@@ -64,5 +65,6 @@ export function describeInstallSessionError(e: unknown): string {
       return `CA không làm việc được với Keycloak khi tạo lệnh cài.${detail} Thử lại sau ít phút.`;
     }
   }
-  return errorMessage(e);
+  // 403 keycloak_forbidden/auth_time_missing: nêu rõ quyền Keycloak cần có (tạo phiên cài đọc secret hiện tại của client node).
+  return describeApiError(e, 'clients');
 }

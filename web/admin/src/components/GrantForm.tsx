@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { errorMessage } from '../api/client';
+import { describeApiError } from '../lib/apiErrors';
+import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import type { Server, SubjectType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
@@ -25,6 +26,7 @@ interface Props {
 
 export function GrantForm({ servers, draft, onClose }: Props) {
   const { api } = useAuth();
+  const dangerous = useDangerous('grant');
   const users = useAsync(() => api.listUsers(), [api]);
   const [serverId, setServerId] = useState(draft?.serverId ?? '');
   const [account, setAccount] = useState(draft?.account ?? '');
@@ -61,148 +63,159 @@ export function GrantForm({ servers, draft, onClose }: Props) {
     if (sensitive && !ack) errs.ack = 'Cần xác nhận đã hiểu rủi ro.';
     setErrors(errs);
     if (Object.keys(errs).length || !server) return;
-    setBusy(true);
     setApiError(undefined);
+    // Mọi grant đều là thao tác nguy hiểm: token nâng quyền/đăng nhập gần đây (CA vẫn quyết định); form được giữ nguyên.
+    setBusy(true);
     try {
-      await api.createGrant({
-        server_id: server.id,
-        account,
-        subject_type: subjectType,
-        subject: resolved.subject,
-        ...(expISO ? { expires_at: expISO } : {}),
-        ...(reason.trim() ? { reason: reason.trim() } : {}),
-      });
+      const r = await dangerous.run(() =>
+        api.createGrant({
+          server_id: server.id,
+          account,
+          subject_type: subjectType,
+          subject: resolved.subject,
+          ...(expISO ? { expires_at: expISO } : {}),
+          ...(reason.trim() ? { reason: reason.trim() } : {}),
+        }),
+      );
+      if (r === CANCELLED) {
+        setBusy(false);
+        return;
+      }
       onClose(true);
     } catch (e) {
-      setApiError(errorMessage(e));
+      // Khi thư mục bật, CA tra Keycloak để kiểm tra username: 403 keycloak_forbidden thiếu view-users.
+      setApiError(describeApiError(e, 'directory'));
       setBusy(false);
     }
   }
 
   return (
-    <Modal title="Thêm quyền" onClose={() => !busy && onClose(false)} wide>
-      <form onSubmit={submit} noValidate>
-        <div className="modal-body">
-          <div className="row g-3 mb-3">
-            <Field label="Server" error={errors.server} className="col-sm-8">
-              <select
-                className={ctl(errors.server, 'form-select')}
-                value={serverId}
-                onChange={(e) => {
-                  setServerId(e.target.value);
-                  setAccount('');
-                }}
-              >
-                <option value="">- chọn server -</option>
-                {servers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.env})
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Account" error={errors.account} className="col-sm-4">
-              <select className={ctl(errors.account, 'form-select')} value={account} onChange={(e) => setAccount(e.target.value)} disabled={!server}>
-                <option value="">- chọn -</option>
-                {server?.accounts.map((a) => (
-                  <option key={a} value={a}>
-                    {a}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          {server && server.accounts.length === 0 && (
-            <Alert kind="warn">Server này chưa có account. Thêm account ở trang chi tiết server trước.</Alert>
-          )}
-          <div className="row g-3 mb-3">
-            <fieldset className="col-sm-5 mb-3">
-              <legend className="form-label float-none">Loại chủ thể</legend>
-              <Check type="radio" checked={subjectType === 'user'} onChange={() => setSubjectType('user')}>
-                Người dùng
-              </Check>
-              <Check type="radio" checked={subjectType === 'group'} onChange={() => setSubjectType('group')}>
-                Nhóm (role Keycloak)
-              </Check>
-            </fieldset>
-            {directory && subjectType === 'user' ? (
-              <div className="col-sm-7">
-                <UserPicker
-                  label="Người dùng (chọn từ Keycloak)"
-                  value={picked}
-                  onChange={(u) => {
-                    setPicked(u);
-                    if (u) setErrors((e) => ({ ...e, subject: '' }));
-                  }}
-                  error={errors.subject}
-                />
-              </div>
-            ) : (
-              <Field
-                label={subjectType === 'user' ? 'Username' : 'Tên role/nhóm (vd. dev-team)'}
-                error={errors.subject}
-                className="col-sm-7"
-              >
-                <input
-                  className={ctl(errors.subject)}
-                  value={subject}
+    <>
+      <Modal title="Thêm quyền" onClose={() => !busy && onClose(false)} wide>
+        <form onSubmit={submit} noValidate>
+          <div className="modal-body">
+            <div className="row g-3 mb-3">
+              <Field label="Server" error={errors.server} className="col-sm-8">
+                <select
+                  className={ctl(errors.server, 'form-select')}
+                  value={serverId}
                   onChange={(e) => {
-                    setSubject(e.target.value);
-                    // Nếu thư mục bật sau khi đã gõ tay, không giữ lại giá trị prefill cũ như thể đã chọn.
-                    if (subjectType === 'user') setPicked('');
+                    setServerId(e.target.value);
+                    setAccount('');
                   }}
-                  list={subjectType === 'user' ? 'known-users' : undefined}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-                {subjectType === 'user' && (
-                  <datalist id="known-users">
-                    {users.data?.map((u) => (
-                      <option key={u.sub} value={u.username} />
-                    ))}
-                  </datalist>
-                )}
+                >
+                  <option value="">- chọn server -</option>
+                  {servers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.env})
+                    </option>
+                  ))}
+                </select>
               </Field>
-            )}
-          </div>
-          <div className="row g-3 mb-3">
-            <Field label="Hạn (tùy chọn)" error={errors.expires} className="col-sm-5">
-              <input
-                type="datetime-local"
-                className={ctl(errors.expires)}
-                value={expires}
-                min={isoToLocalInput(new Date().toISOString())}
-                onChange={(e) => setExpires(e.target.value)}
-              />
-            </Field>
-            <Field label="Lý do (tùy chọn, tối đa 500 ký tự)" error={errors.reason} className="col-sm-7">
-              <input className={ctl(errors.reason)} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
-            </Field>
-          </div>
-          {warnings.map((w) => (
-            <Alert key={w.kind} kind="warn" strong>
-              <strong>Cảnh báo:</strong> {w.text}
-            </Alert>
-          ))}
-          {sensitive && (
-            <div className="mb-3">
-              <Check checked={ack} onChange={setAck}>
-                Tôi hiểu đây là quyền nhạy cảm và chịu trách nhiệm cấp quyền này.
-              </Check>
-              {errors.ack && <div className="text-danger small">{errors.ack}</div>}
+              <Field label="Account" error={errors.account} className="col-sm-4">
+                <select className={ctl(errors.account, 'form-select')} value={account} onChange={(e) => setAccount(e.target.value)} disabled={!server}>
+                  <option value="">- chọn -</option>
+                  {server?.accounts.map((a) => (
+                    <option key={a} value={a}>
+                      {a}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </div>
-          )}
-          <ErrorBox message={apiError} />
-        </div>
-        <div className="modal-footer">
-          <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
-            Hủy
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Đang cấp…' : 'Cấp quyền'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+            {server && server.accounts.length === 0 && (
+              <Alert kind="warn">Server này chưa có account. Thêm account ở trang chi tiết server trước.</Alert>
+            )}
+            <div className="row g-3 mb-3">
+              <fieldset className="col-sm-5 mb-3">
+                <legend className="form-label float-none">Loại chủ thể</legend>
+                <Check type="radio" checked={subjectType === 'user'} onChange={() => setSubjectType('user')}>
+                  Người dùng
+                </Check>
+                <Check type="radio" checked={subjectType === 'group'} onChange={() => setSubjectType('group')}>
+                  Nhóm (role Keycloak)
+                </Check>
+              </fieldset>
+              {directory && subjectType === 'user' ? (
+                <div className="col-sm-7">
+                  <UserPicker
+                    label="Người dùng (chọn từ Keycloak)"
+                    value={picked}
+                    onChange={(u) => {
+                      setPicked(u);
+                      if (u) setErrors((e) => ({ ...e, subject: '' }));
+                    }}
+                    error={errors.subject}
+                  />
+                </div>
+              ) : (
+                <Field
+                  label={subjectType === 'user' ? 'Username' : 'Tên role/nhóm (vd. dev-team)'}
+                  error={errors.subject}
+                  className="col-sm-7"
+                >
+                  <input
+                    className={ctl(errors.subject)}
+                    value={subject}
+                    onChange={(e) => {
+                      setSubject(e.target.value);
+                      // Nếu thư mục bật sau khi đã gõ tay, không giữ lại giá trị prefill cũ như thể đã chọn.
+                      if (subjectType === 'user') setPicked('');
+                    }}
+                    list={subjectType === 'user' ? 'known-users' : undefined}
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                  {subjectType === 'user' && (
+                    <datalist id="known-users">
+                      {users.data?.map((u) => (
+                        <option key={u.sub} value={u.username} />
+                      ))}
+                    </datalist>
+                  )}
+                </Field>
+              )}
+            </div>
+            <div className="row g-3 mb-3">
+              <Field label="Hạn (tùy chọn)" error={errors.expires} className="col-sm-5">
+                <input
+                  type="datetime-local"
+                  className={ctl(errors.expires)}
+                  value={expires}
+                  min={isoToLocalInput(new Date().toISOString())}
+                  onChange={(e) => setExpires(e.target.value)}
+                />
+              </Field>
+              <Field label="Lý do (tùy chọn, tối đa 500 ký tự)" error={errors.reason} className="col-sm-7">
+                <input className={ctl(errors.reason)} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
+              </Field>
+            </div>
+            {warnings.map((w) => (
+              <Alert key={w.kind} kind="warn" strong>
+                <strong>Cảnh báo:</strong> {w.text}
+              </Alert>
+            ))}
+            {sensitive && (
+              <div className="mb-3">
+                <Check checked={ack} onChange={setAck}>
+                  Tôi hiểu đây là quyền nhạy cảm và chịu trách nhiệm cấp quyền này.
+                </Check>
+                {errors.ack && <div className="text-danger small">{errors.ack}</div>}
+              </div>
+            )}
+            <ErrorBox message={apiError} />
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
+              Hủy
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? 'Đang cấp…' : 'Cấp quyền'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {dangerous.dialog}
+    </>
   );
 }

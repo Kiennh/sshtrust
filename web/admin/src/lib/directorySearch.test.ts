@@ -100,6 +100,12 @@ describe('directoryErrorMessage', () => {
     expect(directoryErrorMessage(new ApiError(502, 'upstream boom'))).not.toContain('boom');
     expect(directoryErrorMessage(new ApiError(409, 'disabled'))).toContain('chưa bật');
   });
+  it('403 keycloak_forbidden nêu quyền view-users; auth_time_missing nêu claim; 403 thường giữ nguyên', () => {
+    const forb = directoryErrorMessage(new ApiError(403, 'CA: thiếu quyền', undefined, { code: 'keycloak_forbidden' }));
+    expect(forb).toContain('view-users');
+    expect(forb).toContain('CA: thiếu quyền');
+    expect(directoryErrorMessage(new ApiError(403, 'thiếu', undefined, { code: 'auth_time_missing' }))).toContain('auth_time');
+  });
   it('mã khác dùng thông điệp của ApiError', () => {
     expect(directoryErrorMessage(new ApiError(403, 'Bạn không đủ quyền'))).toBe('Bạn không đủ quyền');
     expect(directoryErrorMessage(new ApiError(0, 'Không kết nối được'))).toBe('Không kết nối được');

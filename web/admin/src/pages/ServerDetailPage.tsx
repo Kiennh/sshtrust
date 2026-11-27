@@ -4,8 +4,10 @@ import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
 import { ConfirmDialog, RevokedCerts, type ConfirmOutcome } from '../components/ConfirmDialog';
 import { InstallCard } from '../components/InstallCard';
+import { SecretField } from '../components/SecretField';
 import { ServerForm } from '../components/ServerForm';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
+import { canRotateNodeSecret, describeCancelledSessions } from '../lib/nodeSecret';
 import { describeClientRemoval } from '../lib/provision';
 import { fmtTime } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
@@ -42,6 +44,7 @@ export function ServerDetailPage() {
   const grants = useAsync(() => api.listGrants({ server_id: id }), [api, id]);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [newAccount, setNewAccount] = useState('');
   const [accountErr, setAccountErr] = useState<string | undefined>();
@@ -96,6 +99,11 @@ export function ServerDetailPage() {
             <button className="btn" onClick={() => setEditing(true)}>
               Sửa
             </button>
+            {canRotateNodeSecret(features, s) && (
+              <button className="btn btn-outline-warning" onClick={() => setRotating(true)}>
+                Tạo lại secret
+              </button>
+            )}
             <button className="btn btn-outline-danger" onClick={() => setDeleting(true)}>
               Xóa server
             </button>
@@ -237,11 +245,64 @@ export function ServerDetailPage() {
           </ul>
         </ConfirmDialog>
       )}
+      {rotating && (
+        <ConfirmDialog
+          title={`Tạo lại secret của node ${s.node_client}`}
+          danger
+          confirmText={s.name}
+          reauth="node-secret-rotate"
+          keycloak="clients"
+          confirmLabel="Tạo lại secret"
+          run={async () => {
+            const r = await api.rotateNodeClientSecret(s.id);
+            // Secret mới chỉ nằm trong ReactNode này (state của hộp thoại): đóng hộp thoại hoặc rời trang là mất.
+            const out: ConfirmOutcome = {
+              outcome: true,
+              kind: 'warn',
+              node: (
+                <>
+                  <p className="mb-2">
+                    Đã tạo secret mới cho client <code>{r.node_client}</code>. Secret cũ đã mất hiệu lực. {describeCancelledSessions(r)}
+                  </p>
+                  <p className="mb-2">
+                    <strong>Secret chỉ hiện một lần</strong>: đóng hộp thoại này là mất, CA không lưu. Hãy cập nhật vào file secret
+                    của node trên server (mặc định <code>/etc/sshtrust/node-client-secret</code>) rồi khởi động lại{' '}
+                    <code>sshtrust-node</code>, hoặc tạo lệnh cài mới ở mục "Cài node" (lệnh đó dùng secret mới).
+                  </p>
+                  <SecretField label="Client secret mới" secret={r.node_client_secret} />
+                </>
+              ),
+            };
+            return out;
+          }}
+          onClose={() => setRotating(false)}
+        >
+          <p>
+            Tạo lại secret của client Keycloak <code>{s.node_client}</code> cho server <strong>{s.name}</strong> ({s.hostname}:{s.port}).
+          </p>
+          <ul>
+            <li>
+              Secret cũ mất hiệu lực <strong>NGAY</strong>.
+            </li>
+            <li>
+              Node đang chạy trên server này sẽ <strong>ngừng đồng bộ</strong> (KRL, principals, cert máy chủ) với CA cho tới khi bạn
+              cài lại hoặc cập nhật secret mới vào node.
+            </li>
+            <li>Mọi lệnh cài chưa dùng của server này bị hủy.</li>
+            <li>
+              Chỉ áp dụng cho client do SSHTrust tạo cho đúng server này; client tạo tay trên Keycloak sẽ bị CA từ chối. Cần quyền{' '}
+              <code>manage-clients</code> trên Keycloak.
+            </li>
+          </ul>
+        </ConfirmDialog>
+      )}
       {deleting && (
         <ConfirmDialog
           title={`Xóa server ${s.name}`}
           danger
           confirmText={s.name}
+          reauth="server-delete"
+          keycloak="clients"
           confirmLabel="Xóa server"
           run={async () => {
             const r = await api.deleteServer(s.id);

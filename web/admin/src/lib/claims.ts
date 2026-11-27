@@ -26,3 +26,13 @@ export function groupsFromAccessToken(token: string): string[] {
 export function isAdminGroup(groups: readonly string[], adminGroup: string): boolean {
   return adminGroup !== '' && groups.includes(adminGroup);
 }
+
+/**
+ * `auth_time` (giây epoch UTC) của access token: thời điểm người dùng thực sự nhập thông tin đăng nhập
+ * (không đổi khi làm mới token). Thiếu, không phải số hữu hạn dương, hoặc token hỏng => undefined.
+ * Chỉ dùng để kiểm tra trước cho UX; CA là nơi quyết định.
+ */
+export function authTimeFromAccessToken(token: string): number | undefined {
+  const t = decodeJwtPayload(token)?.auth_time;
+  return typeof t === 'number' && Number.isFinite(t) && t > 0 ? t : undefined;
+}

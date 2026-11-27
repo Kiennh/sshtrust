@@ -91,7 +91,7 @@ function NavItem({ to, label, icon, onNavigate }: { to: string; label: string; i
 }
 
 function Shell() {
-  const { username, logout } = useAuth();
+  const { username, logout, reauthNotice, dismissReauthNotice } = useAuth();
   const { pathname } = useLocation();
   // Menu hamburger ở màn hình hẹp do React quản lý (không dùng JS của Bootstrap).
   const [menuOpen, setMenuOpen] = useState(false);
@@ -155,6 +155,12 @@ function Shell() {
         </header>
         <main className="page-body">
           <div className="container-xl">
+            {reauthNotice && (
+              <div className="alert alert-success d-flex align-items-center justify-content-between gap-2" role="status">
+                <span>Đã xác thực lại — hãy thực hiện lại thao tác.</span>
+                <button type="button" className="btn-close" aria-label="Đóng thông báo" onClick={dismissReauthNotice} />
+              </div>
+            )}
             <Routes>
               <Route index element={<Navigate to="/servers" replace />} />
               <Route path="servers" element={<ServersPage />} />

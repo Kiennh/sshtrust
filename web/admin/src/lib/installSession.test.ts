@@ -58,8 +58,14 @@ describe('đếm ngược', () => {
 });
 
 describe('describeInstallSessionError', () => {
+  it('403 keycloak_forbidden nêu quyền manage-clients của tài khoản admin', () => {
+    const m = describeInstallSessionError(new ApiError(403, 'CA: từ chối', undefined, { code: 'keycloak_forbidden' }));
+    expect(m).toContain('manage-clients');
+    expect(m).toContain('CA: từ chối');
+  });
+
   it('409 hiển thị nguyên văn thông điệp của CA', () => {
-    const msg = 'CA chưa bật cài node: cần keycloak.provisioner.';
+    const msg = 'CA chưa bật cài node: cần keycloak.admin_api.';
     expect(describeInstallSessionError(new ApiError(409, msg))).toBe(msg);
   });
 
