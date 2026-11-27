@@ -21,11 +21,23 @@ Giá trị hợp lệ định nghĩa ở `internal/registry/registry.go`; giá t
 | --- | --- | --- | --- | --- | --- |
 | `software` | Mọi nền tảng | Desktop Go: file `0600` (`device_ecdsa`, `id_ecdsa`) trong thư mục trạng thái. Apple: Keychain (CryptoKit) | Có | Không có | **Đã cài** (client Go, app Apple). Là loại duy nhất CA hiện công nhận |
 | `tpm` | Windows, Linux | TPM 2.0 | Không | Quote/chuỗi chứng chỉ TPM | **Chưa cài** (giai đoạn 2); `internal/agent/keystore.go` mới có `SoftwareKeyStore` |
-| `secure_enclave` | macOS, iOS | Secure Enclave | Không | App Attest (cần Apple Developer trả phí) | `SecureEnclaveKeyStore` **đã cài** trong `apple/` và nối vào app iOS (chưa chạy trên iPhone thật; app macOS chưa nối); **chưa có attestation**; CLI Go chưa dùng (cần ký Developer ID + entitlement) |
+| `secure_enclave` | macOS, iOS | Secure Enclave | Không | App Attest (cần Apple Developer trả phí) | `SecureEnclaveKeyStore` **đã cài** trong `apple/` và nối vào app iOS (chưa chạy trên iPhone thật). macOS: **đã nối** vào app GUI và CLI `sshtrust` (CLI qua binary phụ `sshtrust-se`, mục 2.1); chưa thử với hộp Touch ID thật; **chưa có attestation** |
 | `android_keystore` | Android | Keystore, ưu tiên StrongBox | Không | Key Attestation + Play Integrity | **Mới có thiết kế** (`mobile/android/README.md`), chưa có mã |
 | `fido2` | Khóa bảo mật USB/NFC | Thẻ FIDO2 | Không | Attestation của thẻ | **Chỗ giữ chỗ** trong enum, chưa có client lẫn thiết kế |
 
 Khóa phần mềm vẫn có chỗ dùng chính đáng, luôn với quyền hạn chế (mục 4).
+
+### 2.1. Secure Enclave trên macOS (không cần Apple Developer account)
+
+Đã thử trên máy thật (Apple M1): `SecureEnclave.P256.Signing.PrivateKey` của CryptoKit tạo, ký và nạp lại khóa được từ binary ký ad-hoc, **không cần entitlement**, miễn là blob `dataRepresentation` (mờ, chỉ dùng được trên đúng chip này) do ứng dụng tự lưu, không đi qua Keychain dữ liệu bảo vệ. Vì vậy:
+
+- **Lưu blob:** file `0600` trong thư mục trạng thái (`device_se`, `id_se`), không dùng Keychain (chữ ký ad-hoc đổi mỗi lần build nên Keychain hỏi lại quyền, mất blob là mất khóa).
+- **Điều kiện ký:** `biometryCurrentSet` nếu Mac có Touch ID, ngược lại `userPresence` (mật khẩu đăng nhập). Mỗi lần ký hiện một hộp xác thực: một lần cho proof-of-possession khi xin chứng chỉ, một lần cho mỗi kết nối ssh. `none` chỉ có trong bản debug để test.
+- **Khóa không xuất được** nên `ssh -i` không dùng được; ssh lấy chữ ký qua **ssh-agent do chính SSHTrust phục vụ**: app GUI mở socket trong thư mục trạng thái, CLI mở socket tạm trong lúc chạy `ssh` (CLI chạy ssh như tiến trình con thay vì `exec`). Chứng chỉ vẫn ghi ra đĩa như cũ.
+- **CLI Go không gọi được CryptoKit** nên dùng binary phụ `sshtrust-se` (Swift, dựng từ `apple/macos`), đặt cạnh `sshtrust`. Giao thức (stdin/stdout, không shell): `sshtrust-se available` (exit 0/1), `pubkey --dir D --role device|user` (in dòng authorized_keys, tạo nếu chưa có), `sign --dir D --role device|user` (đọc thông điệp thô từ stdin, in base64 của r‖s 64 byte), `delete --dir D`. Thiếu binary hoặc máy không có Secure Enclave thì CLI rơi về khóa phần mềm và báo rõ.
+- **Dạng đối số ssh** (đã thử với OpenSSH 10.3): `-o IdentityAgent=<sock> -o IdentitiesOnly=yes -o IdentityFile=<file chứng chỉ *-cert.pub>`, **không** có `CertificateFile`. Dạng `IdentityFile=<.pub>` + `CertificateFile` bị ssh từ chối ("bad permissions", đòi khóa riêng trên đĩa) khi agent giữ blob chứng chỉ. Agent chỉ liệt kê và ký theo blob chứng chỉ, nên cũng không ghi file `.pub` của khóa người dùng. CLI thêm `ForwardAgent=no`; đường dẫn socket không được chứa `$` (ssh mở rộng `${VAR}` trong `IdentityAgent`).
+- **Không tự đổi loại khóa** của thiết bị đã enroll (khóa thiết bị là định danh ở CA): muốn đổi phải "Quên thiết bị" (app) hoặc `sshtrust logout --forget-device` (CLI) rồi enroll lại. `logout` thường giữ khóa. CLI chọn loại khóa lúc enroll theo `SSHTRUST_KEY_PROTECTION` (`software` tắt Secure Enclave, `secure_enclave` ép dùng và không rơi về); `SSHTRUST_SE_HELPER` (đường dẫn tuyệt đối) ghi đè nơi tìm `sshtrust-se`, chỉ để test hoặc triển khai tùy biến.
+- Chưa có attestation nên CA vẫn ghi `attested=false` và đối xử như khóa phần mềm (mục 5): nối Secure Enclave **không** mở được prod.
 
 ## 3. CA đối xử với từng loại thế nào
 
@@ -57,7 +69,7 @@ Nếu mọi principal được yêu cầu đều bị loại, CA trả `ErrNoPri
 ## 4. Khi nào dùng khóa phần mềm
 
 - **dev / staging:** tiện cho phát triển; TTL ngắn, không vào prod.
-- **Chế độ tương thích Termius/JuiceSSH** (mặc định tắt): xuất khóa + chứng chỉ sang ứng dụng SSH khác. Vì khóa ra khỏi thiết bị nên luôn là khóa phần mềm, CA giới hạn TTL và loại principal `prod-*`. Bị vô hiệu khi thiết bị dùng Secure Enclave.
+- **Chế độ tương thích Termius/JuiceSSH** (mặc định tắt): xuất khóa + chứng chỉ sang ứng dụng SSH khác. Vì khóa ra khỏi thiết bị nên luôn là khóa phần mềm, CA giới hạn TTL và loại principal `prod-*`. Bị vô hiệu khi thiết bị dùng Secure Enclave (kể cả macOS).
 - **Agent trên server** (kế hoạch, `docs/plans/agent-clients.md`, K5): mặc định không vào prod trừ khi khóa có attestation (TPM); cờ `allow_software_key` theo agent, mặc định tắt, chỉ admin đặt, có audit.
 - **App Apple khi chưa có Apple Developer account:** dùng khóa phần mềm trong Keychain (`AfterFirstUnlockThisDeviceOnly`, không đồng bộ iCloud); chỉ dùng nội bộ.
 
