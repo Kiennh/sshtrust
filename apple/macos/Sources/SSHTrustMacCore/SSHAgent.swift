@@ -28,7 +28,7 @@ public struct AgentError: Error, LocalizedError, Equatable {
 /// - Chỉ hai yêu cầu: `SSH_AGENTC_REQUEST_IDENTITIES` (11) và `SSH_AGENTC_SIGN_REQUEST` (13). Mọi loại khác
 ///   (kể cả extension 27 `session-bind@openssh.com`, add/remove/lock) trả `SSH_AGENT_FAILURE` (5).
 /// - Danh tính = blob chứng chỉ (comment = KeyID) còn hạn đã được app đăng ký. Yêu cầu ký chỉ chấp nhận đúng
-///   blob chứng chỉ đã đăng ký và còn hạn; ký bằng khóa người dùng (Secure Enclave: mỗi lần ký hiện hộp
+///   blob chứng chỉ đã đăng ký và còn hạn, và `data` phải là yêu cầu userauth `publickey` cho đúng blob đó (`UserAuthRequest`); ký bằng khóa người dùng (Secure Enclave: mỗi lần ký hiện hộp
 ///   Touch ID, đó là chủ ý). `flags` bị bỏ qua (ECDSA không có biến thể hash).
 /// - Socket trong thư mục 0700, chính nó 0600; kết nối khác UID bị đóng; giới hạn kích thước gói, timeout
 ///   đọc và số kết nối đồng thời. Các lần ký được tuần tự hóa để không hiện nhiều hộp xác thực cùng lúc.
@@ -149,6 +149,8 @@ public final class SSHAgentServer: AgentService, @unchecked Sendable {
         }
         let known = validIdentities().first { $0.blob == blob }
         guard let cert = known else { return Data([Self.failure]) }
+        // Chỉ ký yêu cầu xác thực SSH cho đúng chứng chỉ này: không ký dữ liệu tùy ý, SSHSIG, hay userauth cho khóa khác.
+        guard UserAuthRequest.isFor(data, algorithm: cert.keyType, blob: cert.blob) else { return Data([Self.failure]) }
         guard let provider = currentProvider() else { return Data([Self.failure]) }
 
         // Mỗi lần ký có thể hiện hộp Touch ID: chỉ một lần tại một thời điểm.

@@ -26,6 +26,18 @@ func makeCert(for pub: SSHPublicKey, keyID: String = "kien@d-1", principals: [St
     return try! SSHCertificate(blob: w.data)
 }
 
+/// Dữ liệu ssh gửi agent để ký khi xác thực bằng chứng chỉ `cert` (RFC 4252 mục 7, có biến thể hostbound).
+func userAuthData(for cert: SSHCertificate, session: UInt8 = 9, user: String = "kien", service: String = "ssh-connection",
+                  method: String = "publickey", hasSig: UInt8 = 1, algo: String? = nil, blob: Data? = nil,
+                  hostKey: Data? = nil, trailing: Data = Data()) -> Data {
+    var w = SSHWriter()
+    w.string(Data(repeating: session, count: 32)); w.byte(50); w.string(user); w.string(service); w.string(method)
+    w.byte(hasSig); w.string(algo ?? cert.keyType); w.string(blob ?? cert.blob)
+    if let h = hostKey { w.string(h) }
+    w.raw(trailing)
+    return w.data
+}
+
 final class AgentTests: XCTestCase {
     var root: URL!
     var sock: String { root.appendingPathComponent("run/agent.sock").path }
@@ -93,7 +105,7 @@ final class AgentTests: XCTestCase {
         let s = server()
         let c = makeCert(for: key.publicKey)
         try s.register(certificate: c)
-        let data = Data("session-id-and-userauth-request".utf8)
+        let data = userAuthData(for: c)
         for flags: UInt32 in [0, 2, 4, 0xffff] {           // flags bị bỏ qua
             var rd = SSHReader(await s.handle(signReq(c.blob, data, flags: flags)))
             XCTAssertEqual(try rd.byte(), 14)
@@ -117,7 +129,49 @@ final class AgentTests: XCTestCase {
         await eq(s, signReq(makeCert(for: key.publicKey, keyID: "x@y").blob, Data([1])), fail, "chứng chỉ chưa đăng ký")
         await eq(s, signReq(Data(), Data([1])), fail)
         clock = Date(timeIntervalSince1970: 2500)
-        await eq(s, signReq(c.blob, Data([1])), fail, "chứng chỉ hết hạn")
+        await eq(s, signReq(c.blob, userAuthData(for: c)), fail, "chứng chỉ hết hạn")
+    }
+
+    /// Chứng chỉ đã đăng ký nhưng dữ liệu không phải userauth hợp lệ cho nó: không bao giờ ký.
+    func testSignOnlyUserAuthForTheRequestedCertificate() async throws {
+        let s = server()
+        let c = makeCert(for: key.publicKey)
+        let other = makeCert(for: key.publicKey, keyID: "other@x")          // chứng chỉ khác, cùng khóa
+        try s.register(certificate: c)
+        let fail = Data([5])
+        func signs(_ d: Data) async -> Bool { await s.handle(signReq(c.blob, d)).first == 14 }
+
+        let good = userAuthData(for: c)
+        let ok1 = await signs(good)
+        let ok2 = await signs(userAuthData(for: c, method: "publickey-hostbound-v00@openssh.com", hostKey: Data([5, 5])))
+        XCTAssertTrue(ok1); XCTAssertTrue(ok2)
+
+        var sshsig = SSHWriter()
+        sshsig.raw(Data("SSHSIG".utf8)); sshsig.uint32(1); sshsig.string("file"); sshsig.string(""); sshsig.string("sha512"); sshsig.string(Data(repeating: 1, count: 64))
+        let bad: [(String, Data)] = [
+            ("rỗng", Data()),
+            ("tùy ý", Data("sign-this-arbitrary-data".utf8)),
+            ("SSHSIG", sshsig.data),
+            ("sai loại gói", userAuthData(for: c).replacingByte(at: 4 + 32, with: 51)),
+            ("sai service", userAuthData(for: c, service: "ssh-userauth")),
+            ("sai method", userAuthData(for: c, method: "password")),
+            ("sai method (none)", userAuthData(for: c, method: "none")),
+            ("sai algo", userAuthData(for: c, algo: "ecdsa-sha2-nistp256")),
+            ("sai blob", userAuthData(for: c, blob: other.blob)),
+            ("blob khóa trần", userAuthData(for: c, blob: key.publicKey.blob)),
+            ("has-signature = false", userAuthData(for: c, hasSig: 0)),
+            ("byte thừa", userAuthData(for: c, trailing: Data([0]))),
+            ("hostbound thiếu hostkey", userAuthData(for: c, method: "publickey-hostbound-v00@openssh.com")),
+            ("hostbound byte thừa", userAuthData(for: c, method: "publickey-hostbound-v00@openssh.com", hostKey: Data([1]), trailing: Data([0]))),
+            ("độ dài lớn bất thường", userAuthData(for: c).replacingBytes(at: 0, with: [0xff, 0xff, 0xff, 0xff])),
+            ("độ dài lớn ở blob", {
+                var w = SSHWriter(); w.string(Data(repeating: 9, count: 32)); w.byte(50); w.string("kien"); w.string("ssh-connection")
+                w.string("publickey"); w.byte(1); w.string(c.keyType); w.uint32(0xffff_fff0); w.raw(c.blob); return w.data }()),
+            ("cắt cụt", Data(userAuthData(for: c).dropLast(1))),
+        ]
+        for (name, d) in bad { await eq(s, signReq(c.blob, d), fail, name) }
+        // Yêu cầu userauth hợp lệ nhưng cho chứng chỉ khác (chưa đăng ký) cũng bị từ chối.
+        await eq(s, signReq(other.blob, userAuthData(for: other)), fail, "chứng chỉ chưa đăng ký")
     }
 
     func testEverythingElseIsFailure() async throws {
@@ -155,7 +209,7 @@ final class AgentTests: XCTestCase {
         s.setKeyProvider { if f.fail { throw Boom() }; return k }
         try s.register(certificate: c)
         f.fail = true
-        await eq(s, signReq(c.blob, Data([1])), Data([5]))
+        await eq(s, signReq(c.blob, userAuthData(for: c)), Data([5]))
     }
 
     // MARK: Socket thật
@@ -202,7 +256,7 @@ final class AgentTests: XCTestCase {
         var rd = SSHReader(try XCTUnwrap(recvPacket(fd)))
         XCTAssertEqual(try rd.byte(), 12); XCTAssertEqual(try rd.uint32(), 1)
         // Nhiều yêu cầu trên cùng một kết nối (ssh làm vậy).
-        send(fd, signReq(c.blob, Data("hello".utf8)))
+        send(fd, signReq(c.blob, userAuthData(for: c)))
         var sr = SSHReader(try XCTUnwrap(recvPacket(fd)))
         XCTAssertEqual(try sr.byte(), 14)
         send(fd, req(27) { $0.string("session-bind@openssh.com") })
@@ -324,10 +378,15 @@ final class AgentTests: XCTestCase {
         let s = SSHAgentServer(socketPath: sock, now: { self.clock }); servers.append(s)
         s.setKeyProvider { k }
         let c = makeCert(for: key.publicKey); try s.register(certificate: c)
-        async let r1 = s.handle(signReq(c.blob, Data([1])))
-        async let r2 = s.handle(signReq(c.blob, Data([2])))
+        async let r1 = s.handle(signReq(c.blob, userAuthData(for: c, session: 1)))
+        async let r2 = s.handle(signReq(c.blob, userAuthData(for: c, session: 2)))
         let (a, b) = await (r1, r2)
         XCTAssertEqual(a.first, 14); XCTAssertEqual(b.first, 14)
         XCTAssertEqual(probe.maxActive, 1)
     }
+}
+
+extension Data {
+    func replacingByte(at i: Int, with b: UInt8) -> Data { var d = self; d[i] = b; return d }
+    func replacingBytes(at i: Int, with bs: [UInt8]) -> Data { var d = self; d.replaceSubrange(i..<i + bs.count, with: bs); return d }
 }
