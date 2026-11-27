@@ -52,7 +52,7 @@ bin/sshtrust connect          # chọn server
 
 Điều kiện trên Keycloak thật (không có gì được tạo tự động; `deploy/keycloak/evg-dev-realm.json` không còn được compose dùng, chỉ giữ làm mẫu realm để import tay):
 
-- Client **public `sshtrust-admin`** cho admin portal (đổi bằng `ADMIN_CLIENT_ID`): Authorization Code + PKCE S256, redirect URI `http://localhost:5174/*`, web origin `http://localhost:5174`.
+- Client **public `sshtrust-admin`** cho admin portal (đổi bằng `ADMIN_CLIENT_ID`): Authorization Code + PKCE S256, redirect URI `http://localhost:5174/*`, web origin `http://localhost:5174`. Với `ADMIN_API=true` thêm client **public `sshtrust-admin-elevated`** (`ADMIN_ELEVATED_CLIENT_ID`, access token ngắn hạn, scope mapping `manage-clients` + `view-users`) và các điều kiện Keycloak kèm theo: `deploy/README-node.md`, mục "Keycloak Admin API bằng token của admin".
 - Client dùng để đăng nhập (admin portal, CLI, app iOS) có mapper **`groups`** (claim nhóm vào access token) và mapper **audience `sshtrust-ca`** (khớp `CA_AUDIENCE`).
 - Origin `http://localhost:5174` của portal đã có trong `cors_origins` của `configs/ca.dev.yaml`; portal gọi CA ở `ADMIN_CA_URL` (mặc định `http://localhost:8443`).
 - Đổi biến `VITE_*`/`ADMIN_*` thì build lại portal: chạy lại `make up` (đã có `--build`).
@@ -78,17 +78,27 @@ Admin (nhóm `/sshtrust/admins`) quản lý ở hai nơi:
 | Nơi | Cách dùng |
 | --- | --- |
 | Admin portal (`web/admin`) | `cd web/admin && npm install && npm run dev` → http://localhost:5173. Màn hình: Servers, Quyền, Người dùng, Thiết bị, Chứng chỉ, **Log truy cập**. Xem `web/admin/README.md`. |
-| CLI | `sshtrust admin servers add --name sshd-1 --host localhost --port 2222 --env dev --account ubuntu-dev`<br>`sshtrust admin grant add --server sshd-1 --account ubuntu-dev --user kien --expires 8h`<br>`sshtrust admin grant rm <id>`, `sshtrust admin devices approve <id>`, `sshtrust admin access <user>` |
+| CLI | `sshtrust admin servers add --name sshd-1 --host localhost --port 2222 --env dev --account ubuntu-dev`<br>`sshtrust admin grant add --server sshd-1 --account ubuntu-dev --user kien --expires 8h`<br>`sshtrust admin grant rm <id>`, `sshtrust admin devices approve <id>`, `sshtrust admin access <user>`<br>Khi bật `keycloak.admin_api` (đặt `admin_portal_client`), lệnh `sshtrust admin ...` trả 403: admin làm việc qua portal |
 
 Ví dụ trong tài liệu dùng server `sshd-1` (profile `sshd` tùy chọn) và account `ubuntu-dev`: tạo chúng và quyền tương ứng qua portal/CLI vì stack dev với Keycloak thật không có seed.
 
 ### Tự tạo client Keycloak cho node (tùy chọn, mặc định tắt)
 
-Nếu cấu hình `keycloak.provisioner` (`client_id`, `client_secret_file`), tạo server trong portal sẽ khiến CA tạo client Keycloak cho node qua Admin API (và xóa khi xóa server); secret chỉ hiện một lần. Cần một client riêng: confidential, chỉ bật Service accounts, service-account role DUY NHẤT `realm-management/manage-clients`, secret trong file root 0600 mount vào CA. Cảnh báo: `manage-clients` rộng (sửa được mọi client trong realm) nên nên dùng realm riêng hoặc fine-grained admin permissions và theo dõi admin events; proxy không được log response body của `POST /v1/admin/servers`. Client ID đã tồn tại thì 409 (không nhận client có sẵn); xóa server chỉ xóa client do SSHTrust tạo (attribute `sshtrust_server_id`); đổi hoặc xóa `node_client` ở server (PUT) sẽ xóa client cũ nếu nó do SSHTrust tạo cho chính server đó (không bao giờ xóa client tạo tay; Keycloak lỗi thì client cũ còn hiệu lực cho tới khi xóa tay); file secret của provisioner quyền rộng chỉ bị cảnh báo, không bị từ chối. Dev: đặt `PROVISIONER_CLIENT_ID`/`PROVISIONER_CLIENT_SECRET` trong `.env`. Hướng dẫn đầy đủ: `deploy/README-node.md` (mục "Tự tạo client Keycloak cho node").
+Bật bằng `keycloak.admin_api: true` (dev: `ADMIN_API=true`). CA **không còn service account** và không còn file secret nào: tạo, xóa và xoay client node gọi Keycloak Admin API bằng chính access token của admin đang đăng nhập portal (không lưu). Bật thì bắt buộc khai `keycloak.admin_portal_client` (portal thường, chỉ `view-users`) và `keycloak.admin_elevated_client` (client nâng quyền, token ngắn hạn mang `manage-clients`), hai client phải khác nhau; `admin_reauth_max_age` (mặc định `5m`) là tuổi tối đa của lần đăng nhập cho thao tác nguy hiểm.
 
-### Thư mục người dùng Keycloak (tùy chọn, mặc định tắt)
+Tám thao tác nguy hiểm (tạo server có provision client node, đổi `node_client`, đổi env, xóa server, tạo phiên cài, xoay secret node, tạo grant, duyệt thiết bị) đòi đăng nhập lại bằng client nâng quyền; quá hạn hoặc sai client thì 401 `reauth_required`, chưa ghi gì. Token thiếu role thì Keycloak từ chối và CA trả 403 `keycloak_forbidden`.
 
-Nếu cấu hình `keycloak.directory` (`client_id`, `client_secret_file`), admin portal tìm được người dùng Keycloak khi thêm quyền, và `POST /v1/admin/grants` từ chối username không có hoặc bị vô hiệu hóa trên Keycloak (Keycloak lỗi thì 502, không tạo grant); bỏ khối này là tắt (portal quay về ô nhập tự do). Cần một client RIÊNG, không dùng chung provisioner hay `sshtrust-ca`: confidential, chỉ bật Service accounts, service-account role DUY NHẤT `realm-management/view-users`, secret trong file 0600 mount vào CA. Cảnh báo: `view-users` cho phép liệt kê người dùng cả realm nên nên dùng realm riêng; CA giới hạn tìm kiếm (≥2 ký tự, tối đa 20 kết quả, 60 lần/phút mỗi admin). Kiểm tra chỉ chạy lúc tạo grant: grant gắn với username, nên user bị xóa rồi tạo lại cùng username vẫn kế thừa grant cũ. Dev: đặt `DIRECTORY_CLIENT_ID`/`DIRECTORY_CLIENT_SECRET` trong `.env`. Hướng dẫn đầy đủ: `deploy/README-node.md` (mục "Thư mục người dùng Keycloak").
+- Secret client node chỉ hiện một lần (response tạo server, hoặc `POST /v1/admin/servers/{id}/node-client/rotate-secret`).
+- Phiên cài `/i/<token>` **đọc** secret hiện tại của node (không xoay), CA giữ ciphertext mã hóa bằng install token; link `/i/` là credential, coi như lộ secret nếu bị dán ra ngoài.
+- Client ID đã tồn tại thì 409 (CA không nhận client có sẵn). Xóa server hoặc đổi `node_client` chỉ xóa client do SSHTrust tạo (attribute `sshtrust_server_id`), không bao giờ xóa client tạo tay.
+- Keycloak lỗi thì thao tác trả lỗi (fail-closed); node đang chạy không bị ảnh hưởng.
+- Reverse proxy/WAF/log không được ghi response body của `POST /v1/admin/servers`, `/i/*` và endpoint tìm người dùng.
+
+Cấu hình Keycloak (4 điều kiện: role theo nhóm, scope mapping và tắt "Full scope allowed", claim `auth_time`, redirect URI), bảng endpoint và cách nâng cấp từ bản cũ (xóa `PROVISIONER_*`/`DIRECTORY_*` và client `sshtrust-provisioner`/`sshtrust-directory`, import lại realm): `deploy/README-node.md`, mục "Keycloak Admin API bằng token của admin (tùy chọn)" và "Thao tác nguy hiểm: client nâng quyền".
+
+### Thư mục người dùng Keycloak (đi kèm `admin_api`)
+
+Không còn khối `keycloak.directory` riêng. Khi `admin_api` bật, portal tìm người dùng khi thêm quyền bằng token thường của `admin_portal_client` (chỉ cần `view-users`), và `POST /v1/admin/grants` từ chối username không có hoặc bị vô hiệu hóa trên Keycloak (Keycloak lỗi thì 502, không tạo grant). `view-users` liệt kê được người dùng cả realm nên nên dùng realm riêng; CA giới hạn tìm kiếm (≥2 ký tự, tối đa 20 kết quả, 60 lần/phút mỗi admin). Kiểm tra chỉ chạy lúc tạo grant: grant gắn với username, nên user bị xóa rồi tạo lại cùng username vẫn kế thừa grant cũ. Chi tiết: `deploy/README-node.md`, mục "Keycloak Admin API bằng token của admin (tùy chọn)".
 
 ### Log truy cập
 
