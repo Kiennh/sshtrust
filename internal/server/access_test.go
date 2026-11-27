@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -50,7 +51,10 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		Store:      f.store,
 		Policy:     pol,
 		AdminGroup: "/sshtrust/admins",
-		Now:        func() time.Time { return f.now },
+		// Required (config.Validate): admin endpoints take only tokens of
+		// the admin portal's clients.
+		AdminPortalClient: "sshtrust-admin",
+		Now:               func() time.Time { return f.now },
 	}
 	pol.Hosts = []policy.HostRule{{Client: "sshtrust-node-dev", Subject: "sa1", Hostnames: []string{"*.dev.evg.internal"}}}
 	f.relogin("admin")
@@ -587,7 +591,21 @@ func TestCORS(t *testing.T) {
 
 func TestSeedFromDevConfigIdempotent(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
-	cfg, err := config.Load(filepath.Join(filepath.Dir(file), "..", "..", "configs", "ca.dev.yaml"))
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "configs", "ca.dev.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The dev file leaves the required keycloak.admin_portal_client to
+	// `make real-config`, which inserts it after keycloak.audience.
+	body := string(raw)
+	if !strings.Contains(body, "\n  admin_portal_client:") {
+		body = strings.Replace(body, "\n  audience:", "\n  admin_portal_client: sshtrust-admin\n  audience:", 1)
+	}
+	p := filepath.Join(t.TempDir(), "ca.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}

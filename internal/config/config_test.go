@@ -25,6 +25,7 @@ const minimalValid = `
 keycloak:
   issuer: https://sso.example.test/realms/corp
   audience: sshtrust-ca
+  admin_portal_client: sshtrust-admin
 `
 
 func TestLoadAppliesDefaults(t *testing.T) {
@@ -70,6 +71,7 @@ tls:
 keycloak:
   issuer: https://sso.example.test/realms/corp
   audience: sshtrust-ca
+  admin_portal_client: sshtrust-admin
 database:
   dsn: postgres://sshtrust@db.internal/sshtrust
 signer:
@@ -160,6 +162,7 @@ func TestLoadExpandsEnvironment(t *testing.T) {
 keycloak:
   issuer: ${SSHTRUST_TEST_ISSUER}
   audience: sshtrust-ca
+  admin_portal_client: sshtrust-admin
 database:
   dsn: ${SSHTRUST_TEST_DSN}
 `
@@ -192,8 +195,8 @@ func TestLoadEnvValueCannotInjectYAMLKeys(t *testing.T) {
 	// '{' là ký tự flow trong YAML nên tham chiếu trong flow mapping phải đặt
 	// trong ngoặc kép; dạng block không cần.
 	for name, body := range map[string]string{
-		"flow":  "keycloak: {issuer: \"${SSHTRUST_TEST_INJECT}\", audience: sshtrust-ca}\n",
-		"block": "keycloak:\n  issuer: ${SSHTRUST_TEST_INJECT}\n  audience: sshtrust-ca\n",
+		"flow":  "keycloak: {issuer: \"${SSHTRUST_TEST_INJECT}\", audience: sshtrust-ca, admin_portal_client: sshtrust-admin}\n",
+		"block": "keycloak:\n  issuer: ${SSHTRUST_TEST_INJECT}\n  audience: sshtrust-ca\n  admin_portal_client: sshtrust-admin\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := config.Load(writeConfig(t, body))

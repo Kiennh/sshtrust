@@ -62,12 +62,13 @@ func TestEnrollApproveSign(t *testing.T) {
 	srv := &Server{
 		Tokens: fakeTokens{
 			"user":  {Subject: "u1", PreferredUsername: "kien", Groups: []string{"/ssh/dev-team"}},
-			"admin": {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}, AuthTime: time.Now().Unix()},
+			"admin": {Subject: "a1", PreferredUsername: "admin", AuthorizedParty: "sshtrust-admin", Groups: []string{"/sshtrust/admins"}, AuthTime: time.Now().Unix()},
 		},
-		Issuer:     ca.NewLocalIssuerFromSigners(userCA, signer(t)),
-		Store:      registry.NewMemoryStore(),
-		Policy:     pol,
-		AdminGroup: "/sshtrust/admins",
+		Issuer:            ca.NewLocalIssuerFromSigners(userCA, signer(t)),
+		Store:             registry.NewMemoryStore(),
+		Policy:            pol,
+		AdminGroup:        "/sshtrust/admins",
+		AdminPortalClient: "sshtrust-admin",
 	}
 	h := srv.Handler()
 

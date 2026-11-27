@@ -510,7 +510,8 @@ func TestPortalTokenWithManageClientsRefused(t *testing.T) {
 	f.mustDo(t, http.StatusOK, "GET", "/v1/admin/directory/users?q=kien", "portal-ok", nil)
 	f.mustDo(t, http.StatusOK, "GET", "/v1/admin/servers", "elev-ok", nil)
 	f.mustDo(t, http.StatusCreated, "POST", sessPath(f.prov.ID), "elev-ok", nil)
-	// Split not configured (legacy): no check.
+	// No elevated client (allowed only with admin_api off): the portal
+	// token is the only admin token, so the guard does not apply.
 	f.srv.AdminElevatedClient = ""
 	f.h = f.srv.Handler()
 	f.mustDo(t, http.StatusOK, "GET", "/v1/admin/servers", raw, nil)

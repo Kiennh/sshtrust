@@ -72,7 +72,7 @@ func TestRotateNodeClientSecretRefused(t *testing.T) {
 	f.mustDo(t, http.StatusForbidden, "POST", rotatePath(sv.ID), "kien", nil)
 	f.mustDo(t, http.StatusForbidden, "POST", rotatePath(sv.ID), "node", nil)
 	f.mustDo(t, http.StatusUnauthorized, "POST", rotatePath(sv.ID), "", nil)
-	f.srv.Tokens.(fakeTokens)["admin-old"] = &authn.Identity{Subject: "a9", PreferredUsername: "admin-old",
+	f.srv.Tokens.(fakeTokens)["admin-old"] = &authn.Identity{Subject: "a9", PreferredUsername: "admin-old", AuthorizedParty: "sshtrust-admin",
 		Groups: []string{"/sshtrust/admins"}, AuthTime: f.now.Unix() - 301}
 	f.kc.Allow("admin-old", kctest.AllRoles)
 	before := f.kc.Requests()
@@ -81,7 +81,7 @@ func TestRotateNodeClientSecretRefused(t *testing.T) {
 		t.Fatalf("stale login: %s, Keycloak requests %d", rec.Body, f.kc.Requests()-before)
 	}
 	// Admin without manage-clients: 403 keycloak_forbidden.
-	f.srv.Tokens.(fakeTokens)["admin-view"] = &authn.Identity{Subject: "a8", PreferredUsername: "admin-view",
+	f.srv.Tokens.(fakeTokens)["admin-view"] = &authn.Identity{Subject: "a8", PreferredUsername: "admin-view", AuthorizedParty: "sshtrust-admin",
 		Groups: []string{"/sshtrust/admins"}, AuthTime: f.now.Unix()}
 	f.kc.Allow("admin-view", kctest.Roles{ViewUsers: true})
 	rec = f.mustDo(t, http.StatusForbidden, "POST", rotatePath(sv.ID), "admin-view", nil)

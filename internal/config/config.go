@@ -33,17 +33,17 @@ type CA struct {
 		// sshtrust-node (admin needs realm-management/manage-clients) and to
 		// search/look up users for grants (view-users). Default false.
 		AdminAPI bool `yaml:"admin_api"`
-		// AdminPortalClient: clientId (azp) of the admin portal. When set,
-		// every /v1/admin/* request needs a token whose azp is this client or
-		// AdminElevatedClient (CLI tokens are refused). Required with
-		// admin_api.
+		// AdminPortalClient: clientId (azp) of the admin portal. Required in
+		// every configuration: every /v1/admin/* request needs a token whose
+		// azp is this client or AdminElevatedClient; tokens of any other
+		// client (e.g. the CLI sshtrust-client) are always refused.
 		AdminPortalClient string `yaml:"admin_portal_client"`
 		// AdminElevatedClient: clientId of the "elevated" admin client, whose
 		// short-lived tokens (obtained only through a fresh login) carry
 		// realm-management/manage-clients. When set, dangerous admin
 		// operations need azp == this client in addition to a recent
-		// auth_time. Required with admin_api; must differ from
-		// AdminPortalClient and keycloak.audience.
+		// auth_time. Required with admin_api, optional without it; must
+		// differ from AdminPortalClient and keycloak.audience.
 		AdminElevatedClient string `yaml:"admin_elevated_client"`
 	} `yaml:"keycloak"`
 
@@ -236,11 +236,11 @@ func (c *CA) AuditRetention() time.Duration {
 // Warnings lists risky but permitted settings; the CA logs them at startup.
 func (c *CA) Warnings() []string {
 	w := c.Policy.HostWarnings()
-	// With admin_api both are required (Validate); without it they are
-	// optional, kept for existing deployments.
-	if k := c.Keycloak; k.AdminPortalClient == "" || k.AdminElevatedClient == "" {
-		w = append(w, "keycloak.admin_portal_client/admin_elevated_client chưa đặt đủ: /v1/admin/* nhận token admin từ mọi client (kể cả CLI) "+
-			"và thao tác nguy hiểm chỉ cần đăng nhập gần đây, không cần token nâng quyền; nên đặt cả hai")
+	// admin_portal_client is always required (Validate); admin_elevated_client
+	// only with admin_api.
+	if c.Keycloak.AdminElevatedClient == "" {
+		w = append(w, "keycloak.admin_elevated_client chưa đặt: thao tác admin nguy hiểm chỉ cần đăng nhập gần đây, "+
+			"không cần token của client nâng quyền; nên đặt")
 	}
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.Keycloak.Issuer); err == nil && u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
@@ -287,6 +287,14 @@ var adminClientRe = regexp.MustCompile(keycloakadmin.ClientIDPattern)
 
 func (c *CA) validateAdminAPI() error {
 	k := c.Keycloak
+	// Admin endpoints never accept tokens of other clients (e.g. the CLI),
+	// whatever admin_api says: without the portal client the CA cannot tell
+	// them apart, so the setting is mandatory.
+	if k.AdminPortalClient == "" {
+		return fmt.Errorf("keycloak.admin_portal_client bắt buộc: chức năng admin (/v1/admin/*) chỉ dùng được qua admin portal, " +
+			"CA chỉ nhận token admin có azp là client của admin portal (hoặc client nâng quyền), không bao giờ nhận token của CLI (sshtrust-client); " +
+			"đặt admin_portal_client = clientId của admin portal trên Keycloak")
+	}
 	for _, f := range []struct{ name, v string }{
 		{"keycloak.admin_portal_client", k.AdminPortalClient},
 		{"keycloak.admin_elevated_client", k.AdminElevatedClient},
@@ -305,7 +313,7 @@ func (c *CA) validateAdminAPI() error {
 			return fmt.Errorf("%s không được trùng keycloak.audience (%s)", f.name, k.Audience)
 		}
 	}
-	if k.AdminPortalClient != "" && k.AdminPortalClient == k.AdminElevatedClient {
+	if k.AdminPortalClient == k.AdminElevatedClient {
 		return fmt.Errorf("keycloak.admin_portal_client và keycloak.admin_elevated_client phải là hai client khác nhau: quyền manage-clients chỉ được nằm trong token của client nâng quyền")
 	}
 	if !k.AdminAPI {

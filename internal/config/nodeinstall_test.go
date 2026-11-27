@@ -10,7 +10,7 @@ import (
 )
 
 func nodeInstallBody(issuer, publicURL, distDir string) string {
-	b := "keycloak:\n  issuer: " + issuer + "\n  audience: sshtrust-ca\n"
+	b := "keycloak:\n  issuer: " + issuer + "\n  audience: sshtrust-ca\n  admin_portal_client: sshtrust-admin\n"
 	if publicURL != "" {
 		b += "public_url: " + publicURL + "\n"
 	}

@@ -74,13 +74,16 @@ type Server struct {
 	// the dangerous operations listed in reauth.go (admin_reauth_max_age).
 	// 0 = 5 minutes.
 	AdminReauthMaxAge time.Duration
-	// AdminPortalClient (keycloak.admin_portal_client): when set, admin
+	// AdminPortalClient (keycloak.admin_portal_client, required): admin
 	// endpoints accept only tokens whose azp is this client or
-	// AdminElevatedClient. Empty = any client (legacy).
+	// AdminElevatedClient; tokens of any other client (e.g. the CLI) are
+	// refused. Empty = misconfiguration: every admin request is refused
+	// (fail closed), there is no "any client" mode.
 	AdminPortalClient string
 	// AdminElevatedClient (keycloak.admin_elevated_client): when set,
 	// dangerous operations (reauth.go) need azp == this client in addition
-	// to a recent auth_time. Empty = auth_time only (legacy).
+	// to a recent auth_time. Empty = auth_time only (allowed only while
+	// keycloak.admin_api is off; config.Validate requires it otherwise).
 	AdminElevatedClient string
 	Log                 *slog.Logger
 	Now                 func() time.Time
@@ -270,39 +273,12 @@ func (s *Server) human(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// admin requires a human token in AdminGroup.
+// admin requires a human token in AdminGroup issued to the admin portal's
+// client (or its elevated client); see authorizeAdmin.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := authn.FromContext(r.Context())
-		if err := policy.CheckHumanIdentity(id); err != nil {
-			writeErr(w, http.StatusForbidden, err.Error())
-			return
-		}
-		if s.AdminGroup == "" || !slices.Contains(id.Groups, s.AdminGroup) {
-			writeErr(w, http.StatusForbidden, "chỉ dành cho admin")
-			return
-		}
-		// M3: admin power only through the admin portal's clients, never
-		// through another client's token of the same user (e.g. the CLI).
-		if s.AdminPortalClient != "" && id.AuthorizedParty != s.AdminPortalClient &&
-			(s.AdminElevatedClient == "" || id.AuthorizedParty != s.AdminElevatedClient) {
-			s.Log.Warn("admin endpoint refused: token not issued to the admin portal", "admin", id.PreferredUsername,
-				"azp", id.AuthorizedParty, "path", r.URL.Path)
-			writeErr(w, http.StatusForbidden, "chức năng admin chỉ dùng được qua admin portal: token này được cấp cho client "+
-				strconv.Quote(id.AuthorizedParty)+", không phải client của admin portal; hãy đăng nhập admin portal")
-			return
-		}
-		// H1 guard: the regular portal token must never carry manage-clients
-		// (only elevated tokens may); otherwise the split is void. Fail
-		// closed on every admin endpoint so the misconfiguration is fixed.
-		if s.AdminPortalClient != "" && s.AdminElevatedClient != "" && id.AuthorizedParty == s.AdminPortalClient &&
-			id.HasClientRole(realmManagementClient, roleManageClients) {
-			s.Log.Error("keycloak misconfiguration: admin portal token carries realm-management/manage-clients; admin request refused",
-				"admin", id.PreferredUsername, "azp", id.AuthorizedParty, "path", r.URL.Path)
-			writeErrCode(w, http.StatusForbidden, api.ErrCodePortalTokenOverprivileged,
-				"Keycloak cấu hình sai: token thường của admin portal (client "+s.AdminPortalClient+") đang mang role realm-management/manage-clients; "+
-					"role này chỉ được nằm trong token của client nâng quyền ("+s.AdminElevatedClient+"). "+
-					"Nhờ quản trị Keycloak bỏ manage-clients khỏi scope của client portal rồi đăng nhập lại")
+		if !s.authorizeAdmin(w, r, id) {
 			return
 		}
 		// Keycloak Admin API calls of this request act as this admin, with
@@ -312,6 +288,62 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// inAdminGroup reports whether id is a member of AdminGroup (no client
+// check: use authorizeAdmin before granting any admin power).
+func (s *Server) inAdminGroup(id *authn.Identity) bool {
+	return id != nil && s.AdminGroup != "" && slices.Contains(id.Groups, s.AdminGroup)
+}
+
+// authorizeAdmin is THE admin rule, shared by s.admin and every handler
+// that grants admin power outside /v1/admin/* (revokeDevice): a human token
+// in AdminGroup whose azp is AdminPortalClient or AdminElevatedClient, and
+// (with an elevated client) a regular portal token without manage-clients.
+// On refusal it writes 403 and returns false.
+func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *authn.Identity) bool {
+	if err := policy.CheckHumanIdentity(id); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return false
+	}
+	if !s.inAdminGroup(id) {
+		writeErr(w, http.StatusForbidden, "chỉ dành cho admin")
+		return false
+	}
+	// Fail closed: without a configured portal client no token can be
+	// proven to come from the admin portal. config.Validate requires
+	// keycloak.admin_portal_client; this guards other constructions.
+	// Checked after the group so non-admins learn nothing of the config.
+	if s.AdminPortalClient == "" {
+		s.Log.Error("admin request refused: keycloak.admin_portal_client is not configured", "path", r.URL.Path)
+		writeErr(w, http.StatusForbidden, "CA cấu hình sai: chưa đặt keycloak.admin_portal_client nên mọi chức năng admin bị từ chối; "+
+			"chức năng admin chỉ dùng được qua admin portal — nhờ quản trị đặt client của admin portal trong cấu hình CA")
+		return false
+	}
+	// M3: admin power only through the admin portal's clients, never
+	// through another client's token of the same user (e.g. the CLI).
+	if id.AuthorizedParty == "" || (id.AuthorizedParty != s.AdminPortalClient &&
+		(s.AdminElevatedClient == "" || id.AuthorizedParty != s.AdminElevatedClient)) {
+		s.Log.Warn("admin request refused: token not issued to the admin portal", "admin", id.PreferredUsername,
+			"azp", id.AuthorizedParty, "path", r.URL.Path)
+		writeErr(w, http.StatusForbidden, "chức năng admin chỉ dùng được qua admin portal: token này được cấp cho client "+
+			strconv.Quote(id.AuthorizedParty)+", không phải client của admin portal; hãy đăng nhập admin portal")
+		return false
+	}
+	// H1 guard: the regular portal token must never carry manage-clients
+	// (only elevated tokens may); otherwise the split is void. Fail
+	// closed on every admin request so the misconfiguration is fixed.
+	if s.AdminElevatedClient != "" && id.AuthorizedParty == s.AdminPortalClient &&
+		id.HasClientRole(realmManagementClient, roleManageClients) {
+		s.Log.Error("keycloak misconfiguration: admin portal token carries realm-management/manage-clients; admin request refused",
+			"admin", id.PreferredUsername, "azp", id.AuthorizedParty, "path", r.URL.Path)
+		writeErrCode(w, http.StatusForbidden, api.ErrCodePortalTokenOverprivileged,
+			"Keycloak cấu hình sai: token thường của admin portal (client "+s.AdminPortalClient+") đang mang role realm-management/manage-clients; "+
+				"role này chỉ được nằm trong token của client nâng quyền ("+s.AdminElevatedClient+"). "+
+				"Nhờ quản trị Keycloak bỏ manage-clients khỏi scope của client portal rồi đăng nhập lại")
+		return false
+	}
+	return true
 }
 
 // ---- handlers ----
@@ -426,10 +458,17 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "device not found")
 		return
 	}
-	isAdmin := s.AdminGroup != "" && slices.Contains(id.Groups, s.AdminGroup)
-	if d.OwnerSub != id.Subject && !isAdmin {
-		writeErr(w, http.StatusForbidden, "not your device")
-		return
+	// The owner may revoke their own device with any client (e.g. the CLI).
+	// Anyone else needs admin power, under the same rule as /v1/admin/*
+	// (admin group AND a token of the admin portal's clients).
+	if d.OwnerSub != id.Subject {
+		if !s.inAdminGroup(id) {
+			writeErr(w, http.StatusForbidden, "not your device")
+			return
+		}
+		if !s.authorizeAdmin(w, r, id) {
+			return
+		}
 	}
 	if err := s.Store.SetDeviceStatus(r.Context(), d.ID, registry.StatusRevoked); err != nil {
 		s.internal(w, err)
@@ -475,11 +514,11 @@ func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
 
 // revokeUser revokes every device and certificate of a user (e.g. when the
 // user is disabled). Meant for a Keycloak event listener, but none ships with
-// this repo; like every /v1/admin/* route it requires an admin token and,
-// when keycloak.admin_portal_client is set, azp = the portal or elevated
-// client. An external listener must therefore use such a token (or a
-// dedicated configuration added later). Not a dangerous operation: it only
-// takes access away.
+// this repo; like every /v1/admin/* route it requires an admin token whose
+// azp is keycloak.admin_portal_client or keycloak.admin_elevated_client
+// (always: there is no "any client" mode). An external listener must
+// therefore use such a token (or a dedicated configuration added later).
+// Not a dangerous operation: it only takes access away.
 func (s *Server) revokeUser(w http.ResponseWriter, r *http.Request) {
 	sub := r.PathValue("sub")
 	ds, err := s.Store.ListDevices(r.Context(), sub)

@@ -24,7 +24,8 @@ func TestCORSOrigins(t *testing.T) {
 }
 
 func TestShippedConfigs(t *testing.T) {
-	dev, err := config.Load("../../configs/ca.dev.yaml")
+	// The dev file leaves admin_portal_client to `make real-config`.
+	dev, err := config.Load(config.WithPortalClient(t, "../../configs/ca.dev.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

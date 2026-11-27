@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.3.1
+  version: 0.3.2
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -44,9 +44,11 @@ info:
     Keycloak không chấp nhận token (401 từ Keycloak) ⇒ 502. Xóa server/đổi node_client vẫn hoàn tất kể cả khi
     Keycloak từ chối xóa client cũ (thu hồi không phụ thuộc Keycloak; xem node_client_note).
 
-    **Client admin (0.3.1, `keycloak.admin_portal_client`, `keycloak.admin_elevated_client`).** Bắt buộc khi bật
-    admin_api; tùy chọn khi tắt (giữ hành vi cũ). Khi đặt `admin_portal_client`: mọi `/v1/admin/*` chỉ nhận token có
-    `azp` là admin_portal_client hoặc admin_elevated_client; token client khác (vd CLI `sshtrust-client`) ⇒ 403.
+    **Client admin (0.3.1, `keycloak.admin_portal_client`, `keycloak.admin_elevated_client`; 0.3.2 bỏ chế độ cũ).**
+    `admin_portal_client` BẮT BUỘC ở mọi cấu hình (kể cả admin_api tắt; thiếu ⇒ CA từ chối khởi động);
+    `admin_elevated_client` bắt buộc khi bật admin_api, tùy chọn khi tắt. Mọi `/v1/admin/*` chỉ nhận token có `azp` là
+    admin_portal_client hoặc admin_elevated_client; token client khác (vd CLI `sshtrust-client`) hoặc không có `azp`
+    ⇒ 403, ở MỌI cấu hình: không còn chế độ "mọi client" (legacy). Chức năng admin chỉ dùng qua admin portal.
     Token thường của portal (chỉ view-users) dùng cho mọi thao tác KHÔNG nguy hiểm, kể cả tra cứu thư mục người dùng;
     quyền `manage-clients` chỉ nằm trong token ngắn hạn của client nâng quyền, lấy qua đăng nhập lại.
 
@@ -67,7 +69,7 @@ info:
     thu hồi cert khi xóa không phụ thuộc quyền Keycloak.
 
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
-    (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal cấp (khi đặt admin_portal_client). Token service account (client_credentials, `preferred_username =
+    (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal / client nâng quyền cấp (luôn kiểm tra). Token service account (client_credentials, `preferred_username =
     service-account-<azp>`) chỉ dùng được ở `/v1/node/*` và `/v1/hosts/sign`; ở `/v1/admin/*`, `/v1/devices*`,
     `/v1/ssh/sign`, `/v1/servers`, `/v1/audit/me` ⇒ 403.
 servers:
@@ -593,7 +595,8 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     AdminForbidden:
       description: >
-        Không phải admin / token service account, HOẶC code=auth_time_missing (token admin không có claim
+        Không phải admin / token service account, HOẶC token admin không do client admin portal (hoặc client nâng
+        quyền) cấp, vd token CLI, HOẶC code=portal_token_overprivileged, HOẶC code=auth_time_missing (token admin không có claim
         auth_time; thao tác nguy hiểm bị từ chối), HOẶC code=keycloak_forbidden (Keycloak từ chối Admin API: tài khoản
         admin thiếu realm-management/manage-clients hoặc view-users). Chưa có gì bị thay đổi.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -703,9 +706,17 @@ paths:
   /v1/devices/{id}/revoke:
     post:
       summary: Revoke a device (owner or admin); its live certs go on the KRL
+      description: >
+        Chủ thiết bị tự thu hồi bằng token của bất kỳ client nào (vd CLI). Thu hồi thiết bị của người khác là chức năng
+        admin, cùng quy tắc với /v1/admin/* (0.3.2): người gọi thuộc admin_group VÀ token có azp là
+        keycloak.admin_portal_client hoặc keycloak.admin_elevated_client; token CLI của admin ⇒ 403, thiết bị không đổi.
       security: [{ keycloak: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      responses: { "204": { description: revoked } }
+      responses:
+        "204": { description: revoked }
+        "401": { description: "thiếu bearer token / token không hợp lệ", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/ssh/sign:
     post:
       summary: Issue a short-lived SSH user certificate
@@ -746,9 +757,9 @@ paths:
     post:
       summary: Revoke all devices and certs of a user (Keycloak event listener)
       description: >
-        Dành cho event listener của Keycloak, nhưng repo chưa có listener nào. Như mọi /v1/admin/*: cần token admin và,
-        khi đặt keycloak.admin_portal_client, azp phải là client portal hoặc client nâng quyền — listener bên ngoài phải
-        dùng token như vậy (hoặc chờ cấu hình riêng sau). Không phải thao tác nguy hiểm (chỉ thu hồi quyền).
+        Dành cho event listener của Keycloak, nhưng repo chưa có listener nào. Như mọi /v1/admin/*: cần token admin có
+        azp là keycloak.admin_portal_client hoặc keycloak.admin_elevated_client (luôn luôn, không có chế độ "mọi client")
+        — listener bên ngoài phải dùng token như vậy (hoặc chờ cấu hình riêng sau). Không phải thao tác nguy hiểm (chỉ thu hồi quyền).
       security: [{ keycloak: [] }]
       parameters: [{ name: sub, in: path, required: true, schema: { type: string } }]
       responses: { "204": { description: revoked } }

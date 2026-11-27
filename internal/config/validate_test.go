@@ -3,18 +3,57 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
+// loadBody loads a minimal valid config (with the required
+// keycloak.admin_portal_client) followed by body.
 func loadBody(t *testing.T, body string) (*CA, error) {
+	t.Helper()
+	return loadKeycloak(t, "  admin_portal_client: sshtrust-admin\n"+body)
+}
+
+// loadKeycloak is loadBody without a default admin_portal_client.
+func loadKeycloak(t *testing.T, body string) (*CA, error) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "ca.yaml")
 	if err := os.WriteFile(p, []byte("keycloak:\n  issuer: https://sso.example.test/realms/corp\n  audience: sshtrust-ca\n"+body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return Load(p)
+}
+
+// WithPortalClient exports withPortalClient to package config_test.
+var WithPortalClient = withPortalClient
+
+// withPortalClient copies a shipped config, inserting
+// keycloak.admin_portal_client after keycloak.audience when it is missing,
+// as `make real-config` does for configs/ca.dev.yaml.
+func withPortalClient(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "\n  admin_portal_client:") {
+		lines := strings.Split(s, "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(l, "  audience:") {
+				lines = slices.Insert(lines, i+1, "  admin_portal_client: sshtrust-admin")
+				break
+			}
+		}
+		s = strings.Join(lines, "\n")
+	}
+	p := filepath.Join(t.TempDir(), filepath.Base(path))
+	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestAuditRetentionDays(t *testing.T) {
@@ -65,7 +104,8 @@ func TestShippedConfigsLoad(t *testing.T) {
 		t.Fatal("no configs found")
 	}
 	for _, f := range files {
-		c, err := Load(f)
+		// configs/ca.dev.yaml leaves admin_portal_client to `make real-config`.
+		c, err := Load(withPortalClient(t, f))
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}
@@ -81,7 +121,7 @@ func TestKeycloakAdminAPI(t *testing.T) {
 		t.Fatalf("default must be off: %v", err)
 	}
 	const clients = "  admin_portal_client: sshtrust-admin\n  admin_elevated_client: sshtrust-admin-elevated\n"
-	c, err = loadBody(t, "  admin_api: true\n"+clients)
+	c, err = loadKeycloak(t, "  admin_api: true\n"+clients)
 	if err != nil || !c.Keycloak.AdminAPI || c.Keycloak.AdminPortalClient != "sshtrust-admin" || c.Keycloak.AdminElevatedClient != "sshtrust-admin-elevated" {
 		t.Fatalf("admin_api: %+v %v", c, err)
 	}
@@ -99,20 +139,48 @@ func TestKeycloakAdminAPI(t *testing.T) {
 			t.Errorf("issuer %s: err=%v, want ok=%v", issuer, err, ok)
 		}
 		// Feature off: the issuer shape is not required here.
-		os.WriteFile(p, []byte("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n"), 0o600)
+		os.WriteFile(p, []byte("keycloak:\n  issuer: "+issuer+"\n  audience: sshtrust-ca\n  admin_portal_client: sshtrust-admin\n"), 0o600)
 		if _, err := Load(p); err != nil {
 			t.Errorf("issuer %s without admin_api: %v", issuer, err)
 		}
 	}
 }
 
-// H1: with admin_api, the portal and elevated clients are required, valid,
-// distinct and not the CA audience. Without admin_api they stay optional.
-func TestAdminClients(t *testing.T) {
-	if _, err := loadBody(t, "  admin_api: true\n"); err == nil || !strings.Contains(err.Error(), "admin_portal_client") {
-		t.Fatalf("admin_api without clients: %v", err)
+// keycloak.admin_portal_client is required in every configuration, with or
+// without admin_api: /v1/admin/* never accepts tokens of other clients (the
+// CLI), and there is no "any client" mode.
+func TestAdminPortalClientAlwaysRequired(t *testing.T) {
+	for _, body := range []string{
+		"",
+		"  admin_api: false\n",
+		"  admin_api: true\n",
+		"  admin_elevated_client: sshtrust-admin-elevated\n",
+		"  admin_api: true\n  admin_elevated_client: sshtrust-admin-elevated\n",
+		"  admin_portal_client: \"\"\n",
+	} {
+		_, err := loadKeycloak(t, body)
+		if err == nil {
+			t.Errorf("%q: config without admin_portal_client accepted", body)
+			continue
+		}
+		for _, want := range []string{"keycloak.admin_portal_client bắt buộc", "admin portal", "CLI"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: error %q should mention %q", body, err, want)
+			}
+		}
 	}
-	if _, err := loadBody(t, "  admin_api: true\n  admin_portal_client: sshtrust-admin\n"); err == nil || !strings.Contains(err.Error(), "admin_elevated_client") {
+	// An env reference that expands to "" is missing too.
+	t.Setenv("SSHTRUST_TEST_EMPTY_PORTAL", "")
+	if _, err := loadKeycloak(t, "  admin_portal_client: ${SSHTRUST_TEST_EMPTY_PORTAL}\n"); err == nil ||
+		!strings.Contains(err.Error(), "admin_portal_client") {
+		t.Errorf("empty env admin_portal_client: %v", err)
+	}
+}
+
+// H1: the portal client is always required; with admin_api the elevated
+// client is too. Both must be valid, distinct and not the CA audience.
+func TestAdminClients(t *testing.T) {
+	if _, err := loadBody(t, "  admin_api: true\n"); err == nil || !strings.Contains(err.Error(), "admin_elevated_client") {
 		t.Fatalf("admin_api without elevated client: %v", err)
 	}
 	for body, want := range map[string]string{
@@ -120,22 +188,38 @@ func TestAdminClients(t *testing.T) {
 		"  admin_api: true\n  admin_portal_client: sshtrust-ca\n  admin_elevated_client: e\n": "keycloak.audience",
 		"  admin_api: true\n  admin_portal_client: p\n  admin_elevated_client: sshtrust-ca\n": "keycloak.audience",
 		"  admin_api: true\n  admin_portal_client: \"bad id\"\n  admin_elevated_client: e\n":  "admin_portal_client",
+		"  admin_portal_client: \"bad id\"\n":                                                 "admin_portal_client",
+		"  admin_portal_client: sshtrust-ca\n":                                                "keycloak.audience",
 		"  admin_portal_client: p\n  admin_elevated_client: \"x;y\"\n":                        "admin_elevated_client",
 		"  admin_portal_client: same\n  admin_elevated_client: same\n":                        "khác nhau",
 	} {
-		if _, err := loadBody(t, body); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := loadKeycloak(t, body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want mention of %q", body, err, want)
 		}
 	}
-	// Optional without admin_api (existing deployments keep working).
-	for _, body := range []string{"", "  admin_portal_client: sshtrust-admin\n", "  admin_elevated_client: sshtrust-admin-elevated\n"} {
-		if _, err := loadBody(t, body); err != nil {
+	// Without admin_api the elevated client stays optional.
+	for _, body := range []string{"  admin_portal_client: sshtrust-admin\n",
+		"  admin_portal_client: sshtrust-admin\n  admin_elevated_client: sshtrust-admin-elevated\n"} {
+		if _, err := loadKeycloak(t, body); err != nil {
 			t.Errorf("%q: %v", body, err)
 		}
 	}
-	c, _ := loadBody(t, "")
-	if w := strings.Join(c.Warnings(), "\n"); !strings.Contains(w, "admin_portal_client") {
-		t.Errorf("missing admin clients should warn: %q", w)
+	// Startup warnings: only the missing elevated client is worth one; the
+	// portal client can no longer be missing.
+	c, err := loadBody(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := strings.Join(c.Warnings(), "\n")
+	if !strings.Contains(w, "admin_elevated_client") || strings.Contains(w, "admin_portal_client") || strings.Contains(w, "mọi client") {
+		t.Errorf("warnings without elevated client: %q", w)
+	}
+	c, err = loadBody(t, "  admin_elevated_client: sshtrust-admin-elevated\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(c.Warnings(), "\n"); strings.Contains(w, "admin_") {
+		t.Errorf("no admin client warning expected: %q", w)
 	}
 }
 
