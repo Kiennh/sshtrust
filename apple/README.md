@@ -15,6 +15,7 @@ apple/SSHTrustKit/
     SoftwareKeychainKeyStore.swift  # khóa P-256 phần mềm (CryptoKit) trong Keychain
     SecureEnclaveKeyStore.swift # khóa P-256 trong Secure Enclave (CryptoKit), blob lưu Keychain, lỗi tiếng Việt
     Keychain.swift              # SecretStorage: Keychain thật + bản trong bộ nhớ cho test
+    FileSecretStorage.swift     # SecretStorage bằng file (thư mục 0700, file 0600, ghi nguyên tử) cho blob Secure Enclave trên macOS
     TokenStore.swift            # TokenSet (không in token ra log) + KeychainTokenStore
     Models.swift                # Codable cho device, sign, MyServer/MyAccount, audit
     CAError.swift               # lỗi CA: `code` tiếng Anh, `userMessage` tiếng Việt
@@ -34,14 +35,18 @@ SwiftUI, dựng bằng XcodeGen (`project.yml`), logic không UI trong package `
 ## App macOS (`apple/macos`)
 
 ```
-Package.swift            # SPM: executable SSHTrust + library SSHTrustMacCore + test, phụ thuộc ../SSHTrustKit
+Package.swift            # SPM: executable SSHTrust + sshtrust-se, library SSHTrustMacCore + SSHTrustSEHelper, test
 Info.plist               # LSUIElement, URL scheme sshtrust, ATS chỉ cho phép mạng local
-build-app.sh             # dựng build/SSHTrust.app, ký ad-hoc (không Developer ID, không notarize)
+build-app.sh             # dựng build/SSHTrust.app (có Contents/MacOS/sshtrust-se), ký ad-hoc (không Developer ID, không notarize)
+build-helper.sh          # dựng build/sshtrust-se (release, ký ad-hoc --identifier vn.evgcorp.sshtrust.se)
 Sources/SSHTrustMacCore/ # logic không UI: AppModel (view-model), Stage/TrayStatus (state machine onboarding),
                          # SSHCommand (dựng/escape lệnh ssh), Connector (xin cert + mở Terminal),
-                         # Backend (LiveBackend: Keycloak+CA+Keychain), Files (thư mục trạng thái, cache), Settings
+                         # Backend (LiveBackend: Keycloak+CA+khóa), KeyStoreSelection (chọn SE/phần mềm, KeyStatus),
+                         # SSHAgent (ssh-agent cho khóa Secure Enclave), Files (thư mục trạng thái, cache), Settings
+Sources/SSHTrustSEHelper/# lõi của sshtrust-se (phân tích tham số, giao thức stdin/stdout) để test được
+Sources/sshtrust-se/     # main.swift mỏng của binary phụ cho CLI Go
 Sources/SSHTrust/        # SwiftUI: MenuBarExtra, cửa sổ chính (Trạng thái / Nhật ký / Cài đặt)
-Tests/SSHTrustMacCoreTests/
+Tests/SSHTrustMacCoreTests/ Tests/SSHTrustSEHelperTests/
 ```
 
 Build và chạy (cần stack dev: `make up`, và `127.0.0.1 keycloak` trong /etc/hosts):
@@ -60,8 +65,10 @@ Duyệt thiết bị trong dev: bước 5 của mục "Client macOS" ở README 
 Kết nối: xin cert đúng principal `<server>:<account>` nếu chưa có cert còn >= 3 phút cho đúng khóa, ghi
 `certs/<server>__<account>-cert.pub`, `id_ecdsa` (0600) và `known_hosts` vào
 `~/Library/Application Support/SSHTrust/`, rồi mở Terminal.app chạy script `.command` (tự xóa) gọi
-`/usr/bin/ssh` với `IdentityFile` + `CertificateFile` + `IdentitiesOnly=yes`. Không dùng ssh-agent/ssh-add.
-Mọi trường server từ CA được kiểm tra (`SSHCommand.validate`, cùng quy tắc `ValidServer` của Go) và từng
+`/usr/bin/ssh`. Khóa phần mềm: `IdentityFile` + `CertificateFile` + `IdentitiesOnly=yes`, không dùng ssh-agent/ssh-add.
+Khóa Secure Enclave: không ghi `id_ecdsa`; chứng chỉ được nạp vào ssh-agent do chính app phục vụ
+(`<StateDir>/run/agent.sock`) và ssh chạy với `IdentityAgent=<sock>` + `IdentitiesOnly=yes` + `IdentityFile=<file chứng chỉ>`
+(xem "Khóa" bên dưới). Mọi trường server từ CA được kiểm tra (`SSHCommand.validate`, cùng quy tắc `ValidServer` của Go) và từng
 đối số được bọc nháy đơn; server không hợp lệ bị ẩn khỏi danh sách.
 
 Lưu ý khi ký ad-hoc: mỗi lần build lại, chữ ký mã đổi nên Keychain có thể hỏi lại quyền truy cập
@@ -70,14 +77,53 @@ item `vn.evgcorp.sshtrust.*`. Khóa riêng của khóa phần mềm vẫn có b�
 
 ## Khóa
 
-Chưa có Apple Developer account nên dùng khóa phần mềm: ECDSA P-256 (CryptoKit), lưu Keychain
-(`AfterFirstUnlockThisDeviceOnly`, không đồng bộ iCloud), gửi `key_protection=software`.
-CA vì vậy giới hạn TTL/principal và không cấp server prod cho thiết bị này.
+Thiết kế gốc: [docs/keys.md](../docs/keys.md) (mục 2.1 cho Secure Enclave trên macOS). Mặc định app macOS và iOS chọn
+Secure Enclave nếu máy có và người dùng không tắt "Ưu tiên Secure Enclave"; không thì dùng khóa phần mềm.
+Luật chọn (`KeyStoreSelection.choose`, cùng cho iOS và macOS): thiết bị đã enroll giữ nguyên loại khóa đã ghi
+(`AppSettings.keyProtection`), không tự đổi; muốn đổi phải "Quên thiết bị" rồi đăng ký lại.
 
-`SecureEnclaveKeyStore` (`protection == .secureEnclave`) đã có cho iOS/macOS máy có SE, không cần entitlement
-(Personal Team đủ), không chạy trên Simulator. `attestation(for:)` trả nil vì App Attest cần tài khoản trả phí.
-App iOS tự chọn SE nếu có, xem `apple/ios/README.md`. App macOS chưa nối SE.
-`SigningKey.sign` là `async throws` để khóa phần cứng có thể đòi sinh trắc học.
+- **Khóa phần mềm** (`key_protection=software`): ECDSA P-256 (CryptoKit), lưu Keychain
+  (`AfterFirstUnlockThisDeviceOnly`, không đồng bộ iCloud).
+- **Secure Enclave** (`key_protection=secure_enclave`): `SecureEnclaveKeyStore`, không cần entitlement hay Developer
+  account, không chạy trên iOS Simulator. Khóa không xuất được. `attestation(for:)` trả nil vì App Attest cần tài khoản
+  trả phí, nên **CA vẫn ghi `attested=false` và đối xử như khóa phần mềm** (TTL ngắn, không vào prod); nối SE không mở prod.
+  - iOS: blob khóa lưu Keychain; điều kiện ký `biometryCurrentSet` (mặc định không đổi).
+  - macOS: blob lưu file 0600 trong `<StateDir>/se-keys/` (`FileSecretStorage`; không dùng Keychain vì chữ ký ad-hoc đổi
+    mỗi lần build). Điều kiện ký chọn bởi `SecureEnclaveAccessPolicy.macOSDefault()`: `biometryCurrentSet` nếu có Touch ID
+    dùng được, ngược lại `userPresence`. Mỗi lần ký (proof-of-possession lúc xin chứng chỉ; mỗi kết nối ssh) hiện hộp xác thực.
+  - `SecureEnclaveAccessPolicy.none` (không xác thực) chỉ được biên dịch trong bản `DEBUG`; bản release không có đường bật.
+    Bản debug của `sshtrust-se` đọc `SSHTRUST_SE_POLICY=none` để test tự động; `build-helper.sh` luôn dựng release và từ chối
+    binary còn chứa cờ này.
+- `SigningKey.sign` là `async throws` để khóa phần cứng có thể đòi sinh trắc học.
+
+### ssh-agent trong app macOS (`SSHAgentServer`)
+
+Khóa Secure Enclave không xuất được nên `ssh -i` không dùng được. App phục vụ ssh-agent tối thiểu qua unix socket
+`<StateDir>/run/agent.sock` (thư mục 0700, socket 0600, xóa socket cũ khi khởi động, đóng kết nối khác UID bằng
+`getpeereid`; giới hạn gói 256 KiB, timeout đọc, tối đa 8 kết nối; các lần ký tuần tự). Chỉ hỗ trợ
+`REQUEST_IDENTITIES` (11) và `SIGN_REQUEST` (13); mọi loại khác, kể cả extension `session-bind@openssh.com`, trả
+`SSH_AGENT_FAILURE`. Danh tính = blob chứng chỉ (comment = KeyID) còn hạn mà app đã nạp; chỉ ký cho đúng blob đó, bằng khóa
+người dùng Secure Enclave. Agent chạy khi khóa là Secure Enclave (cùng app), dừng và dọn socket khi thoát hoặc đăng xuất,
+tự dựng lại khi cần. Khóa riêng không bao giờ ra khỏi chip và không có `id_ecdsa` trên đĩa.
+
+Đối số ssh nhánh agent: `-o IdentityAgent=<sock> -o IdentitiesOnly=yes -o IdentityFile=<file chứng chỉ>`. Đã thử với
+OpenSSH 10.3: dùng `IdentityFile=<khóa>.pub` + `CertificateFile` (khi agent giữ blob chứng chỉ) làm ssh đòi khóa riêng trên
+đĩa và đăng nhập thất bại, còn `IdentityFile=<chứng chỉ>` thì ssh khớp đúng danh tính trong agent.
+
+### Binary `sshtrust-se` (cho CLI Go)
+
+CLI Go không gọi được CryptoKit nên dùng binary phụ Swift, dựng bằng `apple/macos/build-helper.sh` ->
+`apple/macos/build/sshtrust-se` (cũng nằm trong `.app` ở `Contents/MacOS/`). Giao thức cố định, không shell:
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `sshtrust-se available` | exit 0 nếu có Secure Enclave, ngược lại 1 |
+| `sshtrust-se pubkey --dir D --role device\|user` | một dòng authorized_keys; tạo khóa nếu chưa có |
+| `sshtrust-se sign --dir D --role device\|user` | stdin = thông điệp thô (1 byte đến 1 MiB); stdout = base64 của r‖s (64 byte) + `\n`, ký SHA-256 của thông điệp |
+| `sshtrust-se delete --dir D` | xóa cả hai khóa |
+
+Lỗi: stdout rỗng, thông điệp tiếng Việt ở stderr, mã thoát 2 = người dùng hủy xác thực, 3 = không có Secure Enclave
+hoặc thiếu sinh trắc học, 1 = lỗi khác. `--dir` bắt buộc là đường dẫn tuyệt đối; tham số lạ hoặc lặp bị từ chối.
 
 ## Đăng nhập
 
@@ -113,7 +159,9 @@ gọi `api.VerifyProof` (đã làm thủ công khi phát triển; chưa tự đ�
 
 ## Việc tiếp theo
 
-- App iOS: bản đầu đã có trong `apple/ios` (xem README ở đó). Còn: terminal nhúng (SwiftNIO SSH + SwiftTerm), chạy thử trên simulator/thiết bị. App macOS: màn Admin (giai đoạn sau), Secure Enclave + notarize.
-- `SecureEnclaveKeyStore` đã cài và nối vào app iOS (đã chạy trên SE của Mac Apple Silicon với policy không sinh trắc học; chưa thử trên iPhone thật, xem checklist ở `apple/ios/README.md`). Còn: nối vào app macOS, App Attest khi có Apple Developer trả phí.
+- App iOS: bản đầu đã có trong `apple/ios` (xem README ở đó). Còn: terminal nhúng (SwiftNIO SSH + SwiftTerm), chạy thử trên simulator/thiết bị. App macOS: màn Admin (giai đoạn sau), notarize.
+- `SecureEnclaveKeyStore` đã nối vào app iOS (chưa thử trên iPhone thật, xem checklist ở `apple/ios/README.md`) và app macOS
+  (ssh-agent + `sshtrust-se`; đã kiểm chứng đăng nhập sshd cục bộ với khóa SE policy không xác thực; hộp Touch ID thật và chạy
+  GUI với stack dev chưa kiểm chứng). Còn: App Attest khi có Apple Developer trả phí.
 - Chế độ tương thích Termius/JuiceSSH (mặc định tắt): đã có trên iOS (xuất khóa + cert + known_hosts, chỉ với khóa phần mềm; bị vô hiệu khi dùng Secure Enclave); chưa có trên macOS.
-- Nạp khóa + chứng chỉ vào ssh-agent (macOS) để khóa riêng không phải nằm trên đĩa: chưa làm.
+- Khóa phần mềm trên macOS vẫn ghi `id_ecdsa` ra đĩa lúc kết nối (khóa Secure Enclave thì không).
