@@ -22,6 +22,26 @@ final class CertTests: XCTestCase {
         XCTAssertTrue(c.criticalOptions.isEmpty)
     }
 
+    func testCertificateKeepsExactBlob() throws {
+        let c = try SSHCertificate(authorizedKey: fixtureCert)
+        let b64 = fixtureCert.split(separator: " ")[1]
+        XCTAssertEqual(c.blob, Data(base64Encoded: String(b64)))
+        XCTAssertEqual(try SSHCertificate(blob: c.blob), c)
+    }
+
+    func testWireReaderWriterRoundTripPublicAPI() throws {
+        var w = SSHWriter()
+        w.byte(13); w.uint32(7); w.string("abc"); w.string(Data([1, 2])); w.mpint(Data([0, 0x80]))
+        var r = SSHReader(w.data)
+        XCTAssertEqual(try r.byte(), 13)
+        XCTAssertEqual(try r.uint32(), 7)
+        XCTAssertEqual(try r.utf8String(), "abc")
+        XCTAssertEqual(try r.string(), Data([1, 2]))
+        XCTAssertEqual(try r.string(), Data([0, 0x80]))
+        XCTAssertTrue(r.isAtEnd)
+        XCTAssertThrowsError(try r.byte())
+    }
+
     func testCovers() throws {
         let c = try SSHCertificate(authorizedKey: fixtureCert)
         let point = try XCTUnwrap(c.ecdsaPoint)

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 /// Điều kiện mở khóa Secure Enclave mỗi lần ký.
@@ -12,20 +13,43 @@ import Security
 public enum SecureEnclaveAccessPolicy: String, Sendable, Equatable {
     case biometryCurrentSet
     case userPresence
-    /// Không đòi xác thực. CHỈ dùng trong test; không bao giờ dùng trong app.
+    #if DEBUG
+    /// Không đòi xác thực. Chỉ tồn tại trong bản DEBUG (test); bản release không có case này nên không
+    /// có đường nào bật được.
     case none
+    #endif
 
     var flags: SecAccessControlCreateFlags {
         switch self {
         case .biometryCurrentSet: return [.privateKeyUsage, .biometryCurrentSet]
         case .userPresence: return [.privateKeyUsage, .userPresence]
+        #if DEBUG
         case .none: return [.privateKeyUsage]
+        #endif
         }
     }
 
     var accessible: CFString {
         // Các chế độ có xác thực yêu cầu máy đã đặt passcode; xóa passcode thì khóa bị xóa.
-        self == .none ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+        #if DEBUG
+        if self == .none { return kSecAttrAccessibleWhenUnlockedThisDeviceOnly }
+        #endif
+        return kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+    }
+
+    /// Chọn chính sách theo việc máy có sinh trắc học hay không: Touch ID/Face ID sẵn sàng thì
+    /// `.biometryCurrentSet`, ngược lại `.userPresence` (mật khẩu đăng nhập). Hàm thuần để test.
+    public static func preferred(biometryAvailable: Bool) -> SecureEnclaveAccessPolicy {
+        biometryAvailable ? .biometryCurrentSet : .userPresence
+    }
+
+    /// Mặc định cho macOS: hỏi `LAContext` xem sinh trắc học có dùng được không. Mac không có Touch ID
+    /// (hoặc đang đóng nắp, chưa đăng ký vân tay) rơi về `.userPresence`. Mặc định của iOS KHÔNG đổi:
+    /// `SecureEnclaveKeyStore.init` vẫn mặc định `.biometryCurrentSet`.
+    public static func macOSDefault() -> SecureEnclaveAccessPolicy {
+        var err: NSError?
+        let ok = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
+        return preferred(biometryAvailable: ok)
     }
 
     func makeAccessControl() throws -> SecAccessControl {
@@ -48,6 +72,7 @@ public enum SecureEnclaveError: Error, LocalizedError, Equatable {
     case keyInvalidated
     case creationFailed(String)
     case keychain(Int32)
+    case storage(String)
     case other(String)
 
     public var errorDescription: String? {
@@ -68,6 +93,8 @@ public enum SecureEnclaveError: Error, LocalizedError, Equatable {
             return "Không tạo được khóa trong Secure Enclave (\(d)). Máy cần đặt passcode và đăng ký Face ID/Touch ID."
         case .keychain(let s):
             return "Keychain lỗi \(s) khi lưu khóa Secure Enclave."
+        case .storage(let d):
+            return "Không lưu/đọc được khóa Secure Enclave: \(d)"
         case .other(let d):
             return "Lỗi Secure Enclave: \(d)"
         }
@@ -163,7 +190,7 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
 
     private func loadOrCreate(_ account: String) throws -> SecureEnclaveSigningKey {
         lock.lock(); defer { lock.unlock() }
-        if let blob = try storage.read(service: service, account: account) {
+        if let blob = try readBlob(account) {
             // Không tự sinh khóa mới khi blob hỏng: đổi khóa thiết bị sẽ làm lệch định danh đã enroll.
             do { return SecureEnclaveSigningKey(privateKey: try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)) }
             catch { throw SecureEnclaveError.keyInvalidated }
@@ -181,6 +208,13 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
         }
         do { try storage.write(key.dataRepresentation, service: service, account: account) }
         catch let e as KeychainError { throw SecureEnclaveError.keychain(e.status) }
+        catch { throw SecureEnclaveError.storage(error.localizedDescription) }
         return SecureEnclaveSigningKey(privateKey: key)
+    }
+
+    private func readBlob(_ account: String) throws -> Data? {
+        do { return try storage.read(service: service, account: account) }
+        catch let e as KeychainError { throw SecureEnclaveError.keychain(e.status) }
+        catch { throw SecureEnclaveError.storage(error.localizedDescription) }
     }
 }

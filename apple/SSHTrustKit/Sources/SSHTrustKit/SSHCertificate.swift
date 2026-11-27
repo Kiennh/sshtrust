@@ -4,6 +4,8 @@ import Foundation
 public struct SSHCertificate: Equatable, Sendable {
     public enum Kind: UInt32, Sendable { case user = 1, host = 2 }
 
+    /// Blob SSH wire đầy đủ của chứng chỉ (dùng làm danh tính trong ssh-agent).
+    public let blob: Data
     public let keyType: String
     public let serial: UInt64
     public let kind: Kind
@@ -55,6 +57,7 @@ public struct SSHCertificate: Equatable, Sendable {
     }
 
     public init(blob: Data) throws {
+        self.blob = blob
         var r = SSHReader(blob)
         keyType = try r.utf8String()
         guard keyType.hasSuffix("-cert-v01@openssh.com") else {

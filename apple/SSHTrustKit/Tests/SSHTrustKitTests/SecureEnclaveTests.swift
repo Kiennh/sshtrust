@@ -25,6 +25,7 @@ final class SecureEnclaveTests: XCTestCase {
         }
     }
 
+    #if DEBUG
     func testCorruptBlobIsNotSilentlyReplaced() throws {
         let st = InMemoryStorage()
         try st.write(Data([1, 2, 3]), service: "t", account: "device_se")
@@ -32,6 +33,7 @@ final class SecureEnclaveTests: XCTestCase {
         XCTAssertThrowsError(try ks.deviceKey()) { XCTAssertEqual($0 as? SecureEnclaveError, .keyInvalidated) }
         XCTAssertEqual(try st.read(service: "t", account: "device_se"), Data([1, 2, 3]))
     }
+    #endif
 
     func testDeleteAllRemovesBlobs() throws {
         let st = InMemoryStorage()
@@ -55,12 +57,34 @@ final class SecureEnclaveTests: XCTestCase {
         XCTAssertTrue(SecureEnclaveError.map(NSError(domain: "com.apple.LocalAuthentication", code: -2)) == .userCancelled)
     }
 
+    func testPreferredPolicyFollowsBiometry() {
+        XCTAssertEqual(SecureEnclaveAccessPolicy.preferred(biometryAvailable: true), .biometryCurrentSet)
+        XCTAssertEqual(SecureEnclaveAccessPolicy.preferred(biometryAvailable: false), .userPresence)
+        // Gọi LAContext thật: chỉ kiểm tra trả về một trong hai chính sách có xác thực, không bao giờ `.none`.
+        let d = SecureEnclaveAccessPolicy.macOSDefault()
+        XCTAssertTrue(d == .biometryCurrentSet || d == .userPresence)
+    }
+
+    func testStorageErrorsAreSurfacedInVietnamese() throws {
+        struct Failing: SecretStorage {
+            func read(service: String, account: String) throws -> Data? { throw FileStorageError.io(op: "đọc file", errno: EACCES) }
+            func write(_ data: Data, service: String, account: String) throws {}
+            func delete(service: String, account: String) throws {}
+        }
+        XCTAssertThrowsError(try SecureEnclaveKeyStore(storage: Failing()).deviceKey()) {
+            guard case .storage(let m)? = $0 as? SecureEnclaveError else { return XCTFail("\($0)") }
+            XCTAssertTrue(m.contains("đọc file"))
+        }
+    }
+
     func testAccessPolicyFlags() throws {
         XCTAssertTrue(SecureEnclaveAccessPolicy.biometryCurrentSet.flags.contains(.biometryCurrentSet))
         XCTAssertTrue(SecureEnclaveAccessPolicy.biometryCurrentSet.flags.contains(.privateKeyUsage))
         XCTAssertTrue(SecureEnclaveAccessPolicy.userPresence.flags.contains(.userPresence))
+        #if DEBUG
         XCTAssertFalse(SecureEnclaveAccessPolicy.none.flags.contains(.userPresence))
         XCTAssertFalse(SecureEnclaveAccessPolicy.none.flags.contains(.biometryCurrentSet))
+        #endif
     }
 
     /// Chữ ký SE (r||s 64 byte như CryptoKit rawRepresentation) đi qua đúng đường PoP: dùng khóa phần mềm
@@ -73,7 +97,8 @@ final class SecureEnclaveTests: XCTestCase {
         XCTAssertThrowsError(try PoP.sshSignature(rawRS: Data(repeating: 1, count: 63)))
     }
 
-    // MARK: Cần Secure Enclave thật
+    // MARK: Cần Secure Enclave thật (chỉ bản DEBUG vì dùng policy `.none` để không cần chạm cảm biến)
+    #if DEBUG
 
     private func seStore(_ st: SecretStorage = InMemoryStorage()) throws -> SecureEnclaveKeyStore {
         try XCTSkipUnless(SecureEnclave.isAvailable, "SecureEnclave.isAvailable == false (Simulator/CI): bỏ qua, KHÔNG phải đã pass")
@@ -103,4 +128,5 @@ final class SecureEnclaveTests: XCTestCase {
         try ks.deleteAll()
         XCTAssertNil(try st.read(service: "t", account: "device_se"))
     }
+    #endif
 }
