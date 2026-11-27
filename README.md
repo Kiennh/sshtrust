@@ -178,7 +178,7 @@ Lỗi thường gặp: trình duyệt không mở được trang đăng nhập �
 
 ### Chi tiết
 
-- Token Keycloak lưu trong **Keychain đăng nhập** (item `sshtrust`, qua `/usr/bin/security`, không cần cgo hay ký mã). Nếu Keychain không dùng được (khóa, phiên SSH, CI) thì tự rơi về `~/.sshtrust/token.json` (0600). `sshtrust logout` xóa cả hai.
+- Token Keycloak lưu trong **Keychain đăng nhập** (item `sshtrust`, qua `/usr/bin/security`, không cần cgo hay ký mã). Nếu Keychain không dùng được (khóa, phiên SSH, CI) thì tự rơi về `~/.sshtrust/token.json` (0600). `sshtrust logout` xóa cả hai, đồng thời thu hồi refresh token và mở trình duyệt để kết thúc phiên SSO Keycloak (lần `login` sau sẽ hỏi lại mật khẩu); dùng `sshtrust logout --local` trên máy không có trình duyệt để chỉ xóa cục bộ. App macOS/iOS đăng xuất theo cách tương tự.
 - `enroll` gửi phiên bản macOS (`sw_vers`) và số serial phần cứng (`ioreg`) cho CA.
 - Chứng chỉ được nạp vào `ssh-agent` của launchd (`SSH_AUTH_SOCK`) kèm thời hạn bằng thời hạn chứng chỉ; đồng thời ghi `~/.sshtrust/id_ecdsa-cert.pub` cho `ssh -i`.
 - Khóa vẫn là **phần mềm** (`key_protection: software`, TTL bị giới hạn bởi `policy.software_key_*`). Secure Enclave chưa có — xem mục dưới.
