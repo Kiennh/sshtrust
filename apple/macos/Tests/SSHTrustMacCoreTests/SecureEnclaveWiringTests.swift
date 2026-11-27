@@ -59,9 +59,20 @@ final class SSHCommandAgentTests: XCTestCase {
         let a = try SSHCommand.args(.init(server: srv(), account: "deploy", keyPath: "/s/id_ecdsa", certPath: "/s/c-cert.pub",
                                           agentSocket: "/s/run/agent.sock"))
         // IdentityFile = file chứng chỉ (xem chú thích của SSHCommand.args); không dùng khóa riêng, không CertificateFile.
-        XCTAssertEqual(a, ["-p", "22", "-l", "deploy", "-o", "IdentityAgent=/s/run/agent.sock", "-o", "IdentitiesOnly=yes",
+        XCTAssertEqual(a, ["-p", "22", "-l", "deploy", "-o", "IdentityAgent=/s/run/agent.sock", "-o", "ForwardAgent=no", "-o", "IdentitiesOnly=yes",
                            "-o", "IdentityFile=/s/c-cert.pub", "--", "10.0.0.5"])
         XCTAssertFalse(a.joined().contains("id_ecdsa"))
+    }
+
+    func testAgentBranchNeverForwardsAgent() throws {
+        let a = try SSHCommand.args(.init(server: srv(), account: "deploy", keyPath: "/k", certPath: "/c", agentSocket: "/s/run/agent.sock"))
+        let i = try XCTUnwrap(a.firstIndex(of: "ForwardAgent=no"))
+        XCTAssertEqual(a[i - 1], "-o")
+        XCTAssertEqual(a.filter { $0.lowercased().hasPrefix("forwardagent") }, ["ForwardAgent=no"])
+        XCTAssertLessThan(i, try XCTUnwrap(a.firstIndex(of: "--")))
+        // Cũng nằm trong lệnh hiển thị và script Terminal.
+        XCTAssertTrue(SSHCommand.displayCommand(args: a).contains("'ForwardAgent=no'"))
+        XCTAssertTrue(SSHCommand.terminalScript(args: a, title: "t").contains("'ForwardAgent=no'"))
     }
 
     func testSoftwareBranchUnchanged() throws {

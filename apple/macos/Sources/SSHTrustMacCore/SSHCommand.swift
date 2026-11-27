@@ -98,7 +98,7 @@ public enum SSHCommand {
     /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [-o UserKnownHostsFile=...] -- HOST`
     ///
     /// Agent (khóa Secure Enclave):
-    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o IdentitiesOnly=yes -o IdentityFile=C [-o UserKnownHostsFile=...] -- HOST`
+    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o ForwardAgent=no -o IdentitiesOnly=yes -o IdentityFile=C [-o UserKnownHostsFile=...] -- HOST`
     ///
     /// Nhánh agent dùng file chứng chỉ làm `IdentityFile` thay vì `.pub` của khóa + `CertificateFile`: đã thử với
     /// OpenSSH 10.3, khi agent giữ blob chứng chỉ thì tổ hợp `IdentityFile=<khóa>.pub` + `CertificateFile` làm ssh đòi
@@ -113,7 +113,10 @@ public enum SSHCommand {
             "-l", p.account,
         ]
         if let sock = p.agentSocket {
+            // ForwardAgent=no: nếu người dùng cấu hình `ForwardAgent yes`, ssh sẽ chuyển tiếp chính agent Secure Enclave
+            // này sang server và root ở đó xin ký được. Đặt sau IdentityAgent, trước mọi tùy chọn khác (ssh lấy giá trị đầu tiên).
             a += ["-o", "IdentityAgent=" + (try agentOptionValue(sock)),
+                  "-o", "ForwardAgent=no",
                   "-o", "IdentitiesOnly=yes",
                   "-o", "IdentityFile=" + (try optionValue(p.certPath))]
         } else {
