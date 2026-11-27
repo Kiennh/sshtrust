@@ -42,9 +42,8 @@ export SSHTRUST_ISSUER=$KEYCLOAK_ISSUER
 
 bin/sshtrust login            # tài khoản Keycloak của bạn
 bin/sshtrust enroll           # thiết bị ở trạng thái pending
-# duyệt thiết bị (người dùng thuộc nhóm ADMIN_GROUP, mặc định /sshtrust/admins):
-bin/sshtrust admin devices --status pending
-bin/sshtrust admin devices approve <device-id>
+# thiết bị mới ở trạng thái pending: admin (nhóm ADMIN_GROUP, mặc định /sshtrust/admins)
+# duyệt trong admin portal, màn hình Thiết bị (CLI không còn lệnh admin)
 bin/sshtrust connect          # chọn server
 ```
 
@@ -60,7 +59,7 @@ bin/sshtrust connect          # chọn server
 Lưu ý stack dev:
 
 - Migration trong `migrations/`: volume Postgres trống thì tự áp lúc khởi tạo; DB dev **đã có sẵn** thì chạy `make migrate` (áp các file chưa áp, ghi bảng `schema_migrations`, chạy lại an toàn, không cần `make down`). Nếu 0005 báo `node_client` dùng chung cho nhiều server, đặt `node_client = ''` cho các server thừa (`UPDATE servers SET node_client = '' WHERE name = '...'`) rồi chạy lại.
-- Không có dữ liệu mẫu: với Keycloak thật, server và quyền (grant) được tạo qua admin portal hoặc `sshtrust admin ...`.
+- Không có dữ liệu mẫu: với Keycloak thật, server và quyền (grant) được tạo qua admin portal.
 - **sshd dev (tùy chọn, profile `sshd`, mặc định không chạy):** cần client node (confidential, chỉ bật Service accounts, mapper audience `sshtrust-ca`) trên Keycloak thật và server tương ứng trong CA (`node_client` = `NODE_CLIENT_ID`, tên = `NODE_SERVER`); điền `NODE_CLIENT_ID`, `NODE_CLIENT_SECRET` (chỉ dev), `NODE_SERVER` trong `.env`, rồi `docker compose --env-file .env -f deploy/docker-compose.yml --profile sshd up -d --build sshd` (SSH ở `localhost:2222`). `sshtrust-node` trong container đăng nhập bằng service account đó, đồng bộ principals (`/etc/ssh/sshtrust/principals/<account>`) và gửi log đăng nhập về CA (`docker compose --env-file .env -f deploy/docker-compose.yml logs sshd`). Cấu hình prod: `deploy/README-node.md`.
 - Cài node trên server mới bằng một lệnh: `curl -fsSL https://<ca>/install.sh | sudo SSHTRUST_CLIENT_ID=<node_client> SSHTRUST_CLIENT_SECRET_FILE=<file> bash` (lệnh có sẵn ở trang chi tiết server trong admin portal). CA chỉ phục vụ khi cấu hình `public_url` và `node_dist_dir`; chạy `make node-dist` để build binary node. Chi tiết, `--dry-run` và `--uninstall`: `deploy/README-node.md`.
 
@@ -73,23 +72,20 @@ Quyền SSH được quản lý trong CA, không sửa tay trên server:
 - **Xóa quyền**: xóa grant (hoặc bớt account, xóa server) sẽ đưa chứng chỉ còn hạn mang principal đó vào KRL; người dùng xin lại chứng chỉ sẽ không còn principal đó. `sshtrust-node` đồng bộ file principals (`/etc/ssh/sshtrust/principals/<account>`) từ CA mỗi phút.
 - Server `prod` và account `root` là nhạy cảm: TTL ngắn, cần MFA (step-up), không cấp cho khóa phần mềm ở `prod`.
 
-Admin (nhóm `/sshtrust/admins`) quản lý ở hai nơi:
+Admin (nhóm `/sshtrust/admins`) quản lý **chỉ qua admin portal** (`web/admin`): `cd web/admin && npm install && npm run dev` → http://localhost:5173. Màn hình: Servers, Quyền, Người dùng, Thiết bị, Chứng chỉ, **Log truy cập**. Xem `web/admin/README.md`.
 
-| Nơi | Cách dùng |
-| --- | --- |
-| Admin portal (`web/admin`) | `cd web/admin && npm install && npm run dev` → http://localhost:5173. Màn hình: Servers, Quyền, Người dùng, Thiết bị, Chứng chỉ, **Log truy cập**. Xem `web/admin/README.md`. |
-| CLI | `sshtrust admin servers add --name sshd-1 --host localhost --port 2222 --env dev --account ubuntu-dev`<br>`sshtrust admin grant add --server sshd-1 --account ubuntu-dev --user kien --expires 8h`<br>`sshtrust admin grant rm <id>`, `sshtrust admin devices approve <id>`, `sshtrust admin access <user>`<br>Khi bật `keycloak.admin_api` (đặt `admin_portal_client`), lệnh `sshtrust admin ...` trả 403: admin làm việc qua portal |
+CLI `sshtrust` không còn nhóm lệnh `sshtrust admin ...`. CA chỉ nhận `/v1/admin/*` từ token của client admin portal (`keycloak.admin_portal_client`, bắt buộc ở mọi cấu hình, và `admin_elevated_client` nếu có); token của client CLI (`sshtrust-client`) luôn bị 403 dù admin đang đăng nhập CLI, nên một token CLI bị lộ không dùng được để quản trị. Thao tác tương ứng làm trong portal: duyệt thiết bị, tạo server và quyền, tra audit.
 
-Ví dụ trong tài liệu dùng server `sshd-1` (profile `sshd` tùy chọn) và account `ubuntu-dev`: tạo chúng và quyền tương ứng qua portal/CLI vì stack dev với Keycloak thật không có seed.
+Ví dụ trong tài liệu dùng server `sshd-1` (profile `sshd` tùy chọn) và account `ubuntu-dev`: tạo chúng và quyền tương ứng qua portal vì stack dev với Keycloak thật không có seed.
 
 ### Tự tạo client Keycloak cho node (tùy chọn, mặc định tắt)
 
-Bật bằng `keycloak.admin_api: true` (dev: `ADMIN_API=true`). CA **không còn service account** và không còn file secret nào: tạo, xóa và xoay client node gọi Keycloak Admin API bằng chính access token của admin đang đăng nhập portal (không lưu). Bật thì bắt buộc khai `keycloak.admin_portal_client` (portal thường, chỉ `view-users`) và `keycloak.admin_elevated_client` (client nâng quyền, token ngắn hạn mang `manage-clients`), hai client phải khác nhau; `admin_reauth_max_age` (mặc định `5m`) là tuổi tối đa của lần đăng nhập cho thao tác nguy hiểm.
+Bật bằng `keycloak.admin_api: true` (dev: `ADMIN_API=true`). CA **không còn service account** và không còn file secret nào: tạo, xóa và xoay client node gọi Keycloak Admin API bằng chính access token của admin đang đăng nhập portal (không lưu). `keycloak.admin_portal_client` (portal thường, chỉ `view-users`) luôn bắt buộc; bật `admin_api` thì bắt buộc khai thêm `keycloak.admin_elevated_client` (client nâng quyền, token ngắn hạn mang `manage-clients`), hai client phải khác nhau; `admin_reauth_max_age` (mặc định `5m`) là tuổi tối đa của lần đăng nhập cho thao tác nguy hiểm.
 
 Tám thao tác nguy hiểm (tạo server có provision client node, đổi `node_client`, đổi env, xóa server, tạo phiên cài, xoay secret node, tạo grant, duyệt thiết bị) đòi đăng nhập lại bằng client nâng quyền; quá hạn hoặc sai client thì 401 `reauth_required`, chưa ghi gì. Token thiếu role thì Keycloak từ chối và CA trả 403 `keycloak_forbidden`.
 
 - Secret client node chỉ hiện một lần (response tạo server, hoặc `POST /v1/admin/servers/{id}/node-client/rotate-secret`).
-- Phiên cài `/i/<token>` **đọc** secret hiện tại của node (không xoay), CA giữ ciphertext mã hóa bằng install token; link `/i/` là credential, coi như lộ secret nếu bị dán ra ngoài.
+- Phiên cài `/i/<token>` **đọc** secret hiện tại của node (không xoay), CA giữ ciphertext mã hóa bằng install token; link `/i/` là credential: **không dán vào chat/email/ticket có xem trước link** (trình unfurl gửi GET tới link và có thể lấy mất secret mà node thật không biết; portal cảnh báo ngay chỗ copy). Nghi ngờ đã lộ thì xoay secret bằng nút "Tạo lại secret".
 - Client ID đã tồn tại thì 409 (CA không nhận client có sẵn). Xóa server hoặc đổi `node_client` chỉ xóa client do SSHTrust tạo (attribute `sshtrust_server_id`), không bao giờ xóa client tạo tay.
 - Keycloak lỗi thì thao tác trả lỗi (fail-closed); node đang chạy không bị ảnh hưởng.
 - Reverse proxy/WAF/log không được ghi response body của `POST /v1/admin/servers`, `/i/*` và endpoint tìm người dùng.
@@ -104,7 +100,7 @@ Không còn khối `keycloak.directory` riêng. Khi `admin_api` bật, portal t�
 
 CA ghi audit cho cấp/từ chối chứng chỉ, thao tác quản trị và thiết bị. Nếu `sshtrust-node` chạy với `-ship-logins` (xem `deploy/README-node.md`), các lần **đăng nhập SSH thật** cũng được gửi về; CA đánh dấu `verified` khi serial và `KeyID` khớp chứng chỉ đã cấp.
 
-- Admin: màn hình **Log truy cập** trong portal (lọc theo người dùng, server, account, thiết bị, serial, thời gian; xuất CSV), hoặc `sshtrust admin audit --user kien --server sshd-1 --since 24h`.
+- Admin: màn hình **Log truy cập** trong portal (lọc theo người dùng, server, account, thiết bị, serial, thời gian; xuất CSV).
 - Người dùng xem log của chính mình: `sshtrust log`.
 - Thời gian lưu: `audit.retention_days`.
 
