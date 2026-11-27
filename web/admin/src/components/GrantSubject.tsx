@@ -1,0 +1,46 @@
+import { Link } from 'react-router-dom';
+import { shorten } from '../lib/format';
+import { deviceStatusNote, type SubjectView } from '../lib/grantSubject';
+import { Badge, StatusBadge } from './ui';
+
+/**
+ * Ô "Được cấp cho": người dùng (link trang người dùng), nhóm (role) hoặc thiết bị (tên + chủ + trạng thái).
+ * Grant thiết bị cho thiết bị `pending` vẫn hiển thị rõ trạng thái: quyền có hiệu lực khi thiết bị được duyệt.
+ */
+export function GrantSubject({ view }: { view: SubjectView }) {
+  const name = view.link ? <Link to={view.link}>{view.primary}</Link> : <>{view.primary}</>;
+  if (view.type !== 'device') {
+    return (
+      <>
+        {name}
+        <div className="text-secondary small">{view.typeLabel}</div>
+      </>
+    );
+  }
+  const note = deviceStatusNote(view.status);
+  return (
+    <>
+      <span title={view.deviceId}>{name}</span>{' '}
+      {view.status ? (
+        <span title={note}>
+          <StatusBadge status={view.status} />
+        </span>
+      ) : (
+        <Badge kind="bad" title={note}>
+          không còn bản ghi
+        </Badge>
+      )}
+      <div className="text-secondary small">
+        {view.typeLabel}
+        {view.owner && <> · chủ {view.owner}</>}
+        {view.deviceId && (
+          <>
+            {' · '}
+            <code title={view.deviceId}>{shorten(view.deviceId, 8)}</code>
+          </>
+        )}
+      </div>
+      {view.status === 'pending' && <div className="text-warning small">Có hiệu lực khi thiết bị được duyệt.</div>}
+    </>
+  );
+}

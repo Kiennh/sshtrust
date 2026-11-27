@@ -1,0 +1,89 @@
+import type { Grant, GrantFilter, SubjectType } from '../api/types';
+
+/** Loại chủ thể đang chọn ở màn hình "Theo người dùng / nhóm / thiết bị": '' = tất cả. */
+export type SubjectTypeChoice = SubjectType | '';
+
+/** Kích thước trang chọn được (CA nhận limit 1..500). */
+export const PAGE_SIZES = [25, 50, 100] as const;
+export const DEFAULT_PAGE_SIZE = 25;
+
+/** Đọc `type` từ URL: 'user' | 'group' | 'device', thiếu/sai = tất cả; có `subject` mà thiếu type = 'user' (link cũ). */
+export function parseTypeParam(type: string | null, subject: string | null): SubjectTypeChoice {
+  if (type === 'user' || type === 'group' || type === 'device') return type;
+  return subject ? 'user' : '';
+}
+
+/** Bộ lọc gửi `GET /v1/admin/grants`: không gửi subject_type/subject khi để trống. */
+export function subjectFilter(type: SubjectTypeChoice, subject: string): GrantFilter {
+  if (!type) return {};
+  return subject ? { subject_type: type, subject } : { subject_type: type };
+}
+
+/** Query string của tab: `?view=subject` = tất cả; `type`/`subject` chỉ có khi được chọn. */
+export function subjectParams(type: SubjectTypeChoice, subject: string): Record<string, string> {
+  return {
+    view: 'subject',
+    ...(type ? { type } : {}),
+    ...(type && subject ? { subject } : {}),
+  };
+}
+
+/** Chuẩn hóa chủ thể người dùng nhập: bỏ khoảng trắng; ID thiết bị (hex) đưa về chữ thường. */
+export function normalizeSubject(type: SubjectTypeChoice, raw: string): string {
+  const s = raw.trim();
+  return type === 'device' ? s.toLowerCase() : s;
+}
+
+/** Nhãn đích gọn của một grant: `{account}:{server}` (vd. `ubuntu-dev:sshd-1`). Lưu ý ngược với principal `server:account`. */
+export function formatTarget(g: Pick<Grant, 'account' | 'server'>): string {
+  return `${g.account}:${g.server}`;
+}
+
+/** Chỉ số (1-based) của phần tử đầu/cuối trang để hiển thị "X–Y trong tổng N"; trang rỗng => null. */
+export function pageRange(pageIndex: number, pageSize: number, count: number): { from: number; to: number } | null {
+  if (count <= 0) return null;
+  const from = pageIndex * pageSize + 1;
+  return { from, to: from + count - 1 };
+}
+
+/** Dòng trạng thái phân trang, vd. "Hiển thị 26–50 trong tổng 120 quyền." (không có tổng nếu CA/CORS không trả). */
+export function describePage(range: { from: number; to: number } | null, total: number | undefined): string {
+  if (!range) return total === 0 || total === undefined ? '0 quyền.' : `0 quyền trên trang này (tổng ${total}).`;
+  const span = range.from === range.to ? `${range.from}` : `${range.from}–${range.to}`;
+  return total === undefined ? `Hiển thị ${span}.` : `Hiển thị ${span} trong tổng ${total} quyền.`;
+}
+
+/** Số quyền đã hết hạn trong một trang (hiển thị phụ; tổng toàn bộ không có từ CA). */
+export function countExpired(grants: readonly Grant[]): number {
+  return grants.filter((g) => g.expired).length;
+}
+
+/** Trạng thái con trỏ của bảng phân trang: `cursors[i]` là cursor để tải trang i (trang 0 không có cursor). */
+export interface PagerState {
+  /** Khóa bộ lọc + kích thước trang mà `cursors` thuộc về; khác khóa hiện tại => bắt đầu lại từ trang đầu. */
+  key: string;
+  cursors: (string | undefined)[];
+}
+
+export const pagerStart = (key: string): PagerState => ({ key, cursors: [undefined] });
+
+/** Trạng thái hiệu lực theo khóa hiện tại: đổi bộ lọc/kích thước thì về trang đầu (không dùng cursor của bộ lọc cũ). */
+export function pagerFor(state: PagerState, key: string): PagerState {
+  return state.key === key ? state : pagerStart(key);
+}
+
+export const pagerIndex = (s: PagerState) => s.cursors.length - 1;
+export const pagerCursor = (s: PagerState) => s.cursors[s.cursors.length - 1];
+
+export function pagerNext(s: PagerState, nextCursor: string | undefined): PagerState {
+  return nextCursor ? { key: s.key, cursors: [...s.cursors, nextCursor] } : s;
+}
+
+export function pagerPrev(s: PagerState): PagerState {
+  return s.cursors.length > 1 ? { key: s.key, cursors: s.cursors.slice(0, -1) } : s;
+}
+
+/** Khóa bộ lọc để so sánh: đổi bất kỳ phần nào => quay về trang đầu. */
+export function pagerKey(type: SubjectTypeChoice, subject: string, pageSize: number): string {
+  return JSON.stringify([type, subject, pageSize]);
+}

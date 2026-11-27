@@ -5,6 +5,7 @@ export const RE_ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/;
 export const RE_NODE_CLIENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const RE_USER_SUBJECT = /^[a-z0-9][a-z0-9._@+-]{0,127}$/;
 export const RE_GROUP_SUBJECT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const RE_DEVICE_ID = /^[0-9a-f]{32}$/;
 
 export interface ServerFormValues {
   name: string;
@@ -45,8 +46,9 @@ export function validateAccount(a: string, existing: readonly string[]): string 
 }
 
 export function validateSubject(type: SubjectType, subject: string): string | null {
-  const re = type === 'user' ? RE_USER_SUBJECT : RE_GROUP_SUBJECT;
+  const re = type === 'user' ? RE_USER_SUBJECT : type === 'device' ? RE_DEVICE_ID : RE_GROUP_SUBJECT;
   if (re.test(subject)) return null;
+  if (type === 'device') return 'ID thiết bị gồm đúng 32 ký tự hex (0-9, a-f).';
   return type === 'user'
     ? 'Username: chữ thường/số và . _ @ + -, bắt đầu bằng chữ hoặc số.'
     : 'Tên role/nhóm: chữ/số và . _ -, bắt đầu bằng chữ hoặc số (không gồm tiền tố nhóm hay dấu /).';

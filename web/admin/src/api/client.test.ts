@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi } from './client';
+import { ApiError, createApi, readPageHeaders } from './client';
 
 type Handler = (url: string, init: RequestInit) => Response | Promise<Response>;
 
@@ -506,6 +506,83 @@ describe('createApi', () => {
       const { api, calls } = make(() => jsonRes({ error: 'thiếu', code: 'keycloak_forbidden' }, 403), elevated);
       await expect(api.revokeDevice('d1')).rejects.toMatchObject({ status: 403 });
       expect(calls).toHaveLength(1);
+    });
+  });
+});
+
+describe('grants: phân trang và chủ thể thiết bị', () => {
+  const grant = (id: string) => ({ id, server_id: 's', server: 'srv', account: 'a', principal: 'srv:a', subject_type: 'device', subject: 'd'.repeat(32), expired: false, reason: '', created_by: 'x', created_at: '' });
+
+  it('listGrantsPage: gửi limit/cursor/bộ lọc, đọc X-Next-Cursor và X-Total-Count', async () => {
+    const { api, calls } = setup(() => jsonRes([grant('1'), grant('2')], 200, { 'X-Next-Cursor': 'cur123', 'X-Total-Count': '57' }));
+    const page = await api.listGrantsPage({ subject_type: 'device', subject: 'd'.repeat(32) }, { limit: 25, cursor: 'prev' });
+    expect(page.items.map((g) => g.id)).toEqual(['1', '2']);
+    expect(page.nextCursor).toBe('cur123');
+    expect(page.total).toBe(57);
+    const u = new URL(calls[0]!.url);
+    expect(u.pathname).toBe('/v1/admin/grants');
+    expect(u.searchParams.get('subject_type')).toBe('device');
+    expect(u.searchParams.get('subject')).toBe('d'.repeat(32));
+    expect(u.searchParams.get('limit')).toBe('25');
+    expect(u.searchParams.get('cursor')).toBe('prev');
+    expect(calls[0]!.init.method).toBe('GET');
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('listGrantsPage: trang cuối không có X-Next-Cursor; trang đầu không gửi cursor', async () => {
+    const { api, calls } = setup(() => jsonRes([grant('1')], 200, { 'X-Total-Count': '1' }));
+    const page = await api.listGrantsPage({}, { limit: 50 });
+    expect(page.nextCursor).toBeUndefined();
+    expect(page.total).toBe(1);
+    const u = new URL(calls[0]!.url);
+    expect(u.searchParams.has('cursor')).toBe(false);
+    expect(u.searchParams.has('subject_type')).toBe(false);
+    expect(u.searchParams.get('limit')).toBe('50');
+  });
+
+  it('listGrantsPage: thiếu header (CORS không expose) => không có total/nextCursor, vẫn có items', async () => {
+    const { api } = setup(() => jsonRes([grant('1')]));
+    const page = await api.listGrantsPage({}, { limit: 25 });
+    expect(page).toEqual({ items: [grant('1')] });
+  });
+
+  it('listGrantsPage: thân không phải mảng => lỗi dữ liệu không hợp lệ; 400 của CA giữ thông điệp', async () => {
+    const bad = setup(() => jsonRes({ nope: 1 }));
+    await expect(bad.api.listGrantsPage({}, { limit: 25 })).rejects.toMatchObject({ message: 'CA trả dữ liệu không hợp lệ.' });
+    const { api } = setup(() => jsonRes({ error: 'cursor không hợp lệ' }, 400));
+    await expect(api.listGrantsPage({}, { limit: 25, cursor: 'x' })).rejects.toMatchObject({ status: 400, message: 'cursor không hợp lệ' });
+  });
+
+  it('listGrants (không phân trang) không gửi limit/cursor: vẫn trả đủ cho ma trận theo server', async () => {
+    const { api, calls } = setup(() => jsonRes([grant('1')]));
+    await api.listGrants({ server_id: 's1' });
+    expect(calls[0]!.url).toBe('http://ca.test/v1/admin/grants?server_id=s1');
+  });
+
+  it('readPageHeaders: bỏ giá trị không phải số nguyên không âm', () => {
+    const h = (o: Record<string, string>) => new Headers(o);
+    expect(readPageHeaders(h({ 'X-Total-Count': '0' }))).toEqual({ total: 0 });
+    expect(readPageHeaders(h({ 'X-Total-Count': 'abc' }))).toEqual({});
+    expect(readPageHeaders(h({ 'X-Total-Count': '-3' }))).toEqual({});
+    expect(readPageHeaders(h({ 'X-Total-Count': '1.5' }))).toEqual({});
+    expect(readPageHeaders(h({ 'X-Total-Count': '' }))).toEqual({});
+    expect(readPageHeaders(h({ 'X-Next-Cursor': 'c' }))).toEqual({ nextCursor: 'c' });
+    expect(readPageHeaders(h({}))).toEqual({});
+  });
+
+  it('createGrant thiết bị: gửi subject_type=device; 400 device_not_found và 409 device_revoked mang code', async () => {
+    const { api, calls } = setup(() => jsonRes(grant('1'), 201));
+    await api.createGrant({ server_id: 's', account: 'a', subject_type: 'device', subject: 'd'.repeat(32) });
+    expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ subject_type: 'device', subject: 'd'.repeat(32) });
+    const nf = setup(() => jsonRes({ error: 'không có thiết bị', code: 'device_not_found' }, 400));
+    await expect(nf.api.createGrant({ server_id: 's', account: 'a', subject_type: 'device', subject: 'd'.repeat(32) })).rejects.toMatchObject({
+      status: 400,
+      code: 'device_not_found',
+    });
+    const rv = setup(() => jsonRes({ error: 'đã thu hồi', code: 'device_revoked' }, 409));
+    await expect(rv.api.createGrant({ server_id: 's', account: 'a', subject_type: 'device', subject: 'd'.repeat(32) })).rejects.toMatchObject({
+      status: 409,
+      code: 'device_revoked',
     });
   });
 });

@@ -1,4 +1,5 @@
-import { ApiError, CODE_KEYCLOAK_FORBIDDEN, CODE_REAUTH_REQUIRED, errorMessage } from '../api/client';
+import { ApiError, CODE_DEVICE_NOT_FOUND, CODE_DEVICE_REVOKED, CODE_KEYCLOAK_FORBIDDEN, CODE_REAUTH_REQUIRED, errorMessage } from '../api/client';
+import type { SubjectType } from '../api/types';
 import { describeKeycloakAccessError, type KeycloakAccess } from './reauth';
 
 /**
@@ -11,6 +12,25 @@ export function describeApiError(e: unknown, access: KeycloakAccess): string {
     if (m) return m;
   }
   return errorMessage(e);
+}
+
+/**
+ * Lỗi khi tạo grant: device_not_found (400), device_revoked (409) và 409 trùng của chủ thể thiết bị được diễn giải
+ * rõ; còn lại như `describeApiError(e, 'directory')` (tạo grant user có thể gọi Keycloak).
+ */
+export function describeGrantError(e: unknown, subjectType: SubjectType): string {
+  if (e instanceof ApiError) {
+    if (e.code === CODE_DEVICE_NOT_FOUND) {
+      return 'Không tìm thấy thiết bị với ID này (sai ID hoặc thiết bị không còn). Chọn lại từ danh sách thiết bị.';
+    }
+    if (e.code === CODE_DEVICE_REVOKED) {
+      return 'Thiết bị này đã bị thu hồi nên không thể cấp quyền. Hãy chọn thiết bị khác.';
+    }
+    if (subjectType === 'device' && e.status === 409 && !e.code) {
+      return 'Thiết bị này đã có quyền vào account đó của server (trùng server, account và thiết bị).';
+    }
+  }
+  return describeApiError(e, 'directory');
 }
 
 /** reauth_required từ CA: token hợp lệ nhưng đăng nhập quá cũ cho thao tác nguy hiểm. */

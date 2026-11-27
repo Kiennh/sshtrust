@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Grant, Server } from '../api/types';
+import type { Grant, Server, SubjectType } from '../api/types';
 import { buildMatrix } from './grantMatrix';
 import { countCsvRecords } from './csv';
 import { grantWarnings, serverToRequest, validateAccount, validateServerForm, validateSubject } from './validate';
@@ -22,6 +22,16 @@ describe('validate', () => {
     expect(validateSubject('group', 'dev-team')).toBeNull();
     expect(validateSubject('group', '/ssh/dev-team')).not.toBeNull();
     expect(validateSubject('group', '')).not.toBeNull();
+  });
+
+  it('subject device: đúng 32 hex chữ thường', () => {
+    expect(validateSubject('device', '0123456789abcdef0123456789abcdef')).toBeNull();
+    expect(validateSubject('device', '0123456789ABCDEF0123456789ABCDEF')).toMatch(/32/);
+    expect(validateSubject('device', '0123456789abcdef0123456789abcde')).not.toBeNull();
+    expect(validateSubject('device', '0123456789abcdef0123456789abcdef0')).not.toBeNull();
+    expect(validateSubject('device', 'g123456789abcdef0123456789abcdef')).not.toBeNull();
+    expect(validateSubject('device', 'alice')).not.toBeNull();
+    expect(validateSubject('device', '')).not.toBeNull();
   });
 
   const base = { name: 'sshd-1', hostname: 'host.example', port: '22', env: 'dev' as const, description: '', node_client: '' };
@@ -54,7 +64,7 @@ describe('validate', () => {
 });
 
 describe('buildMatrix', () => {
-  const g = (account: string, type: 'user' | 'group', subject: string, expired = false): Grant => ({
+  const g = (account: string, type: SubjectType, subject: string, expired = false, extra: Partial<Grant> = {}): Grant => ({
     id: `${account}${subject}`,
     server_id: 's',
     server: 'srv',
@@ -66,6 +76,7 @@ describe('buildMatrix', () => {
     reason: '',
     created_by: 'x',
     created_at: '',
+    ...extra,
   });
   it('hàng = account, cột = chủ thể (user trước group), ô trống khi chưa cấp', () => {
     const m = buildMatrix({ accounts: ['root', 'ubuntu'] }, [g('ubuntu', 'group', 'dev-team'), g('ubuntu', 'user', 'kien'), g('root', 'user', 'kien')]);
@@ -73,6 +84,27 @@ describe('buildMatrix', () => {
     expect(m.rows.map((r) => r.account)).toEqual(['root', 'ubuntu']);
     expect(m.rows[0]!.cells.map((c) => !!c)).toEqual([true, false]);
     expect(m.rows[1]!.cells.map((c) => !!c)).toEqual([true, true]);
+  });
+  it('cột thiết bị sau user và group, nhãn theo tên + chủ + trạng thái, sắp theo tên thiết bị', () => {
+    const dev = (id: string, name: string, owner: string, status: 'active' | 'pending' = 'active') =>
+      g('ubuntu', 'device', id, false, { device_name: name, device_owner: owner, device_status: status });
+    const m = buildMatrix({ accounts: ['ubuntu'] }, [
+      dev('b'.repeat(32), 'zeta', 'bob'),
+      g('ubuntu', 'group', 'dev-team'),
+      dev('a'.repeat(32), 'alpha', 'alice', 'pending'),
+      g('ubuntu', 'user', 'kien'),
+    ]);
+    expect(m.subjects.map((s) => s.key)).toEqual(['user:kien', 'group:dev-team', `device:${'a'.repeat(32)}`, `device:${'b'.repeat(32)}`]);
+    const first = m.subjects[2]!.view;
+    expect(first).toMatchObject({ type: 'device', primary: 'alpha', owner: 'alice', status: 'pending' });
+    expect(m.rows[0]!.cells.every(Boolean)).toBe(true);
+  });
+  it('hai thiết bị cùng tên là hai cột riêng (khóa theo ID)', () => {
+    const m = buildMatrix({ accounts: ['ubuntu'] }, [
+      g('ubuntu', 'device', 'a'.repeat(32), false, { device_name: 'laptop' }),
+      g('ubuntu', 'device', 'b'.repeat(32), false, { device_name: 'laptop' }),
+    ]);
+    expect(m.subjects).toHaveLength(2);
   });
   it('vẫn hiện account có grant dù không còn trong server', () => {
     const m = buildMatrix({ accounts: [] }, [g('old', 'user', 'a')]);

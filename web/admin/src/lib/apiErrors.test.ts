@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
-import { canElevateToFix, describeApiError, isReauthRequired, toShownError } from './apiErrors';
+import { canElevateToFix, describeApiError, describeGrantError, isReauthRequired, toShownError } from './apiErrors';
 
 describe('isReauthRequired', () => {
   it('chỉ 401 có code reauth_required', () => {
@@ -49,5 +49,27 @@ describe('canElevateToFix / toShownError', () => {
     expect(canElevateToFix(new ApiError(502, 'x'))).toBe(false);
     expect(canElevateToFix(new Error('keycloak_forbidden'))).toBe(false);
     expect(canElevateToFix(undefined)).toBe(false);
+  });
+});
+
+describe('describeGrantError', () => {
+  it('device_not_found (400) và device_revoked (409) thành tiếng Việt rõ ràng, không lộ mã', () => {
+    const nf = describeGrantError(new ApiError(400, 'device not found', undefined, { code: 'device_not_found' }), 'device');
+    expect(nf).toContain('Không tìm thấy thiết bị');
+    const rv = describeGrantError(new ApiError(409, 'revoked', undefined, { code: 'device_revoked' }), 'device');
+    expect(rv).toContain('thu hồi');
+    expect(rv).not.toContain('device_revoked');
+  });
+  it('409 trùng (không có code) của thiết bị: thông điệp trùng riêng cho thiết bị', () => {
+    expect(describeGrantError(new ApiError(409, 'trùng'), 'device')).toContain('đã có quyền');
+  });
+  it('409 trùng của user/group giữ thông điệp CA', () => {
+    expect(describeGrantError(new ApiError(409, 'Đã có grant'), 'user')).toBe('Đã có grant');
+    expect(describeGrantError(new ApiError(409, 'Đã có grant'), 'group')).toBe('Đã có grant');
+  });
+  it('403 keycloak_forbidden vẫn nêu view-users; lỗi khác giữ thông điệp gốc', () => {
+    expect(describeGrantError(new ApiError(403, 'x', undefined, { code: 'keycloak_forbidden' }), 'user')).toContain('view-users');
+    expect(describeGrantError(new ApiError(404, 'Không có server'), 'device')).toBe('Không có server');
+    expect(describeGrantError(new Error('boom'), 'device')).toBe('boom');
   });
 });

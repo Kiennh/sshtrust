@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
+import { describeGrantError, toShownError, type ShownError } from '../lib/apiErrors';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import type { Server, SubjectType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -7,7 +7,9 @@ import { useFeatures } from '../auth/useFeatures';
 import { isoToLocalInput, localInputToISO } from '../lib/auditFilter';
 import { resolveSubject } from '../lib/directorySearch';
 import { useAsync } from '../lib/useAsync';
+import { deviceSelectionError } from '../lib/devicePicker';
 import { grantWarnings, validateSubject } from '../lib/validate';
+import { DevicePicker } from './DevicePicker';
 import { UserPicker } from './UserPicker';
 import { ShownErrorBox } from './ElevateAction';
 import { Alert, Check, Field, Modal, ctl } from './ui';
@@ -35,7 +37,13 @@ export function GrantForm({ servers, draft, onClose }: Props) {
   // `subject`: ô nhập tự do (nhóm, hoặc người dùng khi CA chưa bật thư mục). `picked`: người dùng đã chọn từ
   // thư mục Keycloak; prefill từ draft (nút "Cấp" trong ma trận) coi như đã chọn, server vẫn kiểm tra lại.
   const [subject, setSubject] = useState(draft?.subject ?? '');
-  const [picked, setPicked] = useState(draft?.subjectType !== 'group' ? (draft?.subject ?? '') : '');
+  const [picked, setPicked] = useState(draft?.subjectType !== 'group' && draft?.subjectType !== 'device' ? (draft?.subject ?? '') : '');
+  // Thiết bị đã chọn (ID 32 hex); prefill từ cột thiết bị của ma trận.
+  const [deviceId, setDeviceId] = useState(draft?.subjectType === 'device' ? (draft.subject ?? '') : '');
+  // Danh sách thiết bị chỉ tải khi cần (chọn loại "Thiết bị" lần đầu), không tải lại khi đổi qua lại giữa các loại.
+  const wantDevices = useRef(draft?.subjectType === 'device');
+  if (subjectType === 'device') wantDevices.current = true;
+  const devices = useAsync(() => (wantDevices.current ? api.listDevices({}) : Promise.resolve(undefined)), [api, wantDevices.current]);
   const { features } = useFeatures();
   const directory = features?.user_directory === true;
   const [expires, setExpires] = useState('');
@@ -54,8 +62,14 @@ export function GrantForm({ servers, draft, onClose }: Props) {
     const errs: Record<string, string> = {};
     if (!server) errs.server = 'Chọn server.';
     if (!account || !server?.accounts.includes(account)) errs.account = 'Chọn account của server.';
-    const resolved = resolveSubject({ directory, type: subjectType, picked, free: subject });
-    const subjectMsg = resolved.pickError ?? validateSubject(subjectType, resolved.subject);
+    const resolved =
+      subjectType === 'device' ? { subject: deviceId, pickError: undefined } : resolveSubject({ directory, type: subjectType, picked, free: subject });
+    const subjectMsg =
+      subjectType === 'device'
+        ? deviceId === ''
+          ? deviceSelectionError(deviceId, devices.data)
+          : (validateSubject('device', deviceId) ?? deviceSelectionError(deviceId, devices.data))
+        : (resolved.pickError ?? validateSubject(subjectType, resolved.subject));
     if (subjectMsg) errs.subject = subjectMsg;
     const expISO = localInputToISO(expires);
     if (expires && !expISO) errs.expires = 'Thời gian không hợp lệ.';
@@ -85,7 +99,8 @@ export function GrantForm({ servers, draft, onClose }: Props) {
       onClose(true);
     } catch (e) {
       // Khi thư mục bật, CA tra Keycloak để kiểm tra username: 403 keycloak_forbidden thiếu view-users.
-      setApiError(toShownError(e, describeApiError(e, 'directory')));
+      // Chủ thể thiết bị: device_not_found / device_revoked / trùng được diễn giải riêng.
+      setApiError(toShownError(e, describeGrantError(e, subjectType)));
       setBusy(false);
     }
   }
@@ -139,8 +154,26 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 <Check type="radio" checked={subjectType === 'group'} onChange={() => setSubjectType('group')}>
                   Nhóm (role Keycloak)
                 </Check>
+                <Check type="radio" checked={subjectType === 'device'} onChange={() => setSubjectType('device')}>
+                  Thiết bị
+                </Check>
               </fieldset>
-              {directory && subjectType === 'user' ? (
+              {subjectType === 'device' ? (
+                <div className="col-sm-7">
+                  <DevicePicker
+                    label="Thiết bị (chỉ thiết bị này dùng được quyền)"
+                    devices={devices.data}
+                    loading={devices.loading && !devices.data}
+                    loadError={devices.error}
+                    value={deviceId}
+                    onChange={(id) => {
+                      setDeviceId(id);
+                      if (id) setErrors((e) => ({ ...e, subject: '' }));
+                    }}
+                    error={errors.subject}
+                  />
+                </div>
+              ) : directory && subjectType === 'user' ? (
                 <div className="col-sm-7">
                   <UserPicker
                     label="Người dùng (chọn từ Keycloak)"

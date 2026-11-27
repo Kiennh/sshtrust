@@ -121,7 +121,7 @@ npm run build    # tsc --noEmit + vite build => dist/
 | --- | --- | --- |
 | `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
 | `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
-| `/grants` | Ma trận account x chủ thể theo server; tab "Theo người dùng / nhóm" xem MỌI quyền đã cấp (nhóm theo chủ thể) hoặc lọc theo loại/tên; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`) |
+| `/grants` | Ma trận account x chủ thể (người dùng, nhóm, thiết bị) theo server; tab "Theo người dùng / nhóm / thiết bị" xem MỌI quyền đã cấp (bảng phẳng, phân trang phía CA) hoặc lọc theo loại/chủ thể; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`), `GET /v1/admin/devices` (chọn thiết bị) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
 | `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
@@ -166,13 +166,27 @@ Ghi chú:
   tra lại). Lỗi 429/502/409 hiện thông điệp tiếng Việt; 403 `keycloak_forbidden` nêu rõ tài khoản admin cần `view-users`. `user_directory` tắt hoặc features chưa tải: giữ ô nhập tự do
   + gợi ý từ `GET /v1/admin/users`; loại "Nhóm" không đổi. Tab "Theo người dùng / nhóm" luôn là ô nhập tự do (để xem/
   thu hồi grant của user đã bị xóa khỏi Keycloak).
-- Màn hình Quyền, tab "Theo người dùng / nhóm" (`?view=subject`): mặc định gọi `GET /v1/admin/grants` không tham số và
-  hiện toàn bộ grant, nhóm theo chủ thể (người dùng trước, nhóm/role sau, theo tên; trong chủ thể theo server rồi account;
-  logic thuần ở `src/lib/grantsBySubject.ts`), mỗi chủ thể một tiêu đề kèm số quyền (người dùng link tới `/users/<username>`)
-  và hiện tổng số. Bộ lọc là tùy chọn: Loại "Tất cả" (mặc định) / Người dùng / Nhóm (role) gửi `subject_type`; nhập tên
-  chủ thể (khớp chính xác, bắt buộc chọn loại, kiểm tra `validateSubject`) gửi thêm `subject` và hiện bảng phẳng của chủ
-  thể đó. URL: `?view=subject` = tất cả; `&type=user|group` và `&subject=` giữ nguyên ý nghĩa (có `subject` mà thiếu
-  `type` coi là `user`). Không lọc phía client; quyền hết hạn làm mờ kèm badge.
+- Màn hình Quyền, tab "Theo người dùng / nhóm / thiết bị" (`?view=subject`): bảng phẳng, phân trang phía CA (`GET
+  /v1/admin/grants?limit=&cursor=`, thứ tự created_at rồi id; `listGrantsPage` trả `{items, nextCursor, total}` đọc header
+  `X-Next-Cursor`/`X-Total-Count`; thiếu header do CORS thì chỉ mất tổng). Mặc định mọi quyền; cỡ trang 25/50/100; nút
+  Trước/Sau giữ chồng cursor trong bộ nhớ (`src/lib/grantList.ts`, `pager*`); đổi bộ lọc hoặc cỡ trang => về trang đầu (không bao
+  giờ dùng lại cursor của bộ lọc khác), xóa hết quyền ở trang cuối => lùi một trang. Dòng "Hiển thị X–Y trong tổng N quyền".
+  Cột: `account:server` (account trong `<code>`, server link sang `/servers/<id>`, badge root) | Được cấp cho | Hạn | Lý do |
+  Cấp bởi | Xóa. "Được cấp cho" (`GrantSubject`, `src/lib/grantSubject.ts`): người dùng (link `/users/<u>`), nhóm (role) hoặc thiết bị
+  = tên thiết bị (hoặc ID rút gọn) + chủ (link `/devices?owner=`) + badge trạng thái (`device_status`; `pending` kèm "Có hiệu
+  lực khi thiết bị được duyệt"; thiếu trạng thái = CA không còn bản ghi thiết bị). Bộ lọc Loại: Tất cả (mặc định) / Người dùng /
+  Nhóm (role) / Thiết bị gửi `subject_type`; ô chủ thể (khớp chính xác, bắt buộc chọn loại, `validateSubject`; thiết bị = ID 32 hex,
+  chữ hoa tự đổi thường) gửi thêm `subject` và vẫn phân trang. URL: `?view=subject` = tất cả; `&type=user|group|device` và
+  `&subject=` giữ nguyên ý nghĩa (có `subject` mà thiếu `type` coi là `user`). Không lọc phía client; quyền hết hạn làm mờ kèm badge.
+- Ma trận "Theo server" vẫn gọi `listGrants` KHÔNG limit (CA trả đủ grant của server); cột chủ thể gồm người dùng, nhóm rồi thiết bị
+  (nhãn tên thiết bị + chủ + trạng thái); ô "+" của cột thiết bị mở form với thiết bị đã chọn sẵn.
+- Form "Thêm quyền" có loại chủ thể "Thiết bị" (`DevicePicker`, logic `src/lib/devicePicker.ts`): chọn từ `GET /v1/admin/devices`
+  (tìm theo chủ/tên/ID; thiết bị `revoked` hiện nhưng không chọn được; `pending` chọn được kèm cảnh báo "có hiệu lực khi được
+  duyệt") hoặc dán ID 32 hex. Không gọi thư mục Keycloak. Lỗi CA: 400 `device_not_found`, 409 `device_revoked` và 409 trùng của thiết
+  bị được diễn giải bằng tiếng Việt ở `describeGrantError` (`src/lib/apiErrors.ts`). Tạo grant vẫn là thao tác nguy hiểm (token nâng quyền).
+  Hộp xóa quyền có nhánh thiết bị: chỉ cert còn hạn của đúng thiết bị đó mang principal đó bị thu hồi (`deleteConsequence`).
+- Trang người dùng: cột "Nguồn" của quyền trực tiếp là "người dùng" hoặc "thiết bị" (`UserGrant.via=device`, kèm link tới quyền của
+  thiết bị đó); quyền thiết bị chỉ có hiệu lực trên đúng thiết bị.
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: nhãn tiếng Việt cho action ở `src/lib/auditFilter.ts` (gồm `install_session.create/consume`,
@@ -188,7 +202,7 @@ Ghi chú:
 src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
 src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
 src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền,
-                nhóm quyền theo chủ thể (grantsBySubject.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
+                danh sách/phân trang quyền (grantList.ts), nhãn chủ thể (grantSubject.ts), chọn thiết bị (devicePicker.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
 src/pages/      các màn hình
 src/components/ hộp thoại xác nhận và đăng nhập lại (ReauthDialog), form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
 ```

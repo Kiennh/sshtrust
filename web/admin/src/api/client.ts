@@ -15,6 +15,7 @@ import type {
   DeviceFilter,
   Grant,
   GrantFilter,
+  GrantPage,
   GrantRequest,
   InstallSession,
   NodeClientSecretResponse,
@@ -94,10 +95,25 @@ export const CODE_KEYCLOAK_FORBIDDEN = 'keycloak_forbidden';
 export const CODE_AUTH_TIME_MISSING = 'auth_time_missing';
 /** 403: token của client portal thường mang realm-management/manage-clients (cấu hình Keycloak sai, CA chặn mọi /v1/admin/*). */
 export const CODE_PORTAL_TOKEN_OVERPRIVILEGED = 'portal_token_overprivileged';
+/** POST /v1/admin/grants (subject_type=device): 400, không có thiết bị với ID này. */
+export const CODE_DEVICE_NOT_FOUND = 'device_not_found';
+/** POST /v1/admin/grants (subject_type=device): 409, thiết bị đã bị thu hồi. */
+export const CODE_DEVICE_REVOKED = 'device_revoked';
 
 /** Ba mã 403 là lỗi cấu hình/quyền Keycloak của tài khoản admin: hiển thị `error` của CA, không đăng nhập lại. */
 function isKeycloakAccessCode(code: string | undefined): boolean {
   return code === CODE_KEYCLOAK_FORBIDDEN || code === CODE_AUTH_TIME_MISSING || code === CODE_PORTAL_TOKEN_OVERPRIVILEGED;
+}
+
+/** Đọc X-Next-Cursor / X-Total-Count của một trang; header vắng hoặc không phải số => bỏ trường đó. */
+export function readPageHeaders(h: Pick<Headers, 'get'>): { nextCursor?: string; total?: number } {
+  const next = h.get('X-Next-Cursor');
+  const totalRaw = h.get('X-Total-Count');
+  const total = totalRaw === null || totalRaw.trim() === '' ? NaN : Number(totalRaw);
+  return {
+    ...(next ? { nextCursor: next } : {}),
+    ...(Number.isInteger(total) && total >= 0 ? { total } : {}),
+  };
 }
 
 function messageFor(status: number, body: ApiErrorBody | null): string {
@@ -257,6 +273,21 @@ export function createApi(opts: ClientOptions) {
     // grants
     listGrants: (f: GrantFilter = {}) =>
       json<Grant[]>('GET', '/v1/admin/grants' + buildQuery({ ...f })),
+    /**
+     * Một trang grant (phân trang keyset phía CA, `limit` 1..500). `cursor` chỉ đi kèm limit (CA trả 400 nếu không).
+     * Tổng/con trỏ đọc từ header X-Total-Count / X-Next-Cursor (CA đã expose qua CORS).
+     */
+    listGrantsPage: async (f: GrantFilter, page: { limit: number; cursor?: string }, signal?: AbortSignal): Promise<GrantPage> => {
+      const res = await send('GET', '/v1/admin/grants' + buildQuery({ ...f, limit: page.limit, cursor: page.cursor }), undefined, signal);
+      let items: Grant[];
+      try {
+        items = (await res.json()) as Grant[];
+      } catch {
+        throw new ApiError(res.status, 'CA trả dữ liệu không hợp lệ.');
+      }
+      if (!Array.isArray(items)) throw new ApiError(res.status, 'CA trả dữ liệu không hợp lệ.');
+      return { items, ...readPageHeaders(res.headers) };
+    },
     createGrant: (req: GrantRequest) => json<Grant>('POST', '/v1/admin/grants', req),
     deleteGrant: (id: string) => json<RevocationResponse>('DELETE', `/v1/admin/grants/${enc(id)}`),
 

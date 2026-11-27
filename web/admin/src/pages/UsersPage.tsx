@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Alert, Badge, Crumbs, Empty, EnvBadge, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime, shorten } from '../lib/format';
+import { viaLabel } from '../lib/grantSubject';
 import { useAsync } from '../lib/useAsync';
 import type { Device } from '../api/types';
 import { DeviceActions } from './DevicesPage';
@@ -98,7 +99,8 @@ export function UserDetailPage() {
         }
       />
       <Alert>
-        Chỉ hiện quyền cấp <strong>trực tiếp</strong> cho username. Quyền cấp theo nhóm Keycloak không hiện ở bảng quyền vì CA
+        Chỉ hiện quyền cấp <strong>trực tiếp</strong> cho username và quyền cấp riêng cho các <strong>thiết bị</strong> của người
+        dùng (nguồn "thiết bị": chỉ có hiệu lực trên đúng thiết bị đó). Quyền cấp theo nhóm Keycloak không hiện ở bảng quyền vì CA
         không biết thành viên nhóm trước khi người dùng trình token; xem các cert còn hạn bên dưới để biết quyền thực tế đang
         dùng (kể cả từ nhóm).
       </Alert>
@@ -137,7 +139,17 @@ export function UserDetailPage() {
                     <td>
                       <code>{g.principal}</code>
                     </td>
-                    <td>{g.via}</td>
+                    <td>
+                      {viaLabel(g.via)}
+                      {g.via === 'device' && g.device_id && (
+                        <div className="text-secondary small">
+                          <Link to={`/grants?view=subject&type=device&subject=${encodeURIComponent(g.device_id)}`} title={g.device_id}>
+                            <code>{shorten(g.device_id, 10)}</code>
+                          </Link>
+                          {' · chỉ thiết bị này'}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       {g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}
                     </td>

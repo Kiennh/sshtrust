@@ -4,10 +4,31 @@ import type { Grant } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog, RevokedCerts } from '../components/ConfirmDialog';
 import { GrantForm, type GrantDraft } from '../components/GrantForm';
+import { GrantSubject } from '../components/GrantSubject';
 import { Alert, Badge, Empty, EnvBadge, ErrorBox, Field, ctl, FilterCard, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime } from '../lib/format';
 import { buildMatrix } from '../lib/grantMatrix';
-import { groupGrantsBySubject, parseTypeParam, subjectFilter, subjectParams, type SubjectTypeChoice } from '../lib/grantsBySubject';
+import {
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZES,
+  countExpired,
+  describePage,
+  formatTarget,
+  normalizeSubject,
+  pageRange,
+  pagerCursor,
+  pagerFor,
+  pagerIndex,
+  pagerKey,
+  pagerNext,
+  pagerPrev,
+  pagerStart,
+  parseTypeParam,
+  subjectFilter,
+  subjectParams,
+  type SubjectTypeChoice,
+} from '../lib/grantList';
+import { deleteConsequence, deleteFollowUp, subjectText, subjectView, viewText } from '../lib/grantSubject';
 import { useAsync } from '../lib/useAsync';
 import { validateSubject } from '../lib/validate';
 
@@ -47,7 +68,7 @@ export function GrantsPage() {
             className={`nav-link${view === 'subject' ? ' active' : ''}`}
             onClick={() => setParams({ view: 'subject' })}
           >
-            Theo người dùng / nhóm
+            Theo người dùng / nhóm / thiết bị
           </button>
         </li>
       </ul>
@@ -97,19 +118,12 @@ export function GrantsPage() {
           }}
         >
           <p>
-            Xóa quyền:{' '}
-            <strong>
-              {deleting.subject_type === 'user' ? 'người dùng' : 'nhóm'} {deleting.subject}
-            </strong>{' '}
-            vào <code>{deleting.principal}</code> (server {deleting.server}, account {deleting.account}).
+            Xóa quyền: <strong>{subjectText(deleting)}</strong> vào <code>{deleting.principal}</code> (server {deleting.server}, account{' '}
+            {deleting.account}).
           </p>
           <ul>
-            <li>
-              {deleting.subject_type === 'user'
-                ? `Chỉ cert còn hạn của ${deleting.subject} mang principal này bị thu hồi.`
-                : `Cert còn hạn mang principal này của MỌI người dùng cấp từ quyền nhóm bị thu hồi (đưa vào KRL).`}
-            </li>
-            <li>Người dùng xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal).</li>
+            <li>{deleteConsequence(deleting)}</li>
+            <li>{deleteFollowUp(deleting.subject_type)}</li>
           </ul>
         </ConfirmDialog>
       )}
@@ -177,8 +191,7 @@ function ByServer({
                     <th>Account</th>
                     {matrix.subjects.map((s) => (
                       <th key={s.key}>
-                        {s.type === 'user' ? <Link to={`/users/${encodeURIComponent(s.subject)}`}>{s.subject}</Link> : <>nhóm {s.subject}</>}
-                        <div className="text-secondary small">{s.type === 'user' ? 'người dùng' : 'nhóm'}</div>
+                        <GrantSubject view={s.view} />
                       </th>
                     ))}
                   </tr>
@@ -196,7 +209,7 @@ function ByServer({
                             {g ? (
                               <button
                                 className="btn btn-sm cell cell-on"
-                                title={`${g.reason || 'không có lý do'} - cấp bởi ${g.created_by} lúc ${fmtTime(g.created_at)}. Bấm để xóa.`}
+                                title={`${subjectText(g)}: ${g.reason || 'không có lý do'} - cấp bởi ${g.created_by} lúc ${fmtTime(g.created_at)}. Bấm để xóa.`}
                                 onClick={() => onDelete(g)}
                               >
                                 {g.expired ? 'hết hạn' : g.expires_at ? `đến ${fmtTime(g.expires_at)}` : '✓'}
@@ -204,7 +217,7 @@ function ByServer({
                             ) : (
                               <button
                                 className="btn btn-sm btn-outline-secondary cell cell-off"
-                                aria-label={`Cấp ${s.subject} vào ${r.account}`}
+                                aria-label={`Cấp ${viewText(s.view)} vào ${r.account}`}
                                 title="Cấp quyền"
                                 onClick={() =>
                                   onAdd({
@@ -260,6 +273,7 @@ function BySubject({
   const [draftType, setDraftType] = useState<SubjectTypeChoice>(type);
   const [draft, setDraft] = useState(subject);
   const [err, setErr] = useState<string | undefined>();
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   // Đồng bộ ô nhập khi URL đổi từ ngoài (bấm tab, link từ trang người dùng).
   useEffect(() => {
     setDraftType(type);
@@ -269,18 +283,29 @@ function BySubject({
 
   const subjectError = subject !== '' ? (type === '' ? 'Chọn loại chủ thể.' : validateSubject(type, subject)) : null;
   const single = subject !== '' && subjectError === null;
+
+  // Phân trang phía CA theo con trỏ: đổi bộ lọc hoặc kích thước trang => về trang đầu (cursor cũ không dùng lại được).
+  const key = pagerKey(type, subject, pageSize);
+  const [pagerRaw, setPager] = useState(() => pagerStart(key));
+  const pager = pagerFor(pagerRaw, key);
+  const index = pagerIndex(pager);
+  const cursor = pagerCursor(pager);
   const grants = useAsync(
-    () => (subjectError === null ? api.listGrants(subjectFilter(type, subject)) : Promise.resolve([] as Grant[])),
-    [api, type, subject, version],
+    () => (subjectError === null ? api.listGrantsPage(subjectFilter(type, subject), { limit: pageSize, cursor }) : Promise.resolve(null)),
+    [api, key, cursor, version],
   );
-  const grouped = useMemo(() => (grants.data ? groupGrantsBySubject(grants.data) : null), [grants.data]);
+  const page = grants.data;
+  // Sau khi xóa hết quyền ở trang cuối, lùi về trang trước thay vì để trang trống.
+  useEffect(() => {
+    if (page && !grants.loading && page.items.length === 0 && index > 0) setPager(pagerPrev(pager));
+  }, [page, grants.loading]);
 
   return (
     <>
       <FilterCard
         onSubmit={(e) => {
           e.preventDefault();
-          const s = draft.trim();
+          const s = normalizeSubject(draftType, draft);
           const msg = s === '' ? null : draftType === '' ? 'Chọn loại chủ thể trước khi nhập tên.' : validateSubject(draftType, s);
           setErr(msg ?? undefined);
           if (!msg) onChange(draftType, s);
@@ -300,10 +325,19 @@ function BySubject({
             <option value="">Tất cả</option>
             <option value="user">Người dùng</option>
             <option value="group">Nhóm (role)</option>
+            <option value="device">Thiết bị</option>
           </select>
         </Field>
         <Field
-          label={draftType === 'group' ? 'Tên role/nhóm (tùy chọn)' : draftType === 'user' ? 'Username (tùy chọn)' : 'Chủ thể (tùy chọn)'}
+          label={
+            draftType === 'group'
+              ? 'Tên role/nhóm (tùy chọn)'
+              : draftType === 'user'
+                ? 'Username (tùy chọn)'
+                : draftType === 'device'
+                  ? 'ID thiết bị, 32 ký tự hex (tùy chọn)'
+                  : 'Chủ thể (tùy chọn)'
+          }
           error={err}
           className="col-md-7"
         >
@@ -328,55 +362,59 @@ function BySubject({
       </FilterCard>
       {type === 'user' && single && (
         <p className="text-secondary small">
-          Chỉ gồm quyền cấp trực tiếp cho username này. Quyền theo nhóm Keycloak xem ở{' '}
-          <Link to={`/users/${encodeURIComponent(subject)}`}>trang người dùng</Link> (cert còn hạn) hoặc tìm theo nhóm.
+          Chỉ gồm quyền cấp trực tiếp cho username này. Quyền cấp cho thiết bị của người dùng lọc ở loại "Thiết bị"; quyền theo nhóm
+          Keycloak xem ở <Link to={`/users/${encodeURIComponent(subject)}`}>trang người dùng</Link> (cert còn hạn) hoặc tìm theo nhóm.
         </p>
+      )}
+      {type === 'device' && single && (
+        <p className="text-secondary small">Chỉ gồm quyền cấp riêng cho thiết bị này: chỉ cert cấp cho đúng thiết bị này mang các principal đó.</p>
       )}
       {subjectError && <Alert kind="warn">{subjectError}</Alert>}
       <ErrorBox message={grants.error} onRetry={grants.reload} />
-      {subjectError === null && grants.loading && !grants.data && <Loading />}
-      {subjectError === null && grouped && (
+      {subjectError === null && grants.loading && !page && <Loading />}
+      {subjectError === null && page && (
         <>
           <p className="text-secondary small" data-testid="grants-total">
-            {grouped.total} quyền
-            {!single && <> cho {grouped.groups.length} chủ thể</>}
-            {grouped.expired > 0 && <> ({grouped.expired} đã hết hạn)</>}.
+            {describePage(pageRange(index, pageSize, page.items.length), page.total)}
+            {countExpired(page.items) > 0 && <> ({countExpired(page.items)} đã hết hạn trên trang này)</>}
           </p>
-          {grouped.total === 0 ? (
+          {page.items.length === 0 ? (
             <Empty>
               {single
                 ? 'Không có quyền nào cấp cho chủ thể này.'
                 : type === ''
                   ? 'Chưa có quyền nào được cấp.'
-                  : `Chưa có quyền nào cấp cho ${type === 'user' ? 'người dùng' : 'nhóm'}.`}
+                  : `Chưa có quyền nào cấp cho ${type === 'user' ? 'người dùng' : type === 'group' ? 'nhóm' : 'thiết bị'}.`}
             </Empty>
-          ) : single ? (
-            <GrantsTable grants={grouped.groups[0]?.grants ?? []} onDelete={onDelete} />
           ) : (
-            grouped.groups.map((grp) => (
-              <section key={grp.key} className="mb-3">
-                <h3 className="h5 mb-2">
-                  {grp.type === 'user' ? (
-                    <>
-                      <Link to={`/users/${encodeURIComponent(grp.subject)}`}>{grp.subject}</Link> <span className="text-secondary small">người dùng</span>
-                    </>
-                  ) : (
-                    <>
-                      nhóm {grp.subject} <span className="text-secondary small">role</span>
-                    </>
-                  )}{' '}
-                  <Badge>{grp.grants.length} quyền</Badge>
-                  {grp.expired > 0 && (
-                    <>
-                      {' '}
-                      <Badge kind="bad">{grp.expired} hết hạn</Badge>
-                    </>
-                  )}
-                </h3>
-                <GrantsTable grants={grp.grants} onDelete={onDelete} />
-              </section>
-            ))
+            <div className={grants.loading ? 'opacity-50' : undefined} aria-busy={grants.loading}>
+              <GrantsTable grants={page.items} onDelete={onDelete} />
+            </div>
           )}
+          <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <button className="btn" disabled={index === 0 || grants.loading} onClick={() => setPager(pagerPrev(pager))}>
+              Trước
+            </button>
+            <button className="btn" disabled={!page.nextCursor || grants.loading} onClick={() => setPager(pagerNext(pager, page.nextCursor))}>
+              Sau
+            </button>
+            <span className="text-secondary small">Trang {index + 1}</span>
+            <label className="ms-auto d-flex align-items-center gap-2">
+              <span className="text-secondary small">Mỗi trang</span>
+              <select
+                className="form-select form-select-sm w-auto"
+                aria-label="Số quyền mỗi trang"
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+              >
+                {PAGE_SIZES.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </>
       )}
     </>
@@ -389,8 +427,8 @@ function GrantsTable({ grants, onDelete }: { grants: Grant[]; onDelete: (g: Gran
       <table className={TABLE_CLASS}>
         <thead>
           <tr>
-            <th>Server</th>
-            <th>Account</th>
+            <th title="account:server">Account:Server</th>
+            <th>Được cấp cho</th>
             <th>Hạn</th>
             <th>Lý do</th>
             <th>Cấp bởi</th>
@@ -400,11 +438,12 @@ function GrantsTable({ grants, onDelete }: { grants: Grant[]; onDelete: (g: Gran
         <tbody>
           {grants.map((g) => (
             <tr key={g.id} className={g.expired ? 'dim' : undefined}>
-              <td>
-                <Link to={`/servers/${g.server_id}`}>{g.server}</Link>
+              <td title={formatTarget(g)}>
+                <code>{g.account}</code>:<Link to={`/servers/${g.server_id}`}>{g.server}</Link>{' '}
+                {g.account === 'root' && <Badge kind="bad">root</Badge>}
               </td>
               <td>
-                <code>{g.account}</code>
+                <GrantSubject view={subjectView(g)} />
               </td>
               <td>
                 {g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}

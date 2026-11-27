@@ -1,15 +1,16 @@
-// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.3.x). Đổi hợp đồng API => sửa ở đây.
+// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.4.x). Đổi hợp đồng API => sửa ở đây.
 
 export type Env = 'dev' | 'staging' | 'prod';
 export type DeviceStatus = 'pending' | 'active' | 'revoked';
-export type SubjectType = 'user' | 'group';
+export type SubjectType = 'user' | 'group' | 'device';
 export type AuditResult = 'ok' | 'denied' | 'error';
 
 export interface ApiErrorBody {
   error?: string;
   /**
    * Mã máy đọc được của CA: `reauth_required` (401, kèm max_age_seconds), `keycloak_forbidden` và
-   * `auth_time_missing` và `portal_token_overprivileged` (403). Không dựa vào header WWW-Authenticate (CORS không expose).
+   * `auth_time_missing` và `portal_token_overprivileged` (403); `device_not_found` (400) / `device_revoked` (409) khi
+   * tạo grant device. Không dựa vào header WWW-Authenticate (CORS không expose).
    */
   code?: string;
   max_age_seconds?: number;
@@ -150,6 +151,21 @@ export interface Grant {
   reason: string;
   created_by: string;
   created_at: string;
+  /** Chỉ grant device: username chủ thiết bị. Vắng với user/group hoặc khi không còn bản ghi thiết bị. */
+  device_owner?: string;
+  /** Chỉ grant device: tên thiết bị do client đặt lúc đăng ký. */
+  device_name?: string;
+  /** Chỉ grant device: trạng thái hiện tại của thiết bị (chỉ `active` mới được cấp cert). */
+  device_status?: DeviceStatus;
+}
+
+/** Một trang của GET /v1/admin/grants?limit=...: `total` đọc từ X-Total-Count, `nextCursor` từ X-Next-Cursor. */
+export interface GrantPage {
+  items: Grant[];
+  /** Vắng khi đây là trang cuối. */
+  nextCursor?: string;
+  /** Tổng số grant khớp bộ lọc (mọi trang); vắng nếu trình duyệt không đọc được header. */
+  total?: number;
 }
 
 export interface UserSummary {
@@ -169,7 +185,10 @@ export interface UserGrant {
   env: string;
   account: string;
   principal: string;
-  via: 'user';
+  /** `user`: cấp trực tiếp cho username; `device`: cấp cho một thiết bị của username (kèm `device_id`). */
+  via: 'user' | 'device';
+  /** Chỉ via=device: ID thiết bị được cấp. */
+  device_id?: string;
   expires_at?: string;
   expired: boolean;
   sensitive: boolean;
