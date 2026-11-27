@@ -53,8 +53,15 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		Now:        func() time.Time { return f.now },
 	}
 	pol.Hosts = []policy.HostRule{{Client: "sshtrust-node-dev", Subject: "sa1", Hostnames: []string{"*.dev.evg.internal"}}}
+	f.relogin("admin")
 	f.h = f.srv.Handler()
 	return f
+}
+
+// relogin sets token's auth_time to now, as a fresh Keycloak login would:
+// dangerous admin operations (reauth.go) need it.
+func (f *accessFixture) relogin(token string) {
+	f.srv.Tokens.(fakeTokens)[token].AuthTime = f.now.Unix()
 }
 
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
@@ -553,7 +560,7 @@ func TestCORS(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized || rec.Header().Get("Access-Control-Allow-Origin") != "https://admin.evg.vn" ||
-		rec.Header().Get("Access-Control-Expose-Headers") != "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor" {
+		rec.Header().Get("Access-Control-Expose-Headers") != "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, WWW-Authenticate" {
 		t.Fatalf("get: %d %v", rec.Code, rec.Header())
 	}
 	if e := decode[api.ErrorResponse](t, rec); e.Error != "thiếu bearer token" {

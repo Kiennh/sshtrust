@@ -204,8 +204,10 @@ type ServerDeleteResponse struct {
 // FeaturesResponse is GET /v1/admin/features: optional CA features enabled
 // by configuration, so the admin portal can show or hide their controls.
 type FeaturesResponse struct {
-	// NodeClientProvisioning: keycloak.provisioner is configured, so
-	// POST /v1/admin/servers accepts provision_node_client=true.
+	// NodeClientProvisioning: keycloak.admin_api is on, so
+	// POST /v1/admin/servers accepts provision_node_client=true (the CA
+	// creates the client with the admin's own token: the admin needs
+	// realm-management/manage-clients in Keycloak).
 	NodeClientProvisioning bool `json:"node_client_provisioning"`
 	// PublicURL: the configured public_url of the CA, i.e. the origin that
 	// serves /install.sh (no trailing '/'). Empty when node install is
@@ -213,12 +215,31 @@ type FeaturesResponse struct {
 	// than from its own browser-facing CA URL.
 	PublicURL string `json:"public_url,omitempty"`
 	// InstallSessions: POST /v1/admin/servers/{id}/install-sessions is
-	// usable (node client provisioning on and public_url configured).
+	// usable (keycloak.admin_api on and public_url configured).
 	InstallSessions bool `json:"install_sessions"`
-	// UserDirectory: keycloak.directory is configured, so
-	// GET /v1/admin/directory/users works and POST /v1/admin/grants refuses
-	// user grants to usernames that do not exist or are disabled in Keycloak.
+	// UserDirectory: keycloak.admin_api is on (same flag as
+	// NodeClientProvisioning), so GET /v1/admin/directory/users works and
+	// POST /v1/admin/grants refuses user grants to usernames that do not
+	// exist or are disabled in Keycloak (admin needs realm-management/
+	// view-users).
 	UserDirectory bool `json:"user_directory"`
+	// ReauthMaxAgeSeconds: admin_reauth_max_age. Dangerous admin operations
+	// (see ErrCodeReauthRequired) need a login (auth_time) at most this old;
+	// the portal asks Keycloak for a fresh login (max_age / prompt=login)
+	// before them.
+	ReauthMaxAgeSeconds int `json:"reauth_max_age_seconds"`
+}
+
+// NodeClientSecretResponse is the 200 body of
+// POST /v1/admin/servers/{id}/node-client/rotate-secret
+// (Cache-Control: no-store): the NEW secret of the server's node client,
+// returned this once only (never stored, logged or audited). The old secret
+// stopped working; unused install sessions of the server were cancelled
+// (CancelledInstallSessions) since they carried the old secret.
+type NodeClientSecretResponse struct {
+	NodeClient               string `json:"node_client"`
+	NodeClientSecret         string `json:"node_client_secret"`
+	CancelledInstallSessions int64  `json:"cancelled_install_sessions"`
 }
 
 // Install session limits (POST /v1/admin/servers/{id}/install-sessions).
@@ -240,7 +261,10 @@ type InstallSessionRequest struct {
 // POST /v1/admin/servers/{id}/install-sessions (Cache-Control: no-store).
 // InstallURL = <public_url>/i/<token>; Command = curl -fsSL <InstallURL> |
 // sudo bash. The token is in no other response, log or audit record. The URL
-// works once, until ExpiresAt; fetching it rotates the node client secret.
+// works once, until ExpiresAt. The node client's CURRENT secret is read
+// (not rotated) when the session is created and kept in the session row
+// encrypted with a key derived from the token only; the running node is not
+// affected.
 type InstallSessionResponse struct {
 	Command    string    `json:"command"`
 	InstallURL string    `json:"install_url"`
@@ -399,6 +423,11 @@ const (
 	// Install sessions: create (admin) and consume (GET /i/{token}, public).
 	ActionInstallSessionCreate  = "install_session.create"
 	ActionInstallSessionConsume = "install_session.consume"
+	// ActionNodeClientRotateSecret: admin regenerated the secret of a node
+	// client created by SSHTrust
+	// (POST /v1/admin/servers/{id}/node-client/rotate-secret). Never carries
+	// the secret.
+	ActionNodeClientRotateSecret = "node_client.rotate_secret"
 )
 
 // Audit limits.
@@ -479,9 +508,51 @@ type CertPage struct {
 	NextCursor string       `json:"next_cursor,omitempty"`
 }
 
+// ErrorResponse is the body of every JSON error. Code, when set, is a
+// stable machine-readable reason (ErrCode*); Error is the Vietnamese message.
 type ErrorResponse struct {
 	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
+	// MaxAgeSeconds: with Code = ErrCodeReauthRequired, the maximum age of
+	// the admin's login (admin_reauth_max_age) the operation accepts.
+	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
+	// Elevated: with Code = ErrCodeReauthRequired, the operation needs a
+	// token of the elevated admin client (keycloak.admin_elevated_client),
+	// obtained through a fresh login; the regular portal token never works.
+	Elevated bool `json:"elevated,omitempty"`
 }
+
+// Error codes (ErrorResponse.Code).
+const (
+	// ErrCodeReauthRequired (HTTP 401, header WWW-Authenticate: Bearer
+	// error="insufficient_user_authentication", max_age="<s>"): a dangerous
+	// admin operation needs a login at most MaxAgeSeconds old (auth_time).
+	// The portal re-authenticates the admin (OIDC max_age / prompt=login)
+	// and retries. Dangerous operations: POST /v1/admin/servers with
+	// provision_node_client=true; PUT /v1/admin/servers/{id} changing
+	// node_client; DELETE /v1/admin/servers/{id};
+	// POST /v1/admin/servers/{id}/install-sessions; POST /v1/admin/grants;
+	// POST /v1/admin/servers/{id}/node-client/rotate-secret;
+	// POST /v1/admin/devices/{id}/approve; PUT /v1/admin/servers/{id}
+	// changing env. With keycloak.admin_elevated_client set they also need
+	// a token of that client (Elevated = true when that is what is missing).
+	ErrCodeReauthRequired = "reauth_required"
+	// ErrCodeAuthTimeMissing (HTTP 403): the admin's token has no auth_time
+	// claim, so no login can satisfy ErrCodeReauthRequired; Keycloak must be
+	// configured to put auth_time in access tokens (client scope "basic").
+	ErrCodeAuthTimeMissing = "auth_time_missing"
+	// ErrCodeKeycloakForbidden (HTTP 403): Keycloak refused the Admin API
+	// call made with the admin's token: the admin's account lacks
+	// realm-management/manage-clients (node clients) or view-users (user
+	// directory).
+	ErrCodeKeycloakForbidden = "keycloak_forbidden"
+	// ErrCodePortalTokenOverprivileged (HTTP 403): the regular admin portal
+	// token (azp = keycloak.admin_portal_client) carries
+	// realm-management/manage-clients. Keycloak is misconfigured: that role
+	// must only be in tokens of keycloak.admin_elevated_client. Every admin
+	// request with such a token is refused until Keycloak is fixed.
+	ErrCodePortalTokenOverprivileged = "portal_token_overprivileged"
+)
 
 // MaxClockSkew bounds how old a proof timestamp may be.
 const MaxClockSkew = 2 * time.Minute

@@ -42,6 +42,7 @@ func TestAuditRecordsActions(t *testing.T) {
 	sv := f.createServer(t, sshd1)
 	g := f.createGrant(t, api.GrantRequest{ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "kien"})
 	kd, kID := f.enrollActive(t, "kien", registry.KeyTPM)
+	_ = f.store.SetDeviceStatus(context.Background(), kID, registry.StatusPending) // approve: pending -> active only
 	f.mustDo(t, http.StatusNoContent, "POST", "/v1/admin/devices/"+kID+"/approve", "admin", nil)
 	f.mustDo(t, http.StatusBadRequest, "POST", "/v1/ssh/sign", "kien", nil) // malformed: not audited
 	if rec := f.sign(t, "kien", kd, kID, []string{"sshd-1:deploy"}); rec.Code != http.StatusOK {
@@ -99,6 +100,7 @@ func TestAuditPermissionsAndMe(t *testing.T) {
 	f.createGrant(t, api.GrantRequest{ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "kien"})
 	kd, kID := f.enrollActive(t, "kien", registry.KeyTPM)
 	ld, lID := f.enrollActive(t, "lan", registry.KeyTPM)
+	_ = f.store.SetDeviceStatus(context.Background(), kID, registry.StatusPending) // approve: pending -> active only
 	f.mustDo(t, http.StatusNoContent, "POST", "/v1/admin/devices/"+kID+"/approve", "admin", nil)
 	f.sign(t, "kien", kd, kID, nil)
 	f.sign(t, "lan", ld, lID, nil)

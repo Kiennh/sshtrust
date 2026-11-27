@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -437,5 +438,61 @@ func TestIdentityContextRoundTrip(t *testing.T) {
 	got, ok := authn.FromContext(ctx)
 	if !ok || got != want {
 		t.Fatalf("FromContext = (%v, %v), want (%v, true)", got, ok, want)
+	}
+}
+
+func TestVerifyParsesAuthTime(t *testing.T) {
+	srv := idpServer(t, "")
+	v := newVerifier(t, srv)
+	key := mustKey(t, trustedKeyOnce)
+	at := time.Now().Add(-2 * time.Minute).Unix()
+	id, err := v.Verify(context.Background(), signRS256(t, key, "k1", with(validClaims(srv.URL), map[string]any{"auth_time": at})))
+	if err != nil || id.AuthTime != at {
+		t.Fatalf("auth_time: %+v %v", id, err)
+	}
+	// Absent claim: 0 (the CA then refuses dangerous admin operations).
+	id, err = v.Verify(context.Background(), signRS256(t, key, "k1", without(validClaims(srv.URL), "auth_time")))
+	if err != nil || id.AuthTime != 0 {
+		t.Fatalf("no auth_time: %+v %v", id, err)
+	}
+}
+
+func TestRawTokenContext(t *testing.T) {
+	ctx := authn.WithRawToken(context.Background(), "secret.jwt.value")
+	if raw, ok := authn.RawTokenFromContext(ctx); !ok || raw != "secret.jwt.value" {
+		t.Fatalf("raw = %q %v", raw, ok)
+	}
+	if _, ok := authn.RawTokenFromContext(context.Background()); ok {
+		t.Fatal("token from empty context")
+	}
+	if s := fmt.Sprintf("%v %+v %#v", ctx, ctx, ctx); strings.Contains(s, "secret.jwt.value") {
+		t.Fatalf("printing the context leaks the token: %s", s)
+	}
+}
+
+func TestVerifyParsesResourceAccess(t *testing.T) {
+	srv := idpServer(t, "")
+	v := newVerifier(t, srv)
+	key := mustKey(t, trustedKeyOnce)
+	id, err := v.Verify(context.Background(), signRS256(t, key, "k1", with(validClaims(srv.URL), map[string]any{
+		"resource_access": map[string]any{
+			"realm-management": map[string]any{"roles": []string{"view-users", "manage-clients"}},
+			"account":          map[string]any{"roles": []string{"view-profile"}},
+		},
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !id.HasClientRole("realm-management", "manage-clients") || !id.HasClientRole("realm-management", "view-users") ||
+		id.HasClientRole("account", "manage-clients") || id.HasClientRole("realm-management", "manage-users") {
+		t.Fatalf("resource_access = %+v", id.ResourceAccess)
+	}
+	id, err = v.Verify(context.Background(), signRS256(t, key, "k1", validClaims(srv.URL)))
+	if err != nil || id.HasClientRole("realm-management", "manage-clients") {
+		t.Fatalf("no resource_access: %+v %v", id, err)
+	}
+	var nilID *authn.Identity
+	if nilID.HasClientRole("realm-management", "manage-clients") {
+		t.Fatal("nil identity has a role")
 	}
 }

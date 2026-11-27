@@ -275,7 +275,7 @@ func TestLogWarningsForWildcardHostRules(t *testing.T) {
 	var buf bytes.Buffer
 	c.LogWarnings(slog.New(slog.NewTextHandler(&buf, nil)))
 	out := buf.String()
-	if strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "*.dev.evg.internal") {
+	if strings.Count(out, "policy.hosts") != 1 || !strings.Contains(out, "*.dev.evg.internal") {
 		t.Fatalf("want one WARN for the wildcard rule, got:\n%s", out)
 	}
 	if strings.Contains(out, "db1.prod.evg.internal") {

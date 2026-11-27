@@ -2,36 +2,14 @@ package keycloakadmin_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
-	"log/slog"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin/kctest"
 )
-
-func newDirectory(t *testing.T, kc *kctest.Fake, clientID, secret string, log *bytes.Buffer) *keycloakadmin.Client {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "directory-secret")
-	if err := os.WriteFile(p, []byte(secret+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(), ClientID: clientID,
-		ClientSecretFile: p, Audience: "sshtrust-ca", Label: keycloakadmin.LabelDirectory}
-	if log != nil {
-		cfg.Log = slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	}
-	c, err := keycloakadmin.New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
 
 func seedUsers(kc *kctest.Fake) {
 	kc.AddUser(kctest.User{Username: "kien", FirstName: "Kien", LastName: "Nguyen", Email: "kien@evgcorp.net", Enabled: true})
@@ -45,8 +23,8 @@ func TestSearchUsers(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
 	seedUsers(kc)
-	c := newDirectory(t, kc, kctest.DirectoryID, kctest.DirectoryKey, nil)
-	got, err := c.SearchUsers(context.Background(), "kie", 10)
+	c := newClient(t, kc, nil)
+	got, err := c.SearchUsers(adminCtx(), "kie", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +36,7 @@ func TestSearchUsers(t *testing.T) {
 		t.Errorf("fields = %+v", got)
 	}
 	// Service accounts are never offered.
-	if got, err := c.SearchUsers(context.Background(), "service-account", 10); err != nil || len(got) != 0 {
+	if got, err := c.SearchUsers(adminCtx(), "service-account", 10); err != nil || len(got) != 0 {
 		t.Errorf("service accounts: %+v, %v", got, err)
 	}
 	// The query is escaped and bounded: max and briefRepresentation sent.
@@ -66,7 +44,7 @@ func TestSearchUsers(t *testing.T) {
 	if q.Get("search") != "kie" || q.Get("max") != "10" || q.Get("briefRepresentation") != "true" {
 		t.Errorf("query = %v", q)
 	}
-	if _, err := c.SearchUsers(context.Background(), "a&max=1000&x=y", 5); err != nil {
+	if _, err := c.SearchUsers(adminCtx(), "a&max=1000&x=y", 5); err != nil {
 		t.Fatal(err)
 	}
 	q, _ = url.ParseQuery(kc.UserQueries[len(kc.UserQueries)-1])
@@ -77,7 +55,7 @@ func TestSearchUsers(t *testing.T) {
 	kc.Set(func(f *kctest.Fake) {
 		f.UsersBody = `[{"username":"a1","enabled":true},{"username":"a2","enabled":true},{"username":"a3","enabled":true}]`
 	})
-	if got, err := c.SearchUsers(context.Background(), "a", 2); err != nil || len(got) != 2 {
+	if got, err := c.SearchUsers(adminCtx(), "a", 2); err != nil || len(got) != 2 {
 		t.Errorf("limit: %+v, %v", got, err)
 	}
 }
@@ -85,16 +63,16 @@ func TestSearchUsers(t *testing.T) {
 func TestSearchUsersRejectsBadInput(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newDirectory(t, kc, kctest.DirectoryID, kctest.DirectoryKey, nil)
+	c := newClient(t, kc, nil)
 	for _, q := range []string{"", strings.Repeat("a", keycloakadmin.MaxSearchLen+1), "*", "a*", "\"kien\"", "a\nb", "a\x00", "\xff\xfe",
 		// L-1: LIKE metacharacters and invisible format characters (Cf).
 		"%", "a%", "__", "k_en", "a\\", "\\%", "ki\u200ben", "\u202ekien", "kien\ufeff", "\u2066ab"} {
-		if _, err := c.SearchUsers(context.Background(), q, 10); !errors.Is(err, keycloakadmin.ErrInvalidSearch) {
+		if _, err := c.SearchUsers(adminCtx(), q, 10); !errors.Is(err, keycloakadmin.ErrInvalidSearch) {
 			t.Errorf("q %q: err = %v, want ErrInvalidSearch", q, err)
 		}
 	}
 	for _, n := range []int{0, -1, keycloakadmin.MaxSearchResults + 1} {
-		if _, err := c.SearchUsers(context.Background(), "kien", n); err == nil {
+		if _, err := c.SearchUsers(adminCtx(), "kien", n); err == nil {
 			t.Errorf("limit %d accepted", n)
 		}
 	}
@@ -107,8 +85,8 @@ func TestLookupUserExact(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
 	seedUsers(kc)
-	c := newDirectory(t, kc, kctest.DirectoryID, kctest.DirectoryKey, nil)
-	ctx := context.Background()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
 	u, found, err := c.LookupUser(ctx, "kien")
 	if err != nil || !found || u.Username != "kien" || !u.Enabled || u.DisplayName != "Kien Nguyen" {
 		t.Fatalf("kien: %+v %v %v", u, found, err)
@@ -143,58 +121,36 @@ func TestDirectoryErrorsNeverLeak(t *testing.T) {
 	defer kc.Close()
 	seedUsers(kc)
 	var logs bytes.Buffer
-	ctx := context.Background()
+	ctx := adminCtx()
+	c := newClient(t, kc, &logs)
 
-	// Wrong secret: no secret, no body in the error.
-	bad := newDirectory(t, kc, kctest.DirectoryID, "wrong-directory-secret", &logs)
-	_, err := bad.SearchUsers(ctx, "kien", 5)
-	if err == nil {
-		t.Fatal("wrong secret: want error")
-	}
-	_, _, lerr := bad.LookupUser(ctx, "kien")
-	for _, e := range []error{err, lerr} {
-		if e == nil || strings.Contains(e.Error(), "wrong-directory-secret") || strings.Contains(e.Error(), "unauthorized_client") {
-			t.Errorf("error leaks secret or body: %v", e)
-		}
-		if e != nil && !strings.Contains(e.Error(), keycloakadmin.LabelDirectory) {
-			t.Errorf("error should name the directory client: %v", e)
-		}
-	}
-
-	// Keycloak 5xx / 403 / garbage: status only.
-	c := newDirectory(t, kc, kctest.DirectoryID, kctest.DirectoryKey, &logs)
+	// Keycloak 5xx / 401 / 403 / garbage: status (or sentinel) only.
 	for name, set := range map[string]func(f *kctest.Fake){
 		"500":     func(f *kctest.Fake) { f.FailUsers = true },
 		"403":     func(f *kctest.Fake) { f.FailUsers, f.UsersStatus = false, 403 },
+		"401":     func(f *kctest.Fake) { f.UsersStatus = 401 },
 		"garbage": func(f *kctest.Fake) { f.UsersStatus, f.UsersBody = 0, `{"error":"leaky-detail"` },
 	} {
 		kc.Set(set)
 		_, err := c.SearchUsers(ctx, "kien", 5)
 		_, _, lerr := c.LookupUser(ctx, "kien")
 		for _, e := range []error{err, lerr} {
-			if e == nil || strings.Contains(e.Error(), "leaky-detail") || strings.Contains(e.Error(), "fake-directory-token") {
+			if e == nil || strings.Contains(e.Error(), "leaky-detail") || strings.Contains(e.Error(), adminTok) {
 				t.Errorf("%s: err = %v", name, e)
 			}
 		}
+		switch name {
+		case "403":
+			if !errors.Is(err, keycloakadmin.ErrForbidden) || !errors.Is(lerr, keycloakadmin.ErrForbidden) {
+				t.Errorf("403: %v / %v", err, lerr)
+			}
+		case "401":
+			if !errors.Is(err, keycloakadmin.ErrUnauthorized) || !errors.Is(lerr, keycloakadmin.ErrUnauthorized) {
+				t.Errorf("401: %v / %v", err, lerr)
+			}
+		}
 	}
-	if strings.Contains(logs.String(), kctest.DirectoryKey) || strings.Contains(logs.String(), "wrong-directory-secret") ||
-		strings.Contains(logs.String(), "fake-directory-token") {
-		t.Errorf("log leaks secret or token: %s", logs.String())
-	}
-}
-
-// Least privilege: the directory credentials cannot touch clients, and the
-// provisioner credentials cannot read users (the fake mirrors the roles).
-func TestDirectoryAndProvisionerSeparated(t *testing.T) {
-	kc := kctest.New()
-	defer kc.Close()
-	seedUsers(kc)
-	dir := newDirectory(t, kc, kctest.DirectoryID, kctest.DirectoryKey, nil)
-	if _, err := dir.CreateNodeClient(context.Background(), "sshtrust-node-x", "srv1"); err == nil {
-		t.Error("directory client must not create clients")
-	}
-	prov := newClient(t, kc, kctest.ProvisionerKey)
-	if _, err := prov.SearchUsers(context.Background(), "kien", 5); err == nil {
-		t.Error("provisioner token must not read users in the fake")
+	if strings.Contains(logs.String(), adminTok) {
+		t.Errorf("log leaks the token: %s", logs.String())
 	}
 }

@@ -7,21 +7,22 @@ tls:
 keycloak:
   issuer: "https://sso.evgcorp.net/realms/<company-realm>"
   audience: "sshtrust-ca"
-  # Tùy chọn: CA tự tạo/xóa client Keycloak cho sshtrust-node khi admin tạo/xóa server
-  # (provision_node_client). Dùng một client riêng (confidential, chỉ Service accounts) có DUY NHẤT
-  # role manage-clients của realm-management. Bỏ trống cả hai = tắt. File secret được đọc lại mỗi
-  # lần lấy token (xoay secret không cần khởi động lại). issuer phải dùng https.
-  # provisioner:
-  #   client_id: "sshtrust-provisioner"
-  #   client_secret_file: /etc/sshtrust/keycloak-provisioner.secret
-  # Tùy chọn (nên bật): thư mục người dùng. Admin portal tìm người dùng Keycloak khi thêm quyền, và CA
-  # TỪ CHỐI grant cho username không có hoặc bị vô hiệu hóa trên Keycloak (Keycloak lỗi ⇒ 502, không tạo grant).
-  # Dùng một client RIÊNG (confidential, chỉ Service accounts, tắt Standard flow/Direct access grants) có DUY NHẤT
-  # role view-users của realm-management. KHÔNG dùng lại client provisioner (manage-clients quá rộng) hay
-  # sshtrust-ca. Bỏ trống cả hai = tắt (grant user chỉ kiểm tra định dạng username).
-  # directory:
-  #   client_id: "sshtrust-directory"
-  #   client_secret_file: /etc/sshtrust/keycloak-directory.secret
+  # Tùy chọn: CA gọi Keycloak Admin API bằng CHÍNH access token của admin đang đăng nhập admin portal
+  # (không có service account, không có file secret nào trên CA). Bật = cả hai tính năng:
+  #   - tự tạo/xóa/xoay client Keycloak cho sshtrust-node (provision_node_client, phiên cài một lần):
+  #     tài khoản admin cần role realm-management/manage-clients;
+  #   - thư mục người dùng: tìm người dùng khi thêm quyền, và CA TỪ CHỐI grant cho username không có hoặc
+  #     bị vô hiệu hóa trên Keycloak (Keycloak lỗi ⇒ 502, không tạo grant): cần realm-management/view-users.
+  # Tách quyền (bắt buộc khi admin_api: true): hai client Keycloak khác nhau, đều khác audience.
+  #   admin_portal_client: client thường của admin portal; token chỉ mang realm-management/view-users.
+  #     Khi đặt, mọi /v1/admin/* chỉ nhận token có azp là client này hoặc client nâng quyền (token CLI bị 403).
+  #   admin_elevated_client: client "nâng quyền", token ngắn hạn mang manage-clients, chỉ lấy qua đăng nhập lại.
+  #     Khi đặt, thao tác nguy hiểm đòi azp = client này VÀ auth_time gần đây (thiếu ⇒ 401 reauth_required, elevated=true).
+  # Cả hai client phải đưa claim auth_time (client scope "basic") vào access token. Admin thiếu role ⇒ 403
+  # keycloak_forbidden. issuer phải dùng https. Khóa cũ keycloak.provisioner / keycloak.directory ⇒ CA từ chối khởi động.
+  # admin_api: true
+  # admin_portal_client: "sshtrust-admin"
+  # admin_elevated_client: "sshtrust-admin-elevated"
 
 database:
   dsn: "${SSHTRUST_DB_DSN}"
@@ -38,13 +39,17 @@ signer:
 
 admin_group: "/sshtrust/admins"
 auto_approve: false
+# Thao tác admin nguy hiểm (tạo server kèm provision_node_client, đổi node_client hoặc env, xóa server, tạo phiên
+# cài một lần, xoay secret node, tạo grant, duyệt thiết bị) yêu cầu admin vừa đăng nhập (claim auth_time) trong
+# khoảng này; quá hạn ⇒ 401 reauth_required, portal bắt đăng nhập lại. Mặc định 5m, hợp lệ 1m..1h.
+admin_reauth_max_age: 5m
 
 # Origin chính xác của admin portal, không wildcard; rỗng = tắt CORS.
 # Ví dụ: ["https://sshtrust-admin.evgcorp.net"]
 cors_origins: []
 
 # Cài node bằng `curl -fsSL https://<ca>/install.sh | sudo bash`. Rỗng = tắt /install.sh, /i/* và /dl/* (404).
-# Có thêm keycloak.provisioner thì admin portal tạo được lệnh cài MỘT LẦN (<ca>/i/<token>, chứa sẵn client secret).
+# Có thêm keycloak.admin_api thì admin portal tạo được lệnh cài MỘT LẦN (<ca>/i/<token>, chứa sẵn client secret).
 # URL https công khai của CA (không '/' cuối, không ?, #, dấu nháy, khoảng trắng: được nhúng vào script).
 # Script chỉ dùng giá trị này, không dùng header Host/X-Forwarded-* của request.
 # Khi bật, keycloak.issuer cũng được nhúng vào script nên chỉ được chứa [A-Za-z0-9:/._+=-]

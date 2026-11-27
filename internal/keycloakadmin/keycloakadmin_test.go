@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,27 +42,31 @@ func TestAdminBaseURL(t *testing.T) {
 	}
 }
 
-func newClient(t *testing.T, kc *kctest.Fake, secret string) *keycloakadmin.Client {
+// adminTok is the token the fake Keycloak accepts with every role.
+const adminTok = "eyJhbGciOiJSUzI1NiJ9.admin-token-value.sig"
+
+func newClient(t *testing.T, kc *kctest.Fake, log *bytes.Buffer) *keycloakadmin.Client {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(p, []byte(secret+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	cfg := keycloakadmin.Config{Issuer: kc.Issuer(), Audience: "sshtrust-ca"}
+	if log != nil {
+		cfg.Log = slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
-	c, err := keycloakadmin.New(keycloakadmin.Config{
-		Issuer: kc.Issuer(), TokenURL: kc.TokenURL(), ClientID: kctest.ProvisionerID,
-		ClientSecretFile: p, Audience: "sshtrust-ca",
-	})
+	c, err := keycloakadmin.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	kc.Allow(adminTok, kctest.AllRoles)
 	return c
 }
+
+// adminCtx carries the admin token, as the CA server does for admin requests.
+func adminCtx() context.Context { return keycloakadmin.WithToken(context.Background(), adminTok) }
 
 func TestCreateNodeClientSettings(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newClient(t, kc, kctest.ProvisionerKey)
-	secret, err := c.CreateNodeClient(context.Background(), "sshtrust-node-db1", "srv1")
+	c := newClient(t, kc, nil)
+	secret, err := c.CreateNodeClient(adminCtx(), "sshtrust-node-db1", "srv1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +86,123 @@ func TestCreateNodeClientSettings(t *testing.T) {
 		got.ProtocolMappers[0].Config["access.token.claim"] != "true" {
 		t.Errorf("mappers = %+v", got.ProtocolMappers)
 	}
-	// Token is cached across calls.
-	if _, err := c.CreateNodeClient(context.Background(), "sshtrust-node-db2", "srv2"); err != nil {
+}
+
+// Every request carries exactly the admin token of the context: no other
+// credential exists, and two admins never share one.
+func TestAdminTokenForwarded(t *testing.T) {
+	kc := kctest.New()
+	defer kc.Close()
+	c := newClient(t, kc, nil)
+	kc.Allow("other-admin-token", kctest.AllRoles)
+	if _, err := c.CreateNodeClient(adminCtx(), "n1", "srv1"); err != nil {
 		t.Fatal(err)
 	}
-	if kc.TokenCalls != 1 {
-		t.Errorf("token fetched %d times, want 1", kc.TokenCalls)
+	other := keycloakadmin.WithToken(context.Background(), "other-admin-token")
+	if _, err := c.DeleteNodeClient(other, "n1", "srv1"); err != nil {
+		t.Fatal(err)
+	}
+	seen := kc.SeenTokens()
+	if len(seen) < 4 {
+		t.Fatalf("seen = %v", seen)
+	}
+	for i, tok := range seen {
+		want := adminTok
+		if i >= len(seen)-2 { // find + delete of the second admin
+			want = "other-admin-token"
+		}
+		if tok != want {
+			t.Errorf("request %d sent token %q, want %q", i, tok, want)
+		}
+	}
+	if !keycloakadmin.HasToken(adminCtx()) || keycloakadmin.HasToken(context.Background()) ||
+		keycloakadmin.HasToken(keycloakadmin.WithToken(context.Background(), "a b")) ||
+		keycloakadmin.HasToken(keycloakadmin.WithToken(context.Background(), "a\r\nX-Evil: 1")) {
+		t.Error("HasToken")
+	}
+	// The token never shows when a context is printed.
+	if s := fmt.Sprintf("%v %+v %#v", adminCtx(), adminCtx(), adminCtx()); strings.Contains(s, "admin-token-value") {
+		t.Errorf("context print leaks the token: %s", s)
+	}
+}
+
+func TestMissingTokenSendsNothing(t *testing.T) {
+	kc := kctest.New()
+	defer kc.Close()
+	c := newClient(t, kc, nil)
+	kc.Add("mine", map[string]string{keycloakadmin.ManagedAttribute: "srv1"})
+	for _, ctx := range []context.Context{context.Background(), keycloakadmin.WithToken(context.Background(), "")} {
+		_, err1 := c.CreateNodeClient(ctx, "n1", "srv1")
+		_, err2 := c.DeleteNodeClient(ctx, "mine", "srv1")
+		_, err3 := c.RotateNodeClientSecret(ctx, "mine", "srv1")
+		_, err4 := c.IsManagedNodeClient(ctx, "mine", "srv1")
+		_, err5 := c.SearchUsers(ctx, "kien", 5)
+		_, _, err6 := c.LookupUser(ctx, "kien")
+		for i, err := range []error{err1, err2, err3, err4, err5, err6} {
+			if !errors.Is(err, keycloakadmin.ErrNoToken) {
+				t.Errorf("call %d: err = %v, want ErrNoToken", i+1, err)
+			}
+		}
+	}
+	if n := kc.Requests(); n != 0 {
+		t.Fatalf("%d requests sent without a token", n)
+	}
+}
+
+func TestKeycloak401And403(t *testing.T) {
+	kc := kctest.New()
+	defer kc.Close()
+	var logs bytes.Buffer
+	c := newClient(t, kc, &logs)
+	kc.Allow("view-only", kctest.Roles{ViewUsers: true})
+	kc.Allow("clients-only", kctest.Roles{ManageClients: true})
+	kc.Add("mine", map[string]string{keycloakadmin.ManagedAttribute: "srv1"})
+	ctx := func(tok string) context.Context { return keycloakadmin.WithToken(context.Background(), tok) }
+
+	// 403: the admin lacks the role; nothing created, no cleanup attempted.
+	before := kc.Requests()
+	_, err := c.CreateNodeClient(ctx("view-only"), "n1", "srv1")
+	if !errors.Is(err, keycloakadmin.ErrForbidden) || errors.Is(err, keycloakadmin.ErrOrphanedClient) {
+		t.Fatalf("create as view-only: %v", err)
+	}
+	if kc.Requests()-before != 1 || kc.ByClientID("n1") != nil {
+		t.Errorf("a 403 on create must not trigger cleanup calls (%d requests)", kc.Requests()-before)
+	}
+	for name, err := range map[string]error{
+		"delete": func() error { _, e := c.DeleteNodeClient(ctx("view-only"), "mine", "srv1"); return e }(),
+		"rotate": func() error { _, e := c.RotateNodeClientSecret(ctx("view-only"), "mine", "srv1"); return e }(),
+		"check":  func() error { _, e := c.IsManagedNodeClient(ctx("view-only"), "mine", "srv1"); return e }(),
+		"search": func() error { _, e := c.SearchUsers(ctx("clients-only"), "kien", 5); return e }(),
+		"lookup": func() error { _, _, e := c.LookupUser(ctx("clients-only"), "kien"); return e }(),
+	} {
+		if !errors.Is(err, keycloakadmin.ErrForbidden) || !keycloakadmin.IsAuthError(err) {
+			t.Errorf("%s: err = %v, want ErrForbidden", name, err)
+		}
+	}
+	// 401: token not accepted (unknown, or revoked session); never retried.
+	before = kc.Requests()
+	if _, err := c.CreateNodeClient(ctx("unknown-token-value"), "n1", "srv1"); !errors.Is(err, keycloakadmin.ErrUnauthorized) {
+		t.Fatalf("create with unknown token: %v", err)
+	}
+	if kc.Requests()-before != 1 {
+		t.Errorf("401 retried or cleaned up: %d requests", kc.Requests()-before)
+	}
+	kc.Set(func(f *kctest.Fake) { f.Reject401 = true })
+	if _, err := c.SearchUsers(adminCtx(), "kien", 5); !errors.Is(err, keycloakadmin.ErrUnauthorized) {
+		t.Fatalf("search with revoked token: %v", err)
+	}
+	if kc.ByClientID("mine") == nil {
+		t.Error("managed client removed by a refused call")
+	}
+	// Neither the token nor the response body ever appears in errors or logs.
+	for _, e := range []error{err, keycloakadmin.ErrForbidden, keycloakadmin.ErrUnauthorized} {
+		if strings.Contains(e.Error(), "leaky-detail") || strings.Contains(e.Error(), "token-value") {
+			t.Errorf("error leaks: %v", e)
+		}
+	}
+	if strings.Contains(logs.String(), "token-value") || strings.Contains(logs.String(), "leaky-detail") ||
+		strings.Contains(logs.String(), "view-only") {
+		t.Errorf("log leaks: %s", logs.String())
 	}
 }
 
@@ -96,8 +210,8 @@ func TestCreateNodeClientNeverAdopts(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
 	existing := kc.Add("sshtrust-node-db1", nil)
-	c := newClient(t, kc, kctest.ProvisionerKey)
-	_, err := c.CreateNodeClient(context.Background(), "sshtrust-node-db1", "srv1")
+	c := newClient(t, kc, nil)
+	_, err := c.CreateNodeClient(adminCtx(), "sshtrust-node-db1", "srv1")
 	if !errors.Is(err, keycloakadmin.ErrClientExists) {
 		t.Fatalf("err = %v, want ErrClientExists", err)
 	}
@@ -110,8 +224,8 @@ func TestCreateNodeClientSecretFailureDeletesNewClient(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
 	kc.Set(func(f *kctest.Fake) { f.FailSecret = true })
-	c := newClient(t, kc, kctest.ProvisionerKey)
-	if _, err := c.CreateNodeClient(context.Background(), "sshtrust-node-db1", "srv1"); err == nil {
+	c := newClient(t, kc, nil)
+	if _, err := c.CreateNodeClient(adminCtx(), "sshtrust-node-db1", "srv1"); err == nil {
 		t.Fatal("want error")
 	}
 	if kc.ByClientID("sshtrust-node-db1") != nil {
@@ -119,50 +233,11 @@ func TestCreateNodeClientSecretFailureDeletesNewClient(t *testing.T) {
 	}
 }
 
-func TestErrorsNeverContainSecrets(t *testing.T) {
-	kc := kctest.New()
-	defer kc.Close()
-	c := newClient(t, kc, "wrong-provisioner-secret")
-	_, err := c.CreateNodeClient(context.Background(), "sshtrust-node-db1", "srv1")
-	if err == nil {
-		t.Fatal("want error with wrong provisioner secret")
-	}
-	if strings.Contains(err.Error(), "wrong-provisioner-secret") || strings.Contains(err.Error(), "unauthorized_client") {
-		t.Errorf("error leaks secret or response body: %v", err)
-	}
-	// Missing / empty secret file.
-	bad, _ := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(),
-		ClientID: kctest.ProvisionerID, ClientSecretFile: filepath.Join(t.TempDir(), "nope"), Audience: "sshtrust-ca"})
-	if _, err := bad.CreateNodeClient(context.Background(), "x", "srv1"); err == nil {
-		t.Error("missing secret file: want error")
-	}
-	empty := newClient(t, kc, "  ")
-	if _, err := empty.CreateNodeClient(context.Background(), "x", "srv1"); err == nil {
-		t.Error("empty secret file: want error")
-	}
-}
-
-func TestSecretFileReadOnEveryTokenFetch(t *testing.T) {
-	kc := kctest.New()
-	defer kc.Close()
-	p := filepath.Join(t.TempDir(), "secret")
-	os.WriteFile(p, []byte("old"), 0o600)
-	c, _ := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(),
-		ClientID: kctest.ProvisionerID, ClientSecretFile: p, Audience: "sshtrust-ca"})
-	if _, err := c.CreateNodeClient(context.Background(), "a", "srv1"); err == nil {
-		t.Fatal("old secret must fail")
-	}
-	os.WriteFile(p, []byte(kctest.ProvisionerKey), 0o600)
-	if _, err := c.CreateNodeClient(context.Background(), "a", "srv1"); err != nil {
-		t.Fatalf("rotated secret: %v", err)
-	}
-}
-
 func TestDeleteNodeClientOnlyManaged(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newClient(t, kc, kctest.ProvisionerKey)
-	ctx := context.Background()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
 	kc.Add("hand-made", nil)
 	kc.Add("other-server", map[string]string{keycloakadmin.ManagedAttribute: "srv2"})
 	if _, err := c.CreateNodeClient(ctx, "mine", "srv1"); err != nil {
@@ -193,10 +268,10 @@ func TestDeleteNodeClientOnlyManaged(t *testing.T) {
 
 func TestNewRejectsInsecureURLs(t *testing.T) {
 	for _, cfg := range []keycloakadmin.Config{
-		{Issuer: "http://keycloak:8080/realms/dev", TokenURL: "http://keycloak:8080/realms/dev/protocol/openid-connect/token"},
-		{Issuer: "https://sso/realms/dev", TokenURL: "http://sso/realms/dev/protocol/openid-connect/token"},
+		{Issuer: "http://keycloak:8080/realms/dev", Audience: "sshtrust-ca"},
+		{Issuer: "https://sso/realms/dev"}, // no audience
+		{Issuer: "https://sso/", Audience: "sshtrust-ca"},
 	} {
-		cfg.ClientID, cfg.ClientSecretFile, cfg.Audience = "p", "/s", "sshtrust-ca"
 		if _, err := keycloakadmin.New(cfg); err == nil {
 			t.Errorf("New(%+v): want error", cfg)
 		}
@@ -206,9 +281,9 @@ func TestNewRejectsInsecureURLs(t *testing.T) {
 func TestCreateCleansUpAfterServerError(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newClient(t, kc, kctest.ProvisionerKey)
+	c := newClient(t, kc, nil)
 	kc.Set(func(f *kctest.Fake) { f.FailAfterCreate = true })
-	_, err := c.CreateNodeClient(context.Background(), "n1", "srv1")
+	_, err := c.CreateNodeClient(adminCtx(), "n1", "srv1")
 	if err == nil || errors.Is(err, keycloakadmin.ErrOrphanedClient) {
 		t.Fatalf("err = %v, want plain error", err)
 	}
@@ -217,7 +292,7 @@ func TestCreateCleansUpAfterServerError(t *testing.T) {
 	}
 	// Cleanup failing too: reported as orphaned.
 	kc.Set(func(f *kctest.Fake) { f.FailDelete = true })
-	if _, err := c.CreateNodeClient(context.Background(), "n2", "srv2"); !errors.Is(err, keycloakadmin.ErrOrphanedClient) {
+	if _, err := c.CreateNodeClient(adminCtx(), "n2", "srv2"); !errors.Is(err, keycloakadmin.ErrOrphanedClient) {
 		t.Fatalf("err = %v, want ErrOrphanedClient", err)
 	}
 }
@@ -225,14 +300,14 @@ func TestCreateCleansUpAfterServerError(t *testing.T) {
 func TestCreateWithoutLocation(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newClient(t, kc, kctest.ProvisionerKey)
+	c := newClient(t, kc, nil)
 	kc.Set(func(f *kctest.Fake) { f.NoLocation = true })
-	if s, err := c.CreateNodeClient(context.Background(), "n1", "srv1"); err != nil || s == "" {
+	if s, err := c.CreateNodeClient(adminCtx(), "n1", "srv1"); err != nil || s == "" {
 		t.Fatalf("lookup fallback: %q, %v", s, err)
 	}
 	// UUID unresolvable and cleanup impossible (lookup fails): orphaned.
 	kc.Set(func(f *kctest.Fake) { f.FailFind = true })
-	if _, err := c.CreateNodeClient(context.Background(), "n2", "srv2"); !errors.Is(err, keycloakadmin.ErrOrphanedClient) {
+	if _, err := c.CreateNodeClient(adminCtx(), "n2", "srv2"); !errors.Is(err, keycloakadmin.ErrOrphanedClient) {
 		t.Fatalf("err = %v, want ErrOrphanedClient", err)
 	}
 }
@@ -240,14 +315,12 @@ func TestCreateWithoutLocation(t *testing.T) {
 func TestCreateCleansUpAfterTimeout(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	p := filepath.Join(t.TempDir(), "secret")
-	os.WriteFile(p, []byte(kctest.ProvisionerKey), 0o600)
-	c, err := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(),
-		ClientID: kctest.ProvisionerID, ClientSecretFile: p, Audience: "sshtrust-ca",
+	c, err := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), Audience: "sshtrust-ca",
 		HTTPClient: &http.Client{Timeout: 500 * time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	kc.Allow(adminTok, kctest.AllRoles)
 	slept := false
 	kc.Set(func(f *kctest.Fake) {
 		f.OnCreate = func(string) {
@@ -257,46 +330,10 @@ func TestCreateCleansUpAfterTimeout(t *testing.T) {
 			}
 		}
 	})
-	if _, err := c.CreateNodeClient(context.Background(), "n1", "srv1"); err == nil || errors.Is(err, keycloakadmin.ErrOrphanedClient) {
+	if _, err := c.CreateNodeClient(adminCtx(), "n1", "srv1"); err == nil || errors.Is(err, keycloakadmin.ErrOrphanedClient) {
 		t.Fatalf("err = %v", err)
 	}
 	if kc.ByClientID("n1") != nil {
 		t.Error("client created before the timeout must be removed")
-	}
-}
-
-func TestCheckSecretFile(t *testing.T) {
-	dir := t.TempDir()
-	strict := filepath.Join(dir, "strict")
-	loose := filepath.Join(dir, "loose")
-	os.WriteFile(strict, []byte("s"), 0o600)
-	os.WriteFile(loose, []byte("s"), 0o644)
-	os.Chmod(loose, 0o644)
-	link := filepath.Join(dir, "link")
-	os.Symlink(strict, link)
-	for path, wantWarn := range map[string]bool{strict: false, loose: true, link: false} {
-		warn, err := keycloakadmin.CheckSecretFile(path)
-		if err != nil || (warn != "") != wantWarn {
-			t.Errorf("%s: warn=%q err=%v", path, warn, err)
-		}
-	}
-	for _, bad := range []string{dir, filepath.Join(dir, "missing")} {
-		if _, err := keycloakadmin.CheckSecretFile(bad); err == nil {
-			t.Errorf("%s: want error", bad)
-		}
-	}
-	// Loose permissions warn on every read but still work (dev bind mounts).
-	kc := kctest.New()
-	defer kc.Close()
-	os.WriteFile(loose, []byte(kctest.ProvisionerKey), 0o644)
-	var logs bytes.Buffer
-	c, _ := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(),
-		ClientID: kctest.ProvisionerID, ClientSecretFile: loose, Audience: "sshtrust-ca",
-		Log: slog.New(slog.NewTextHandler(&logs, nil))})
-	if _, err := c.CreateNodeClient(context.Background(), "n1", "srv1"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(logs.String(), "group/others") || strings.Contains(logs.String(), kctest.ProvisionerKey) {
-		t.Errorf("log: %s", logs.String())
 	}
 }

@@ -3,11 +3,15 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -26,11 +30,31 @@ import (
 // An admin creates a session for a server whose Keycloak node client was
 // created by SSHTrust (POST /v1/admin/servers/{id}/install-sessions) and gets
 // `curl -fsSL <public_url>/i/<token> | sudo bash`. The first GET of that URL
-// before expiry consumes the session atomically, rotates the client secret
-// and returns the install script with client ID, server name and the new
-// secret embedded. The token is a 256-bit bearer secret: it appears only in
-// the create response; the database stores SHA-256(token); it is never
-// logged or audited, and neither is the client secret.
+// before expiry consumes the session atomically and returns the install
+// script with client ID, server name and the client secret embedded.
+//
+// The client's CURRENT secret is READ (never rotated) WHEN THE SESSION IS
+// CREATED, with the admin's own Keycloak token (keycloak.admin_api): GET
+// /i/{token} is unauthenticated, so no admin token exists then, and the CA
+// has no credential of its own. Creating a session therefore changes nothing
+// in Keycloak: a node already running with that secret keeps working, and a
+// session that expires or is superseded breaks nothing. Rotating the secret
+// is a separate dangerous operation (POST
+// /v1/admin/servers/{id}/node-client/rotate-secret, nodeclient_rotate.go),
+// which also cancels unused sessions since they hold the old secret.
+//
+// Storage: the token is a 256-bit bearer secret that appears only in the
+// create response. The database keeps SHA-256(token) for lookup and the new
+// secret sealed with AES-256-GCM under a key derived from the token by
+// HKDF-SHA256 (label installSecretInfo, unrelated to the lookup hash), with
+// the session ID, server ID and node_client as associated data. A database
+// dump therefore yields neither a usable token nor a secret. The ciphertext
+// is cleared by the consume itself (same statement), when the session is
+// superseded or cancelled by a rotation (row deleted), and once expired: by
+// RunInstallSessionCleanup every InstallSessionCleanupInterval and at every
+// session creation (ClearExpiredInstallSecrets). An expired ciphertext is
+// useless anyway: the token is not stored and expired sessions never open. GET /i/{token} decrypts and renders; it never calls Keycloak.
+// Token and secret never appear in a log line or an audit event.
 
 const (
 	// installTokenBytes of crypto/rand, base64url without padding.
@@ -56,6 +80,83 @@ func newInstallToken() (string, []byte) {
 func installTokenHash(tok string) []byte {
 	h := sha256.Sum256([]byte(tok))
 	return h[:]
+}
+
+// installSecretInfo is the HKDF label of the session secret key. Changing
+// the sealing format = new label (and old sessions become unusable, which
+// only means creating a new session).
+const installSecretInfo = "sshtrust install-session node-client-secret v1"
+
+// installSecretKey derives the AES-256 key sealing a session's secret from
+// the 32 random bytes of its token.
+func installSecretKey(tok string) ([]byte, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(tok)
+	if err != nil || len(raw) != installTokenBytes {
+		return nil, errors.New("install session: malformed token")
+	}
+	return hkdf.Key(sha256.New, raw, nil, installSecretInfo, 32)
+}
+
+// installSecretAAD binds a ciphertext to its session row: a ciphertext
+// moved to another row (another server or client) does not open.
+func installSecretAAD(sess *registry.InstallSession) []byte {
+	return []byte("sshtrust-install-session-v1\x00" + sess.ID + "\x00" + sess.ServerID + "\x00" + sess.NodeClient)
+}
+
+func installAEAD(tok string) (cipher.AEAD, error) {
+	key, err := installSecretKey(tok)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(blk)
+}
+
+// sealInstallSecret returns nonce || AES-256-GCM(secret).
+func sealInstallSecret(tok string, sess *registry.InstallSession, secret string) ([]byte, error) {
+	aead, err := installAEAD(tok)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(secret)+aead.Overhead())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return aead.Seal(nonce, nonce, []byte(secret), installSecretAAD(sess)), nil
+}
+
+// openInstallSecret reverses sealInstallSecret. The error never carries the
+// token, the ciphertext or the plaintext.
+func openInstallSecret(tok string, sess *registry.InstallSession, ct []byte) (string, error) {
+	aead, err := installAEAD(tok)
+	if err != nil {
+		return "", err
+	}
+	if len(ct) < aead.NonceSize()+aead.Overhead() {
+		return "", errors.New("install session: sealed secret too short")
+	}
+	pt, err := aead.Open(nil, ct[:aead.NonceSize()], ct[aead.NonceSize():], installSecretAAD(sess))
+	if err != nil {
+		return "", errors.New("install session: sealed secret does not open with this token")
+	}
+	defer clear(pt)
+	return string(pt), nil
+}
+
+// sessionTemplateOK reports whether tmpl has every placeholder a session
+// script fills; logs the first one missing.
+func (s *Server) sessionTemplateOK(tmpl string) bool {
+	for _, ph := range []string{phCAURL, phTokenURL, phUserCAFP, phClientID, phServer, phClientSecret} {
+		if !strings.Contains(tmpl, ph) {
+			s.Log.Error("install session: template lacks placeholder", "placeholder", ph)
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) installSessionsEnabled() bool {
@@ -104,11 +205,16 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if s.NodeClients == nil {
-		writeErr(w, http.StatusConflict, "CA chưa bật keycloak.provisioner nên không tạo được phiên cài một lần; dùng lệnh cài thường và nhập client secret thủ công")
+		writeErr(w, http.StatusConflict, "CA chưa bật keycloak.admin_api nên không tạo được phiên cài một lần; dùng lệnh cài thường và nhập client secret thủ công")
 		return
 	}
 	if !scriptSafe.MatchString(s.NodeInstall.PublicURL) {
 		s.internal(w, errors.New("install session: public_url is not script-safe"))
+		return
+	}
+	// Refuse before reading the secret if no script could carry it.
+	if !s.sessionTemplateOK(s.NodeInstall.installTemplate()) {
+		writeErr(w, http.StatusInternalServerError, "CA cấu hình sai: script cài thiếu chỗ nhúng thông tin node; chưa có gì bị thay đổi")
 		return
 	}
 	sv, err := s.Store.GetServer(r.Context(), id)
@@ -136,6 +242,9 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 	managed, err := s.NodeClients.IsManagedNodeClient(ctx, sv.NodeClient, sv.ID)
 	if err != nil {
 		s.Log.Warn("keycloak: check node client failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		if s.writeKeycloakAuthErr(w, err, roleManageClients, "; phiên cài chưa được tạo") {
+			return
+		}
 		writeErr(w, http.StatusBadGateway, "không kiểm tra được Keycloak client của node (xem log CA); hãy thử lại")
 		return
 	}
@@ -146,6 +255,9 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 	actor, _ := authn.FromContext(r.Context())
 	now := s.Now()
 	// Best-effort housekeeping: a failure only leaves stale (unusable) rows.
+	if _, err := s.Store.ClearExpiredInstallSecrets(ctx, now); err != nil {
+		s.Log.Warn("clear expired install session secrets failed", "err", err)
+	}
 	if _, err := s.Store.PurgeInstallSessions(ctx, now.Add(-installSessionPurgeAfter)); err != nil {
 		s.Log.Warn("purge install sessions failed", "err", err)
 	}
@@ -154,18 +266,53 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		ID: registry.NewID(), ServerID: sv.ID, NodeClient: sv.NodeClient, TokenHash: hash,
 		CreatedBy: actor.PreferredUsername, CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
-	superseded, err := s.Store.CreateInstallSession(context.WithoutCancel(r.Context()), sess)
-	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "server vừa bị xóa")
+	ev := registry.AuditEvent{Action: api.ActionInstallSessionCreate, TargetType: "server", TargetID: sv.ID,
+		Server: sv.Name, Detail: map[string]any{"session_id": sess.ID, "node_client": sv.NodeClient,
+			"ttl_seconds": int(ttl / time.Second), "expires_at": sess.ExpiresAt}}
+	// Read (not rotate) the current secret: the running node is unaffected.
+	secret, err := s.NodeClients.ReadNodeClientSecret(ctx, sv.NodeClient, sv.ID)
+	if err != nil {
+		s.Log.Warn("install session: read node client secret failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		ev.Detail["reason"] = "read secret failed"
+		s.auditMutationError(r, ev, err) // keycloakadmin errors never carry secrets or tokens
+		if s.writeKeycloakAuthErr(w, err, roleManageClients, "; phiên cài chưa được tạo") {
+			return
+		}
+		if errors.Is(err, keycloakadmin.ErrNotManaged) {
+			writeErr(w, http.StatusConflict, "Keycloak client "+sv.NodeClient+" vừa thay đổi và không còn do SSHTrust tạo cho server này; phiên cài chưa được tạo")
+			return
+		}
+		writeErr(w, http.StatusBadGateway, "không đọc được client secret trên Keycloak (xem log CA); phiên cài chưa được tạo, secret của node không đổi")
 		return
-	} else if err != nil {
+	}
+	if !installSecretRe.MatchString(secret) {
+		// Never embeddable: fail now rather than at GET /i/{token}.
+		ev.Detail["reason"] = "unsafe secret value"
+		s.auditMutationError(r, ev, errors.New("node client secret not script-safe"))
+		writeErr(w, http.StatusBadGateway, "client secret hiện tại trên Keycloak không nhúng an toàn được vào script; hãy xoay secret (node-client/rotate-secret) rồi tạo phiên lại — phiên cài chưa được tạo")
+		return
+	}
+	sess.SecretCiphertext, err = sealInstallSecret(tok, sess, secret)
+	if err != nil {
+		s.auditMutationError(r, ev, err)
 		s.internal(w, err)
 		return
 	}
-	// Never put the token (or the URL containing it) in audit or logs.
-	_ = s.audit(r, registry.AuditEvent{Action: api.ActionInstallSessionCreate, TargetType: "server", TargetID: sv.ID,
-		Server: sv.Name, Detail: map[string]any{"session_id": sess.ID, "node_client": sv.NodeClient,
-			"ttl_seconds": int(ttl / time.Second), "expires_at": sess.ExpiresAt, "superseded": superseded}})
+	superseded, err := s.Store.CreateInstallSession(context.WithoutCancel(ctx), sess)
+	clear(sess.SecretCiphertext)
+	if err != nil {
+		ev.Detail["reason"] = "store failed"
+		s.auditMutationError(r, ev, err)
+		if errors.Is(err, registry.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "server vừa bị xóa")
+			return
+		}
+		s.internal(w, err)
+		return
+	}
+	ev.Detail["superseded"] = superseded
+	// Never put the token (or the URL containing it) or the secret in audit or logs.
+	_ = s.audit(r, ev)
 	u := s.NodeInstall.PublicURL + "/i/" + tok
 	writeJSON(w, http.StatusCreated, api.InstallSessionResponse{
 		Command: "curl -fsSL " + u + " | sudo bash", InstallURL: u,
@@ -210,16 +357,13 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 	n := s.NodeInstall
 	tmpl := n.installTemplate()
 	// Check the template before consuming anything: a template without the
-	// credential placeholders would burn the session and the old secret.
-	for _, ph := range []string{phCAURL, phTokenURL, phUserCAFP, phClientID, phServer, phClientSecret} {
-		if !strings.Contains(tmpl, ph) {
-			s.Log.Error("install session: template lacks placeholder", "placeholder", ph)
-			writeText(w, http.StatusInternalServerError, "CA cấu hình sai: script cài thiếu chỗ nhúng thông tin node; phiên chưa bị dùng\n")
-			return
-		}
+	// credential placeholders would burn the session.
+	if !s.sessionTemplateOK(tmpl) {
+		writeText(w, http.StatusInternalServerError, "CA cấu hình sai: script cài thiếu chỗ nhúng thông tin node; phiên chưa bị dùng\n")
+		return
 	}
-	// Detached: once consumed, finish (rotate, audit) even if the client
-	// goes away; the session is spent either way.
+	// Detached: once consumed, finish (audit) even if the client goes away;
+	// the session is spent either way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
 	defer cancel()
 	sess, err := s.Store.ConsumeInstallSession(ctx, installTokenHash(tok), clientIP(r), s.Now())
@@ -231,18 +375,25 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusInternalServerError, "lỗi nội bộ của CA; hãy thử lại\n")
 		return
 	}
+	sealed := sess.SecretCiphertext
+	defer clear(sealed)
 	ev := registry.AuditEvent{Action: api.ActionInstallSessionConsume, TargetType: "server", TargetID: sess.ServerID,
 		Detail: map[string]any{"session_id": sess.ID, "node_client": sess.NodeClient}}
 	fail := func(code int, msg, reason string, cause error) {
 		ev.Result = registry.ResultError
 		ev.Detail["reason"] = reason
 		if cause != nil {
-			ev.Detail["error"] = cause.Error() // keycloakadmin errors never carry secrets
+			ev.Detail["error"] = cause.Error() // never carries token or secret
 		}
 		_ = s.audit(r, ev)
 		writeText(w, code, msg)
 	}
 	const spent = "; phiên này đã bị dùng — hãy tạo phiên mới trên admin portal\n"
+	if len(sealed) == 0 {
+		// Created before secrets were sealed at creation (migration 0007).
+		fail(http.StatusNotFound, installNotFoundMsg, "session without sealed secret", nil)
+		return
+	}
 	sv, err := s.Store.GetServer(ctx, sess.ServerID)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
@@ -258,7 +409,6 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusNotFound, installNotFoundMsg, "node_client changed", nil)
 		return
 	}
-	// Re-validate before anything irreversible (rotation).
 	if !installClientIDRe.MatchString(sv.NodeClient) || !installServerRe.MatchString(sv.Name) {
 		fail(http.StatusBadGateway, "tên server hoặc node_client không nhúng an toàn được vào script"+spent, "unsafe value", nil)
 		return
@@ -269,14 +419,10 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadGateway, "policy.hosts tin client "+sv.NodeClient+" mà không ghim subject nên CA không cấp secret"+spent, "node client trusted by unpinned policy.hosts rule", nil)
 		return
 	}
-	secret, err := s.NodeClients.RotateNodeClientSecret(ctx, sv.NodeClient, sv.ID)
+	secret, err := openInstallSecret(tok, sess, sealed)
 	if err != nil {
-		reason := "keycloak error"
-		if errors.Is(err, keycloakadmin.ErrNotManaged) {
-			reason = "node client not managed"
-		}
-		s.Log.Warn("install session: rotate node client secret failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
-		fail(http.StatusBadGateway, "không tạo được client secret mới trên Keycloak"+spent, reason, err)
+		s.Log.Error("install session: sealed secret does not open", "session", sess.ID, "err", err)
+		fail(http.StatusInternalServerError, "lỗi nội bộ của CA"+spent, "sealed secret does not open", err)
 		return
 	}
 	body, err := renderSessionScript(tmpl, n.PublicURL, n.TokenURL, ssh.FingerprintSHA256(s.Issuer.UserCAPublicKey()),
@@ -284,10 +430,54 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// renderScript never puts the secret value into its error.
 		s.Log.Error("install session: render failed", "server", sv.Name, "err", err)
-		fail(http.StatusBadGateway, "giá trị không nhúng an toàn được vào script (secret đã bị đổi, node cũ cần cài lại)"+spent, "unsafe value", err)
+		fail(http.StatusBadGateway, "giá trị không nhúng an toàn được vào script"+spent, "unsafe value", err)
 		return
 	}
 	_ = s.audit(r, ev)
 	h.Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	_, _ = io.WriteString(w, body)
+}
+
+// InstallSessionCleanupInterval: how often RunInstallSessionCleanup runs.
+const InstallSessionCleanupInterval = 10 * time.Minute
+
+// CleanupInstallSessions clears the sealed secrets of expired sessions and
+// deletes sessions expired more than installSessionPurgeAfter ago. Both are
+// idempotent time-bounded statements: replicas running it concurrently is
+// harmless.
+func CleanupInstallSessions(ctx context.Context, store registry.InstallSessionStore, now time.Time) (cleared, purged int64, err error) {
+	cleared, err = store.ClearExpiredInstallSecrets(ctx, now)
+	if err != nil {
+		return 0, 0, err
+	}
+	purged, err = store.PurgeInstallSessions(ctx, now.Add(-installSessionPurgeAfter))
+	return cleared, purged, err
+}
+
+// RunInstallSessionCleanup runs CleanupInstallSessions once at start, then
+// every interval until ctx ends, so expired sessions do not keep a sealed
+// secret until the next session creation (nor across a restart). Every
+// replica runs it (stateless).
+func RunInstallSessionCleanup(ctx context.Context, store registry.InstallSessionStore, interval time.Duration, now func() time.Time, log *slog.Logger) {
+	if interval <= 0 {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for first := true; ; first = false {
+		if !first {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+		cleared, purged, err := CleanupInstallSessions(ctx, store, now())
+		switch {
+		case err != nil:
+			log.Error("install session cleanup failed", "err", err)
+		case cleared > 0 || purged > 0:
+			log.Info("install session cleanup", "secrets_cleared", cleared, "sessions_purged", purged)
+		}
+	}
 }

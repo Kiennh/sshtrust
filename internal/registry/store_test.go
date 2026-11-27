@@ -546,3 +546,38 @@ func TestRecheckWaitsForServerMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Approval is pending -> active only, atomically: a revoked device can never
+// be re-activated by a concurrent or late approval.
+func TestStoreTransitionDeviceStatus(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mustDevice(t, s, hexID(700), "u1", "kien") // active
+			if err := s.TransitionDeviceStatus(ctx, hexID(700), StatusPending, StatusActive); !errors.Is(err, ErrWrongStatus) {
+				t.Fatalf("active device: %v", err)
+			}
+			if err := s.SetDeviceStatus(ctx, hexID(700), StatusRevoked); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.TransitionDeviceStatus(ctx, hexID(700), StatusPending, StatusActive); !errors.Is(err, ErrWrongStatus) {
+				t.Fatalf("revoked device: %v", err)
+			}
+			if d, _ := s.GetDevice(ctx, hexID(700)); d.Status != StatusRevoked {
+				t.Fatalf("status = %s", d.Status)
+			}
+			if err := s.SetDeviceStatus(ctx, hexID(700), StatusPending); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.TransitionDeviceStatus(ctx, hexID(700), StatusPending, StatusActive); err != nil {
+				t.Fatalf("pending device: %v", err)
+			}
+			if d, _ := s.GetDevice(ctx, hexID(700)); d.Status != StatusActive {
+				t.Fatalf("status = %s", d.Status)
+			}
+			if err := s.TransitionDeviceStatus(ctx, hexID(701), StatusPending, StatusActive); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("unknown device: %v", err)
+			}
+		})
+	}
+}

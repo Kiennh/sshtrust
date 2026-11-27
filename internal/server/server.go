@@ -18,6 +18,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/ca"
+	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
@@ -59,16 +60,30 @@ type Server struct {
 	NodeInstall NodeInstall
 	// Limits: per-replica rate limits (see Limits); zero value = defaults.
 	Limits Limits
-	// NodeClients creates/deletes Keycloak clients of sshtrust-node
-	// (keycloak.provisioner). nil = feature off: provision_node_client is
-	// rejected and deleting a server never touches Keycloak.
-	NodeClients NodeClientProvisioner
-	// Directory searches and looks up Keycloak users (keycloak.directory).
+	// NodeClients creates/deletes/rotates Keycloak clients of sshtrust-node
+	// with the requesting admin's own token (keycloak.admin_api). nil =
+	// feature off: provision_node_client is rejected and deleting a server
+	// never touches Keycloak.
+	NodeClients NodeClientManager
+	// Directory searches and looks up Keycloak users with the requesting
+	// admin's own token (keycloak.admin_api; same client as NodeClients).
 	// nil = feature off: GET /v1/admin/directory/users answers 409 and user
 	// grants are only checked against usernameRe.
 	Directory UserDirectory
-	Log       *slog.Logger
-	Now       func() time.Time
+	// AdminReauthMaxAge: maximum age of the admin's login (auth_time) for
+	// the dangerous operations listed in reauth.go (admin_reauth_max_age).
+	// 0 = 5 minutes.
+	AdminReauthMaxAge time.Duration
+	// AdminPortalClient (keycloak.admin_portal_client): when set, admin
+	// endpoints accept only tokens whose azp is this client or
+	// AdminElevatedClient. Empty = any client (legacy).
+	AdminPortalClient string
+	// AdminElevatedClient (keycloak.admin_elevated_client): when set,
+	// dangerous operations (reauth.go) need azp == this client in addition
+	// to a recent auth_time. Empty = auth_time only (legacy).
+	AdminElevatedClient string
+	Log                 *slog.Logger
+	Now                 func() time.Time
 
 	lim *limiters
 }
@@ -147,7 +162,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/node/events", s.auth(s.nodeEvents))
 	mux.Handle("GET /v1/audit/me", s.auth(s.human(s.myAudit)))
 
-	mux.Handle("POST /v1/admin/devices/{id}/approve", s.auth(s.admin(s.approveDevice)))
+	mux.Handle("POST /v1/admin/devices/{id}/approve", s.auth(s.admin(s.fresh(opApproveDevice, s.approveDevice))))
 	mux.Handle("POST /v1/admin/users/{sub}/revoke", s.auth(s.admin(s.revokeUser)))
 	mux.Handle("GET /v1/admin/devices", s.auth(s.admin(s.adminListDevices)))
 	mux.Handle("GET /v1/admin/users", s.auth(s.admin(s.adminListUsers)))
@@ -158,10 +173,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/admin/servers", s.auth(s.admin(s.adminCreateServer)))
 	mux.Handle("GET /v1/admin/servers/{id}", s.auth(s.admin(s.adminGetServer)))
 	mux.Handle("PUT /v1/admin/servers/{id}", s.auth(s.admin(s.adminUpdateServer)))
-	mux.Handle("DELETE /v1/admin/servers/{id}", s.auth(s.admin(s.adminDeleteServer)))
-	mux.Handle("POST /v1/admin/servers/{id}/install-sessions", s.auth(s.admin(s.adminCreateInstallSession)))
+	// s.fresh: dangerous operations needing a recent login (see reauth.go;
+	// POST/PUT servers check it in the handler, only in some cases).
+	mux.Handle("DELETE /v1/admin/servers/{id}", s.auth(s.admin(s.fresh(opDeleteServer, s.adminDeleteServer))))
+	mux.Handle("POST /v1/admin/servers/{id}/install-sessions", s.auth(s.admin(s.fresh(opCreateInstallSession, s.adminCreateInstallSession))))
+	mux.Handle("POST /v1/admin/servers/{id}/node-client/rotate-secret", s.auth(s.admin(s.fresh(opRotateNodeClientSecret, s.adminRotateNodeClientSecret))))
 	mux.Handle("GET /v1/admin/grants", s.auth(s.admin(s.adminListGrants)))
-	mux.Handle("POST /v1/admin/grants", s.auth(s.admin(s.adminCreateGrant)))
+	mux.Handle("POST /v1/admin/grants", s.auth(s.admin(s.fresh(opCreateGrant, s.adminCreateGrant))))
 	mux.Handle("DELETE /v1/admin/grants/{id}", s.auth(s.admin(s.adminDeleteGrant)))
 	mux.Handle("GET /v1/admin/audit", s.auth(s.admin(s.adminAudit)))
 	mux.Handle("GET /v1/admin/certs", s.auth(s.admin(s.adminCerts)))
@@ -198,8 +216,9 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			return
 		}
 		h.Set("Access-Control-Allow-Origin", origin)
-		// Let the admin portal read pagination headers of the CSV export.
-		h.Set("Access-Control-Expose-Headers", "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor")
+		// Let the admin portal read pagination headers of the CSV export and
+		// the re-authentication challenge (reauth.go).
+		h.Set("Access-Control-Expose-Headers", "X-SSHTrust-Truncated, X-SSHTrust-Next-Cursor, WWW-Authenticate")
 		if preflight {
 			h.Add("Vary", "Access-Control-Request-Method")
 			h.Add("Vary", "Access-Control-Request-Headers")
@@ -231,7 +250,10 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "token không hợp lệ")
 			return
 		}
-		next(w, r.WithContext(authn.WithIdentity(r.Context(), id)))
+		// The raw token rides along only inside this request (s.admin hands
+		// it to the Keycloak Admin API client); it is never logged or stored.
+		ctx := authn.WithRawToken(authn.WithIdentity(r.Context(), id), raw)
+		next(w, r.WithContext(ctx))
 	})
 }
 
@@ -259,6 +281,34 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 		if s.AdminGroup == "" || !slices.Contains(id.Groups, s.AdminGroup) {
 			writeErr(w, http.StatusForbidden, "chỉ dành cho admin")
 			return
+		}
+		// M3: admin power only through the admin portal's clients, never
+		// through another client's token of the same user (e.g. the CLI).
+		if s.AdminPortalClient != "" && id.AuthorizedParty != s.AdminPortalClient &&
+			(s.AdminElevatedClient == "" || id.AuthorizedParty != s.AdminElevatedClient) {
+			s.Log.Warn("admin endpoint refused: token not issued to the admin portal", "admin", id.PreferredUsername,
+				"azp", id.AuthorizedParty, "path", r.URL.Path)
+			writeErr(w, http.StatusForbidden, "chức năng admin chỉ dùng được qua admin portal: token này được cấp cho client "+
+				strconv.Quote(id.AuthorizedParty)+", không phải client của admin portal; hãy đăng nhập admin portal")
+			return
+		}
+		// H1 guard: the regular portal token must never carry manage-clients
+		// (only elevated tokens may); otherwise the split is void. Fail
+		// closed on every admin endpoint so the misconfiguration is fixed.
+		if s.AdminPortalClient != "" && s.AdminElevatedClient != "" && id.AuthorizedParty == s.AdminPortalClient &&
+			id.HasClientRole(realmManagementClient, roleManageClients) {
+			s.Log.Error("keycloak misconfiguration: admin portal token carries realm-management/manage-clients; admin request refused",
+				"admin", id.PreferredUsername, "azp", id.AuthorizedParty, "path", r.URL.Path)
+			writeErrCode(w, http.StatusForbidden, api.ErrCodePortalTokenOverprivileged,
+				"Keycloak cấu hình sai: token thường của admin portal (client "+s.AdminPortalClient+") đang mang role realm-management/manage-clients; "+
+					"role này chỉ được nằm trong token của client nâng quyền ("+s.AdminElevatedClient+"). "+
+					"Nhờ quản trị Keycloak bỏ manage-clients khỏi scope của client portal rồi đăng nhập lại")
+			return
+		}
+		// Keycloak Admin API calls of this request act as this admin, with
+		// this request's token only (keycloak.admin_api).
+		if raw, ok := authn.RawTokenFromContext(r.Context()); ok {
+			r = r.WithContext(keycloakadmin.WithToken(r.Context(), raw))
 		}
 		next(w, r)
 	}
@@ -394,14 +444,28 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// approveDevice activates a pending device, only pending -> active, and
+// atomically: a revoked (or already active) device answers 409, so a late
+// or concurrent approval can never undo a revocation.
 func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.GetDevice(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "device not found")
 		return
 	}
-	if err := s.Store.SetDeviceStatus(r.Context(), d.ID, registry.StatusActive); err != nil {
+	switch err := s.Store.TransitionDeviceStatus(r.Context(), d.ID, registry.StatusPending, registry.StatusActive); {
+	case errors.Is(err, registry.ErrWrongStatus):
+		cur := d.Status
+		if now, gerr := s.Store.GetDevice(r.Context(), d.ID); gerr == nil {
+			cur = now.Status
+		}
+		writeErr(w, http.StatusConflict, "chỉ duyệt được thiết bị đang chờ (pending); thiết bị này đang ở trạng thái "+string(cur))
+		return
+	case errors.Is(err, registry.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "device not found")
+		return
+	case err != nil:
+		s.internal(w, err)
 		return
 	}
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceApprove, TargetType: "device", TargetID: d.ID, DeviceID: d.ID,
@@ -409,7 +473,13 @@ func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// revokeUser is called by the Keycloak event listener when a user is disabled.
+// revokeUser revokes every device and certificate of a user (e.g. when the
+// user is disabled). Meant for a Keycloak event listener, but none ships with
+// this repo; like every /v1/admin/* route it requires an admin token and,
+// when keycloak.admin_portal_client is set, azp = the portal or elevated
+// client. An external listener must therefore use such a token (or a
+// dedicated configuration added later). Not a dangerous operation: it only
+// takes access away.
 func (s *Server) revokeUser(w http.ResponseWriter, r *http.Request) {
 	sub := r.PathValue("sub")
 	ds, err := s.Store.ListDevices(r.Context(), sub)
@@ -734,6 +804,10 @@ func (s *Server) internal(w http.ResponseWriter, err error) {
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, api.ErrorResponse{Error: msg})
+}
+
+func writeErrCode(w http.ResponseWriter, code int, errCode, msg string) {
+	writeJSON(w, code, api.ErrorResponse{Error: msg, Code: errCode})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

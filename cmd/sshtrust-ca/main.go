@@ -31,11 +31,6 @@ func main() {
 	if err != nil {
 		fatal(log, "config", err)
 	}
-	// Same secret file for directory and provisioner (symlink/hard link):
-	// a configuration error, refused like every other invalid config.
-	if err := cfg.CheckSecretFilesDistinct(); err != nil {
-		fatal(log, "config", err)
-	}
 	// Risky but permitted settings (e.g. wildcard host rules shared by nodes).
 	cfg.LogWarnings(log)
 
@@ -81,7 +76,8 @@ func main() {
 	srv := &server.Server{
 		Tokens: tokens, Issuer: issuer, Store: store, Policy: &cfg.Policy,
 		AdminGroup: cfg.AdminGroup, AutoApprove: cfg.AutoApprove, CORSOrigins: cfg.CORSOrigins, Log: log,
-		AuditRetention: cfg.AuditRetention(),
+		AuditRetention: cfg.AuditRetention(), AdminReauthMaxAge: cfg.AdminReauthMaxAge,
+		AdminPortalClient: cfg.Keycloak.AdminPortalClient, AdminElevatedClient: cfg.Keycloak.AdminElevatedClient,
 		Limits: server.Limits{
 			InstallPerMinute: cfg.RateLimits.InstallPerMinute,
 			BinaryPerMinute:  cfg.RateLimits.NodeBinaryPerMinute,
@@ -94,50 +90,27 @@ func main() {
 		}
 		log.Info("node install enabled", "script", cfg.PublicURL+"/install.sh")
 	}
-	if cfg.NodeClientProvisioning() {
-		p := cfg.Keycloak.Provisioner
+	if cfg.Keycloak.AdminAPI {
+		// No credential of its own: every Keycloak Admin API call uses the
+		// token of the admin whose request is being served.
 		kc, err := keycloakadmin.New(keycloakadmin.Config{
-			Issuer: cfg.Keycloak.Issuer, TokenURL: cfg.TokenURL(), ClientID: p.ClientID,
-			ClientSecretFile: p.ClientSecretFile, Audience: cfg.Keycloak.Audience, Log: log,
+			Issuer: cfg.Keycloak.Issuer, Audience: cfg.Keycloak.Audience, Log: log,
 		})
 		if err != nil {
-			fatal(log, "keycloak provisioner", err)
+			fatal(log, "keycloak admin api", err)
 		}
-		srv.NodeClients = kc
-		// Loose permissions only warn (also on every token fetch): Kubernetes
-		// secret volumes default to 0644 and Docker bind mounts keep host modes.
-		if warn, err := keycloakadmin.CheckSecretFile(p.ClientSecretFile); err != nil {
-			log.Warn("creating node clients will fail until the provisioner secret file is readable", "file", p.ClientSecretFile, "err", err)
-		} else if warn != "" {
-			log.Warn("keycloak provisioner: "+warn, "file", p.ClientSecretFile)
-		}
-		log.Info("node client provisioning enabled", "provisioner", p.ClientID)
+		srv.NodeClients, srv.Directory = kc, kc
+		log.Info("keycloak admin api enabled (admin's own token): node client provisioning and user directory")
 	}
-	if cfg.UserDirectory() {
-		d := cfg.Keycloak.Directory
-		dir, err := keycloakadmin.New(keycloakadmin.Config{
-			Issuer: cfg.Keycloak.Issuer, TokenURL: cfg.TokenURL(), ClientID: d.ClientID,
-			ClientSecretFile: d.ClientSecretFile, Audience: cfg.Keycloak.Audience,
-			Label: keycloakadmin.LabelDirectory, Log: log,
-		})
-		if err != nil {
-			fatal(log, "keycloak directory", err)
-		}
-		srv.Directory = dir
-		// Fail-closed at request time: while the secret is unreadable, user
-		// grants are refused (502), so only warn here.
-		if warn, err := dir.CheckSecretFile(); err != nil {
-			log.Warn("user grants and directory search will fail until the directory secret file is readable", "file", d.ClientSecretFile, "err", err)
-		} else if warn != "" {
-			log.Warn("keycloak directory: "+warn, "file", d.ClientSecretFile)
-		}
-		log.Info("user directory enabled", "client", d.ClientID)
-	}
+	log.Info("dangerous admin operations need a recent login", "admin_reauth_max_age", cfg.AdminReauthMaxAge.String(),
+		"admin_portal_client", cfg.Keycloak.AdminPortalClient, "admin_elevated_client", cfg.Keycloak.AdminElevatedClient)
 	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
 		fatal(log, "seed", err)
 	}
 	// Every replica runs it; each run is a time-bounded DELETE, so overlap is harmless.
 	go server.RunAuditRetention(ctx, store, cfg.AuditRetention(), time.Hour, log)
+	// Expired install sessions lose their sealed secret within 10 minutes.
+	go server.RunInstallSessionCleanup(ctx, store, server.InstallSessionCleanupInterval, time.Now, log)
 	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {

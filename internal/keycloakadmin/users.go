@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// User directory (keycloak.directory): read-only lookups with a service
-// account that holds only realm-management/view-users.
+// User directory: read-only lookups with the admin's token; Keycloak requires
+// realm-management/view-users (or query-users + view-users) on the admin.
 
 const (
 	// MaxSearchLen bounds the search string sent to Keycloak (bytes).
@@ -43,7 +43,7 @@ const SearchForbiddenChars = "*\"%_\\"
 // ErrInvalidSearch: the search string is empty, too long, not UTF-8,
 // contains control or format characters (Unicode Cc/Cf: zero-width, bidi
 // overrides), or one of SearchForbiddenChars.
-var ErrInvalidSearch = errors.New("keycloak directory: chuỗi tìm kiếm không hợp lệ")
+var ErrInvalidSearch = errors.New("keycloak users: chuỗi tìm kiếm không hợp lệ")
 
 // User is the subset of a Keycloak user the CA exposes. Username is the
 // Keycloak username (lowercase, equal to preferred_username in tokens).
@@ -84,7 +84,7 @@ func (c *Client) SearchUsers(ctx context.Context, q string, limit int) ([]User, 
 		return nil, ErrInvalidSearch
 	}
 	if limit < 1 || limit > MaxSearchResults {
-		return nil, fmt.Errorf("keycloak directory: limit phải trong khoảng 1..%d", MaxSearchResults)
+		return nil, fmt.Errorf("keycloak users: limit phải trong khoảng 1..%d", MaxSearchResults)
 	}
 	v := url.Values{"search": {q}, "first": {"0"}, "max": {strconv.Itoa(limit)}, "briefRepresentation": {"true"}}
 	reps, err := c.listUsers(ctx, v, "tìm người dùng")
@@ -109,7 +109,7 @@ func (c *Client) SearchUsers(ctx context.Context, q string, limit int) ([]User, 
 // username with uppercase letters is never found.
 func (c *Client) LookupUser(ctx context.Context, username string) (u User, found bool, err error) {
 	if username == "" || len(username) > maxUsernameLen || !utf8.ValidString(username) {
-		return User{}, false, errors.New("keycloak directory: username không hợp lệ")
+		return User{}, false, errors.New("keycloak users: username không hợp lệ")
 	}
 	v := url.Values{"username": {username}, "exact": {"true"}, "first": {"0"},
 		"max": {strconv.Itoa(lookupMax)}, "briefRepresentation": {"true"}}
@@ -129,18 +129,18 @@ func (c *Client) LookupUser(ctx context.Context, username string) (u User, found
 }
 
 // listUsers calls GET /users with query v. Errors carry the HTTP status at
-// most, never the body.
+// most, never the body; 401/403 wrap ErrUnauthorized/ErrForbidden.
 func (c *Client) listUsers(ctx context.Context, v url.Values, what string) ([]userRep, error) {
 	status, _, body, err := c.adminDo(ctx, http.MethodGet, "/users?"+v.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s trả về HTTP %d", c.label, what, status)
+		return nil, fmt.Errorf("keycloak users: %s trả về HTTP %d", what, status)
 	}
 	var reps []userRep
 	if err := json.Unmarshal(body, &reps); err != nil {
-		return nil, fmt.Errorf("%s: danh sách người dùng không hợp lệ", c.label)
+		return nil, errors.New("keycloak users: danh sách người dùng không hợp lệ")
 	}
 	return reps, nil
 }

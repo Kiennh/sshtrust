@@ -86,6 +86,23 @@ func (p *PostgresStore) SetDeviceStatus(ctx context.Context, id string, s Device
 	return err
 }
 
+func (p *PostgresStore) TransitionDeviceStatus(ctx context.Context, id string, from, to DeviceStatus) error {
+	tag, err := p.db.Exec(ctx, `UPDATE devices SET status=$3 WHERE id=$1 AND status=$2`, id, from, to)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	var one int
+	if err := p.db.QueryRow(ctx, `SELECT 1 FROM devices WHERE id=$1`, id).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	return ErrWrongStatus
+}
+
 func (p *PostgresStore) TouchDevice(ctx context.Context, id string, at time.Time) error {
 	_, err := p.db.Exec(ctx, `UPDATE devices SET last_seen_at=$2 WHERE id=$1`, id, at)
 	return err

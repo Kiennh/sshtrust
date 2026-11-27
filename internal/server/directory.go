@@ -13,8 +13,9 @@ import (
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 )
 
-// UserDirectory is satisfied by *keycloakadmin.Client configured with the
-// keycloak.directory service account (realm-management/view-users only).
+// UserDirectory is satisfied by *keycloakadmin.Client (keycloak.admin_api).
+// Calls act with the admin token carried by ctx (set by s.admin): Keycloak
+// checks the admin's own realm-management/view-users.
 type UserDirectory interface {
 	// SearchUsers returns at most limit users matching q (prefix search on
 	// username, first/last name, email).
@@ -27,7 +28,7 @@ type UserDirectory interface {
 // portal calls search while the admin types.
 const directoryTimeout = 10 * time.Second
 
-const directoryOffMsg = "CA chưa bật thư mục người dùng (keycloak.directory)"
+const directoryOffMsg = "CA chưa bật thư mục người dùng (keycloak.admin_api)"
 
 // adminDirectoryUsers is GET /v1/admin/directory/users?q=&limit=: enabled
 // Keycloak users matching q, sorted by username, for the grant form.
@@ -67,6 +68,9 @@ func (s *Server) adminDirectoryUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.Directory.SearchUsers(ctx, q, min(2*limit, keycloakadmin.MaxSearchResults))
 	if err != nil {
 		s.Log.Warn("keycloak directory: search failed", "err", err)
+		if s.writeKeycloakAuthErr(w, err, roleViewUsers, "") {
+			return
+		}
 		writeErr(w, http.StatusBadGateway, "không tra cứu được người dùng trên Keycloak (xem log CA)")
 		return
 	}
@@ -99,6 +103,9 @@ func (s *Server) checkGrantUser(w http.ResponseWriter, r *http.Request, username
 	switch {
 	case err != nil:
 		s.Log.Error("keycloak directory: user lookup failed; grant refused", "subject", username, "err", err)
+		if s.writeKeycloakAuthErr(w, err, roleViewUsers, "; grant chưa được tạo") {
+			return false
+		}
 		writeErr(w, http.StatusBadGateway, "không kiểm tra được người dùng trên Keycloak (xem log CA); grant chưa được tạo")
 		return false
 	case !found:

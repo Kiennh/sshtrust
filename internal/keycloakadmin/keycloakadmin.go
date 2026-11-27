@@ -1,16 +1,19 @@
-// Package keycloakadmin talks to the Keycloak Admin REST API with a
-// dedicated service account (client_credentials). Two roles use it, each
-// with its own Client and Keycloak client:
+// Package keycloakadmin talks to the Keycloak Admin REST API with the access
+// token of the admin who is making the current CA request. The CA holds no
+// Keycloak credential of its own: no service account, no secret file, no
+// cached token. Every call takes the admin's raw bearer token from the
+// context (WithToken); without one it fails with ErrNoToken. Keycloak then
+// authorizes the call with the admin's own realm-management roles:
 //
-//   - "provisioner" (realm-management/manage-clients): creates, deletes and
-//     rotates the secret of the Keycloak clients of sshtrust-node;
-//   - "directory" (realm-management/view-users only): searches and looks up
-//     users so admins can only grant access to users that exist (users.go).
+//   - manage-clients: create, delete and rotate the secret of the Keycloak
+//     clients of sshtrust-node (only clients marked with ManagedAttribute);
+//   - view-users: search and look up users so admins can only grant access
+//     to users that exist (users.go).
 //
-// Secrets: the service account secret is read from a file on every token
-// fetch and a generated node client secret is returned to the caller only.
-// Neither (nor any access token or Keycloak response body) ever appears in
-// an error.
+// A 401 from Keycloak (token not accepted) yields ErrUnauthorized, a 403
+// (admin lacks the role) ErrForbidden; nothing is retried. Tokens, generated
+// node client secrets and Keycloak response bodies never appear in an error
+// or a log line.
 package keycloakadmin
 
 import (
@@ -23,10 +26,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -40,9 +41,9 @@ const (
 	maxResponse = 1 << 20
 	// maxSecretLen bounds the client secret accepted from Keycloak.
 	maxSecretLen = 512
-	tokenSkew    = 30 * time.Second
-	minTokenLife = 10 * time.Second
-	httpTimeout  = 15 * time.Second
+	// maxTokenLen bounds the admin token forwarded to Keycloak.
+	maxTokenLen = 16 << 10
+	httpTimeout = 15 * time.Second
 	// cleanupTimeout bounds the removal of a half-created client; it runs on
 	// a context detached from the (possibly expired) request context.
 	cleanupTimeout = 15 * time.Second
@@ -105,73 +106,34 @@ func checkScheme(u *url.URL) error {
 	case u.Scheme == "https":
 	case u.Scheme == "http" && isLoopback(u.Hostname()):
 	default:
-		return errors.New("phải dùng https (http chỉ được phép với localhost/127.0.0.1 khi dev): CA gửi client secret của service account tới Keycloak")
+		return errors.New("phải dùng https (http chỉ được phép với localhost/127.0.0.1 khi dev): CA gửi access token của admin tới Keycloak")
 	}
 	return nil
 }
 
 func isLoopback(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
 
-// Client talks to the Keycloak Admin REST API of one realm. Safe for
-// concurrent use; holds no state other than a cached access token.
+// Client talks to the Keycloak Admin REST API of one realm. It is stateless
+// (no credential, no token cache) and safe for concurrent use.
 type Client struct {
-	adminBase  string
-	tokenURL   string
-	clientID   string
-	secretFile string
-	audience   string
-	label      string // error/log prefix, e.g. "keycloak provisioner"
-	http       *http.Client
-	now        func() time.Time
-	log        *slog.Logger
-
-	mu     sync.Mutex
-	token  string
-	expiry time.Time
+	adminBase string
+	audience  string
+	http      *http.Client
+	log       *slog.Logger
 }
 
 // Config configures New.
 type Config struct {
-	Issuer           string // keycloak.issuer
-	TokenURL         string // token endpoint of the realm
-	ClientID         string // provisioner client ID
-	ClientSecretFile string // file holding the provisioner secret (read on every token fetch)
-	Audience         string // keycloak.audience (sshtrust-ca), added to node tokens
-	HTTPClient       *http.Client
-	Now              func() time.Time
-	Log              *slog.Logger // nil = slog.Default()
-	// Label prefixes errors and log lines ("keycloak provisioner" when
-	// empty). The directory client uses LabelDirectory.
-	Label string
+	Issuer     string // keycloak.issuer
+	Audience   string // keycloak.audience (sshtrust-ca), added to node tokens
+	HTTPClient *http.Client
+	Log        *slog.Logger // nil = slog.Default()
 }
-
-// Labels of the two service accounts (Config.Label).
-const (
-	LabelProvisioner = "keycloak provisioner"
-	LabelDirectory   = "keycloak directory"
-)
 
 func New(c Config) (*Client, error) {
 	base, err := AdminBaseURL(c.Issuer)
 	if err != nil {
 		return nil, err
-	}
-	tu, err := url.Parse(c.TokenURL)
-	if err != nil || tu.Host == "" || tu.User != nil {
-		return nil, errors.New("token URL không hợp lệ")
-	}
-	if err := checkScheme(tu); err != nil {
-		return nil, err
-	}
-	label := c.Label
-	if label == "" {
-		label = LabelProvisioner
-	}
-	if !clientIDRe.MatchString(c.ClientID) {
-		return nil, errors.New(label + ": client_id không hợp lệ")
-	}
-	if c.ClientSecretFile == "" {
-		return nil, errors.New(label + ": thiếu client_secret_file")
 	}
 	if c.Audience == "" {
 		return nil, errors.New("thiếu audience")
@@ -180,197 +142,116 @@ func New(c Config) (*Client, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: httpTimeout}
 	}
-	// Never follow redirects: the bearer token / secret must only go to the
+	// Never follow redirects: the admin's bearer token must only go to the
 	// configured host.
 	hcCopy := *hc
 	hcCopy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	now := c.Now
-	if now == nil {
-		now = time.Now
-	}
 	log := c.Log
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Client{
-		adminBase: base, tokenURL: c.TokenURL, clientID: c.ClientID, secretFile: c.ClientSecretFile,
-		audience: c.Audience, label: label, http: &hcCopy, now: now, log: log,
-	}, nil
+	return &Client{adminBase: base, audience: c.Audience, http: &hcCopy, log: log}, nil
 }
 
-// ---- token ----
+// ---- admin token ----
 
-func (c *Client) accessToken(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != "" && c.now().Before(c.expiry) {
-		return c.token, nil
-	}
-	tok, life, err := c.fetchToken(ctx)
-	if err != nil {
-		return "", err
-	}
-	c.token, c.expiry = tok, c.now().Add(life-tokenSkew)
-	return tok, nil
+var (
+	// ErrNoToken: the context carries no admin token (WithToken). Nothing
+	// was sent to Keycloak.
+	ErrNoToken = errors.New("keycloak admin: thiếu token của admin trong request")
+	// ErrUnauthorized: Keycloak answered 401, i.e. did not accept the admin's
+	// token (expired, revoked session, other realm).
+	ErrUnauthorized = errors.New("keycloak admin: Keycloak không chấp nhận token của admin (HTTP 401)")
+	// ErrForbidden: Keycloak answered 403, i.e. the admin's account lacks
+	// the realm-management role the call needs (manage-clients/view-users).
+	ErrForbidden = errors.New("keycloak admin: tài khoản admin thiếu quyền realm-management trên Keycloak (HTTP 403)")
+)
+
+// tokenKey carries the admin token. The value is a pointer to a type with
+// redacting String/GoString, so a context printed by mistake (any fmt verb,
+// including %#v) does not show the token.
+type tokenKey struct{}
+
+type adminToken struct{ raw string }
+
+func (*adminToken) String() string   { return "[redacted-token]" }
+func (*adminToken) GoString() string { return "[redacted-token]" }
+
+// WithToken returns ctx carrying raw, the bearer token of the admin whose
+// request is being served. It must only ever be the token of that request:
+// never a stored token or another user's. Derived contexts (including
+// context.WithoutCancel for cleanup) keep it.
+func WithToken(ctx context.Context, raw string) context.Context {
+	return context.WithValue(ctx, tokenKey{}, &adminToken{raw: raw})
 }
 
-func (c *Client) invalidate() {
-	c.mu.Lock()
-	c.token, c.expiry = "", time.Time{}
-	c.mu.Unlock()
+// tokenFrom returns the admin token of ctx, or ErrNoToken. The token must be
+// a visible-ASCII string without spaces (a JWT), so it cannot break the
+// Authorization header.
+func tokenFrom(ctx context.Context) (string, error) {
+	t, ok := ctx.Value(tokenKey{}).(*adminToken)
+	if !ok || t == nil || t.raw == "" || len(t.raw) > maxTokenLen || !printableASCII(t.raw) {
+		return "", ErrNoToken
+	}
+	return t.raw, nil
 }
 
-// CheckSecretFile inspects the provisioner secret file without reading it
-// (see checkSecretFile).
-func CheckSecretFile(path string) (warning string, err error) {
-	return checkSecretFile(LabelProvisioner, path)
+// HasToken reports whether ctx carries a usable admin token.
+func HasToken(ctx context.Context) bool {
+	_, err := tokenFrom(ctx)
+	return err == nil
 }
 
-// CheckSecretFile inspects this client's secret file without reading it.
-func (c *Client) CheckSecretFile() (warning string, err error) {
-	return checkSecretFile(c.label, c.secretFile)
+// IsAuthError reports whether err comes from Keycloak refusing the admin's
+// token (ErrUnauthorized), the admin's permissions (ErrForbidden), or the
+// token being absent (ErrNoToken): in all three cases nothing was changed.
+func IsAuthError(err error) bool {
+	return errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNoToken)
 }
 
-// checkSecretFile inspects a service account secret file without reading it.
-// It fails if the file is missing or not a regular file (symlinks are
-// followed: Kubernetes secret volumes use them) and returns a warning when
-// group/other permission bits are set. Loose permissions only warn, like
-// sshtrust-node does: Kubernetes secret volumes default to 0644 and Docker
-// bind mounts keep host modes, so refusing would break common deployments.
-func checkSecretFile(label, path string) (warning string, err error) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("%s: không đọc được client_secret_file: %w", label, errors.Unwrap(err))
-	}
-	if !st.Mode().IsRegular() {
-		return "", errors.New(label + ": client_secret_file không phải file thường")
-	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return "client_secret_file đọc được bởi group/others (mode " + st.Mode().Perm().String() + "); nên chmod 0600 (Kubernetes: defaultMode 0400)", nil
-	}
-	return "", nil
-}
-
-func (c *Client) readSecret() (string, error) {
-	warn, err := c.CheckSecretFile()
-	if err != nil {
-		return "", err
-	}
-	if warn != "" {
-		c.log.Warn(c.label+": "+warn, "file", c.secretFile)
-	}
-	b, err := os.ReadFile(c.secretFile)
-	if err != nil {
-		// The path is config, not secret; the content never appears.
-		return "", fmt.Errorf("%s: không đọc được client_secret_file: %w", c.label, errors.Unwrap(err))
-	}
-	s := strings.TrimSpace(string(b))
-	if s == "" {
-		return "", errors.New(c.label + ": client_secret_file rỗng")
-	}
-	return s, nil
-}
-
-func (c *Client) fetchToken(ctx context.Context) (string, time.Duration, error) {
-	secret, err := c.readSecret()
-	if err != nil {
-		return "", 0, err
-	}
-	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {c.clientID}, "client_secret": {secret}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", 0, errors.New(c.label + ": không tạo được yêu cầu token")
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	status, body, err := c.send(req)
-	if err != nil {
-		return "", 0, fmt.Errorf("%s: lấy token: %w", c.label, err)
-	}
-	if status != http.StatusOK {
-		return "", 0, fmt.Errorf("%s: token endpoint trả về HTTP %d", c.label, status)
-	}
-	var tr struct {
-		AccessToken string `json:"access_token"`
-		TokenType   string `json:"token_type"`
-		ExpiresIn   int64  `json:"expires_in"`
-	}
-	if json.Unmarshal(body, &tr) != nil || tr.AccessToken == "" ||
-		(tr.TokenType != "" && !strings.EqualFold(tr.TokenType, "bearer")) {
-		return "", 0, errors.New(c.label + ": phản hồi token không hợp lệ")
-	}
-	life := time.Duration(tr.ExpiresIn) * time.Second
-	if life < minTokenLife+tokenSkew {
-		life = minTokenLife + tokenSkew
-	}
-	return tr.AccessToken, life, nil
-}
-
-// send performs req and returns the status and a bounded body. Transport
-// errors are reduced to their cause (no URL with possible query values).
-func (c *Client) send(req *http.Request) (int, []byte, error) {
-	resp, err := c.http.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil {
-		return 0, nil, errors.New("đọc phản hồi thất bại")
-	}
-	if len(body) > maxResponse {
-		return 0, nil, errors.New("phản hồi quá lớn")
-	}
-	return resp.StatusCode, body, nil
-}
-
-// adminDo calls the admin API with this client's service account token; on 401 it fetches
-// a new token once and retries.
+// adminDo calls the admin API with the admin token of ctx. 401 and 403 are
+// returned as errors wrapping ErrUnauthorized / ErrForbidden; other statuses
+// are returned to the caller. Errors never carry the token or the body.
 func (c *Client) adminDo(ctx context.Context, method, path string, payload any) (int, http.Header, []byte, error) {
+	tok, err := tokenFrom(ctx)
+	if err != nil {
+		return 0, nil, nil, err
+	}
 	var raw []byte
 	if payload != nil {
-		var err error
 		if raw, err = json.Marshal(payload); err != nil {
 			return 0, nil, nil, err
 		}
 	}
-	for attempt := 0; ; attempt++ {
-		tok, err := c.accessToken(ctx)
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req, err := http.NewRequestWithContext(ctx, method, c.adminBase+path, bytes.NewReader(raw))
-		if err != nil {
-			return 0, nil, nil, errors.New("keycloak admin: không tạo được yêu cầu")
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Accept", "application/json")
-		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			var ue *url.Error
-			if errors.As(err, &ue) {
-				err = ue.Err
-			}
-			return 0, nil, nil, fmt.Errorf("keycloak admin %s: %w", method, err)
-		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-		resp.Body.Close()
-		if rerr != nil || len(body) > maxResponse {
-			return 0, nil, nil, fmt.Errorf("keycloak admin %s: phản hồi không đọc được hoặc quá lớn", method)
-		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			c.invalidate()
-			continue
-		}
-		return resp.StatusCode, resp.Header, body, nil
+	req, err := http.NewRequestWithContext(ctx, method, c.adminBase+path, bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, nil, errors.New("keycloak admin: không tạo được yêu cầu")
 	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // no URL (it may carry query values)
+		}
+		return 0, nil, nil, fmt.Errorf("keycloak admin %s: %w", method, err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return resp.StatusCode, nil, nil, ErrUnauthorized
+	case http.StatusForbidden:
+		return resp.StatusCode, nil, nil, ErrForbidden
+	}
+	if rerr != nil || len(body) > maxResponse {
+		return 0, nil, nil, fmt.Errorf("keycloak admin %s: phản hồi không đọc được hoặc quá lớn", method)
+	}
+	return resp.StatusCode, resp.Header, body, nil
 }
 
 // ---- node clients ----
@@ -431,12 +312,17 @@ func (c *Client) CreateNodeClient(ctx context.Context, clientID, serverID string
 	if !clientIDRe.MatchString(clientID) || serverID == "" {
 		return "", errors.New("keycloak admin: client ID hoặc server ID không hợp lệ")
 	}
-	// Token first: a token failure means nothing was sent, nothing to clean.
-	if _, err := c.accessToken(ctx); err != nil {
+	// Token first: without one nothing is sent, nothing to clean.
+	if _, err := tokenFrom(ctx); err != nil {
 		return "", err
 	}
 	status, hdr, _, err := c.adminDo(ctx, http.MethodPost, "/clients", c.nodeClientRep(clientID, serverID))
 	if err != nil {
+		if IsAuthError(err) {
+			// Keycloak refused the token or the admin's permissions before
+			// creating anything.
+			return "", err
+		}
 		return "", c.cleanupManaged(ctx, clientID, serverID, err)
 	}
 	switch {
@@ -466,8 +352,9 @@ func (c *Client) CreateNodeClient(ctx context.Context, clientID, serverID string
 }
 
 // cleanupManaged removes clientID if it carries serverID's marker, on a
-// detached context, and returns cause (wrapping ErrOrphanedClient if the
-// removal itself failed).
+// context detached from cancellation but carrying the same admin token (the
+// token of this request, never another), and returns cause (wrapping
+// ErrOrphanedClient if the removal itself failed).
 func (c *Client) cleanupManaged(ctx context.Context, clientID, serverID string, cause error) error {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
@@ -617,6 +504,19 @@ func (c *Client) IsManagedNodeClient(ctx context.Context, clientID, serverID str
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// ReadNodeClientSecret returns the current secret of client clientID, only
+// if the client carries ManagedAttribute == serverID (same rule as
+// RotateNodeClientSecret); otherwise it returns ErrNotManaged. Nothing
+// changes in Keycloak (GET only): the node keeps working with this secret.
+// The secret is returned to the caller only, never logged or put in an error.
+func (c *Client) ReadNodeClientSecret(ctx context.Context, clientID, serverID string) (string, error) {
+	rep, err := c.managedClient(ctx, clientID, serverID)
+	if err != nil {
+		return "", err
+	}
+	return c.clientSecret(ctx, rep.ID)
 }
 
 // RotateNodeClientSecret generates a new secret for client clientID and

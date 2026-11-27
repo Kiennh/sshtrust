@@ -1,7 +1,6 @@
 package keycloakadmin_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -13,8 +12,8 @@ import (
 func TestRotateNodeClientSecretOnlyManaged(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newClient(t, kc, kctest.ProvisionerKey)
-	ctx := context.Background()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
 	hand := kc.Add("hand-made", nil)
 	other := kc.Add("other-server", map[string]string{keycloakadmin.ManagedAttribute: "srv2"})
 	old, err := c.CreateNodeClient(ctx, "mine", "srv1")
@@ -61,8 +60,8 @@ func TestRotateNodeClientSecretOnlyManaged(t *testing.T) {
 func TestRotateNodeClientSecretErrors(t *testing.T) {
 	kc := kctest.New()
 	defer kc.Close()
-	c := newClient(t, kc, kctest.ProvisionerKey)
-	ctx := context.Background()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
 	if _, err := c.CreateNodeClient(ctx, "mine", "srv1"); err != nil {
 		t.Fatal(err)
 	}
@@ -82,5 +81,33 @@ func TestRotateNodeClientSecretErrors(t *testing.T) {
 	s, err := c.RotateNodeClientSecret(ctx, "mine", "srv1")
 	if err == nil || s != "" || strings.Contains(err.Error(), "secret\x01value") {
 		t.Errorf("invalid secret accepted: %q %v", s, err)
+	}
+}
+
+// ReadNodeClientSecret reads (never rotates) and only managed clients.
+func TestReadNodeClientSecretOnlyManaged(t *testing.T) {
+	kc := kctest.New()
+	defer kc.Close()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
+	kc.Add("hand-made", nil)
+	kc.Add("other-server", map[string]string{keycloakadmin.ManagedAttribute: "srv2"})
+	secret, err := c.CreateNodeClient(ctx, "mine", "srv1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range []string{"hand-made", "other-server", "absent"} {
+		if s, err := c.ReadNodeClientSecret(ctx, client, "srv1"); !errors.Is(err, keycloakadmin.ErrNotManaged) || s != "" {
+			t.Errorf("%s: %q %v", client, s, err)
+		}
+	}
+	reads := kc.SecretCalls
+	got, err := c.ReadNodeClientSecret(ctx, "mine", "srv1")
+	if err != nil || got != secret || kc.RotateCalls != 0 || kc.SecretCalls != reads+1 || kc.ByClientID("mine").Secret != secret {
+		t.Fatalf("read: %q %v, rotations %d", got, err, kc.RotateCalls)
+	}
+	kc.Set(func(f *kctest.Fake) { f.FailSecret = true })
+	if _, err := c.ReadNodeClientSecret(ctx, "mine", "srv1"); err == nil {
+		t.Error("read failure must be an error")
 	}
 }

@@ -12,8 +12,11 @@ import (
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
-// NodeClientProvisioner is satisfied by *keycloakadmin.Client.
-type NodeClientProvisioner interface {
+// NodeClientManager is satisfied by *keycloakadmin.Client. Every method
+// acts with the admin token carried by ctx (keycloakadmin.WithToken, set by
+// s.admin from the request); s.auth/s.admin guarantee it is the token of
+// the admin making the request.
+type NodeClientManager interface {
 	// CreateNodeClient returns the new client's secret, or
 	// keycloakadmin.ErrClientExists without touching an existing client.
 	CreateNodeClient(ctx context.Context, clientID, serverID string) (string, error)
@@ -23,6 +26,10 @@ type NodeClientProvisioner interface {
 	// IsManagedNodeClient reports whether the client exists and is marked as
 	// created for serverID (RotateNodeClientSecret would act on it).
 	IsManagedNodeClient(ctx context.Context, clientID, serverID string) (bool, error)
+	// ReadNodeClientSecret returns the client's current secret (read only),
+	// only if the client is marked as created for serverID; otherwise
+	// keycloakadmin.ErrNotManaged.
+	ReadNodeClientSecret(ctx context.Context, clientID, serverID string) (string, error)
 	// RotateNodeClientSecret regenerates the client's secret and returns it,
 	// only if the client is marked as created for serverID; otherwise
 	// keycloakadmin.ErrNotManaged and nothing changes.
@@ -38,6 +45,7 @@ func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
 		PublicURL:              s.NodeInstall.PublicURL,
 		InstallSessions:        s.installSessionsEnabled(),
 		UserDirectory:          s.Directory != nil,
+		ReauthMaxAgeSeconds:    int(s.reauthMaxAge() / time.Second),
 	})
 }
 
@@ -47,7 +55,7 @@ func (s *Server) checkProvisionRequest(req *api.ServerRequest) error {
 		return nil
 	}
 	if s.NodeClients == nil {
-		return bad("CA chưa bật tính năng tự tạo Keycloak client cho node (keycloak.provisioner); bỏ provision_node_client và tạo client thủ công")
+		return bad("CA chưa bật tính năng tự tạo Keycloak client cho node (keycloak.admin_api); bỏ provision_node_client và tạo client thủ công")
 	}
 	if req.NodeClient == "" {
 		return bad("provision_node_client cần node_client: client ID sẽ được tạo trên Keycloak")
@@ -90,7 +98,8 @@ func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv 
 	}
 	exists := errors.Is(err, keycloakadmin.ErrClientExists)
 	orphaned := errors.Is(err, keycloakadmin.ErrOrphanedClient)
-	if !exists {
+	authErr := keycloakadmin.IsAuthError(err) && !orphaned
+	if !exists && !authErr {
 		s.Log.Error("keycloak: create node client failed", "node_client", sv.NodeClient, "server", sv.Name,
 			"orphaned_client", orphaned, "err", err)
 	}
@@ -108,9 +117,14 @@ func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv 
 		ev.Detail["rollback_failed"] = true
 	}
 	s.auditMutationError(r, ev, err)
-	var msg string
+	var msg, errCode string
 	code := http.StatusBadGateway
+	if c, ec, m, ok := keycloakAuthResponse(err, roleManageClients); ok && !orphaned {
+		s.Log.Warn("keycloak: create node client refused for this admin", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		code, errCode, msg = c, ec, m
+	}
 	switch {
+	case msg != "":
 	case exists:
 		code = http.StatusConflict
 		msg = "Keycloak đã có client " + sv.NodeClient + "; SSHTrust không dùng lại client có sẵn — chọn node_client khác, hoặc bỏ provision_node_client để gắn client đã có"
@@ -128,12 +142,15 @@ func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv 
 	} else {
 		msg += "; server chưa được tạo"
 	}
-	writeErr(w, code, msg)
+	writeErrCode(w, code, errCode, msg)
 	return "", false
 }
 
 // removeNodeClient deletes the Keycloak client provisioned for a deleted
-// server, best-effort: the server deletion stands whatever happens here.
+// server, best-effort: the server deletion (and certificate revocation)
+// stands whatever happens here, including Keycloak refusing the admin's
+// token (403/401): revocation must never depend on Keycloak permissions.
+// The note then tells the admin to remove the client by hand.
 func (s *Server) removeNodeClient(r *http.Request, sv *registry.Server) (removed bool, note string) {
 	if sv.NodeClient == "" || s.NodeClients == nil {
 		return false, ""
@@ -142,6 +159,12 @@ func (s *Server) removeNodeClient(r *http.Request, sv *registry.Server) (removed
 	defer cancel()
 	out, err := s.NodeClients.DeleteNodeClient(ctx, sv.NodeClient, sv.ID)
 	switch {
+	case errors.Is(err, keycloakadmin.ErrForbidden):
+		s.Log.Warn("keycloak: delete node client refused for this admin", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		return false, "Keycloak từ chối xóa client: tài khoản admin thiếu role realm-management/" + roleManageClients + "; client vẫn còn, hãy xóa thủ công trên Keycloak"
+	case errors.Is(err, keycloakadmin.ErrUnauthorized):
+		s.Log.Warn("keycloak: delete node client: admin token not accepted", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		return false, "Keycloak không chấp nhận token đăng nhập của bạn nên client chưa bị xóa; hãy xóa thủ công trên Keycloak"
 	case err != nil:
 		s.Log.Warn("keycloak: delete node client failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
 		return false, "không xóa được Keycloak client (lỗi Keycloak); hãy xóa thủ công nếu không còn dùng"

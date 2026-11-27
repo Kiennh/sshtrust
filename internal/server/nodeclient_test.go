@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,18 +24,16 @@ type provFixture struct {
 }
 
 // newProvFixture is newAccessFixture with node client provisioning against
-// a fake Keycloak, and the server log captured.
+// a fake Keycloak (keycloak.admin_api), and the server log captured. The
+// fake accepts the raw token "admin" (the admin's own access token) with
+// every realm-management role.
 func newProvFixture(t *testing.T) *provFixture {
 	t.Helper()
 	f := newAccessFixture(t)
 	kc := kctest.New()
 	t.Cleanup(kc.Close)
-	p := filepath.Join(t.TempDir(), "provisioner-secret")
-	if err := os.WriteFile(p, []byte(kctest.ProvisionerKey), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, err := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(),
-		ClientID: kctest.ProvisionerID, ClientSecretFile: p, Audience: "sshtrust-ca"})
+	kc.Allow("admin", kctest.AllRoles)
+	c, err := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), Audience: "sshtrust-ca"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +56,7 @@ func (f *provFixture) assertNoSecret(t *testing.T, secret string) {
 		return
 	}
 	if strings.Contains(f.log.String(), secret) {
-		t.Error("node client secret found in server log")
+		t.Error("secret found in server log")
 	}
 	evs, err := f.store.QueryAudit(context.Background(), registry.AuditFilter{Limit: 1000})
 	if err != nil {
@@ -87,11 +83,11 @@ func (f *provFixture) serverCount(t *testing.T) int {
 func TestFeaturesEndpoint(t *testing.T) {
 	off := newAccessFixture(t)
 	if got := decode[api.FeaturesResponse](t, off.mustDo(t, http.StatusOK, "GET", "/v1/admin/features", "admin", nil)); got.NodeClientProvisioning {
-		t.Error("feature must be off without provisioner")
+		t.Error("feature must be off without keycloak.admin_api")
 	}
 	on := newProvFixture(t)
 	if got := decode[api.FeaturesResponse](t, on.mustDo(t, http.StatusOK, "GET", "/v1/admin/features", "admin", nil)); !got.NodeClientProvisioning {
-		t.Error("feature must be on with provisioner")
+		t.Error("feature must be on with keycloak.admin_api")
 	}
 	// public_url: absent while node install is off, the configured value when on.
 	if raw := off.mustDo(t, http.StatusOK, "GET", "/v1/admin/features", "admin", nil).Body.String(); strings.Contains(raw, "public_url") {
@@ -144,7 +140,7 @@ func TestProvisionNodeClientCreate(t *testing.T) {
 func TestProvisionNodeClientRejected(t *testing.T) {
 	off := newAccessFixture(t)
 	rec := off.mustDo(t, http.StatusBadRequest, "POST", "/v1/admin/servers", "admin", provReq("db1", "sshtrust-node-db1"))
-	if !strings.Contains(rec.Body.String(), "keycloak.provisioner") {
+	if !strings.Contains(rec.Body.String(), "keycloak.admin_api") {
 		t.Errorf("message: %s", rec.Body)
 	}
 	if n := len(mustList(t, off.store)); n != 0 {
@@ -186,7 +182,6 @@ func TestProvisionNodeClientRollback(t *testing.T) {
 	}{
 		{"create fails", func(k *kctest.Fake) { k.FailCreate = true }},
 		{"secret fetch fails", func(k *kctest.Fake) { k.FailSecret = true }},
-		{"token fails", func(k *kctest.Fake) { k.FailToken = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProvFixture(t)
@@ -206,7 +201,7 @@ func TestProvisionNodeClientRollback(t *testing.T) {
 				t.Errorf("audit = %+v", evs)
 			}
 			// The name and node_client are free again.
-			f.kc.Set(func(k *kctest.Fake) { k.FailCreate, k.FailSecret, k.FailToken = false, false, false })
+			f.kc.Set(func(k *kctest.Fake) { k.FailCreate, k.FailSecret = false, false })
 			resp := decode[api.ServerCreateResponse](t, f.mustDo(t, http.StatusCreated, "POST", "/v1/admin/servers", "admin", provReq("db1", "sshtrust-node-db1")))
 			f.assertNoSecret(t, resp.NodeClientSecret)
 		})

@@ -1,0 +1,80 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
+	"github.com/evgcorp/sshtrust/internal/registry"
+)
+
+// adminRotateNodeClientSecret is
+// POST /v1/admin/servers/{id}/node-client/rotate-secret: regenerate the
+// secret of the server's Keycloak node client, only if SSHTrust created it
+// for this server (ManagedAttribute), with the admin's own token. A
+// dangerous operation (reauth.go). The new secret is returned once
+// (Cache-Control: no-store), never stored, logged or audited. The old secret
+// stops working at once (the node must be reconfigured), and unused install
+// sessions of the server are cancelled: they hold the old secret.
+func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id, ok := pathID(w, r, "server")
+	if !ok {
+		return
+	}
+	if s.NodeClients == nil {
+		writeErr(w, http.StatusConflict, "CA chưa bật keycloak.admin_api nên không xoay được client secret của node; hãy làm trên Keycloak")
+		return
+	}
+	sv, err := s.Store.GetServer(r.Context(), id)
+	if errors.Is(err, registry.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if sv.NodeClient == "" {
+		writeErr(w, http.StatusConflict, "server "+sv.Name+" chưa có node_client")
+		return
+	}
+	// Same rule as provisioning: never hand out a secret of a client an
+	// unpinned policy.hosts rule trusts.
+	if err := s.Policy.CheckProvisionableNodeClient(sv.NodeClient); err != nil {
+		writeErr(w, http.StatusConflict, "không xoay secret của client "+sv.NodeClient+": policy.hosts tin client này để cấp host certificate mà không ghim subject; ghim subject trong policy.hosts trước")
+		return
+	}
+	ev := registry.AuditEvent{Action: api.ActionNodeClientRotateSecret, TargetType: "server", TargetID: sv.ID,
+		Server: sv.Name, Detail: map[string]any{"node_client": sv.NodeClient}}
+	// Detached (same admin token): once Keycloak rotated, finish the
+	// bookkeeping even if the admin goes away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
+	defer cancel()
+	secret, err := s.NodeClients.RotateNodeClientSecret(ctx, sv.NodeClient, sv.ID)
+	if err != nil {
+		s.Log.Warn("keycloak: rotate node client secret failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		if errors.Is(err, keycloakadmin.ErrNotManaged) {
+			writeErr(w, http.StatusConflict, "Keycloak client "+sv.NodeClient+" không tồn tại hoặc không do SSHTrust tạo cho server này; CA chỉ xoay secret của client do CA tạo — hãy làm trên Keycloak")
+			return
+		}
+		s.auditMutationError(r, ev, err) // keycloakadmin errors never carry secrets or tokens
+		if s.writeKeycloakAuthErr(w, err, roleManageClients, "; secret chưa bị đổi") {
+			return
+		}
+		writeErr(w, http.StatusBadGateway, "không xoay được client secret trên Keycloak (xem log CA); secret có thể đã bị đổi hoặc chưa — hãy thử lại")
+		return
+	}
+	n, err := s.Store.CancelInstallSessions(ctx, sv.ID)
+	if err != nil {
+		// The sessions would install a dead secret: the node fails to
+		// authenticate, nothing worse. Report it.
+		s.Log.Error("cancel install sessions after rotation failed", "server", sv.Name, "err", err)
+		ev.Detail["cancel_install_sessions_failed"] = true
+	}
+	ev.Detail["cancelled_install_sessions"] = n
+	_ = s.audit(r, ev)
+	writeJSON(w, http.StatusOK, api.NodeClientSecretResponse{NodeClient: sv.NodeClient, NodeClientSecret: secret,
+		CancelledInstallSessions: n})
+}

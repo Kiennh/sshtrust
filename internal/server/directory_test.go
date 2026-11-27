@@ -5,8 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,8 +21,9 @@ type dirFixture struct {
 	log *bytes.Buffer
 }
 
-// newDirFixture is newAccessFixture with keycloak.directory against a fake
-// Keycloak holding kien, lan (enabled) and ghost (disabled).
+// newDirFixture is newAccessFixture with the user directory
+// (keycloak.admin_api) against a fake Keycloak holding kien, lan (enabled)
+// and ghost (disabled), accepting the admin's token "admin" with every role.
 func newDirFixture(t *testing.T, limits Limits) *dirFixture {
 	t.Helper()
 	f := newAccessFixture(t)
@@ -35,12 +34,8 @@ func newDirFixture(t *testing.T, limits Limits) *dirFixture {
 	kc.AddUser(kctest.User{Username: "kienghost", FirstName: "Kien", LastName: "Ghost", Enabled: false})
 	kc.AddUser(kctest.User{Username: "ghost", Enabled: false})
 	kc.AddUser(kctest.User{Username: "kien Space", FirstName: "Kien", Enabled: true}) // not a valid grant subject
-	p := filepath.Join(t.TempDir(), "directory-secret")
-	if err := os.WriteFile(p, []byte(kctest.DirectoryKey), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, err := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), TokenURL: kc.TokenURL(),
-		ClientID: kctest.DirectoryID, ClientSecretFile: p, Audience: "sshtrust-ca", Label: keycloakadmin.LabelDirectory})
+	kc.Allow("admin", kctest.AllRoles)
+	c, err := keycloakadmin.New(keycloakadmin.Config{Issuer: kc.Issuer(), Audience: "sshtrust-ca"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +60,7 @@ func (f *dirFixture) grantCount(t *testing.T) int {
 func TestFeaturesUserDirectory(t *testing.T) {
 	off := newAccessFixture(t)
 	if got := decode[api.FeaturesResponse](t, off.mustDo(t, http.StatusOK, "GET", "/v1/admin/features", "admin", nil)); got.UserDirectory {
-		t.Error("user_directory must be off without keycloak.directory")
+		t.Error("user_directory must be off without keycloak.admin_api")
 	}
 	if raw := off.mustDo(t, http.StatusOK, "GET", "/v1/admin/features", "admin", nil).Body.String(); !strings.Contains(raw, `"user_directory":false`) {
 		t.Errorf("user_directory must always be present: %s", raw)
@@ -130,7 +125,7 @@ func TestDirectoryUsersAccess(t *testing.T) {
 	}
 	off := newAccessFixture(t)
 	e := decode[api.ErrorResponse](t, off.mustDo(t, http.StatusConflict, "GET", "/v1/admin/directory/users?q=kien", "admin", nil))
-	if !strings.Contains(e.Error, "keycloak.directory") {
+	if !strings.Contains(e.Error, "keycloak.admin_api") {
 		t.Errorf("409 message %q", e.Error)
 	}
 	off.mustDo(t, http.StatusForbidden, "GET", "/v1/admin/directory/users?q=kien", "kien", nil)
@@ -143,16 +138,9 @@ func TestDirectoryUsersKeycloakError(t *testing.T) {
 	if b := rec.Body.String(); strings.Contains(b, "leaky-detail") || strings.Contains(b, "HTTP 500") {
 		t.Errorf("502 body leaks Keycloak details: %s", b)
 	}
-	for _, s := range []string{"leaky-detail", kctest.DirectoryKey, "fake-directory-token"} {
-		if strings.Contains(f.log.String(), s) {
-			t.Errorf("log contains %q", s)
-		}
+	if strings.Contains(f.log.String(), "leaky-detail") {
+		t.Errorf("log contains the Keycloak body")
 	}
-	// Token endpoint refusing the directory client (fresh fixture: no
-	// cached token): same answer.
-	g := newDirFixture(t, Limits{})
-	g.kc.Set(func(k *kctest.Fake) { k.FailToken = true })
-	g.mustDo(t, http.StatusBadGateway, "GET", "/v1/admin/directory/users?q=kien", "admin", nil)
 }
 
 func TestDirectoryUsersRateLimited(t *testing.T) {
@@ -219,15 +207,6 @@ func TestGrantUserMustExistInDirectory(t *testing.T) {
 	}
 	if n := f.grantCount(t); n != 1 {
 		t.Fatalf("grant created while Keycloak failed: %d", n)
-	}
-	// Directory credentials refused (fresh fixture, no cached token).
-	g2 := newDirFixture(t, Limits{})
-	sv2 := g2.createServer(t, sshd1)
-	g2.kc.Set(func(k *kctest.Fake) { k.FailToken = true })
-	g2.mustDo(t, http.StatusBadGateway, "POST", "/v1/admin/grants", "admin",
-		api.GrantRequest{ServerID: sv2.ID, Account: "deploy", SubjectType: "user", Subject: "kien"})
-	if n := g2.grantCount(t); n != 0 {
-		t.Fatalf("grant created while token endpoint failed: %d", n)
 	}
 
 	// Group grants never consult the directory (Keycloak still failing).

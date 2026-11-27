@@ -85,7 +85,7 @@ func TestEndToEnd(t *testing.T) {
 	srv := &server.Server{
 		Tokens: fakeTokens{
 			"user":  {Subject: "u1", PreferredUsername: "kien", Groups: []string{"/ssh/dev-team"}},
-			"admin": {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}},
+			"admin": {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}, AuthTime: time.Now().Unix()},
 		},
 		Issuer: ca.NewLocalIssuerFromSigners(userCA, hostCA), HostCA: hostCA.PublicKey(),
 		Store: registry.NewMemoryStore(), Policy: pol, AdminGroup: "/sshtrust/admins",

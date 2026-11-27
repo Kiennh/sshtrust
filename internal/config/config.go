@@ -27,23 +27,24 @@ type CA struct {
 	Keycloak struct {
 		Issuer   string `yaml:"issuer"`   // https://sso.evgcorp.net/realms/<company-realm>
 		Audience string `yaml:"audience"` // sshtrust-ca
-		// Provisioner: optional dedicated Keycloak client (service account
-		// with only realm-management/manage-clients) the CA uses to create
-		// and delete the clients of sshtrust-node. Both fields empty =
-		// feature off. The secret file is read on every token fetch.
-		Provisioner struct {
-			ClientID         string `yaml:"client_id"`
-			ClientSecretFile string `yaml:"client_secret_file"`
-		} `yaml:"provisioner"`
-		// Directory: optional dedicated Keycloak client (service account
-		// with only realm-management/view-users) the CA uses to search users
-		// for the admin portal and to refuse user grants to usernames that do
-		// not exist or are disabled. Both fields empty = feature off. Never
-		// the provisioner client: manage-clients is far broader.
-		Directory struct {
-			ClientID         string `yaml:"client_id"`
-			ClientSecretFile string `yaml:"client_secret_file"`
-		} `yaml:"directory"`
+		// AdminAPI: the CA calls the Keycloak Admin REST API with the access
+		// token of the admin making the request (no service account, no
+		// secret): to create/delete/rotate the Keycloak clients of
+		// sshtrust-node (admin needs realm-management/manage-clients) and to
+		// search/look up users for grants (view-users). Default false.
+		AdminAPI bool `yaml:"admin_api"`
+		// AdminPortalClient: clientId (azp) of the admin portal. When set,
+		// every /v1/admin/* request needs a token whose azp is this client or
+		// AdminElevatedClient (CLI tokens are refused). Required with
+		// admin_api.
+		AdminPortalClient string `yaml:"admin_portal_client"`
+		// AdminElevatedClient: clientId of the "elevated" admin client, whose
+		// short-lived tokens (obtained only through a fresh login) carry
+		// realm-management/manage-clients. When set, dangerous admin
+		// operations need azp == this client in addition to a recent
+		// auth_time. Required with admin_api; must differ from
+		// AdminPortalClient and keycloak.audience.
+		AdminElevatedClient string `yaml:"admin_elevated_client"`
 	} `yaml:"keycloak"`
 
 	Database struct {
@@ -69,6 +70,10 @@ type CA struct {
 
 	AdminGroup  string `yaml:"admin_group"`  // "/sshtrust/admins"
 	AutoApprove bool   `yaml:"auto_approve"` // dev only — no MDM, so prod uses admin approval
+	// AdminReauthMaxAge: dangerous admin operations (server.AdminReauthOps)
+	// need the admin's last login (auth_time) to be at most this old.
+	// Default DefaultAdminReauthMaxAge; MinAdminReauthMaxAge..MaxAdminReauthMaxAge.
+	AdminReauthMaxAge time.Duration `yaml:"admin_reauth_max_age"`
 
 	Audit struct {
 		// RetentionDays: audit_events older than this are deleted, of every
@@ -88,7 +93,7 @@ type CA struct {
 	// PublicURL: public base URL of the CA (https, no trailing '/'), e.g.
 	// "https://ca.evgcorp.net". It is embedded into the node install script
 	// served at GET /install.sh and in the one-time install URLs
-	// <public_url>/i/<token> (which also need keycloak.provisioner). Empty =
+	// <public_url>/i/<token> (which also need keycloak.admin_api). Empty =
 	// /install.sh, /i/* and /dl/* are disabled (404). http is accepted only
 	// for localhost/127.0.0.1 (dev).
 	PublicURL string `yaml:"public_url"`
@@ -152,6 +157,9 @@ func Load(path string) (*CA, error) {
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if err := rejectRemovedKeys(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if err := c.expandEnv(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -162,6 +170,9 @@ func Load(path string) (*CA, error) {
 		c.Signer.Type = "local"
 	}
 	c.Policy.Defaults()
+	if c.AdminReauthMaxAge == 0 {
+		c.AdminReauthMaxAge = DefaultAdminReauthMaxAge
+	}
 	if c.Keycloak.Issuer == "" || c.Keycloak.Audience == "" {
 		return nil, fmt.Errorf("keycloak.issuer and keycloak.audience are required")
 	}
@@ -191,10 +202,8 @@ func (c *CA) expandEnv() error {
 		{"tls.key", &c.TLS.Key},
 		{"keycloak.issuer", &c.Keycloak.Issuer},
 		{"keycloak.audience", &c.Keycloak.Audience},
-		{"keycloak.provisioner.client_id", &c.Keycloak.Provisioner.ClientID},
-		{"keycloak.provisioner.client_secret_file", &c.Keycloak.Provisioner.ClientSecretFile},
-		{"keycloak.directory.client_id", &c.Keycloak.Directory.ClientID},
-		{"keycloak.directory.client_secret_file", &c.Keycloak.Directory.ClientSecretFile},
+		{"keycloak.admin_portal_client", &c.Keycloak.AdminPortalClient},
+		{"keycloak.admin_elevated_client", &c.Keycloak.AdminElevatedClient},
 		{"database.dsn", &c.Database.DSN},
 		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
 		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
@@ -227,6 +236,12 @@ func (c *CA) AuditRetention() time.Duration {
 // Warnings lists risky but permitted settings; the CA logs them at startup.
 func (c *CA) Warnings() []string {
 	w := c.Policy.HostWarnings()
+	// With admin_api both are required (Validate); without it they are
+	// optional, kept for existing deployments.
+	if k := c.Keycloak; k.AdminPortalClient == "" || k.AdminElevatedClient == "" {
+		w = append(w, "keycloak.admin_portal_client/admin_elevated_client chưa đặt đủ: /v1/admin/* nhận token admin từ mọi client (kể cả CLI) "+
+			"và thao tác nguy hiểm chỉ cần đăng nhập gần đây, không cần token nâng quyền; nên đặt cả hai")
+	}
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.Keycloak.Issuer); err == nil && u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
 			w = append(w, "keycloak.issuer dùng http: script /install.sh sẽ cho node gửi client secret tới token URL không mã hóa — chỉ chấp nhận ở dev")
@@ -238,88 +253,66 @@ func (c *CA) Warnings() []string {
 	return w
 }
 
-// NodeClientProvisioning reports whether keycloak.provisioner is configured.
-func (c *CA) NodeClientProvisioning() bool {
-	return c.Keycloak.Provisioner.ClientID != "" || c.Keycloak.Provisioner.ClientSecretFile != ""
-}
+// removedKeycloakKeys were replaced by keycloak.admin_api: the CA no longer
+// holds a Keycloak service account of its own.
+var removedKeycloakKeys = []string{"provisioner", "directory"}
 
-// provisionerClientRe: Keycloak client ID of the provisioner.
-var provisionerClientRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-
-func (c *CA) validateProvisioner() error {
-	p := c.Keycloak.Provisioner
-	if !c.NodeClientProvisioning() {
+// rejectRemovedKeys refuses a config that still sets keycloak.provisioner or
+// keycloak.directory (even empty): yaml.Unmarshal ignores unknown keys, and
+// silently dropping them would turn the features off without notice.
+func rejectRemovedKeys(b []byte) error {
+	var probe struct {
+		Keycloak map[string]yaml.Node `yaml:"keycloak"`
+	}
+	if err := yaml.Unmarshal(b, &probe); err != nil {
+		return nil // shape errors are reported by the main parse
+	}
+	var found []string
+	for _, k := range removedKeycloakKeys {
+		if _, ok := probe.Keycloak[k]; ok {
+			found = append(found, "keycloak."+k)
+		}
+	}
+	if len(found) == 0 {
 		return nil
 	}
-	if p.ClientID == "" || p.ClientSecretFile == "" {
-		return fmt.Errorf("keycloak.provisioner: cần cả client_id và client_secret_file (hoặc bỏ cả hai để tắt tính năng tự tạo client cho node)")
-	}
-	if !provisionerClientRe.MatchString(p.ClientID) {
-		return fmt.Errorf("keycloak.provisioner.client_id %q không hợp lệ: cần khớp %s", p.ClientID, provisionerClientRe)
-	}
-	if p.ClientID == c.Keycloak.Audience {
-		return fmt.Errorf("keycloak.provisioner.client_id không được trùng keycloak.audience: dùng một client riêng chỉ có quyền manage-clients")
-	}
-	if !filepath.IsAbs(p.ClientSecretFile) || strings.ContainsAny(p.ClientSecretFile, "\x00\n\r") {
-		return fmt.Errorf("keycloak.provisioner.client_secret_file phải là đường dẫn tuyệt đối")
-	}
-	if _, err := keycloakadmin.AdminBaseURL(c.Keycloak.Issuer); err != nil {
-		return fmt.Errorf("keycloak.issuer %q (bắt buộc hợp lệ khi bật keycloak.provisioner): %w", c.Keycloak.Issuer, err)
-	}
-	return nil
+	return fmt.Errorf("%s không còn được hỗ trợ: CA không dùng service account riêng nữa mà gọi Keycloak Admin API bằng chính token của admin đang đăng nhập. "+
+		"Xóa %s khỏi file cấu hình, đặt keycloak.admin_api: true, rồi trên Keycloak cấp cho nhóm admin (admin_group) các role của client realm-management: "+
+		"manage-clients (tự tạo/xóa/xoay client node) và view-users (tra cứu người dùng); sau đó có thể xóa các client service account cũ (provisioner/directory) và file secret của chúng",
+		strings.Join(found, ", "), strings.Join(found, ", "))
 }
 
-// UserDirectory reports whether keycloak.directory is configured.
-func (c *CA) UserDirectory() bool {
-	return c.Keycloak.Directory.ClientID != "" || c.Keycloak.Directory.ClientSecretFile != ""
-}
+// adminClientRe: Keycloak clientId shape (same as node clients).
+var adminClientRe = regexp.MustCompile(keycloakadmin.ClientIDPattern)
 
-func (c *CA) validateDirectory() error {
-	d := c.Keycloak.Directory
-	if !c.UserDirectory() {
+func (c *CA) validateAdminAPI() error {
+	k := c.Keycloak
+	for _, f := range []struct{ name, v string }{
+		{"keycloak.admin_portal_client", k.AdminPortalClient},
+		{"keycloak.admin_elevated_client", k.AdminElevatedClient},
+	} {
+		if f.v == "" {
+			if k.AdminAPI {
+				return fmt.Errorf("%s bắt buộc khi bật keycloak.admin_api: token thường của admin portal không được mang quyền manage-clients; "+
+					"đặt admin_portal_client = client của admin portal và admin_elevated_client = client nâng quyền (chỉ lấy token qua đăng nhập lại)", f.name)
+			}
+			continue
+		}
+		if !adminClientRe.MatchString(f.v) {
+			return fmt.Errorf("%s %q không hợp lệ: cần khớp %s", f.name, f.v, adminClientRe)
+		}
+		if f.v == k.Audience {
+			return fmt.Errorf("%s không được trùng keycloak.audience (%s)", f.name, k.Audience)
+		}
+	}
+	if k.AdminPortalClient != "" && k.AdminPortalClient == k.AdminElevatedClient {
+		return fmt.Errorf("keycloak.admin_portal_client và keycloak.admin_elevated_client phải là hai client khác nhau: quyền manage-clients chỉ được nằm trong token của client nâng quyền")
+	}
+	if !k.AdminAPI {
 		return nil
 	}
-	if d.ClientID == "" || d.ClientSecretFile == "" {
-		return fmt.Errorf("keycloak.directory: cần cả client_id và client_secret_file (hoặc bỏ cả hai để tắt thư mục người dùng)")
-	}
-	if !provisionerClientRe.MatchString(d.ClientID) {
-		return fmt.Errorf("keycloak.directory.client_id %q không hợp lệ: cần khớp %s", d.ClientID, provisionerClientRe)
-	}
-	if d.ClientID == c.Keycloak.Audience {
-		return fmt.Errorf("keycloak.directory.client_id không được trùng keycloak.audience: dùng một client riêng chỉ có quyền view-users")
-	}
-	if d.ClientID == c.Keycloak.Provisioner.ClientID {
-		return fmt.Errorf("keycloak.directory.client_id không được trùng keycloak.provisioner.client_id: provisioner có quyền manage-clients, quá rộng cho việc tra cứu người dùng; dùng một client riêng chỉ có quyền view-users")
-	}
-	if !filepath.IsAbs(d.ClientSecretFile) || strings.ContainsAny(d.ClientSecretFile, "\x00\n\r") {
-		return fmt.Errorf("keycloak.directory.client_secret_file phải là đường dẫn tuyệt đối")
-	}
-	// Lexical check (L-2); symlinks/hard links are caught at startup by
-	// CheckSecretFilesDistinct.
-	if p := c.Keycloak.Provisioner.ClientSecretFile; p != "" && filepath.Clean(d.ClientSecretFile) == filepath.Clean(p) {
-		return fmt.Errorf("keycloak.directory.client_secret_file không được trùng file secret của keycloak.provisioner")
-	}
-	if _, err := keycloakadmin.AdminBaseURL(c.Keycloak.Issuer); err != nil {
-		return fmt.Errorf("keycloak.issuer %q (bắt buộc hợp lệ khi bật keycloak.directory): %w", c.Keycloak.Issuer, err)
-	}
-	return nil
-}
-
-// CheckSecretFilesDistinct fails if keycloak.directory and
-// keycloak.provisioner point at the same secret file through symlinks, hard
-// links or path tricks that validateDirectory cannot see (L-2). Missing
-// files are not an error here (the CA warns about them separately).
-func (c *CA) CheckSecretFilesDistinct() error {
-	if !c.UserDirectory() || !c.NodeClientProvisioning() {
-		return nil
-	}
-	a, errA := os.Stat(c.Keycloak.Directory.ClientSecretFile)
-	b, errB := os.Stat(c.Keycloak.Provisioner.ClientSecretFile)
-	if errA != nil || errB != nil {
-		return nil
-	}
-	if os.SameFile(a, b) {
-		return fmt.Errorf("keycloak.directory.client_secret_file và keycloak.provisioner.client_secret_file là cùng một file: hai client phải có secret riêng (directory chỉ view-users, provisioner có manage-clients)")
+	if _, err := keycloakadmin.AdminBaseURL(k.Issuer); err != nil {
+		return fmt.Errorf("keycloak.issuer %q (bắt buộc hợp lệ khi bật keycloak.admin_api): %w", k.Issuer, err)
 	}
 	return nil
 }
@@ -368,6 +361,13 @@ func (c *CA) LogWarnings(log *slog.Logger) {
 	}
 }
 
+// admin_reauth_max_age bounds and default.
+const (
+	DefaultAdminReauthMaxAge = 5 * time.Minute
+	MinAdminReauthMaxAge     = time.Minute
+	MaxAdminReauthMaxAge     = time.Hour
+)
+
 const (
 	// MinAuditRetentionDays: issued certs must outlive their validity (host
 	// certs: up to policy.MaxHostTTL = 90 days) so incidents can be traced.
@@ -388,11 +388,12 @@ func (c *CA) Validate() error {
 	if err := c.Policy.Validate(); err != nil {
 		return err
 	}
-	if err := c.validateProvisioner(); err != nil {
+	if err := c.validateAdminAPI(); err != nil {
 		return err
 	}
-	if err := c.validateDirectory(); err != nil {
-		return err
+	if d := c.AdminReauthMaxAge; d < MinAdminReauthMaxAge || d > MaxAdminReauthMaxAge {
+		return fmt.Errorf("admin_reauth_max_age phải trong khoảng %s..%s (mặc định %s), nhận %s",
+			MinAdminReauthMaxAge, MaxAdminReauthMaxAge, DefaultAdminReauthMaxAge, d)
 	}
 	if !c.Seed.Enabled && (len(c.Seed.Servers) > 0 || len(c.Seed.Grants) > 0) {
 		return fmt.Errorf("seed: có servers/grants nhưng thiếu seed.enabled: true — seed chỉ dành cho dev; xóa mục seed hoặc bật rõ ràng")

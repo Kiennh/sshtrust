@@ -1,8 +1,10 @@
-// Package kctest is an in-memory fake of the Keycloak token endpoint and the
-// client and user parts of the Admin REST API, for tests only.
+// Package kctest is an in-memory fake of the client and user parts of the
+// Keycloak Admin REST API, for tests only.
 //
-// Least privilege is modelled: the provisioner token only works on /clients
-// and the directory token only on GET /users (403 otherwise).
+// Callers are admins presenting their own access token: a token registered
+// with Allow gets the realm-management roles given there (manage-clients
+// for /clients, view-users for GET /users; 403 otherwise); any other token
+// gets 401. Every Authorization header received is recorded in Seen.
 package kctest
 
 import (
@@ -17,15 +19,16 @@ import (
 	"sync"
 )
 
-const (
-	Realm          = "corp"
-	ProvisionerID  = "sshtrust-provisioner"
-	ProvisionerKey = "provisioner-secret-value"
-	DirectoryID    = "sshtrust-directory"
-	DirectoryKey   = "directory-secret-value"
-	adminToken     = "fake-admin-token"
-	directoryToken = "fake-directory-token"
-)
+const Realm = "corp"
+
+// Roles are the realm-management roles of a token.
+type Roles struct {
+	ManageClients bool
+	ViewUsers     bool
+}
+
+// AllRoles: manage-clients and view-users.
+var AllRoles = Roles{ManageClients: true, ViewUsers: true}
 
 // User is a stored user (subset of UserRepresentation).
 type User struct {
@@ -61,10 +64,14 @@ type Client struct {
 type Fake struct {
 	*httptest.Server
 
-	mu         sync.Mutex
+	mu sync.Mutex
+	// Tokens: admin access tokens Keycloak accepts, with their roles.
+	Tokens map[string]Roles
+	// Seen: the bearer token of every admin API request, in order.
+	Seen []string
+	// Reject401, if set, answers every request with 401 (token revoked).
+	Reject401  bool
 	Clients    map[string]*Client // by internal ID
-	TokenCalls int
-	FailToken  bool
 	FailCreate bool
 	FailSecret bool
 	FailFind   bool
@@ -97,7 +104,7 @@ type Fake struct {
 }
 
 func New() *Fake {
-	f := &Fake{Clients: map[string]*Client{}}
+	f := &Fake{Clients: map[string]*Client{}, Tokens: map[string]Roles{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
 }
@@ -105,8 +112,26 @@ func New() *Fake {
 // Issuer is the realm issuer URL of the fake.
 func (f *Fake) Issuer() string { return f.URL + "/realms/" + Realm }
 
-// TokenURL is the token endpoint of the fake.
-func (f *Fake) TokenURL() string { return f.Issuer() + "/protocol/openid-connect/token" }
+// Allow makes Keycloak accept token with roles.
+func (f *Fake) Allow(token string, roles Roles) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Tokens[token] = roles
+}
+
+// SeenTokens returns a copy of Seen.
+func (f *Fake) SeenTokens() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Seen)
+}
+
+// Requests returns how many admin API requests were received.
+func (f *Fake) Requests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.Seen)
+}
 
 // Add stores a client as if created by hand (attrs may be nil).
 func (f *Fake) Add(clientID string, attrs map[string]string) *Client {
@@ -154,32 +179,17 @@ func randHex(n int) string {
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.URL.Path == "/realms/"+Realm+"/protocol/openid-connect/token" && r.Method == http.MethodPost {
-		f.TokenCalls++
-		_ = r.ParseForm()
-		id, secret := r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
-		tok := ""
-		switch {
-		case id == ProvisionerID && secret == ProvisionerKey:
-			tok = adminToken
-		case id == DirectoryID && secret == DirectoryKey:
-			tok = directoryToken
-		}
-		if f.FailToken || r.PostForm.Get("grant_type") != "client_credentials" || tok == "" {
-			http.Error(w, `{"error":"unauthorized_client"}`, http.StatusUnauthorized)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"access_token": tok, "token_type": "Bearer", "expires_in": 300})
-		return
-	}
 	auth := r.Header.Get("Authorization")
-	if auth != "Bearer "+adminToken && auth != "Bearer "+directoryToken {
-		http.Error(w, "", http.StatusUnauthorized)
+	tok, ok := strings.CutPrefix(auth, "Bearer ")
+	f.Seen = append(f.Seen, tok)
+	roles, known := f.Tokens[tok]
+	if !ok || !known || f.Reject401 {
+		http.Error(w, `{"error":"HTTP 401 Unauthorized leaky-detail"}`, http.StatusUnauthorized)
 		return
 	}
 	if r.URL.Path == "/admin/realms/"+Realm+"/users" {
-		if auth != "Bearer "+directoryToken || r.Method != http.MethodGet {
-			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+		if !roles.ViewUsers || r.Method != http.MethodGet {
+			http.Error(w, `{"error":"unknown_error leaky-detail"}`, http.StatusForbidden)
 			return
 		}
 		f.serveUsers(w, r)
@@ -190,8 +200,8 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if auth != "Bearer "+adminToken {
-		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+	if !roles.ManageClients {
+		http.Error(w, `{"error":"unknown_error leaky-detail"}`, http.StatusForbidden)
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, base)

@@ -75,6 +75,20 @@ func (m *MemoryStore) SetDeviceStatus(_ context.Context, id string, s DeviceStat
 	return nil
 }
 
+func (m *MemoryStore) TransitionDeviceStatus(_ context.Context, id string, from, to DeviceStatus) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.devices[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if d.Status != from {
+		return ErrWrongStatus
+	}
+	d.Status = to
+	return nil
+}
+
 func (m *MemoryStore) TouchDevice(_ context.Context, id string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -83,7 +83,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Tokens: fakeTokens{
 			"user":    {Subject: "u1", PreferredUsername: "kien"},
 			"other":   {Subject: "u2", PreferredUsername: "an"},
-			"admin":   {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}},
+			"admin":   {Subject: "a1", PreferredUsername: "admin", Groups: []string{"/sshtrust/admins"}, AuthTime: time.Now().Unix()},
 			"nogrant": {Subject: "u3", PreferredUsername: "zed"},
 		},
 		Issuer: ca.NewLocalIssuerFromSigners(userCA, hostCA), HostCA: hostCA.PublicKey(),

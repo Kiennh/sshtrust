@@ -27,8 +27,9 @@ import (
 //
 // The one-time install session (POST /v1/admin/servers/{id}/install-sessions,
 // GET /i/{token}, see installsession.go) serves the same template with the
-// node client ID, server name and a freshly rotated secret embedded; it also
-// needs PublicURL and keycloak.provisioner (Server.NodeClients).
+// node client ID, server name and the client's current secret (read with
+// the admin's token when the session was created, never rotated) embedded;
+// it also needs PublicURL and keycloak.admin_api (Server.NodeClients).
 type NodeInstall struct {
 	PublicURL string // e.g. https://ca.evgcorp.net (no trailing '/')
 	TokenURL  string // <keycloak.issuer>/protocol/openid-connect/token

@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -118,6 +119,89 @@ func TestStoreInstallSessionConsumeOnce(t *testing.T) {
 			wg.Wait()
 			if wins.Load() != 1 {
 				t.Fatalf("%d consumers won", wins.Load())
+			}
+		})
+	}
+}
+
+// The sealed secret is returned by the consume that clears it, exactly once,
+// and expired sessions lose theirs.
+func TestStoreInstallSessionCiphertext(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			a := mustServer(t, s, 520, "e1", "node-e")
+			b := mustServer(t, s, 521, "e2", "node-f")
+			ct := bytes.Repeat([]byte{0xa5}, 64)
+			sa := newSession(620, a.ID, "ct-a", t0, 15*time.Minute)
+			sa.SecretCiphertext = bytes.Clone(ct)
+			if _, err := s.CreateInstallSession(ctx, sa); err != nil {
+				t.Fatal(err)
+			}
+			sa.SecretCiphertext[0] = 0 // the store keeps its own copy
+			got, err := s.ConsumeInstallSession(ctx, tokHash("ct-a"), "198.51.100.9", t0.Add(time.Minute))
+			if err != nil || !bytes.Equal(got.SecretCiphertext, ct) {
+				t.Fatalf("consume: %x %v", got.SecretCiphertext, err)
+			}
+			if _, err := s.ConsumeInstallSession(ctx, tokHash("ct-a"), "", t0.Add(time.Minute)); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("replay: %v", err)
+			}
+			if m, ok := s.(*MemoryStore); ok {
+				for _, o := range m.InstallSessions() {
+					if o.SecretCiphertext != nil {
+						t.Fatalf("consumed session keeps its ciphertext: %+v", o)
+					}
+				}
+			}
+			// Expired sessions: ciphertext cleared, row kept until purge.
+			sb := newSession(621, b.ID, "ct-b", t0, 15*time.Minute)
+			sb.SecretCiphertext = bytes.Clone(ct)
+			if _, err := s.CreateInstallSession(ctx, sb); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := s.ClearExpiredInstallSecrets(ctx, t0.Add(14*time.Minute)); err != nil || n != 0 {
+				t.Fatalf("clear before expiry: %d %v", n, err)
+			}
+			if n, err := s.ClearExpiredInstallSecrets(ctx, t0.Add(15*time.Minute)); err != nil || n != 1 {
+				t.Fatalf("clear at expiry: %d %v", n, err)
+			}
+			if m, ok := s.(*MemoryStore); ok {
+				for _, o := range m.InstallSessions() {
+					if o.SecretCiphertext != nil {
+						t.Fatalf("expired session keeps its ciphertext: %+v", o)
+					}
+				}
+			}
+		})
+	}
+}
+
+// CancelInstallSessions drops the unconsumed sessions of one server only.
+func TestStoreCancelInstallSessions(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			a := mustServer(t, s, 530, "g1", "node-g")
+			b := mustServer(t, s, 531, "g2", "node-h")
+			for i, sess := range []*InstallSession{newSession(630, a.ID, "cx-a1", t0, time.Hour), newSession(631, b.ID, "cx-b", t0, time.Hour)} {
+				if _, err := s.CreateInstallSession(ctx, sess); err != nil {
+					t.Fatal(i, err)
+				}
+			}
+			if _, err := s.ConsumeInstallSession(ctx, tokHash("cx-a1"), "", t0.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CreateInstallSession(ctx, newSession(632, a.ID, "cx-a2", t0, time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := s.CancelInstallSessions(ctx, a.ID); err != nil || n != 1 {
+				t.Fatalf("cancel: %d %v", n, err)
+			}
+			if _, err := s.ConsumeInstallSession(ctx, tokHash("cx-a2"), "", t0.Add(time.Minute)); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("cancelled session consumed: %v", err)
+			}
+			if _, err := s.ConsumeInstallSession(ctx, tokHash("cx-b"), "", t0.Add(time.Minute)); err != nil {
+				t.Fatalf("other server's session: %v", err)
 			}
 		})
 	}

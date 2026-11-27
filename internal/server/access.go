@@ -123,6 +123,10 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 	// The response may carry a one-time secret; no cache may keep it. Set
 	// before any write so error responses carry it too.
 	w.Header().Set("Cache-Control", "no-store")
+	// Minting a node credential is dangerous (reauth.go): before any write.
+	if req.ProvisionNodeClient && !s.requireRecentLogin(w, r, opProvisionNodeClient) {
+		return
+	}
 	sv.ID = registry.NewID()
 	sv.CreatedAt, sv.UpdatedAt = s.Now(), s.Now()
 	if err := s.Store.CreateServer(r.Context(), sv); err != nil {
@@ -209,6 +213,15 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 		// The name is part of every principal; renaming would silently
 		// orphan the principals files on nodes. Delete and recreate instead.
 		writeErr(w, http.StatusBadRequest, "không được đổi name của server (name nằm trong principal); hãy xóa và tạo lại")
+		return
+	}
+	// Changing node_client decides which node gets this server's principals
+	// (and may delete the old Keycloak client); changing env changes the
+	// policy (MFA, hardware keys) of every account: dangerous (reauth.go).
+	if upd.NodeClient != cur.NodeClient && !s.requireRecentLogin(w, r, opChangeNodeClient) {
+		return
+	}
+	if upd.Env != cur.Env && !s.requireRecentLogin(w, r, opChangeServerEnv) {
 		return
 	}
 	upd.ID, upd.CreatedAt, upd.UpdatedAt = cur.ID, cur.CreatedAt, s.Now()
@@ -388,7 +401,8 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// User grants only to users that exist and are enabled in Keycloak (when
-	// keycloak.directory is on). Group grants and seed grants are unchanged.
+	// keycloak.admin_api is on; looked up with the admin's own token). Group
+	// grants and seed grants are unchanged.
 	if req.SubjectType == api.SubjectUser && !s.checkGrantUser(w, r, req.Subject) {
 		return
 	}

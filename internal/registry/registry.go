@@ -109,6 +109,9 @@ type HostCert struct {
 var (
 	ErrNotFound = errors.New("registry: not found")
 	ErrExists   = errors.New("registry: already exists")
+	// ErrWrongStatus: TransitionDeviceStatus found the device in another
+	// status than expected; nothing changed.
+	ErrWrongStatus = errors.New("registry: device not in the expected status")
 )
 
 // Store is the persistence interface of the CA. Implementations must be safe
@@ -126,6 +129,11 @@ type DeviceStore interface {
 	GetDevice(ctx context.Context, id string) (*Device, error)
 	ListDevices(ctx context.Context, ownerSub string) ([]*Device, error) // ownerSub "" = all
 	SetDeviceStatus(ctx context.Context, id string, s DeviceStatus) error
+	// TransitionDeviceStatus atomically sets the status of device id to to
+	// only if it is currently from: ErrNotFound if there is no such device,
+	// ErrWrongStatus (nothing changed) if its status is not from. A
+	// concurrent revocation can therefore never be undone by an approval.
+	TransitionDeviceStatus(ctx context.Context, id string, from, to DeviceStatus) error
 	TouchDevice(ctx context.Context, id string, at time.Time) error
 
 	RecordCert(ctx context.Context, c *IssuedCert) error

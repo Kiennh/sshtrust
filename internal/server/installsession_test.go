@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -93,11 +92,23 @@ func TestInstallSessionCreate(t *testing.T) {
 		t.Fatalf("audit = %+v", evs)
 	}
 	f.assertNoSecret(t, tok)
-	if b, _ := json.Marshal(f.store.InstallSessions()); strings.Contains(string(b), tok) {
-		t.Error("token stored in clear")
+	// The current secret was READ (GET client-secret, never POST), with the
+	// admin's token: the node keeps its secret. It is stored only sealed:
+	// neither it nor the token is in the store in clear.
+	secret := f.kc.ByClientID("sshtrust-node-db1").Secret
+	if f.kc.RotateCalls != 0 || f.kc.SecretCalls < 2 || secret != sv.NodeClientSecret {
+		t.Fatalf("rotations %d, secret reads %d, secret changed %v", f.kc.RotateCalls, f.kc.SecretCalls, secret != sv.NodeClientSecret)
 	}
-	if got := f.store.InstallSessions(); len(got) != 1 || string(got[0].TokenHash) != string(h[:]) {
+	if _, ok := evs[0].Detail["secret_rotated"]; ok {
+		t.Errorf("audit still mentions a rotation: %+v", evs[0].Detail)
+	}
+	f.assertNoSecret(t, secret)
+	f.assertStoreHasNoClear(t, tok, secret)
+	if got := f.store.InstallSessions(); len(got) != 1 || string(got[0].TokenHash) != string(h[:]) || len(got[0].SecretCiphertext) == 0 {
 		t.Errorf("stored sessions = %+v", got)
+	}
+	if seen := f.kc.SeenTokens(); len(seen) == 0 || seen[len(seen)-1] != "admin" {
+		t.Errorf("Keycloak calls not made with the admin's token: %v", seen)
 	}
 
 	// TTL bounds and strict body.
@@ -150,7 +161,7 @@ func TestInstallSessionCreateRejected(t *testing.T) {
 	plain := f.createServer(t, api.ServerRequest{Name: "web1", Hostname: "web1.evg.internal", Env: "dev"})
 	f.mustDo(t, http.StatusConflict, "POST", sessPath(plain.ID), "admin", nil)
 
-	// Client made by hand, or by SSHTrust for another server: never rotated.
+	// Client made by hand, or by SSHTrust for another server: secret never read.
 	f.kc.Add("sshtrust-node-hand", nil)
 	hand := f.createServer(t, api.ServerRequest{Name: "hand1", Hostname: "h.evg.internal", Env: "dev", NodeClient: "sshtrust-node-hand"})
 	f.mustDo(t, http.StatusConflict, "POST", sessPath(hand.ID), "admin", nil)
@@ -186,8 +197,8 @@ func TestInstallSessionCreateRejected(t *testing.T) {
 	if n := len(f.store.InstallSessions()); n != 0 {
 		t.Fatalf("%d sessions created on rejected requests", n)
 	}
-	if f.kc.RotateCalls != 0 {
-		t.Fatalf("rotate called %d times", f.kc.RotateCalls)
+	if f.kc.RotateCalls != 0 || f.kc.SecretCalls != 1 { // 1 = provisioning of db1
+		t.Fatalf("rotate called %d times, secret read %d times", f.kc.RotateCalls, f.kc.SecretCalls)
 	}
 }
 
@@ -200,8 +211,8 @@ func TestInstallSessionConsume(t *testing.T) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
 	secret := f.kc.ByClientID("sshtrust-node-db1").Secret
-	if secret == sv.NodeClientSecret {
-		t.Fatal("secret was not rotated")
+	if secret != sv.NodeClientSecret {
+		t.Fatal("creating a session must not change the node's secret")
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
@@ -228,13 +239,13 @@ func TestInstallSessionConsume(t *testing.T) {
 		}
 	}
 	// Single use: the second fetch is the same 404 as an unknown token, and
-	// does not rotate again.
+	// never touches Keycloak.
 	again := do(t, f.h, "GET", "/i/"+tok, "", nil)
 	unknown := do(t, f.h, "GET", "/i/"+strings.Repeat("A", 43), "", nil)
 	if again.Code != http.StatusNotFound || again.Body.String() != unknown.Body.String() || unknown.Code != http.StatusNotFound {
 		t.Fatalf("second fetch %d %q; unknown %d %q", again.Code, again.Body, unknown.Code, unknown.Body)
 	}
-	if f.kc.RotateCalls != 1 || f.kc.ByClientID("sshtrust-node-db1").Secret != secret {
+	if f.kc.RotateCalls != 0 || f.kc.ByClientID("sshtrust-node-db1").Secret != secret {
 		t.Fatalf("rotations = %d", f.kc.RotateCalls)
 	}
 	evs, _ := f.store.QueryAudit(context.Background(), registry.AuditFilter{Actions: []string{api.ActionInstallSessionConsume}, Limit: 10})
@@ -264,11 +275,22 @@ func TestInstallSessionSupersedeAndExpiry(t *testing.T) {
 	if rec := do(t, f.h, "GET", "/i/"+second, "", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("expired session: %d", rec.Code)
 	}
-	if f.kc.RotateCalls != 0 {
-		t.Fatalf("rotated on a dead session")
+	// Superseded and expired sessions break nothing: no rotation ever, the
+	// node's secret is the one it was provisioned with.
+	if f.kc.RotateCalls != 0 || f.kc.ByClientID("sshtrust-node-db1").Secret != sv.NodeClientSecret {
+		t.Fatalf("rotations = %d", f.kc.RotateCalls)
 	}
-	// Sessions expired over 24h ago are purged when a new one is created.
+	// Expired sessions lose their sealed secret at the next creation, and
+	// sessions expired over 24h ago are purged.
+	f.relogin("admin")
+	f.newSession(t, sv.ID, nil)
+	for _, o := range f.store.InstallSessions() {
+		if !o.ExpiresAt.After(f.now) && o.SecretCiphertext != nil {
+			t.Errorf("expired session keeps its sealed secret: %+v", o)
+		}
+	}
 	f.now = f.now.Add(25 * time.Hour)
+	f.relogin("admin")
 	f.newSession(t, sv.ID, nil)
 	if got := f.store.InstallSessions(); len(got) != 1 {
 		t.Errorf("stale sessions kept: %d", len(got))
@@ -305,6 +327,8 @@ func TestInstallSessionDisabled(t *testing.T) {
 	}
 }
 
+// A current secret that cannot be embedded is refused at creation: no
+// session is stored, nothing leaks, the secret is not changed.
 func TestInstallSessionUnsafeSecret502(t *testing.T) {
 	for name, bad := range map[string]string{
 		"at":     "abcdefgh@@SERVER@@ijkl",
@@ -316,61 +340,60 @@ func TestInstallSessionUnsafeSecret502(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newSessFixture(t)
 			sv := f.provisioned(t, "db1")
-			_, tok := f.newSession(t, sv.ID, nil)
-			f.kc.Set(func(k *kctest.Fake) { k.RotatedSecret = bad })
-			rec := do(t, f.h, "GET", "/i/"+tok, "", nil)
-			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), bad) || strings.Contains(rec.Body.String(), "#!") {
-				t.Fatalf("got %d %q", rec.Code, rec.Body)
+			f.kc.Set(func(k *kctest.Fake) {
+				for _, c := range k.Clients {
+					c.Secret = bad
+				}
+			})
+			rec := f.mustDo(t, http.StatusBadGateway, "POST", sessPath(sv.ID), "admin", nil)
+			if strings.Contains(rec.Body.String(), bad) || strings.Contains(rec.Body.String(), "install_url") ||
+				!strings.Contains(rec.Body.String(), "phiên cài chưa được tạo") || f.kc.RotateCalls != 0 {
+				t.Fatalf("body %s", rec.Body)
 			}
-			if ct := rec.Header().Get("Content-Type"); strings.Contains(ct, "shellscript") {
-				t.Errorf("Content-Type %q", ct)
+			if n := len(f.store.InstallSessions()); n != 0 {
+				t.Fatalf("%d sessions stored", n)
 			}
-			evs, _ := f.store.QueryAudit(context.Background(), registry.AuditFilter{Actions: []string{api.ActionInstallSessionConsume}, Limit: 10})
+			evs, _ := f.store.QueryAudit(context.Background(), registry.AuditFilter{Actions: []string{api.ActionInstallSessionCreate}, Limit: 10})
 			if len(evs) != 1 || evs[0].Result != registry.ResultError {
 				t.Errorf("audit = %+v", evs)
 			}
 			f.assertNoSecret(t, bad)
-			if rec := do(t, f.h, "GET", "/i/"+tok, "", nil); rec.Code != http.StatusNotFound {
-				t.Errorf("session reusable after failure: %d", rec.Code)
-			}
 		})
 	}
 }
 
-func TestInstallSessionRotatesOnlyManagedClient(t *testing.T) {
+// GET /i/{token} never calls Keycloak: it only opens the sealed secret.
+// Keycloak changing (or failing) after creation does not matter.
+func TestInstallSessionConsumeNeverCallsKeycloak(t *testing.T) {
 	f := newSessFixture(t)
 	sv := f.provisioned(t, "db1")
 	_, tok := f.newSession(t, sv.ID, nil)
-	// The marker changes after the session was created (e.g. client
-	// recreated by hand): the CA must not rotate it.
-	f.kc.Set(func(k *kctest.Fake) {
-		for _, c := range k.Clients {
-			if c.ClientID == "sshtrust-node-db1" {
-				c.Attributes = map[string]string{keycloakadmin.ManagedAttribute: "someone-else"}
-			}
-		}
-	})
+	secret := f.kc.ByClientID("sshtrust-node-db1").Secret
+	f.kc.Set(func(k *kctest.Fake) { k.FailFind, k.FailSecret, k.Reject401 = true, true, true })
+	before := f.kc.Requests()
 	rec := do(t, f.h, "GET", "/i/"+tok, "", nil)
-	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "#!") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), secret) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
-	if f.kc.RotateCalls != 0 || f.kc.ByClientID("sshtrust-node-db1").Secret != sv.NodeClientSecret {
-		t.Fatal("unmanaged client rotated")
+	if f.kc.Requests() != before {
+		t.Fatalf("GET /i/{token} called Keycloak %d times", f.kc.Requests()-before)
 	}
 }
 
 func TestInstallSessionKeycloakFailure(t *testing.T) {
 	f := newSessFixture(t)
 	sv := f.provisioned(t, "db1")
-	_, tok := f.newSession(t, sv.ID, nil)
-	f.kc.Set(func(k *kctest.Fake) { k.FailRotate = true })
-	rec := do(t, f.h, "GET", "/i/"+tok, "", nil)
-	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "phiên mới") {
-		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	f.kc.Set(func(k *kctest.Fake) { k.FailSecret = true })
+	rec := f.mustDo(t, http.StatusBadGateway, "POST", sessPath(sv.ID), "admin", nil)
+	if !strings.Contains(rec.Body.String(), "phiên cài chưa được tạo") || strings.Contains(rec.Body.String(), "install_url") {
+		t.Fatalf("body %s", rec.Body)
 	}
-	f.kc.Set(func(k *kctest.Fake) { k.FailRotate = false })
-	if rec := do(t, f.h, "GET", "/i/"+tok, "", nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("session reusable after Keycloak failure: %d", rec.Code)
+	if n := len(f.store.InstallSessions()); n != 0 {
+		t.Fatalf("%d sessions stored after a failed secret read", n)
+	}
+	evs, _ := f.store.QueryAudit(context.Background(), registry.AuditFilter{Actions: []string{api.ActionInstallSessionCreate}, Limit: 10})
+	if len(evs) != 1 || evs[0].Result != registry.ResultError {
+		t.Errorf("audit = %+v", evs)
 	}
 }
 
@@ -392,7 +415,7 @@ func TestInstallSessionServerChanged(t *testing.T) {
 		t.Fatalf("server deleted: %d", rec.Code)
 	}
 	if f.kc.RotateCalls != 0 {
-		t.Fatal("rotated for a void session")
+		t.Fatalf("rotations = %d", f.kc.RotateCalls)
 	}
 }
 
@@ -405,8 +428,14 @@ func TestInstallSessionTemplateCheckedBeforeConsume(t *testing.T) {
 	if rec := do(t, f.h, "GET", "/i/"+tok, "", nil); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d", rec.Code)
 	}
-	if f.cs.consumes.Load() != 0 || f.kc.RotateCalls != 0 {
-		t.Fatal("session consumed or secret rotated with a bad template")
+	if f.cs.consumes.Load() != 0 {
+		t.Fatal("session consumed with a bad template")
+	}
+	// Creating a session with a bad template is refused before reading the secret.
+	reads := f.kc.SecretCalls
+	f.mustDo(t, http.StatusInternalServerError, "POST", sessPath(sv.ID), "admin", nil)
+	if f.kc.SecretCalls != reads || len(f.store.InstallSessions()) != 1 {
+		t.Fatalf("bad template: secret reads %d->%d, sessions %d", reads, f.kc.SecretCalls, len(f.store.InstallSessions()))
 	}
 	f.srv.NodeInstall.Script = sessTmpl
 	if rec := do(t, f.h, "GET", "/i/"+tok, "", nil); rec.Code != http.StatusOK {
@@ -439,7 +468,7 @@ func TestFeaturesInstallSessions(t *testing.T) {
 	}
 	f.srv.NodeInstall.PublicURL, f.srv.NodeClients = sessPublicURL, nil
 	if got := decode[api.FeaturesResponse](t, f.mustDo(t, http.StatusOK, "GET", "/v1/admin/features", "admin", nil)); got.InstallSessions {
-		t.Error("install_sessions must be off without provisioner")
+		t.Error("install_sessions must be off without keycloak.admin_api")
 	}
 }
 
@@ -555,7 +584,7 @@ func TestInstallSessionNonGetDoesNotConsume(t *testing.T) {
 }
 
 // IS-3: a node_client trusted by an unpinned policy.hosts rule never gets a
-// session, and an existing session never rotates its secret.
+// session, and an existing session never hands out its secret.
 func TestInstallSessionRefusesClientTrustedByUnpinnedHostRule(t *testing.T) {
 	f := newSessFixture(t)
 	sv := f.provisioned(t, "db1")
@@ -566,8 +595,8 @@ func TestInstallSessionRefusesClientTrustedByUnpinnedHostRule(t *testing.T) {
 	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "#!") {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
-	if f.kc.RotateCalls != 0 || f.kc.ByClientID("sshtrust-node-db1").Secret != sv.NodeClientSecret {
-		t.Fatal("secret rotated for a client trusted by an unpinned rule")
+	if f.kc.RotateCalls != 0 {
+		t.Fatalf("rotations = %d", f.kc.RotateCalls)
 	}
 	evs, _ := f.store.QueryAudit(context.Background(), registry.AuditFilter{Actions: []string{api.ActionInstallSessionConsume}, Limit: 10})
 	if len(evs) != 1 || evs[0].Result != registry.ResultError || evs[0].Detail["reason"] != "node client trusted by unpinned policy.hosts rule" {
