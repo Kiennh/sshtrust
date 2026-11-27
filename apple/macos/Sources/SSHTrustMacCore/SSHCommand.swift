@@ -69,18 +69,40 @@ public enum SSHCommand {
     public struct Params: Equatable, Sendable {
         public var server: MyServer
         public var account: String
+        /// `IdentityFile` của khóa phần mềm (khóa riêng OpenSSH). Bỏ qua khi dùng agent (`agentSocket != nil`).
         public var keyPath: String
+        /// File chứng chỉ. Khóa phần mềm: `CertificateFile`. Dùng agent: chính file này là `IdentityFile`.
         public var certPath: String
         /// known_hosts chứa host CA của sshtrust; nil = chưa có.
         public var knownHosts: String?
-        public init(server: MyServer, account: String, keyPath: String, certPath: String, knownHosts: String? = nil) {
+        /// Socket ssh-agent của app (khóa Secure Enclave); nil = khóa phần mềm, ssh đọc thẳng `keyPath`.
+        public var agentSocket: String?
+        public init(server: MyServer, account: String, keyPath: String, certPath: String, knownHosts: String? = nil,
+                    agentSocket: String? = nil) {
             self.server = server; self.account = account; self.keyPath = keyPath
-            self.certPath = certPath; self.knownHosts = knownHosts
+            self.certPath = certPath; self.knownHosts = knownHosts; self.agentSocket = agentSocket
         }
     }
 
+    /// Đường dẫn socket agent: tuyệt đối, và không có `$` (ssh mở rộng `${VAR}` trong `IdentityAgent`, còn
+    /// `none`/`SSH_AUTH_SOCK` là giá trị đặc biệt), ngoài ra theo cùng quy tắc `optionValue` như các đường dẫn khác.
+    static func agentOptionValue(_ path: String) throws -> String {
+        guard path.hasPrefix("/"), !path.contains("$") else {
+            throw ValidationError(message: "đường dẫn agent phải tuyệt đối và không chứa '$': \(path.debugDescription)")
+        }
+        return try optionValue(path)
+    }
+
     /// Vector đối số (không gồm tên chương trình):
+    /// Khóa phần mềm:
     /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [-o UserKnownHostsFile=...] -- HOST`
+    ///
+    /// Agent (khóa Secure Enclave):
+    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o IdentitiesOnly=yes -o IdentityFile=C [-o UserKnownHostsFile=...] -- HOST`
+    ///
+    /// Nhánh agent dùng file chứng chỉ làm `IdentityFile` thay vì `.pub` của khóa + `CertificateFile`: đã thử với
+    /// OpenSSH 10.3, khi agent giữ blob chứng chỉ thì tổ hợp `IdentityFile=<khóa>.pub` + `CertificateFile` làm ssh đòi
+    /// khóa riêng trên đĩa và đăng nhập thất bại; `IdentityFile=<cert>` thì ssh khớp đúng danh tính trong agent.
     public static func args(_ p: Params) throws -> [String] {
         try validate(p.server)
         guard isValidAccount(p.account) else {
@@ -89,10 +111,16 @@ public enum SSHCommand {
         var a = [
             "-p", String(p.server.port),
             "-l", p.account,
-            "-o", "IdentitiesOnly=yes",
-            "-o", "IdentityFile=" + (try optionValue(p.keyPath)),
-            "-o", "CertificateFile=" + (try optionValue(p.certPath)),
         ]
+        if let sock = p.agentSocket {
+            a += ["-o", "IdentityAgent=" + (try agentOptionValue(sock)),
+                  "-o", "IdentitiesOnly=yes",
+                  "-o", "IdentityFile=" + (try optionValue(p.certPath))]
+        } else {
+            a += ["-o", "IdentitiesOnly=yes",
+                  "-o", "IdentityFile=" + (try optionValue(p.keyPath)),
+                  "-o", "CertificateFile=" + (try optionValue(p.certPath))]
+        }
         if let kh = p.knownHosts {
             a += ["-o", "UserKnownHostsFile=~/.ssh/known_hosts " + (try optionValue(kh))]
         }

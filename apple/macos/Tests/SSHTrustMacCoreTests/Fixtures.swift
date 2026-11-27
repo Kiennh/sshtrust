@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SSHTrustKit
 import SSHTrustMacCore
@@ -45,6 +46,8 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var cert: String = fixtureCert
     var issuedPrincipals: [String]?
     var loggedOut = false, keysDeleted = false, enrolled = 0
+    var keyProtection: KeyProtection = .software
+    var pemCalls = 0
     var pub = try! SSHPublicKey(x963: try! SSHCertificate(authorizedKey: fixtureCert).ecdsaPoint!)
 
     func hasSession() async -> Bool { session }
@@ -64,7 +67,8 @@ final class FakeBackend: Backend, @unchecked Sendable {
     }
     func audit(_ q: AuditQuery) async throws -> AuditPage { try JSONDecoder.api.decode(AuditPage.self, from: Data(#"{"events":[],"next_cursor":null}"#.utf8)) }
     func userPublicKey() throws -> SSHPublicKey { pub }
-    func userKeyPEM() throws -> String? { "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n" }
+    func userSigningKey() throws -> any UserSigningKey { SoftwareSigningKey(privateKey: P256.Signing.PrivateKey()) }
+    func userKeyPEM() throws -> String? { pemCalls += 1; return "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n" }
     func deleteKeys() throws { keysDeleted = true }
 }
 
@@ -75,4 +79,21 @@ final class FakeLauncher: TerminalLauncher, @unchecked Sendable {
         opened.append(script)
         scripts.append((try? String(contentsOf: script, encoding: .utf8)) ?? "")
     }
+}
+
+/// Agent giả: ghi lại các lời gọi, không mở socket.
+final class FakeAgent: AgentService, @unchecked Sendable {
+    let socketPath: String
+    var running = false
+    var registered: [SSHCertificate] = []
+    var providerSet = 0
+    var stops = 0
+    var ensureError: Error?
+    var registerError: Error?
+    init(socketPath: String = "/tmp/fake-agent/run/agent.sock") { self.socketPath = socketPath }
+    func setKeyProvider(_ p: @escaping @Sendable () throws -> any UserSigningKey) { providerSet += 1; registered = [] }
+    func ensureRunning() throws { if let e = ensureError { throw e }; running = true }
+    func register(certificate: SSHCertificate) throws { if let e = registerError { throw e }; registered.append(certificate) }
+    func clearIdentities() { registered = [] }
+    func stop() { running = false; stops += 1; registered = [] }
 }

@@ -14,10 +14,16 @@ public struct AppSettings: Equatable, Sendable {
     public var deviceName = ""
     /// Mẫu host của dòng `@cert-authority` trong known_hosts (như `host_pattern` của CLI).
     public var hostPattern = "*"
+    /// Ưu tiên Secure Enclave khi máy có. Chỉ có hiệu lực cho lần enroll KẾ TIẾP: thiết bị đã enroll giữ
+    /// loại khóa đã ghi ở `keyProtection` cho tới khi "Quên thiết bị".
+    public var preferSecureEnclave = true
+    /// Loại khóa của thiết bị đã enroll (`software` | `secure_enclave`); rỗng = chưa enroll hoặc enroll
+    /// từ bản cũ (luôn là khóa phần mềm).
+    public var keyProtection = ""
 
     public init() {}
 
-    enum Key: String { case caURL, issuer, clientID, deviceID, deviceName, hostPattern }
+    enum Key: String { case caURL, issuer, clientID, deviceID, deviceName, hostPattern, preferSecureEnclave, keyProtection }
     static let prefix = "sshtrust."
 
     public static func load(_ d: UserDefaults = .standard) -> AppSettings {
@@ -29,6 +35,10 @@ public struct AppSettings: Equatable, Sendable {
         if let v = get(.hostPattern), !v.isEmpty { s.hostPattern = v }
         s.deviceID = get(.deviceID) ?? ""
         s.deviceName = get(.deviceName) ?? ""
+        if d.object(forKey: prefix + Key.preferSecureEnclave.rawValue) != nil {
+            s.preferSecureEnclave = d.bool(forKey: prefix + Key.preferSecureEnclave.rawValue)
+        }
+        s.keyProtection = get(.keyProtection) ?? ""
         return s
     }
 
@@ -36,6 +46,8 @@ public struct AppSettings: Equatable, Sendable {
         func set(_ k: Key, _ v: String) { d.set(v, forKey: Self.prefix + k.rawValue) }
         set(.caURL, caURL); set(.issuer, issuer); set(.clientID, clientID)
         set(.deviceID, deviceID); set(.deviceName, deviceName); set(.hostPattern, hostPattern)
+        d.set(preferSecureEnclave, forKey: Self.prefix + Key.preferSecureEnclave.rawValue)
+        set(.keyProtection, keyProtection)
     }
 
     public struct Invalid: Error, LocalizedError, Equatable {

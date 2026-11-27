@@ -33,6 +33,10 @@ public struct StateDir: Sendable {
     }
 
     public var keyPath: String { url.appendingPathComponent("id_ecdsa").path }
+    /// Thư mục (0700) chứa blob khóa Secure Enclave (`device_se`, `id_se`). Chỉ có blob mờ, dùng được trên đúng chip này.
+    public var seKeysDir: URL { url.appendingPathComponent("se-keys", isDirectory: true) }
+    /// Socket của ssh-agent do app phục vụ.
+    public var agentSocketPath: String { runDir.appendingPathComponent("agent.sock").path }
     public var knownHostsPath: String { url.appendingPathComponent("known_hosts").path }
     var cacheURL: URL { url.appendingPathComponent("servers.json") }
     var runDir: URL { url.appendingPathComponent("run", isDirectory: true) }
@@ -95,7 +99,7 @@ public struct StateDir: Sendable {
     public func purgeOldScripts(olderThan age: TimeInterval = 3600) {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: runDir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        for u in items {
+        for u in items where u.lastPathComponent.hasPrefix("connect-") && u.pathExtension == "command" {
             let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if Date().timeIntervalSince(d) > age { try? fm.removeItem(at: u) }
         }

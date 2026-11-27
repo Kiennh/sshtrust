@@ -30,9 +30,18 @@ public protocol Backend: Sendable {
     func userKeyPEM() throws -> String?
     /// Xóa khóa thiết bị + khóa SSH (khi đăng xuất hoàn toàn).
     func deleteKeys() throws
+    /// Loại khóa đang dùng. Khóa `.secureEnclave` không xuất được nên ssh lấy chữ ký qua ssh-agent của app.
+    var keyProtection: KeyProtection { get }
+    /// Khóa người dùng để agent ký (chỉ dùng cho khóa không xuất được).
+    func userSigningKey() throws -> any UserSigningKey
 }
 
-/// Cài đặt thật: Keycloak (OIDC + PKCE) + CA + khóa phần mềm trong Keychain.
+public extension Backend {
+    var keyProtection: KeyProtection { .software }
+    func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: "Backend này không có khóa ký cho agent.") }
+}
+
+/// Cài đặt thật: Keycloak (OIDC + PKCE) + CA + khóa phần mềm (Keychain) hoặc Secure Enclave.
 public final class LiveBackend: Backend, @unchecked Sendable {
     private let ca: CAClient
     private let oidc: OIDCClient
@@ -40,13 +49,14 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     private let keys: any KeyStore
     private let browser: BrowserAuthenticating
 
-    public init(settings: AppSettings, browser: BrowserAuthenticating,
-                tokens: TokenStore = KeychainTokenStore(), keys: any KeyStore = SoftwareKeychainKeyStore()) throws {
+    /// `keys` nil = chọn theo `KeyStoreSelection` (Secure Enclave nếu bật ưu tiên và máy có; đã enroll thì giữ loại đã ghi).
+    public init(settings: AppSettings, browser: BrowserAuthenticating, dir: StateDir = .standard(),
+                tokens: TokenStore = KeychainTokenStore(), keys: (any KeyStore)? = nil) throws {
         let cfg = OIDCConfig(issuer: try settings.issuerURL(), clientID: settings.clientID.trimmingCharacters(in: .whitespaces))
         self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: tokens)
         self.ca = CAClient(baseURL: try settings.caBaseURL())
         self.tokens = tokens
-        self.keys = keys
+        self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings, dir: dir)
         self.browser = browser
     }
 
@@ -73,6 +83,8 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     public func userPublicKey() throws -> SSHPublicKey { try keys.userKey().publicKey }
     public func userKeyPEM() throws -> String? { try keys.userKey().exportOpenSSHPrivateKey(comment: "sshtrust") }
     public func deleteKeys() throws { try keys.deleteAll() }
+    public var keyProtection: KeyProtection { keys.protection }
+    public func userSigningKey() throws -> any UserSigningKey { try keys.userKey() }
 }
 
 /// Thông tin máy gửi khi enroll, giống `osVersion()` / `serialNumber()` của CLI Go.

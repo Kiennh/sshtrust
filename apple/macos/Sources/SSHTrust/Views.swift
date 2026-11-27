@@ -279,7 +279,8 @@ struct StatusTab: View {
                         LabeledContent("CA", value: model.settings.caURL)
                         LabeledContent("Keycloak", value: model.settings.issuer)
                         LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
-                        LabeledContent("Khóa", value: "phần mềm (Keychain) — TTL và principal bị CA giới hạn")
+                        LabeledContent("Khóa", value: model.keyStatus.label)
+                        Text(KeyStatus.attestationNote).font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
                 }
                 if !model.stage.isReady { GroupBox { OnboardingView(model: model).padding(4).frame(maxWidth: .infinity, alignment: .leading) } }
@@ -396,6 +397,14 @@ struct SettingsTab: View {
                 TextField("Client ID", text: $draft.clientID)
                 TextField("Mẫu host CA (known_hosts)", text: $draft.hostPattern)
             }
+            Section {
+                Toggle("Ưu tiên Secure Enclave", isOn: $draft.preferSecureEnclave)
+                LabeledContent("Khóa của thiết bị", value: model.keyStatus.label)
+                Text("Dùng khóa trong chip nếu Mac có (Apple Silicon hoặc Intel có chip T2). Chỉ áp dụng cho lần đăng ký tiếp theo: "
+                     + "thiết bị đã đăng ký giữ nguyên loại khóa cho tới khi \"Quên thiết bị\". \(model.keyStatus.reason)")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(KeyStatus.attestationNote).font(.caption).foregroundStyle(.secondary)
+            } header: { Text("Khóa") }
             if draft.isInsecureRemote {
                 Text("Cảnh báo: đang dùng http không mã hóa tới máy ngoài. Chỉ dùng cho dev.").foregroundStyle(.orange)
             }

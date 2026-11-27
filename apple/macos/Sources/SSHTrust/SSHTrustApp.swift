@@ -12,9 +12,15 @@ struct SSHTrustApp: App {
         let browser = ASWebAuthenticationBrowser(anchor: {
             NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) ?? ASPresentationAnchor()
         })
+        let dir = StateDir.standard()
+        // ssh-agent cho khóa Secure Enclave: mở socket khi cần, dừng và dọn khi app thoát.
+        let agent = SSHAgentServer(socketPath: dir.agentSocketPath)
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            agent.stop()
+        }
         let m = AppModel(
-            makeBackend: { try LiveBackend(settings: $0, browser: browser) },
-            dir: .standard(), launcher: TerminalAppLauncher())
+            makeBackend: { try LiveBackend(settings: $0, browser: browser, dir: dir) },
+            dir: dir, launcher: TerminalAppLauncher(), agent: agent)
         _model = StateObject(wrappedValue: m)
         Task { @MainActor in await m.start() }
     }

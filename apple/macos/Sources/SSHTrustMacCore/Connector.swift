@@ -39,16 +39,23 @@ public struct ConnectPlan: Equatable, Sendable {
 
 /// Luồng "bấm server:account -> có chứng chỉ -> mở Terminal chạy ssh", bám `connect`/`ensureCert` của CLI Go:
 /// dùng lại chứng chỉ còn >= 3 phút cho đúng khóa + principal, nếu không thì xin CA đúng principal
-/// `<server>:<account>`. Khóa riêng được ghi (0600) vào thư mục trạng thái và truyền bằng `IdentityFile`
-/// với `IdentitiesOnly=yes`; không dùng ssh-agent/ssh-add.
+/// `<server>:<account>`.
+///
+/// Khóa phần mềm: khóa riêng được ghi (0600) vào thư mục trạng thái và truyền bằng `IdentityFile` với
+/// `IdentitiesOnly=yes`; không dùng ssh-agent/ssh-add.
+/// Khóa Secure Enclave: không xuất khóa riêng, không ghi `id_ecdsa`. Chứng chỉ được đăng ký vào ssh-agent của
+/// app (`SSHAgentServer`), ssh trỏ vào socket đó bằng `IdentityAgent` và chọn danh tính bằng chính file chứng chỉ.
 public struct Connector: Sendable {
     public let backend: Backend
     public let dir: StateDir
     public let hostPattern: String
     public let now: @Sendable () -> Date
+    /// Agent của app; chỉ cần với khóa Secure Enclave.
+    public let agent: AgentService?
 
-    public init(backend: Backend, dir: StateDir, hostPattern: String = "*", now: @escaping @Sendable () -> Date = { Date() }) {
-        self.backend = backend; self.dir = dir; self.hostPattern = hostPattern; self.now = now
+    public init(backend: Backend, dir: StateDir, hostPattern: String = "*", agent: AgentService? = nil,
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.backend = backend; self.dir = dir; self.hostPattern = hostPattern; self.agent = agent; self.now = now
     }
 
     /// Chọn account: yêu cầu tường minh, hoặc account duy nhất. Nhiều account mà chưa chọn thì UI phải hỏi.
@@ -91,12 +98,30 @@ public struct Connector: Sendable {
             issued = true
         }
 
+        let knownHosts = dir.hasKnownHosts ? dir.knownHostsPath : nil
+        if backend.keyProtection == .secureEnclave {
+            // Khóa trong chip: không xuất PEM. Đăng ký chứng chỉ vào agent rồi để ssh hỏi agent (hộp Touch ID hiện lúc ký).
+            guard let agent else {
+                throw ConnectError(message: "Khóa Secure Enclave cần ssh-agent của app nhưng agent chưa sẵn sàng. Khởi động lại app.")
+            }
+            guard let cert else { throw ConnectError(message: "Không có chứng chỉ để nạp vào agent.") }
+            do {
+                try agent.ensureRunning()
+                try agent.register(certificate: cert)
+            } catch {
+                throw ConnectError(message: "Không chuẩn bị được ssh-agent cho khóa Secure Enclave: \(error.localizedDescription)")
+            }
+            let args = try SSHCommand.args(.init(server: server, account: acc.account, keyPath: dir.keyPath, certPath: certPath,
+                                                 knownHosts: knownHosts, agentSocket: agent.socketPath))
+            return ConnectPlan(principal: principal, args: args, issuedNewCert: issued, certExpiry: cert.expiry)
+        }
+
         guard let pem = try backend.userKeyPEM() else {
-            throw ConnectError(message: "Khóa nằm trong phần cứng, chưa hỗ trợ xuất cho ssh.")
+            throw ConnectError(message: "Khóa nằm trong phần cứng nhưng không có ssh-agent để ký.")
         }
         try dir.writeKey(pem)
         let args = try SSHCommand.args(.init(server: server, account: acc.account, keyPath: dir.keyPath, certPath: certPath,
-                                             knownHosts: dir.hasKnownHosts ? dir.knownHostsPath : nil))
+                                             knownHosts: knownHosts))
         return ConnectPlan(principal: principal, args: args, issuedNewCert: issued, certExpiry: cert?.expiry)
     }
 

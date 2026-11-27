@@ -29,12 +29,14 @@ public final class AppModel: ObservableObject {
     private let launcher: TerminalLauncher
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
+    private let agent: AgentService?
     private var backend: Backend?
     private var loop: Task<Void, Never>?
 
+    /// `agent`: ssh-agent của app cho khóa Secure Enclave (nil = không có, ví dụ trong test).
     public init(makeBackend: @escaping (AppSettings) throws -> Backend, dir: StateDir, launcher: TerminalLauncher,
-                defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.makeBackend = makeBackend; self.dir = dir; self.launcher = launcher
+                agent: AgentService? = nil, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.makeBackend = makeBackend; self.dir = dir; self.launcher = launcher; self.agent = agent
         self.defaults = defaults; self.now = now
         self.settings = AppSettings.load(defaults)
     }
@@ -45,13 +47,28 @@ public final class AppModel: ObservableObject {
 
     public func start(runLoop: Bool = true) async {
         if let c = dir.loadServerCache(caURL: settings.caURL) { servers = c.servers; lastFetch = c.fetchedAt }
-        do { backend = try makeBackend(settings) } catch {
+        do { installBackend(try makeBackend(settings)) } catch {
             backend = nil; fail(error); return
         }
         await refreshStatus()
         if stage.isReady { await refreshServers(force: false) }
         if runLoop { startLoop() }
     }
+
+    /// Đặt backend mới và nối khóa của nó vào agent. Agent chỉ mở socket khi khóa là Secure Enclave
+    /// (khóa phần mềm dùng `IdentityFile`, không cần agent).
+    private func installBackend(_ b: Backend) {
+        backend = b
+        guard let agent else { return }
+        agent.setKeyProvider { try b.userSigningKey() }
+        // Không để lỗi mở socket chặn cả app: Connector báo lỗi rõ khi thật sự cần agent.
+        if b.keyProtection == .secureEnclave { try? agent.ensureRunning() } else { agent.stop() }
+    }
+
+    /// Loại khóa đang dùng.
+    public var keyProtection: KeyProtection { backend?.keyProtection ?? KeyStatus(settings: settings).protection }
+    /// Sự thật về loại khóa (đã/sẽ dùng) cho UI.
+    public var keyStatus: KeyStatus { KeyStatus(settings: settings) }
 
     private func startLoop() {
         loop?.cancel()
@@ -134,6 +151,7 @@ public final class AppModel: ObservableObject {
             let d = try await b.enroll(name: n)
             settings.deviceID = d.id
             settings.deviceName = n
+            settings.keyProtection = b.keyProtection.rawValue
             settings.save(defaults)
             banner = nil
             await refreshStatus()
@@ -178,7 +196,7 @@ public final class AppModel: ObservableObject {
         guard stage.isReady else { return fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")) }
         busy = "Đang chuẩn bị kết nối \(SSHCommand.clean(server.name))…"
         defer { busy = nil }
-        let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, now: now)
+        let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, agent: agent, now: now)
         do {
             let plan = try await c.connect(server: server, account: account, deviceID: settings.deviceID, launcher: launcher)
             banner = nil
@@ -198,7 +216,7 @@ public final class AppModel: ObservableObject {
         guard stage.isReady else { fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")); return nil }
         busy = "Đang chuẩn bị lệnh ssh cho \(SSHCommand.clean(server.name))…"
         defer { busy = nil }
-        let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, now: now)
+        let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, agent: agent, now: now)
         do {
             let plan = try await c.prepare(server: server, account: account, deviceID: settings.deviceID)
             banner = nil
@@ -232,11 +250,12 @@ public final class AppModel: ObservableObject {
 
     // MARK: Đăng xuất
 
-    /// Xóa token, cache, chứng chỉ, known_hosts và khóa ghi ra đĩa. Khóa trong Keychain và id thiết bị
+    /// Xóa token, cache, chứng chỉ, known_hosts, socket agent và khóa ghi ra đĩa. Khóa trong Keychain/Secure Enclave và id thiết bị
     /// được giữ nguyên để đăng nhập lại dùng lại thiết bị đã duyệt (xem `forgetDevice`).
     public func signOut() async {
         loop?.cancel()
         try? await backend?.logout()
+        agent?.stop() // dọn socket và danh tính; ensureRunning dựng lại khi cần
         dir.wipe()
         servers = []; lastFetch = nil; devices = []; auditEvents = []; auditNextCursor = nil; query = ""
         banner = nil
@@ -248,8 +267,9 @@ public final class AppModel: ObservableObject {
     public func forgetDevice() async {
         await signOut()
         do { try backend?.deleteKeys() } catch { fail(error); return }
-        settings.deviceID = ""; settings.deviceName = ""
+        settings.deviceID = ""; settings.deviceName = ""; settings.keyProtection = ""
         settings.save(defaults)
+        if let nb = try? makeBackend(settings) { installBackend(nb) } // chọn lại loại khóa theo cài đặt hiện tại
         info("Đã xóa khóa và thông tin thiết bị trên máy này.")
     }
 
@@ -261,10 +281,12 @@ public final class AppModel: ObservableObject {
         let changedEnv = new.caURL != settings.caURL || new.issuer != settings.issuer || new.clientID != settings.clientID
         var s = new
         if changedEnv { s.deviceID = ""; s.deviceName = "" }
+        // Loại khóa đã ghi chỉ đổi khi enroll/quên thiết bị, không đổi qua màn Cài đặt.
+        s.keyProtection = changedEnv ? "" : settings.keyProtection
         if changedEnv { await signOut() }
         settings = s
         settings.save(defaults)
-        backend = try makeBackend(settings)
+        installBackend(try makeBackend(settings))
         await refreshStatus()
     }
 
