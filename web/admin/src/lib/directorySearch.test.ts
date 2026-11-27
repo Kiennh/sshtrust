@@ -205,7 +205,29 @@ describe('createDirectorySearch', () => {
     expect(last()).toEqual({ status: 'loading', q: 'bo' });
     rejecters.bo!(new ApiError(429, 'x', 3));
     await vi.advanceTimersByTimeAsync(0);
-    expect(last()).toMatchObject({ status: 'error', q: 'bo', message: expect.stringContaining('3 giây') });
+    expect(last()).toMatchObject({ status: 'error', q: 'bo', message: expect.stringContaining('3 giây'), canElevate: false });
+  });
+
+  it('403 keycloak_forbidden của token thường: trạng thái lỗi bật canElevate; token nâng quyền đã dùng thì không', async () => {
+    const forbidden = new ApiError(403, 'CA: thiếu view-users', undefined, { code: 'keycloak_forbidden' });
+    const search = vi.fn().mockRejectedValueOnce(forbidden).mockRejectedValueOnce(new ApiError(403, 'x', undefined, { code: 'keycloak_forbidden', usedElevatedToken: true }));
+    const { s, last } = harness(search);
+    s.query('al');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(last()).toMatchObject({ status: 'error', canElevate: true, message: expect.stringContaining('view-users') });
+    s.query('ali');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(last()).toMatchObject({ status: 'error', canElevate: false });
+  });
+
+  it('query(raw, true) bỏ debounce: tìm lại ngay sau khi lấy quyền', async () => {
+    const search = vi.fn(async () => [] as DirectoryUser[]);
+    const { s, last } = harness(search);
+    s.query('al', true);
+    expect(search).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(search).toHaveBeenCalledOnce();
+    expect(last()).toMatchObject({ status: 'ok', q: 'al' });
   });
 
   it('cancel(): không gọi API, không báo kết quả đang bay', async () => {

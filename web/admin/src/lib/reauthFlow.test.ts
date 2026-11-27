@@ -53,6 +53,13 @@ describe('runWithReauth', () => {
     await expect(runWithReauth(op, d)).rejects.toMatchObject({ status: 409 });
     expect(d.acquire).not.toHaveBeenCalled();
   });
+  it('401 thường của token nâng quyền (CA từ chối token) => ném lỗi rõ, không hỏi đăng nhập lại, không thử lại', async () => {
+    const d = deps();
+    const op = vi.fn().mockRejectedValue(new ApiError(401, 'CA từ chối token nâng quyền', undefined, { usedElevatedToken: true }));
+    await expect(runWithReauth(op, d)).rejects.toMatchObject({ status: 401, usedElevatedToken: true });
+    expect(op).toHaveBeenCalledTimes(1);
+    expect(d.acquire).not.toHaveBeenCalled();
+  });
   it('CA đòi token nâng quyền mà portal không có client nâng quyền => lỗi cấu hình rõ ràng, không đăng nhập lại', async () => {
     const d = deps({ elevatedEnabled: false });
     const op = vi.fn().mockRejectedValue(reauthErr(true));

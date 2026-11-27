@@ -79,16 +79,39 @@ export function classifyPopupError(e: unknown): ElevateOutcome {
   return { failed: msg };
 }
 
-/** Thông điệp tiếng Việt cho kết quả không thành công; null khi ok. */
-export function describeElevateOutcome(o: ElevateOutcome): string | null {
+/**
+ * Thông điệp tiếng Việt cho kết quả không thành công; null khi ok.
+ * `retryLabel`: nhãn nút người dùng bấm lại (mỗi nơi gọi có nút riêng, vd. "Đăng nhập lại", "Đăng nhập lấy quyền").
+ */
+export function describeElevateOutcome(o: ElevateOutcome, retryLabel = 'Đăng nhập lại'): string | null {
   if (o === 'ok') return null;
-  if (o === 'cancelled') return 'Cửa sổ đăng nhập đã bị đóng. Bấm "Đăng nhập lại" để thử lại.';
+  if (o === 'cancelled') return `Cửa sổ đăng nhập đã bị đóng. Bấm "${retryLabel}" để thử lại.`;
   if (o === 'blocked') {
-    return 'Trình duyệt đã chặn cửa sổ đăng nhập (pop-up). Hãy cho phép cửa sổ bật lên cho trang này rồi bấm "Đăng nhập lại" lần nữa.';
+    return `Trình duyệt đã chặn cửa sổ đăng nhập (pop-up). Hãy cho phép cửa sổ bật lên cho trang này rồi bấm "${retryLabel}" lần nữa.`;
   }
   if (o === 'mismatch') {
     return 'Không xác minh được token nâng quyền thuộc đúng tài khoản đang dùng portal (khác tài khoản hoặc thiếu thông tin định danh). Hãy đăng nhập đúng tài khoản của mình.';
   }
   if (o === 'unavailable') return 'Portal chưa cấu hình client nâng quyền (VITE_OIDC_ELEVATED_CLIENT_ID).';
   return `Đăng nhập lại thất bại${o.failed ? `: ${o.failed}` : ''}.`;
+}
+
+/** CA báo token không hợp lệ (401 từ authn): với token nâng quyền thường là thiếu audience sshtrust-ca. */
+const INVALID_TOKEN = /token\s+không\s+hợp\s+lệ/i;
+
+/**
+ * Thông điệp khi CA trả 401 thường cho request đã gửi TOKEN NÂNG QUYỀN. Khác với token thường, không đăng nhập lại ngầm
+ * (đăng nhập lại cùng client sẽ lặp lại đúng lỗi này): nêu rõ lỗi từ CA và gợi ý cấu hình Keycloak.
+ * `detail` là `error` của CA (có thể rỗng).
+ */
+export function describeElevatedRejection(detail: string): string {
+  const d = detail.trim();
+  const hint = INVALID_TOKEN.test(d)
+    ? ' Nguyên nhân thường gặp: client nâng quyền thiếu mapper audience sshtrust-ca trên Keycloak (token không có aud=sshtrust-ca); ' +
+      'báo quản trị Keycloak thêm mapper Audience cho client nâng quyền (VITE_OIDC_ELEVATED_CLIENT_ID).'
+    : ' Báo quản trị hệ thống kiểm tra cấu hình client nâng quyền trên Keycloak.';
+  return (
+    `CA từ chối token nâng quyền${d ? ` (${d})` : ''}.${hint} ` +
+    'Phiên đăng nhập thường của bạn vẫn giữ nguyên; token nâng quyền vừa dùng đã bị bỏ.'
+  );
 }

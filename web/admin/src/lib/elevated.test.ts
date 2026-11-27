@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { classifyPopupError, describeElevateOutcome, ElevatedTokenHolder, isElevatedUsable, sameSubject, toElevatedToken } from './elevated';
+import { classifyPopupError, describeElevatedRejection, describeElevateOutcome, ElevatedTokenHolder, isElevatedUsable, sameSubject, toElevatedToken } from './elevated';
 
 const NOW = 1_800_000_000_000; // ms
 const sec = NOW / 1000;
@@ -98,5 +98,27 @@ describe('classifyPopupError / describeElevateOutcome', () => {
     expect(describeElevateOutcome('blocked')).toContain('pop-up');
     expect(describeElevateOutcome('mismatch')).toContain('tài khoản');
     expect(describeElevateOutcome({ failed: 'x' })).toContain('x');
+  });
+  it('nhãn nút lấy theo nơi gọi, mặc định "Đăng nhập lại"', () => {
+    expect(describeElevateOutcome('blocked')).toContain('"Đăng nhập lại"');
+    expect(describeElevateOutcome('cancelled', 'Đăng nhập lấy quyền')).toContain('"Đăng nhập lấy quyền"');
+    expect(describeElevateOutcome('blocked', 'Đăng nhập lấy quyền')).toContain('"Đăng nhập lấy quyền"');
+  });
+});
+
+describe('describeElevatedRejection', () => {
+  it('"token không hợp lệ" => gợi ý thiếu mapper audience sshtrust-ca, giữ nguyên lỗi của CA', () => {
+    const m = describeElevatedRejection('token không hợp lệ');
+    expect(m).toContain('token không hợp lệ');
+    expect(m).toContain('mapper audience sshtrust-ca');
+    expect(m).toContain('đã bị bỏ');
+  });
+  it('lý do khác => không khẳng định nguyên nhân audience', () => {
+    const m = describeElevatedRejection('token hết hạn');
+    expect(m).toContain('token hết hạn');
+    expect(m).not.toContain('mapper');
+  });
+  it('CA không gửi thông điệp vẫn có thông báo đủ ý', () => {
+    expect(describeElevatedRejection('')).toContain('CA từ chối token nâng quyền.');
   });
 });

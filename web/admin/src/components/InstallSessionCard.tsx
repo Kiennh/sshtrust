@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { InstallSession, Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
+import { toShownError, type ShownError } from '../lib/apiErrors';
 import { buildUninstallCommand } from '../lib/installCommand';
 import { installLinkWarning } from '../lib/installLinkWarning';
 import { canRotateNodeSecret } from '../lib/nodeSecret';
@@ -16,7 +17,8 @@ import {
   sessionPhase,
 } from '../lib/installSession';
 import { CopyBlock } from './CopyBlock';
-import { Alert, ErrorBox, Icon } from './ui';
+import { ShownErrorBox } from './ElevateAction';
+import { Alert, Icon } from './ui';
 
 interface Live {
   session: InstallSession;
@@ -46,7 +48,7 @@ export function InstallSessionCard({
   const { run } = dangerous;
   const [live, setLive] = useState<Live | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<ShownError | undefined>();
   const [now, setNow] = useState(() => Date.now());
   const mounted = useRef(false);
   const started = useRef(false);
@@ -69,7 +71,7 @@ export function InstallSessionCard({
       setNow(received);
       setLive({ session, deadline: sessionDeadline(session, received) });
     } catch (e) {
-      if (mounted.current) setError(describeInstallSessionError(e));
+      if (mounted.current) setError(toShownError(e, describeInstallSessionError(e)));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -113,7 +115,7 @@ export function InstallSessionCard({
         Lệnh dùng <strong>một lần</strong> và chạy bằng <strong>quyền root</strong> trên server đích (Ubuntu 20.04+ hoặc Rocky Linux
         8/9). Mỗi server chỉ có một lệnh còn hiệu lực: tạo lệnh mới sẽ hủy lệnh cũ chưa dùng (không ảnh hưởng gì khác).
       </Alert>
-      <ErrorBox message={error} />
+      <ShownErrorBox error={error} onElevated={create} />
 
       {!live && (
         <button type="button" className="btn btn-primary mb-3" onClick={create} disabled={busy}>

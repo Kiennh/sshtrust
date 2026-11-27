@@ -1,5 +1,7 @@
 import { buildQuery } from '../lib/query';
 import { needsElevatedToken } from '../lib/dangerous';
+import { describeElevatedRejection } from '../lib/elevated';
+import { chooseToken, routeKey, shouldRetryWithElevated } from '../lib/tokenChoice';
 import { CSV_MAX_ROWS, countCsvRecords } from '../lib/csv';
 import type {
   ApiErrorBody,
@@ -36,11 +38,13 @@ export class ApiError extends Error {
   readonly maxAgeSeconds?: number;
   /** Chỉ có khi code = reauth_required: CA đòi token của client nâng quyền (azp) chứ không chỉ auth_time mới. */
   readonly elevated?: boolean;
+  /** true khi request lỗi này đã gửi TOKEN NÂNG QUYỀN (không phải token thường). */
+  readonly usedElevatedToken?: boolean;
   constructor(
     status: number,
     message: string,
     retryAfter?: number,
-    extra?: { code?: string; maxAgeSeconds?: number; elevated?: boolean },
+    extra?: { code?: string; maxAgeSeconds?: number; elevated?: boolean; usedElevatedToken?: boolean },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -49,6 +53,7 @@ export class ApiError extends Error {
     this.code = extra?.code;
     this.maxAgeSeconds = extra?.maxAgeSeconds;
     this.elevated = extra?.elevated;
+    this.usedElevatedToken = extra?.usedElevatedToken;
   }
 }
 
@@ -64,8 +69,14 @@ export interface ClientOptions {
   /**
    * Gọi khi CA trả 401 thường (token thiếu/hết hạn): UI đăng nhập lại. KHÔNG gọi với 401 `reauth_required`
    * (token còn hợp lệ nhưng đăng nhập quá cũ cho thao tác nguy hiểm): nơi gọi hỏi người dùng rồi mới đăng nhập lại.
+   * KHÔNG gọi khi request đã gửi token nâng quyền (xem `onElevatedRejected`): phiên thường vẫn tốt.
    */
   onUnauthorized?: () => void;
+  /**
+   * Gọi khi CA trả 401 thường cho request đã gửi TOKEN NÂNG QUYỀN (vd. thiếu audience sshtrust-ca): nơi gọi phải BỎ token
+   * nâng quyền đó. Portal không đăng nhập lại ngầm mà báo lỗi rõ (ApiError.usedElevatedToken = true).
+   */
+  onElevatedRejected?: () => void;
   fetchImpl?: typeof fetch;
 }
 
@@ -107,11 +118,20 @@ export function createApi(opts: ClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const doFetch: typeof fetch = opts.fetchImpl ?? ((...a) => fetch(...a));
 
-  /** `danger`: thao tác có điều kiện (POST server provision, PUT server đổi node_client/env) có nguy hiểm không. */
-  async function send(method: string, path: string, body?: unknown, signal?: AbortSignal, danger = false): Promise<Response> {
-    const token = (needsElevatedToken(method, path, danger) ? await opts.getElevatedToken?.() : null) ?? (await opts.getToken());
+  // Route đã bị 403 keycloak_forbidden với token thường mà token nâng quyền chạy được: các lần sau gửi token nâng quyền
+  // trước (không phải chịu một lần 403 mỗi lần gõ). Chỉ là khóa route, không giữ token.
+  const preferElevated = new Set<string>();
+
+  /** Một lần gửi với token đã chọn; lỗi HTTP ném ApiError (kèm `usedElevatedToken`). */
+  async function attempt(
+    method: string,
+    path: string,
+    choice: { token: string | null; elevated: boolean },
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (choice.token) headers.Authorization = `Bearer ${choice.token}`;
     const init: RequestInit = { method, headers, credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -136,17 +156,57 @@ export function createApi(opts: ClientOptions) {
       const reauth = res.status === 401 && code === CODE_REAUTH_REQUIRED;
       // 401 thường => phiên hỏng, đăng nhập lại ngay. 401 reauth_required => token vẫn đúng, chỉ cần xác thực lại
       // cho thao tác nguy hiểm: không chuyển hướng ngầm, để UI giải thích và hỏi người dùng.
-      if (res.status === 401 && !reauth) opts.onUnauthorized?.();
+      // 401 thường với TOKEN NÂNG QUYỀN => token đó bị CA từ chối (thường thiếu audience): phiên thường không hỏng nên
+      // KHÔNG đăng nhập lại ngầm (sẽ lặp lại mà không ai biết vì sao); bỏ token nâng quyền và báo lỗi rõ.
+      const elevatedRejected = res.status === 401 && !reauth && choice.elevated;
+      if (elevatedRejected) opts.onElevatedRejected?.();
+      else if (res.status === 401 && !reauth) opts.onUnauthorized?.();
       const ra = Number(res.headers.get('Retry-After'));
       const maxAge = Number(parsed?.max_age_seconds);
       const elevated = reauth && parsed?.elevated === true;
-      throw new ApiError(res.status, messageFor(res.status, parsed), Number.isFinite(ra) && ra > 0 ? ra : undefined, {
-        code,
-        maxAgeSeconds: reauth && Number.isFinite(maxAge) && maxAge > 0 ? maxAge : undefined,
-        elevated: elevated || undefined,
-      });
+      throw new ApiError(
+        res.status,
+        elevatedRejected ? describeElevatedRejection(parsed?.error ?? '') : messageFor(res.status, parsed),
+        Number.isFinite(ra) && ra > 0 ? ra : undefined,
+        {
+          code,
+          maxAgeSeconds: reauth && Number.isFinite(maxAge) && maxAge > 0 ? maxAge : undefined,
+          elevated: elevated || undefined,
+          usedElevatedToken: choice.elevated || undefined,
+        },
+      );
     }
     return res;
+  }
+
+  /** `danger`: thao tác có điều kiện (POST server provision, PUT server đổi node_client/env) có nguy hiểm không. */
+  async function send(method: string, path: string, body?: unknown, signal?: AbortSignal, danger = false): Promise<Response> {
+    const key = routeKey(method, path);
+    const wantElevated = needsElevatedToken(method, path, danger) || preferElevated.has(key);
+    const choice = chooseToken({
+      wantElevated,
+      elevated: wantElevated ? await opts.getElevatedToken?.() : null,
+      normal: await opts.getToken(),
+    });
+    try {
+      return await attempt(method, path, choice, body, signal);
+    } catch (e) {
+      // Token thường thiếu quyền Keycloak nhưng đã có token nâng quyền còn hạn: thử lại một lần bằng token đó và nhớ route.
+      if (e instanceof ApiError && !choice.elevated && opts.getElevatedToken) {
+        const elevatedToken = (await opts.getElevatedToken()) ?? null;
+        if (shouldRetryWithElevated({ status: e.status, code: e.code, usedElevated: false, path, hasElevated: elevatedToken !== null })) {
+          const res = await attempt(method, path, { token: elevatedToken, elevated: true }, body, signal).catch((e2: unknown) => {
+            preferElevated.delete(key); // token nâng quyền cũng không giúp được: không ưu tiên nữa
+            throw e2;
+          });
+          preferElevated.add(key);
+          return res;
+        }
+      }
+      // Route từng chạy bằng token nâng quyền mà nay bị từ chối: thôi ưu tiên (token có thể đã bị bỏ/hết hạn).
+      if (choice.elevated && e instanceof ApiError && (e.status === 401 || e.status === 403)) preferElevated.delete(key);
+      throw e;
+    }
   }
 
   async function json<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, danger = false): Promise<T> {

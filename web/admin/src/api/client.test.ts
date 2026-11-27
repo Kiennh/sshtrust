@@ -371,4 +371,141 @@ describe('createApi', () => {
       message: expect.stringContaining('không có trên Keycloak'),
     });
   });
+
+  describe('token nâng quyền bị CA từ chối / thiếu quyền Keycloak', () => {
+    const authOf = (c: { init: RequestInit }) => (c.init.headers as Record<string, string>).Authorization;
+    function make(handler: (auth: string, url: string) => Response, elevated: { value: string | null }) {
+      const calls: { url: string; init: RequestInit }[] = [];
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        return handler((init.headers as Record<string, string>).Authorization ?? '', url);
+      }) as unknown as typeof fetch;
+      const onUnauthorized = vi.fn();
+      const onElevatedRejected = vi.fn(() => {
+        elevated.value = null;
+      });
+      const api = createApi({
+        baseUrl: 'http://ca.test',
+        getToken: () => 'NORMAL',
+        getElevatedToken: () => elevated.value,
+        onUnauthorized,
+        onElevatedRejected,
+        fetchImpl,
+      });
+      return { api, calls, onUnauthorized, onElevatedRejected };
+    }
+
+    it('401 thường NGAY SAU khi dùng token nâng quyền: không đăng nhập lại ngầm, bỏ token, báo rõ (gợi ý audience)', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, onUnauthorized, onElevatedRejected } = make(() => jsonRes({ error: 'token không hợp lệ' }, 401), elevated);
+      const err = (await api.deleteServer('s1').catch((e: unknown) => e)) as ApiError;
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.status).toBe(401);
+      expect(err.usedElevatedToken).toBe(true);
+      expect(err.message).toContain('sshtrust-ca');
+      expect(err.message).toContain('mapper');
+      expect(err.message).toContain('token không hợp lệ');
+      expect(err.message).not.toContain('Vui lòng đăng nhập lại');
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(onElevatedRejected).toHaveBeenCalledOnce();
+      expect(elevated.value).toBeNull();
+    });
+
+    it('401 thường với lý do khác: vẫn không đăng nhập lại, thông điệp CA kèm gợi ý chung', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, onUnauthorized } = make(() => jsonRes({ error: 'token hết hạn' }, 401), elevated);
+      const err = (await api.createInstallSession('s1').catch((e: unknown) => e)) as ApiError;
+      expect(err.message).toContain('token hết hạn');
+      expect(err.message).not.toContain('mapper');
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+
+    it('401 với token THƯỜNG vẫn đăng nhập lại như cũ (kể cả khi đang giữ token nâng quyền)', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, onUnauthorized, onElevatedRejected } = make(() => jsonRes({ error: 'token không hợp lệ' }, 401), elevated);
+      const err = (await api.listServers().catch((e: unknown) => e)) as ApiError;
+      expect(err.usedElevatedToken).toBeUndefined();
+      expect(onUnauthorized).toHaveBeenCalledOnce();
+      expect(onElevatedRejected).not.toHaveBeenCalled();
+    });
+
+    it('401 reauth_required trên token nâng quyền vẫn là luồng đăng nhập lại có hỏi, không bỏ token', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, onUnauthorized, onElevatedRejected } = make(
+        () => jsonRes({ error: 'cũ', code: 'reauth_required', max_age_seconds: 300, elevated: true }, 401),
+        elevated,
+      );
+      await expect(api.deleteServer('s1')).rejects.toMatchObject({ code: 'reauth_required', elevated: true });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(onElevatedRejected).not.toHaveBeenCalled();
+    });
+
+    it('403 keycloak_forbidden với token thường + đang có token nâng quyền: thử lại một lần bằng token nâng quyền', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, calls } = make(
+        (auth) => (auth === 'Bearer ELEV' ? jsonRes([{ username: 'kien' }]) : jsonRes({ error: 'thiếu view-users', code: 'keycloak_forbidden' }, 403)),
+        elevated,
+      );
+      const r = await api.searchDirectoryUsers('ki', 10);
+      expect(r).toEqual([{ username: 'kien' }]);
+      expect(calls.map(authOf)).toEqual(['Bearer NORMAL', 'Bearer ELEV']);
+      // Các lần sau dùng thẳng token nâng quyền, không chịu thêm một lần 403.
+      await api.searchDirectoryUsers('kie', 10);
+      await api.searchDirectoryUsers('kien', 10);
+      expect(calls.slice(2).map(authOf)).toEqual(['Bearer ELEV', 'Bearer ELEV']);
+    });
+
+    it('token nâng quyền hết hạn/bị bỏ: quay về token thường, lỗi 403 mang usedElevatedToken=false (hiện nút)', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, calls } = make(
+        (auth) => (auth === 'Bearer ELEV' ? jsonRes([]) : jsonRes({ error: 'thiếu view-users', code: 'keycloak_forbidden' }, 403)),
+        elevated,
+      );
+      await api.searchDirectoryUsers('ki');
+      elevated.value = null;
+      const err = (await api.searchDirectoryUsers('kie').catch((e: unknown) => e)) as ApiError;
+      expect(err).toMatchObject({ status: 403, code: 'keycloak_forbidden' });
+      expect(err.usedElevatedToken).toBeUndefined();
+      expect(calls.slice(-1).map(authOf)).toEqual(['Bearer NORMAL']);
+    });
+
+    it('chưa có token nâng quyền: 403 keycloak_forbidden ném thẳng, không thử lại', async () => {
+      const elevated = { value: null as string | null };
+      const { api, calls, onUnauthorized } = make(() => jsonRes({ error: 'thiếu', code: 'keycloak_forbidden' }, 403), elevated);
+      await expect(api.searchDirectoryUsers('ki')).rejects.toMatchObject({ status: 403, code: 'keycloak_forbidden' });
+      expect(calls).toHaveLength(1);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    });
+
+    it('token nâng quyền cũng 403 keycloak_forbidden: ném lỗi mang usedElevatedToken (không đề nghị đăng nhập lại)', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, calls } = make(() => jsonRes({ error: 'thiếu', code: 'keycloak_forbidden' }, 403), elevated);
+      const err = (await api.searchDirectoryUsers('ki').catch((e: unknown) => e)) as ApiError;
+      expect(err.usedElevatedToken).toBe(true);
+      expect(calls.map(authOf)).toEqual(['Bearer NORMAL', 'Bearer ELEV']);
+      // Không ghi nhớ route: lần sau lại bắt đầu bằng token thường.
+      await api.searchDirectoryUsers('kie').catch(() => undefined);
+      expect(authOf(calls[2]!)).toBe('Bearer NORMAL');
+    });
+
+    it('token nâng quyền bị CA từ chối 401 ở lần thử lại: bỏ token, không đăng nhập lại ngầm', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, onUnauthorized, onElevatedRejected } = make(
+        (auth) => (auth === 'Bearer ELEV' ? jsonRes({ error: 'token không hợp lệ' }, 401) : jsonRes({ error: 'thiếu', code: 'keycloak_forbidden' }, 403)),
+        elevated,
+      );
+      const err = (await api.searchDirectoryUsers('ki').catch((e: unknown) => e)) as ApiError;
+      expect(err.status).toBe(401);
+      expect(err.message).toContain('audience');
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(onElevatedRejected).toHaveBeenCalledOnce();
+    });
+
+    it('chỉ thử lại ở /v1/admin/*: /v1/devices/{id}/revoke không dùng token nâng quyền', async () => {
+      const elevated = { value: 'ELEV' as string | null };
+      const { api, calls } = make(() => jsonRes({ error: 'thiếu', code: 'keycloak_forbidden' }, 403), elevated);
+      await expect(api.revokeDevice('d1')).rejects.toMatchObject({ status: 403 });
+      expect(calls).toHaveLength(1);
+    });
+  });
 });

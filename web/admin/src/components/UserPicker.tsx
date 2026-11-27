@@ -10,6 +10,7 @@ import {
   type DirectoryState,
   type DirectorySearch,
 } from '../lib/directorySearch';
+import { ElevateButton } from './ElevateAction';
 import { Icon } from './ui';
 
 interface Props {
@@ -221,6 +222,12 @@ export function UserPicker({ label, value, onChange, error }: Props) {
         </>
       )}
       {error && <div className="invalid-feedback d-block">{error}</div>}
+      {!value && state.status === 'error' && state.canElevate && (
+        // Tìm lại ngay (không debounce) sau khi có token nâng quyền: các lần gõ sau dùng token đó (client ghi nhớ route).
+        <div className="mt-1">
+          <ElevateButton small onElevated={() => searcher.current?.query(text, true)} />
+        </div>
+      )}
       {!value && (
         <div id={hintId} role="status" aria-live="polite" className={`form-hint small mt-1 ${status?.kind === 'error' ? 'text-danger' : 'text-secondary'}`}>
           {status?.text ?? (expanded || items.length > 0 ? `Có ${items.length} kết quả. Dùng mũi tên lên/xuống và Enter để chọn.` : '')}

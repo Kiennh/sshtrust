@@ -2,6 +2,7 @@
 // kiểm tra truy vấn, debounce + hủy kết quả cũ, ánh xạ lỗi sang tiếng Việt, chọn bắt buộc khi submit.
 
 import { ApiError } from '../api/client';
+import { canElevateToFix } from './apiErrors';
 import { describeKeycloakAccessError } from './reauth';
 import type { DirectoryUser, SubjectType } from '../api/types';
 
@@ -93,13 +94,14 @@ export type DirectoryState =
   | { status: 'invalid'; reason: QueryInvalidReason }
   | { status: 'loading'; q: string }
   | { status: 'ok'; q: string; items: DirectoryUser[] }
-  | { status: 'error'; q: string; message: string };
+  /** `canElevate`: 403 keycloak_forbidden của token thường => UI hiện nút "Đăng nhập lấy quyền" rồi gõ/tìm lại. */
+  | { status: 'error'; q: string; message: string; canElevate: boolean };
 
 export type DirectorySearchFn = (q: string, signal: AbortSignal) => Promise<DirectoryUser[]>;
 
 export interface DirectorySearch {
-  /** Báo nội dung ô nhập mới; huỷ lần gọi/chờ trước. */
-  query: (raw: string) => void;
+  /** Báo nội dung ô nhập mới; huỷ lần gọi/chờ trước. `immediate`: bỏ debounce (chạy lại sau khi lấy quyền). */
+  query: (raw: string, immediate?: boolean) => void;
   /** Hủy mọi thứ đang chờ (đóng form, chọn xong, unmount). */
   cancel: () => void;
 }
@@ -126,7 +128,7 @@ export function createDirectorySearch(opts: {
     ctrl = undefined;
   }
 
-  function query(raw: string) {
+  function query(raw: string, immediate = false) {
     cancel();
     const mine = gen;
     const check = checkDirectoryQuery(raw);
@@ -146,10 +148,10 @@ export function createDirectorySearch(opts: {
           if (mine === gen && !c.signal.aborted) opts.onState({ status: 'ok', q, items });
         },
         (e: unknown) => {
-          if (mine === gen && !c.signal.aborted) opts.onState({ status: 'error', q, message: directoryErrorMessage(e) });
+          if (mine === gen && !c.signal.aborted) opts.onState({ status: 'error', q, message: directoryErrorMessage(e), canElevate: canElevateToFix(e) });
         },
       );
-    }, delay);
+    }, immediate ? 0 : delay);
   }
 
   return { query, cancel };

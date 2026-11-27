@@ -210,6 +210,8 @@ export function AuthProvider({ config, children }: { config: AppConfig; children
         },
         getElevatedToken: () => elevatedHolder.get(Date.now()),
         onUnauthorized: () => login(),
+        // CA từ chối token nâng quyền (vd. thiếu audience): bỏ token đó, KHÔNG đăng nhập lại ngầm.
+        onElevatedRejected: () => elevatedHolder.clear(),
       }),
     [config, manager, login, elevatedHolder],
   );

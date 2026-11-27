@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from 'react';
-import { describeApiError } from '../lib/apiErrors';
+import { useRef, useState, type FormEvent } from 'react';
+import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { serverUpdateIsDangerous } from '../lib/dangerous';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
 import { suggestNodeClient, validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
-import { Alert, Check, ErrorBox, Field, Modal, ctl } from './ui';
+import { ShownErrorBox } from './ElevateAction';
+import { Alert, Check, Field, Modal, ctl } from './ui';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
 
@@ -35,15 +36,15 @@ export function ServerForm({ server, onClose }: Props) {
   const [provision, setProvision] = useState(true);
   const provisionAvailable = creating && features?.node_client_provisioning === true;
   const [busy, setBusy] = useState(false);
-  const [apiError, setApiError] = useState<string | undefined>();
+  const [apiError, setApiError] = useState<ShownError | undefined>();
 
   const set = <K extends keyof ServerFormValues>(k: K, val: ServerFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
   // Khi tạo mới, gợi ý node_client theo tên server cho tới khi người dùng tự sửa.
   const setName = (name: string) =>
     setV((s) => ({ ...s, name, node_client: creating && !clientEdited ? suggestNodeClient(name) : s.node_client }));
 
-  async function submit(ev: FormEvent) {
-    ev.preventDefault();
+  async function submit(ev?: FormEvent) {
+    ev?.preventDefault();
     const errs = validateServerForm(v, creating);
     let accounts = server?.accounts ?? [];
     if (creating) {
@@ -89,10 +90,13 @@ export function ServerForm({ server, onClose }: Props) {
       }
       done();
     } catch (e) {
-      setApiError(describeApiError(e, 'clients'));
+      setApiError(toShownError(e, describeApiError(e, 'clients')));
       setBusy(false);
     }
   }
+  // Nút "Đăng nhập lấy quyền" chạy lại đúng lần lưu vừa lỗi với giá trị form hiện tại.
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
 
   return (
     <>
@@ -152,7 +156,7 @@ export function ServerForm({ server, onClose }: Props) {
                 <input className={ctl(errors.accounts)} value={accountsText} onChange={(e) => setAccountsText(e.target.value)} spellCheck={false} />
               </Field>
             )}
-            <ErrorBox message={apiError} />
+            <ShownErrorBox error={apiError} onElevated={() => submitRef.current()} />
           </div>
           <div className="modal-footer">
             <button type="button" className="btn" disabled={busy} onClick={() => onClose(null)}>

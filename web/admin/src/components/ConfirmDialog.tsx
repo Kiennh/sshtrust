@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { describeApiError } from '../lib/apiErrors';
+import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import type { KeycloakAccess, ReauthPurpose } from '../lib/reauth';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
-import { Alert, ErrorBox, Field, Modal } from './ui';
+import { ShownErrorBox } from './ElevateAction';
+import { Alert, Field, Modal } from './ui';
 
 /** Kết quả có sắc thái: warn khi thành công nhưng cần người dùng lưu ý. */
 export interface ConfirmOutcome {
@@ -33,7 +34,7 @@ interface Props {
 export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, reauth, keycloak = 'clients', run, onClose }: Props) {
   const dangerous = useDangerous(reauth);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<ShownError | undefined>();
   const [result, setResult] = useState<{ node: ReactNode; kind: 'ok' | 'warn' } | null>(null);
   const [typed, setTyped] = useState('');
 
@@ -48,7 +49,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
       if (node === CANCELLED) return;
       setResult(isOutcome(node) ? { node: node.node, kind: node.kind } : { node: node ?? null, kind: 'ok' });
     } catch (e) {
-      setError(describeApiError(e, keycloak));
+      setError(toShownError(e, describeApiError(e, keycloak)));
     } finally {
       setBusy(false);
     }
@@ -79,7 +80,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
               <input className="form-control" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
             </Field>
           )}
-          <ErrorBox message={error} />
+          <ShownErrorBox error={error} onElevated={go} />
         </div>
         <div className="modal-footer">
           <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>

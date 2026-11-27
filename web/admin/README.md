@@ -98,6 +98,20 @@ npm run build    # tsc --noEmit + vite build => dist/
     audience `sshtrust-ca`, claim `groups`, `auth_time`; chỉ client này (không phải `sshtrust-admin`) được gán
     `manage-clients`. Trang `/auth/popup-callback` chỉ chuyển URL về cửa sổ chính (`PopupCallback`), không đổi code
     lấy token.
+- **Nút "Đăng nhập lấy quyền" khi 403 `keycloak_forbidden`** (thiếu `view-users`/`manage-clients` ở token thường; có
+  `VITE_OIDC_ELEVATED_CLIENT_ID`): mọi nơi hiện lỗi này (ô tìm người dùng `UserPicker`, form thêm quyền, form server, hộp
+  xác nhận, tạo phiên cài) hiện thông điệp cũ kèm nút (`src/components/ElevateAction.tsx`; nhận diện bằng
+  `canElevateToFix` trong `src/lib/apiErrors.ts`: chỉ khi request đã gửi token THƯỜNG, vì token nâng quyền mà vẫn 403 thì
+  đăng nhập lại không đổi gì). Bấm => cùng popup `AuthProvider.elevate()` (kết quả popup bị chặn/đóng/khác tài khoản
+  qua `describeElevateOutcome`, nêu đúng nhãn nút) rồi TỰ CHẠY LẠI thao tác vừa lỗi (`elevateThenRetry`, `src/lib/elevateRetry.ts`):
+  tìm lại người dùng ngay (bỏ debounce), gửi lại form/hộp xác nhận/lệnh cài với giá trị đang nhập. Ngoài ra `createApi`
+  (`src/lib/tokenChoice.ts`): khi token thường bị 403 `keycloak_forbidden` ở `/v1/admin/*` mà đang có token nâng quyền
+  còn hạn thì thử lại ĐÚNG một lần bằng token nâng quyền và nhớ route đó (chỉ khóa route, không giữ token) để các lần gõ
+  sau gửi thẳng token nâng quyền, không đăng nhập lại mỗi lần. Hết hạn/bị bỏ thì quay về token thường và nút hiện lại.
+- **401 thường sau khi dùng token nâng quyền** (vd. `token không hợp lệ` vì client nâng quyền thiếu mapper audience
+  `sshtrust-ca`): KHÔNG đăng nhập lại ngầm (`onUnauthorized` chỉ dành cho token thường; phiên thường vẫn tốt). Client bỏ token
+  nâng quyền vừa dùng (`onElevatedRejected`) và `ApiError` (`usedElevatedToken: true`) mang thông điệp tiếng Việt từ
+  `describeElevatedRejection` (`src/lib/elevated.ts`): lỗi của CA + gợi ý thiếu mapper audience khi là `token không hợp lệ`.
 - Hành động phá hủy (xóa server, bớt account, xóa quyền, thu hồi thiết bị/người dùng) luôn qua hộp xác nhận nêu rõ
   đối tượng và hậu quả, hiển thị `revoked_certs` trả về; xóa server và thu hồi người dùng bắt gõ lại tên.
 

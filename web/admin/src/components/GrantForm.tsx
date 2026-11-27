@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { describeApiError } from '../lib/apiErrors';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import type { Server, SubjectType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -9,7 +9,8 @@ import { resolveSubject } from '../lib/directorySearch';
 import { useAsync } from '../lib/useAsync';
 import { grantWarnings, validateSubject } from '../lib/validate';
 import { UserPicker } from './UserPicker';
-import { Alert, Check, ErrorBox, Field, Modal, ctl } from './ui';
+import { ShownErrorBox } from './ElevateAction';
+import { Alert, Check, Field, Modal, ctl } from './ui';
 
 export interface GrantDraft {
   serverId?: string;
@@ -42,14 +43,14 @@ export function GrantForm({ servers, draft, onClose }: Props) {
   const [ack, setAck] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [apiError, setApiError] = useState<string | undefined>();
+  const [apiError, setApiError] = useState<ShownError | undefined>();
 
   const server = useMemo(() => servers.find((s) => s.id === serverId), [servers, serverId]);
   const warnings = grantWarnings(server, account);
   const sensitive = warnings.length > 0;
 
-  async function submit(ev: FormEvent) {
-    ev.preventDefault();
+  async function submit(ev?: FormEvent) {
+    ev?.preventDefault();
     const errs: Record<string, string> = {};
     if (!server) errs.server = 'Chọn server.';
     if (!account || !server?.accounts.includes(account)) errs.account = 'Chọn account của server.';
@@ -84,10 +85,13 @@ export function GrantForm({ servers, draft, onClose }: Props) {
       onClose(true);
     } catch (e) {
       // Khi thư mục bật, CA tra Keycloak để kiểm tra username: 403 keycloak_forbidden thiếu view-users.
-      setApiError(describeApiError(e, 'directory'));
+      setApiError(toShownError(e, describeApiError(e, 'directory')));
       setBusy(false);
     }
   }
+  // Nút "Đăng nhập lấy quyền" chạy lại đúng lần cấp quyền vừa lỗi với giá trị form hiện tại.
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
 
   return (
     <>
@@ -203,7 +207,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 {errors.ack && <div className="text-danger small">{errors.ack}</div>}
               </div>
             )}
-            <ErrorBox message={apiError} />
+            <ShownErrorBox error={apiError} onElevated={() => submitRef.current()} />
           </div>
           <div className="modal-footer">
             <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
