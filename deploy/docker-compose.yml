@@ -61,6 +61,7 @@ services:
       args:
         VITE_OIDC_ISSUER: "${KEYCLOAK_ISSUER:?Thiếu KEYCLOAK_ISSUER - chạy qua make up hoặc thêm --env-file .env}"
         VITE_OIDC_CLIENT_ID: ${ADMIN_CLIENT_ID:-sshtrust-admin}
+        VITE_OIDC_ELEVATED_CLIENT_ID: ${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}
         VITE_ADMIN_GROUP: ${ADMIN_GROUP:-/sshtrust/admins}
         VITE_CA_URL: ${ADMIN_CA_URL:-http://localhost:8443}
     depends_on: [ca]

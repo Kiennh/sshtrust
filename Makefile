@@ -77,8 +77,12 @@ migrate:
 	$(COMPOSE) up -d --wait postgres
 	$(COMPOSE) exec -T postgres sshtrust-migrate
 
-# Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). Thêm keycloak.provisioner /
-# keycloak.directory khi .env đặt PROVISIONER_* / DIRECTORY_* (mỗi cặp: cả hai hoặc bỏ trống cả hai). Mục `seed` (server/grant dev, đòi
+# Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). ADMIN_API=true thêm
+# keycloak.admin_api: true (CA gọi Keycloak Admin API bằng token của CHÍNH admin đang đăng nhập; không còn service
+# account provisioner/directory) cùng keycloak.admin_portal_client (= ADMIN_CLIENT_ID, portal thường) và
+# keycloak.admin_elevated_client (= ADMIN_ELEVATED_CLIENT_ID, client nâng quyền; hai giá trị phải khác nhau và
+# khớp regex ^[A-Za-z0-9._-]{1,100}$); ADMIN_REAUTH_MAX_AGE (vd 5m) đặt admin_reauth_max_age. PROVISIONER_* / DIRECTORY_*
+# cũ trong .env bị TỪ CHỐI (không lặng lẽ bỏ qua). Mục `seed` (server/grant dev, đòi
 # seed.enabled: true) bị CẮT BỎ: với Keycloak thật không có dữ liệu mẫu dev; tạo server/grant qua API admin.
 real-config:
 	@set -e; \
@@ -88,7 +92,7 @@ real-config:
 	[ -n "$$IOS_CLIENT_ID" ] || { echo "Thiếu IOS_CLIENT_ID trong .env."; exit 1; }; \
 	case "$$KEYCLOAK_ISSUER" in https://*) ;; *) echo "KEYCLOAK_ISSUER phải bắt đầu bằng https://"; exit 1;; esac; \
 	aud="$${CA_AUDIENCE:-sshtrust-ca}"; adm="$${ADMIN_GROUP:-/sshtrust/admins}"; pfx="$${GROUP_PREFIX:-/ssh/}"; \
-	for v in "$$KEYCLOAK_ISSUER" "$$aud" "$$adm" "$$pfx" "$${ADMIN_CLIENT_ID:-sshtrust-admin}" "$${ADMIN_CA_URL:-http://localhost:8443}"; do \
+	for v in "$$KEYCLOAK_ISSUER" "$$aud" "$$adm" "$$pfx" "$${ADMIN_CLIENT_ID:-sshtrust-admin}" "$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}" "$${ADMIN_CA_URL:-http://localhost:8443}"; do \
 	  case "$$v" in *'"'*|*'|'*|*'&'*|*'\'*) echo "Giá trị trong .env chứa ký tự không hợp lệ (dấu nháy kép, |, & hoặc \\)."; exit 1;; esac; done; \
 	corsx=""; \
 	if [ -n "$${ADMIN_PUBLIC_URL:-}" ]; then \
@@ -104,24 +108,35 @@ real-config:
 	    *) echo "Bỏ qua CA_PUBLIC_URL=$$CA_PUBLIC_URL cho ca.yaml (http chỉ hợp lệ với localhost/127.0.0.1); public_url giữ $$puburl." >&2;; \
 	  esac; \
 	fi; \
-	pid="$${PROVISIONER_CLIENT_ID:-}"; psec="$${PROVISIONER_CLIENT_SECRET:-}"; \
-	if [ -n "$$pid" ] || [ -n "$$psec" ]; then \
-	  { [ -n "$$pid" ] && [ -n "$$psec" ]; } || { echo "PROVISIONER_CLIENT_ID và PROVISIONER_CLIENT_SECRET phải đặt cùng nhau (hoặc bỏ trống cả hai)."; exit 1; }; \
-	  echo "$$pid" | grep -q -E '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$$' || { echo "PROVISIONER_CLIENT_ID không hợp lệ (chữ, số, . _ -)."; exit 1; }; \
-	  [ "$$pid" != "$$aud" ] || { echo "PROVISIONER_CLIENT_ID không được trùng audience ($$aud)."; exit 1; }; \
-	  mkdir -p deploy/dev-secrets; \
-	  ( umask 077; printf '%s' "$$psec" > deploy/dev-secrets/keycloak-provisioner.secret ); \
+	old=""; \
+	for v in PROVISIONER_CLIENT_ID PROVISIONER_CLIENT_SECRET DIRECTORY_CLIENT_ID DIRECTORY_CLIENT_SECRET; do \
+	  case "$$v" in \
+	    PROVISIONER_CLIENT_ID) x="$${PROVISIONER_CLIENT_ID:-}";; PROVISIONER_CLIENT_SECRET) x="$${PROVISIONER_CLIENT_SECRET:-}";; \
+	    DIRECTORY_CLIENT_ID) x="$${DIRECTORY_CLIENT_ID:-}";; *) x="$${DIRECTORY_CLIENT_SECRET:-}";; \
+	  esac; \
+	  if [ -n "$$x" ]; then old="$$old $$v"; fi; \
+	done; \
+	if [ -n "$$old" ]; then \
+	  echo "Không còn hỗ trợ$$old trong $(ENV_FILE): CA không dùng service account provisioner/directory nữa."; \
+	  echo "Cách mới: xóa các dòng PROVISIONER_* / DIRECTORY_*, đặt ADMIN_API=true, rồi cấp role realm-management"; \
+	  echo "manage-clients + view-users cho nhóm admin trên Keycloak (deploy/README-node.md, mục 'Keycloak Admin API bằng token của admin')."; \
+	  exit 1; \
 	fi; \
-	did="$${DIRECTORY_CLIENT_ID:-}"; dsec="$${DIRECTORY_CLIENT_SECRET:-}"; \
-	if [ -n "$$did" ] || [ -n "$$dsec" ]; then \
-	  { [ -n "$$did" ] && [ -n "$$dsec" ]; } || { echo "DIRECTORY_CLIENT_ID và DIRECTORY_CLIENT_SECRET phải đặt cùng nhau (hoặc bỏ trống cả hai)."; exit 1; }; \
-	  echo "$$did" | grep -q -E '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$$' || { echo "DIRECTORY_CLIENT_ID không hợp lệ (chữ, số, . _ -)."; exit 1; }; \
-	  [ "$$did" != "$$aud" ] || { echo "DIRECTORY_CLIENT_ID không được trùng audience ($$aud)."; exit 1; }; \
-	  [ "$$did" != "$$pid" ] || { echo "DIRECTORY_CLIENT_ID không được trùng PROVISIONER_CLIENT_ID: dùng client riêng chỉ có view-users."; exit 1; }; \
-	  [ "$$dsec" != "$$psec" ] || { echo "DIRECTORY_CLIENT_SECRET không được trùng PROVISIONER_CLIENT_SECRET (hai client khác nhau, hai secret khác nhau)."; exit 1; }; \
-	  mkdir -p deploy/dev-secrets; \
-	  ( umask 077; printf '%s' "$$dsec" > deploy/dev-secrets/keycloak-directory.secret ); \
+	api="$${ADMIN_API:-false}"; \
+	case "$$api" in true|false) ;; *) echo "ADMIN_API chỉ nhận true hoặc false (hiện là '$$api')."; exit 1;; esac; \
+	reauth="$${ADMIN_REAUTH_MAX_AGE:-}"; \
+	if [ -n "$$reauth" ]; then \
+	  echo "$$reauth" | grep -q -E '^([0-9]+(ms|s|m|h))+$$' || { echo "ADMIN_REAUTH_MAX_AGE phải là khoảng thời gian Go, ví dụ 5m, 90s, 1h."; exit 1; }; \
 	fi; \
+	pc="$${ADMIN_CLIENT_ID:-sshtrust-admin}"; ec="$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}"; \
+	if [ "$$api" = true ]; then \
+	  echo "$$pc" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_CLIENT_ID (client portal thường) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự) khi ADMIN_API=true."; exit 1; }; \
+	  echo "$$ec" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_ELEVATED_CLIENT_ID (client nâng quyền) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự) khi ADMIN_API=true."; exit 1; }; \
+	  [ "$$pc" != "$$ec" ] || { echo "ADMIN_CLIENT_ID và ADMIN_ELEVATED_CLIENT_ID phải KHÁC nhau: client nâng quyền (manage-clients, token ngắn hạn) tách khỏi client portal thường."; exit 1; }; \
+	fi; \
+	for f in keycloak-provisioner.secret keycloak-directory.secret; do \
+	  if [ -e deploy/dev-secrets/$$f ]; then echo "CẢNH BÁO: deploy/dev-secrets/$$f là secret cũ, không còn dùng; hãy xóa tay file này." >&2; fi; \
+	done; \
 	mkdir -p deploy/.generated; \
 	sed -e "s|^  issuer: .*|  issuer: \"$$KEYCLOAK_ISSUER\"|" \
 	    -e "s|^cors_origins: \[\([^]]*\)\].*|cors_origins: [\1$$corsx]|" \
@@ -130,7 +145,15 @@ real-config:
 	    -e "s|^admin_group: [^ #]*|admin_group: \"$$adm\"|" \
 	    -e "s|^  group_prefix: .*|  group_prefix: \"$$pfx\"|" \
 	    configs/ca.dev.yaml \
-	  | awk -v pid="$$pid" -v did="$$did" '/^seed:/ { skip = 1; next } skip && /^[^ \t#]/ { skip = 0 } !skip { print } !skip && /^  audience:/ { if (pid != "") { print "  provisioner:"; print "    client_id: \"" pid "\""; print "    client_secret_file: /secrets/keycloak-provisioner.secret" } if (did != "") { print "  directory:"; print "    client_id: \"" did "\""; print "    client_secret_file: /secrets/keycloak-directory.secret" } }' \
+	  | awk -v api="$$api" -v reauth="$$reauth" -v pc="$$pc" -v ec="$$ec" '\
+	      /^seed:/ { skip = 1; next } \
+	      skip && /^[^ \t#]/ { skip = 0 } \
+	      skip { next } \
+	      /^  (admin_api|admin_portal_client|admin_elevated_client):/ { next } \
+	      reauth != "" && /^admin_reauth_max_age:/ { next } \
+	      { print } \
+	      /^  audience:/ && api == "true" { print "  admin_api: true"; print "  admin_portal_client: \"" pc "\""; print "  admin_elevated_client: \"" ec "\"" } \
+	      /^admin_group:/ && reauth != "" { print "admin_reauth_max_age: " reauth }' \
 	  > deploy/.generated/ca.yaml.tmp; \
 	if grep -q -E '^[[:space:]]*(seed:|servers:|grants:|enabled: true)' deploy/.generated/ca.yaml.tmp; then \
 	  echo "ca.yaml sinh ra vẫn còn mục seed dev; dừng (không ghi deploy/.generated/ca.yaml)."; exit 1; fi; \
