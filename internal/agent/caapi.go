@@ -17,11 +17,19 @@ import (
 
 // Servers lists the servers the caller may log into (GET /v1/servers). q is an
 // optional server-side filter (case-insensitive on name/hostname/description).
-func (c *CAClient) Servers(ctx context.Context, token, q string) ([]api.MyServer, error) {
-	path := "/v1/servers"
+// deviceID, when non-empty, is this machine's enrolled device: the list then
+// also holds servers granted to that device alone (account via "device"). The
+// CA answers 404 when the device is unknown or not the caller's; callers
+// should retry without deviceID (see IsNotFound).
+func (c *CAClient) Servers(ctx context.Context, token, q, deviceID string) ([]api.MyServer, error) {
+	v := url.Values{}
 	if q != "" {
-		path += "?" + url.Values{"q": {q}}.Encode()
+		v.Set("q", q)
 	}
+	if deviceID != "" {
+		v.Set("device_id", deviceID)
+	}
+	path := withQuery("/v1/servers", v)
 	var out []api.MyServer
 	return out, c.do(ctx, http.MethodGet, path, token, nil, &out)
 }

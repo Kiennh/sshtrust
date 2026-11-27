@@ -74,7 +74,7 @@ func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, er
 	if err != nil {
 		return nil, err
 	}
-	servers, err := a.ca.Servers(ctx, tok, "")
+	servers, err := a.fetchServers(ctx, tok, true)
 	if err != nil {
 		var ne *agent.NetworkError
 		if cache != nil && errors.As(err, &ne) {
@@ -85,6 +85,22 @@ func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, er
 	}
 	a.saveServers(servers)
 	return servers, nil
+}
+
+// fetchServers asks the CA for the user's servers, passing this machine's
+// device id (when enrolled) so that servers granted to the device alone are
+// included. A 404 means the CA does not know the device as the caller's
+// (deleted, or the config belongs to another user): retry without it, and
+// when warn is set tell the user to enroll again. Nothing is persisted here.
+func (a *app) fetchServers(ctx context.Context, tok string, warn bool) ([]api.MyServer, error) {
+	servers, err := a.ca.Servers(ctx, tok, "", a.cfg.DeviceID)
+	if a.cfg.DeviceID == "" || !agent.IsNotFound(err) {
+		return servers, err
+	}
+	if warn {
+		fmt.Fprintf(a.errw, "cảnh báo: CA không nhận thiết bị %s (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; chạy `sshtrust enroll` để đăng ký lại\n", a.cfg.DeviceID)
+	}
+	return a.ca.Servers(ctx, tok, "", "")
 }
 
 func (a *app) saveServers(servers []api.MyServer) {
@@ -106,7 +122,7 @@ func (a *app) refreshServersQuiet(ctx context.Context) {
 func (a *app) refreshServersQuietWith(ctx context.Context, tok string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if servers, err := a.ca.Servers(ctx, tok, ""); err == nil {
+	if servers, err := a.fetchServers(ctx, tok, false); err == nil {
 		_ = agent.SaveServerCache(a.dir, &agent.ServerCache{CAURL: a.cfg.CAURL, FetchedAt: a.now(), Servers: servers})
 	}
 }

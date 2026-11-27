@@ -279,6 +279,9 @@ func (a *app) cmdEnroll(ctx context.Context, name string) error {
 	if d.Status == "pending" {
 		fmt.Fprintln(a.out, "Chờ quản trị viên duyệt trước khi xin chứng chỉ.")
 	}
+	// The cached list was fetched without this device: it may lack servers
+	// granted to the device itself.
+	a.refreshServersQuietWith(ctx, tok)
 	return nil
 }
 
@@ -355,7 +358,7 @@ func (a *app) cmdStatus(ctx context.Context) error {
 	for _, d := range ds {
 		fmt.Fprintf(a.out, "  - %s  %-8s %-10s %-9s %s\n", d.ID, d.Platform, d.KeyProtection, d.Status, d.Name)
 	}
-	if servers, err := a.ca.Servers(ctx, tok, ""); err == nil {
+	if servers, err := a.fetchServers(ctx, tok, true); err == nil {
 		a.saveServers(servers)
 		fmt.Fprintf(a.out, "Server truy cập được: %d (xem `sshtrust servers`)\n", len(servers))
 	}

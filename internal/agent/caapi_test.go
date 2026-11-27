@@ -44,15 +44,22 @@ func TestServersEndpoint(t *testing.T) {
 	f := newFakeCA(t)
 	f.reply = `[{"id":"a","name":"sshd-1","hostname":"h","port":22,"env":"dev","description":"d","accounts":[{"account":"ubuntu","principal":"sshd-1:ubuntu","via":"user","sensitive":true,"hardware_key_required":false,"expires_at":"2026-05-01T12:00:00Z"}]}]`
 	c := &CAClient{BaseURL: f.URL}
-	got, err := c.Servers(context.Background(), "tok", "")
+	got, err := c.Servers(context.Background(), "tok", "", "")
 	if err != nil || len(got) != 1 || !got[0].Accounts[0].Sensitive || got[0].Accounts[0].ExpiresAt == nil {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if f.method != "GET" || f.path != "/v1/servers" || f.auth != "Bearer tok" || len(f.query) != 0 {
 		t.Fatalf("request: %s %s %q %v", f.method, f.path, f.auth, f.query)
 	}
-	if _, err := c.Servers(context.Background(), "tok", "a b&c=d"); err != nil || f.query.Get("q") != "a b&c=d" {
+	if _, err := c.Servers(context.Background(), "tok", "a b&c=d", ""); err != nil || f.query.Get("q") != "a b&c=d" || f.query.Has("device_id") {
 		t.Fatalf("q must be URL-encoded: %v %v", f.query, err)
+	}
+	if _, err := c.Servers(context.Background(), "tok", "", "dev 1&x"); err != nil || f.query.Get("device_id") != "dev 1&x" || f.query.Has("q") {
+		t.Fatalf("device_id must be sent URL-encoded: %v %v", f.query, err)
+	}
+	f.status, f.reply = 404, `{"error":"not found"}`
+	if _, err := c.Servers(context.Background(), "tok", "", "gone"); !IsNotFound(err) {
+		t.Fatalf("404 must be recognised: %v", err)
 	}
 }
 

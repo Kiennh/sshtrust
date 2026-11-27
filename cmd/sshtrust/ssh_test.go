@@ -16,6 +16,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
 func (e *testEnv) readServerCert(server, account string) *ssh.Certificate {
@@ -649,5 +650,97 @@ func TestLogoutLocalSkipsKeycloak(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.a.dir, "token.json")); err == nil {
 		t.Error("token.json must be removed")
+	}
+}
+
+// addDeviceGrant gives device id a grant on server (the admin portal does the
+// same through POST /v1/admin/grants).
+func (e *testEnv) addDeviceGrant(serverID, account, deviceID string) {
+	e.t.Helper()
+	g := &registry.Grant{ID: registry.NewID(), ServerID: serverID, Account: account, SubjectType: registry.SubjectDevice,
+		Subject: deviceID, CreatedBy: "seed", CreatedAt: time.Now()}
+	if err := e.store.CreateGrant(context.Background(), g); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestServersIncludeDeviceGrant(t *testing.T) {
+	e := newTestEnv(t)
+	// Not enrolled: no device_id is sent, so no device-only servers.
+	e.seed()
+	solo := e.addServer("solo", "solo.example", 22, "dev", "deploy")
+	if code := e.exec("servers", "--json"); code != 0 || strings.Contains(e.out.String(), "solo") {
+		t.Fatalf("%d %s %s", code, e.out, e.errw)
+	}
+	e.enrollApproved()
+	e.addDeviceGrant(solo, "deploy", e.a.cfg.DeviceID)
+	e.reset()
+	if code := e.exec("servers", "--refresh", "--json"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	var got []api.MyServer
+	if err := json.Unmarshal(e.out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var via string
+	for _, s := range got {
+		if s.Name == "solo" {
+			via = s.Accounts[0].Via
+		}
+	}
+	if via != api.SubjectDevice {
+		t.Fatalf("solo must be listed with via=device: %q\n%s", via, e.out)
+	}
+	if e.errw.Len() != 0 {
+		t.Fatalf("no warning expected: %s", e.errw)
+	}
+	// The cert for that principal is issued (sign path already honours it).
+	e.reset()
+	if code := e.exec("cert", "-s", "solo"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if c := e.readServerCert("solo", "deploy"); !contains(c.ValidPrincipals, "solo:deploy") {
+		t.Fatalf("%v", c.ValidPrincipals)
+	}
+}
+
+func TestServersUnknownDeviceFallsBack(t *testing.T) {
+	e := newTestEnv(t)
+	e.seed()
+	e.a.cfg.DeviceID = "00000000-0000-4000-8000-000000000000" // deleted / not ours
+	if code := e.exec("servers", "--json"); code != 0 {
+		t.Fatalf("must still list the user's servers: %d %s", code, e.errw)
+	}
+	if !strings.Contains(e.out.String(), "sshd-1") {
+		t.Fatalf("fallback list: %s", e.out)
+	}
+	if w := e.errw.String(); !strings.Contains(w, "cảnh báo") || !strings.Contains(w, "sshtrust enroll") {
+		t.Fatalf("warning with enroll hint expected: %q", w)
+	}
+	// The quiet refresh (completion, login) falls back without printing.
+	e.reset()
+	e.a.refreshServersQuiet(context.Background())
+	if e.errw.Len() != 0 || e.out.Len() != 0 {
+		t.Fatalf("quiet refresh printed: %q %q", e.out, e.errw)
+	}
+	if c, err := agent.LoadServerCache(e.a.dir, e.a.cfg.CAURL); err != nil || len(c.Servers) == 0 {
+		t.Fatalf("cache written by the fallback: %v", err)
+	}
+}
+
+func TestEnrollRefreshesServerCache(t *testing.T) {
+	e := newTestEnv(t)
+	e.seed()
+	t0 := time.Now()
+	e.a.now = func() time.Time { return t0 }
+	e.exec("servers") // cache fetched without a device
+	t1 := t0.Add(time.Minute)
+	e.a.now = func() time.Time { return t1 }
+	if code := e.exec("enroll", "--name", "laptop"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	c, err := agent.LoadServerCache(e.a.dir, e.a.cfg.CAURL)
+	if err != nil || !c.FetchedAt.Equal(t1) {
+		t.Fatalf("enroll must refetch the list with the new device id: %v %+v", err, c)
 	}
 }

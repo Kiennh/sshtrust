@@ -118,3 +118,9 @@ func explainForbidden(he *HTTPError, detail string) string {
 func ErrLoginRequiredForTest() error {
 	return &loginRequiredError{msg: "phiên hết hạn, chạy lại `sshtrust login`", err: ErrLoginRequired}
 }
+
+// IsNotFound reports whether err is a 404 answer from the CA.
+func IsNotFound(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusNotFound
+}
