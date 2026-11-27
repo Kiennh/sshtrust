@@ -121,7 +121,7 @@ npm run build    # tsc --noEmit + vite build => dist/
 | --- | --- | --- |
 | `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
 | `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
-| `/grants` | Ma trận account x chủ thể theo server; xem theo user/nhóm; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`) |
+| `/grants` | Ma trận account x chủ thể theo server; tab "Theo người dùng / nhóm" xem MỌI quyền đã cấp (nhóm theo chủ thể) hoặc lọc theo loại/tên; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
 | `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
@@ -166,6 +166,13 @@ Ghi chú:
   tra lại). Lỗi 429/502/409 hiện thông điệp tiếng Việt; 403 `keycloak_forbidden` nêu rõ tài khoản admin cần `view-users`. `user_directory` tắt hoặc features chưa tải: giữ ô nhập tự do
   + gợi ý từ `GET /v1/admin/users`; loại "Nhóm" không đổi. Tab "Theo người dùng / nhóm" luôn là ô nhập tự do (để xem/
   thu hồi grant của user đã bị xóa khỏi Keycloak).
+- Màn hình Quyền, tab "Theo người dùng / nhóm" (`?view=subject`): mặc định gọi `GET /v1/admin/grants` không tham số và
+  hiện toàn bộ grant, nhóm theo chủ thể (người dùng trước, nhóm/role sau, theo tên; trong chủ thể theo server rồi account;
+  logic thuần ở `src/lib/grantsBySubject.ts`), mỗi chủ thể một tiêu đề kèm số quyền (người dùng link tới `/users/<username>`)
+  và hiện tổng số. Bộ lọc là tùy chọn: Loại "Tất cả" (mặc định) / Người dùng / Nhóm (role) gửi `subject_type`; nhập tên
+  chủ thể (khớp chính xác, bắt buộc chọn loại, kiểm tra `validateSubject`) gửi thêm `subject` và hiện bảng phẳng của chủ
+  thể đó. URL: `?view=subject` = tất cả; `&type=user|group` và `&subject=` giữ nguyên ý nghĩa (có `subject` mà thiếu
+  `type` coi là `user`). Không lọc phía client; quyền hết hạn làm mờ kèm badge.
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: nhãn tiếng Việt cho action ở `src/lib/auditFilter.ts` (gồm `install_session.create/consume`,
@@ -181,7 +188,7 @@ Ghi chú:
 src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
 src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
 src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền,
-                kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
+                nhóm quyền theo chủ thể (grantsBySubject.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
 src/pages/      các màn hình
 src/components/ hộp thoại xác nhận và đăng nhập lại (ReauthDialog), form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
 ```
