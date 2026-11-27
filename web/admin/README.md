@@ -123,7 +123,7 @@ npm run build    # tsc --noEmit + vite build => dist/
 | `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
 | `/grants` | Ma trận account x chủ thể (người dùng, nhóm, thiết bị) theo server; tab "Theo người dùng / nhóm / thiết bị" xem MỌI quyền đã cấp (bảng phẳng, phân trang phía CA) hoặc lọc theo loại/chủ thể; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`), `GET /v1/admin/devices` (chọn thiết bị) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
-| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke` |
+| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm; hộp xác nhận hiện quyền cấp riêng sẵn có), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke`, `GET /v1/admin/grants` (quyền của thiết bị), `GET /v1/admin/servers` (env) |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
 | `/audit` | Log truy cập, bộ lọc trên URL, phân trang con trỏ, chi tiết JSON, xuất CSV | `GET /v1/admin/audit` |
 
@@ -185,6 +185,13 @@ Ghi chú:
   duyệt") hoặc dán ID 32 hex. Không gọi thư mục Keycloak. Lỗi CA: 400 `device_not_found`, 409 `device_revoked` và 409 trùng của thiết
   bị được diễn giải bằng tiếng Việt ở `describeGrantError` (`src/lib/apiErrors.ts`). Tạo grant vẫn là thao tác nguy hiểm (token nâng quyền).
   Hộp xóa quyền có nhánh thiết bị: chỉ cert còn hạn của đúng thiết bị đó mang principal đó bị thu hồi (`deleteConsequence`).
+- Hộp xác nhận duyệt thiết bị (`DeviceActions`, dùng cả ở `/devices` và `/users/:username`) hiện khối `DevicePendingGrants`: grant riêng cho
+  thiết bị `pending` được phép tạo và có hiệu lực ngay khi duyệt, nên trước khi xác nhận portal tra `GET /v1/admin/grants?subject_type=device&subject=<id>&limit=100`
+  (tổng từ `X-Total-Count`) và dựng thông điệp bằng hàm thuần `summarizePendingGrants` (`src/lib/pendingGrants.ts`, có test): "Thiết bị này đã có N
+  quyền cấp riêng, sẽ có hiệu lực ngay khi duyệt:" + danh sách `account:server` (tối đa 10, rồi "và M quyền khác"); quyền đã hết hạn không tính
+  (ghi chú riêng); nổi bật khi có account `root` hoặc server `env=prod` (grant không mang env nên portal tra thêm `GET /v1/admin/servers` theo
+  `server_id`; không tra được thì chỉ mất cảnh báo prod); nhiều hơn 100 quyền thì ghi "ít nhất" và chỉ rõ phần chưa kiểm tra; không có quyền thì ghi
+  "chưa có quyền cấp riêng nào". Lỗi tra cứu (mạng/403) chỉ hiện cảnh báo "không kiểm tra được quyền cấp sẵn", KHÔNG chặn nút Duyệt hay đóng hộp.
 - Trang người dùng: cột "Nguồn" của quyền trực tiếp là "người dùng" hoặc "thiết bị" (`UserGrant.via=device`, kèm link tới quyền của
   thiết bị đó); quyền thiết bị chỉ có hiệu lực trên đúng thiết bị.
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
@@ -202,7 +209,7 @@ Ghi chú:
 src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
 src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
 src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền,
-                danh sách/phân trang quyền (grantList.ts), nhãn chủ thể (grantSubject.ts), chọn thiết bị (devicePicker.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
+                danh sách/phân trang quyền (grantList.ts), nhãn chủ thể (grantSubject.ts), chọn thiết bị (devicePicker.ts), quyền cấp sẵn khi duyệt thiết bị (pendingGrants.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
 src/pages/      các màn hình
 src/components/ hộp thoại xác nhận và đăng nhập lại (ReauthDialog), form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
 ```

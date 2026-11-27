@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { Device, DeviceStatus } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DevicePendingGrants } from '../components/DevicePendingGrants';
 import { Alert, Badge, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
 import { fmtTime, shorten } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
@@ -143,6 +144,7 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
             Duyệt thiết bị <strong>{label}</strong>. Sau khi duyệt, thiết bị này có thể xin chứng chỉ SSH theo quyền của chủ sở
             hữu.
           </p>
+          <DevicePendingGrants deviceId={device.id} />
           {device.key_protection === 'software' && (
             <Alert kind="warn">Thiết bị dùng khóa phần mềm: không được cấp cert vào server prod.</Alert>
           )}
