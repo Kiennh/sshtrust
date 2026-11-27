@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -144,9 +146,65 @@ type SEAgentServer struct {
 	once   sync.Once
 }
 
-// maxAgentConns bounds simultaneous clients (ssh opens one per connection and
-// ControlMaster sessions share it).
-const maxAgentConns = 32
+// Limits on what a (same-UID) client can make the agent hold or wait for.
+// x/crypto's ServeAgent has no timeout and accepts packets of up to 16 MiB, so
+// without these a hung connection pins a slot and a few of them pin memory,
+// and ssh would then fail to reach the agent.
+const (
+	// maxAgentConns bounds simultaneous clients: ssh needs one at a time, a
+	// ControlMaster or ProxyJump chain a few more.
+	maxAgentConns = 8
+	// seAgentMaxPacket bounds one agent packet (ours are a few hundred bytes).
+	seAgentMaxPacket = 256 << 10
+)
+
+// seAgentIdle is how long a connection may stay silent before it is dropped
+// (a variable so tests can shorten it). It is refreshed on every read and write.
+var seAgentIdle = 60 * time.Second
+
+var errAgentPacketTooLarge = errors.New("sshtrust-agent: gói quá lớn")
+
+// guardedConn enforces seAgentIdle and seAgentMaxPacket under ServeAgent: it
+// follows the length-prefixed framing of what is read and closes the
+// connection on a length over the limit before ServeAgent can see (and
+// allocate for) it.
+type guardedConn struct {
+	net.Conn
+	hdr       [4]byte
+	hdrN      int
+	remaining uint32 // bytes left in the current packet body
+}
+
+func (g *guardedConn) Read(p []byte) (int, error) {
+	_ = g.Conn.SetReadDeadline(time.Now().Add(seAgentIdle))
+	n, err := g.Conn.Read(p)
+	for i := 0; i < n; {
+		if g.remaining == 0 {
+			g.hdr[g.hdrN] = p[i]
+			g.hdrN++
+			i++
+			if g.hdrN == 4 {
+				g.hdrN = 0
+				l := binary.BigEndian.Uint32(g.hdr[:])
+				if l > seAgentMaxPacket {
+					_ = g.Conn.Close()
+					return 0, errAgentPacketTooLarge
+				}
+				g.remaining = l
+			}
+			continue
+		}
+		take := min(uint32(n-i), g.remaining)
+		g.remaining -= take
+		i += int(take)
+	}
+	return n, err
+}
+
+func (g *guardedConn) Write(p []byte) (int, error) {
+	_ = g.Conn.SetWriteDeadline(time.Now().Add(seAgentIdle))
+	return g.Conn.Write(p)
+}
 
 // StartSEAgent creates the temporary directory and socket and starts serving
 // cert (whose key is signer) in the background. Close removes both.
@@ -224,7 +282,7 @@ func (s *SEAgentServer) serve() {
 		go func() {
 			defer s.wg.Done()
 			defer func() { <-sem }()
-			_ = sshagent.ServeAgent(s.ag, c)
+			_ = sshagent.ServeAgent(s.ag, &guardedConn{Conn: c})
 			_ = c.Close()
 			s.mu.Lock()
 			delete(s.conns, c)

@@ -271,3 +271,164 @@ func TestSEAgentSocketPathHasNoDollar(t *testing.T) {
 		t.Fatalf("socket path %q contains '$'", srv.Socket())
 	}
 }
+
+// expectClosed fails unless the server closes c within d.
+func expectClosed(t *testing.T, c net.Conn, d time.Duration) {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(d))
+	buf := make([]byte, 16)
+	if _, err := c.Read(buf); err == nil {
+		t.Fatal("expected the agent to close the connection")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatalf("connection still open after %s", d)
+	}
+}
+
+func TestSEAgentDropsIdleConnections(t *testing.T) {
+	old := seAgentIdle
+	seAgentIdle = 300 * time.Millisecond
+	t.Cleanup(func() { seAgentIdle = old })
+	srv, _, _, _ := startSE(t)
+
+	silent, err := net.Dial("unix", srv.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	// A header that never completes hangs the same way.
+	half, err := net.Dial("unix", srv.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer half.Close()
+	half.Write([]byte{0, 0})
+	expectClosed(t, silent, 3*time.Second)
+	expectClosed(t, half, 3*time.Second)
+
+	// The agent keeps serving new clients.
+	c2, err := net.Dial("unix", srv.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	if keys, err := sshagent.NewClient(c2).List(); err != nil || len(keys) != 1 {
+		t.Fatalf("agent not serving: %v %v", keys, err)
+	}
+}
+
+func TestSEAgentActivityRefreshesDeadline(t *testing.T) {
+	old := seAgentIdle
+	seAgentIdle = 400 * time.Millisecond
+	t.Cleanup(func() { seAgentIdle = old })
+	_, _, _, c := startSE(t)
+	for i := 0; i < 4; i++ { // 4 x 250 ms > one idle period
+		time.Sleep(250 * time.Millisecond)
+		if _, err := c.List(); err != nil {
+			t.Fatalf("active connection dropped at round %d: %v", i, err)
+		}
+	}
+}
+
+func TestSEAgentRejectsOversizedPackets(t *testing.T) {
+	srv, _, _, _ := startSE(t)
+	for _, size := range []uint32{seAgentMaxPacket + 1, 16 << 20, 0xffffffff} {
+		c, err := net.Dial("unix", srv.Socket())
+		if err != nil {
+			t.Fatal(err)
+		}
+		hdr := []byte{byte(size >> 24), byte(size >> 16), byte(size >> 8), byte(size)}
+		c.Write(hdr)
+		expectClosed(t, c, 3*time.Second)
+		c.Close()
+	}
+	// Header split across writes is caught too.
+	c, _ := net.Dial("unix", srv.Socket())
+	c.Write([]byte{0x7f})
+	time.Sleep(20 * time.Millisecond)
+	c.Write([]byte{0xff, 0xff, 0xff})
+	expectClosed(t, c, 3*time.Second)
+	c.Close()
+
+	// A packet exactly at the limit is not refused by the guard (the agent
+	// itself answers failure to the unknown request type) and framing stays in
+	// step for the request after it.
+	c2, _ := net.Dial("unix", srv.Socket())
+	defer c2.Close()
+	body := make([]byte, seAgentMaxPacket)
+	body[0] = 0xff // unknown message type
+	pkt := append([]byte{0, 4, 0, 0}, body...)
+	if _, err := c2.Write(pkt); err != nil {
+		t.Fatal(err)
+	}
+	cl := sshagent.NewClient(c2)
+	// The failure reply to the unknown request precedes the List answer, so
+	// the first List may see it; the second must work.
+	if _, err := cl.List(); err != nil {
+		if keys, err := cl.List(); err != nil || len(keys) != 1 {
+			t.Fatalf("framing lost after a max-size packet: %v %v", keys, err)
+		}
+	}
+}
+
+func TestSEAgentConnectionLimit(t *testing.T) {
+	srv, _, _, _ := startSE(t) // startSE's own client already holds one slot
+	type client struct {
+		conn net.Conn
+		ag   sshagent.Agent
+	}
+	var held []client
+	defer func() {
+		for _, c := range held {
+			c.conn.Close()
+		}
+	}()
+	list := func(c client) error {
+		keys, err := c.ag.List()
+		if err == nil && len(keys) != 1 {
+			err = errors.New("unexpected key count")
+		}
+		return err
+	}
+	for i := 0; i < maxAgentConns-1; i++ {
+		conn, err := net.Dial("unix", srv.Socket())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := client{conn, sshagent.NewClient(conn)}
+		held = append(held, c)
+		// A round trip proves the agent has accepted and registered it.
+		if err := list(c); err != nil {
+			t.Fatalf("conn %d: %v", i, err)
+		}
+	}
+	extra, err := net.Dial("unix", srv.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extra.Close()
+	expectClosed(t, extra, 3*time.Second)
+	// The connections already running are unaffected.
+	for i, c := range held {
+		if err := list(c); err != nil {
+			t.Fatalf("held conn %d broken by the extra one: %v", i, err)
+		}
+	}
+	// A freed slot is reusable.
+	held[0].conn.Close()
+	held = held[1:]
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conn, err := net.Dial("unix", srv.Socket())
+		if err == nil {
+			lerr := list(client{conn, sshagent.NewClient(conn)})
+			conn.Close()
+			if lerr == nil {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("slot not released after a client left")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
