@@ -158,6 +158,7 @@ type Store interface {
 	AuditStore
 	InstallSessionStore
 	HostAllowStore
+	ServerGroupStore
 }
 
 // DeviceStore holds devices and the audit trail of issued certificates.

@@ -24,12 +24,19 @@ func pgCode(err error) string {
 }
 
 const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.node_client, s.node_client_sub, s.created_at, s.updated_at,
-	ARRAY(SELECT a.account FROM server_accounts a WHERE a.server_id = s.id ORDER BY a.account)`
+	ARRAY(SELECT a.account FROM server_accounts a WHERE a.server_id = s.id ORDER BY a.account),
+	ARRAY(SELECT t.tag FROM server_tags t WHERE t.server_id = s.id ORDER BY t.tag),
+	ARRAY(SELECT m.group_id FROM server_group_members m WHERE m.server_id = s.id ORDER BY m.group_id)`
+
+// serverDest returns the scan destinations of serverCols.
+func serverDest(s *Server) []any {
+	return []any{&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub,
+		&s.CreatedAt, &s.UpdatedAt, &s.Accounts, &s.Tags, &s.GroupIDs}
+}
 
 func scanServer(row pgx.Row) (*Server, error) {
 	var s Server
-	err := row.Scan(&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub,
-		&s.CreatedAt, &s.UpdatedAt, &s.Accounts)
+	err := row.Scan(serverDest(&s)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -39,12 +46,19 @@ func scanServer(row pgx.Row) (*Server, error) {
 	return &s, nil
 }
 
-const grantCols = `g.id, g.server_id, g.account, g.subject_type, g.subject, g.expires_at, g.reason, g.created_by, g.created_at`
+const grantCols = `g.id, COALESCE(g.server_id, ''), g.account, g.subject_type, g.subject, g.expires_at, g.reason, g.created_by, g.created_at,
+	g.target_type, COALESCE(g.group_id, ''), COALESCE(g.tag, ''),
+	COALESCE((SELECT sg.name FROM server_groups sg WHERE sg.id = g.group_id), '')`
+
+// grantDest returns the scan destinations of grantCols.
+func grantDest(g *Grant) []any {
+	return []any{&g.ID, &g.ServerID, &g.Account, &g.SubjectType, &g.Subject, &g.ExpiresAt,
+		&g.Reason, &g.CreatedBy, &g.CreatedAt, &g.TargetType, &g.GroupID, &g.Tag, &g.GroupName}
+}
 
 func scanGrant(row pgx.Row) (*Grant, error) {
 	var g Grant
-	err := row.Scan(&g.ID, &g.ServerID, &g.Account, &g.SubjectType, &g.Subject, &g.ExpiresAt,
-		&g.Reason, &g.CreatedBy, &g.CreatedAt)
+	err := row.Scan(grantDest(&g)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -270,14 +284,20 @@ func (p *PostgresStore) DeleteServer(ctx context.Context, id string, now time.Ti
 	return out, res, nil
 }
 func (p *PostgresStore) CreateGrant(ctx context.Context, g *Grant) error {
+	// The CHECK constraints refuse the same; checking first also keeps a
+	// NULLIF'd empty field from slipping through a CHECK that NULL passes.
+	if !validGrant(g) {
+		return ErrInvalidGrant
+	}
 	_, err := p.db.Exec(ctx, `INSERT INTO grants
-		(id, server_id, account, subject_type, subject, expires_at, reason, created_by, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		g.ID, g.ServerID, g.Account, g.SubjectType, g.Subject, g.ExpiresAt, g.Reason, g.CreatedBy, g.CreatedAt)
+		(id, server_id, account, subject_type, subject, expires_at, reason, created_by, created_at, target_type, group_id, tag)
+		VALUES ($1,NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),NULLIF($12,''))`,
+		g.ID, g.ServerID, g.Account, g.SubjectType, g.Subject, g.ExpiresAt, g.Reason, g.CreatedBy, g.CreatedAt,
+		string(g.Target()), g.GroupID, g.Tag)
 	switch pgCode(err) {
 	case "23505":
 		return ErrExists
-	case "23503": // server or account deleted concurrently
+	case "23503": // server, account or server group deleted concurrently
 		return ErrNotFound
 	case "23514":
 		return ErrInvalidGrant
@@ -289,7 +309,13 @@ func (p *PostgresStore) GetGrant(ctx context.Context, id string) (*Grant, error)
 	return scanGrant(p.db.QueryRow(ctx, `SELECT `+grantCols+` FROM grants g WHERE g.id=$1`, id))
 }
 
-const grantFilterWhere = `($1 = '' OR g.server_id = $1) AND ($2 = '' OR g.subject_type = $2) AND ($3 = '' OR g.subject = $3)`
+// grantFilterWhere uses $1..$6 (grantFilterArgs).
+const grantFilterWhere = `($1 = '' OR g.server_id = $1) AND ($2 = '' OR g.subject_type = $2) AND ($3 = '' OR g.subject = $3)
+	AND ($4 = '' OR g.target_type = $4) AND ($5 = '' OR g.group_id = $5) AND ($6 = '' OR g.tag = $6)`
+
+func grantFilterArgs(f *GrantFilter) []any {
+	return []any{f.ServerID, string(f.SubjectType), f.Subject, string(f.TargetType), f.GroupID, f.Tag}
+}
 
 // ListGrants pages with a keyset on (created_at, id) (index grants_created_idx):
 // LIMIT NULL = no limit.
@@ -307,9 +333,9 @@ func (p *PostgresStore) ListGrants(ctx context.Context, f GrantFilter) ([]*Grant
 	}
 	rows, err := p.db.Query(ctx, `SELECT `+grantCols+` FROM grants g
 		WHERE `+grantFilterWhere+`
-		  AND ($4::timestamptz IS NULL OR (g.created_at, g.id) > ($4::timestamptz, $5::text))
+		  AND ($7::timestamptz IS NULL OR (g.created_at, g.id) > ($7::timestamptz, $8::text))
 		ORDER BY g.created_at, g.id
-		LIMIT $6`, f.ServerID, string(f.SubjectType), f.Subject, afterAt, afterID, limit)
+		LIMIT $9`, append(grantFilterArgs(&f), afterAt, afterID, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -327,21 +353,35 @@ func (p *PostgresStore) ListGrants(ctx context.Context, f GrantFilter) ([]*Grant
 
 func (p *PostgresStore) CountGrants(ctx context.Context, f GrantFilter) (int64, error) {
 	var n int64
-	err := p.db.QueryRow(ctx, `SELECT count(*) FROM grants g WHERE `+grantFilterWhere,
-		f.ServerID, string(f.SubjectType), f.Subject).Scan(&n)
+	err := p.db.QueryRow(ctx, `SELECT count(*) FROM grants g WHERE `+grantFilterWhere, grantFilterArgs(&f)...).Scan(&n)
 	return n, err
 }
 
 func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Time) (*Grant, string, int64, error) {
+	d, err := p.DeleteGrantDetail(ctx, id, now)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return d.Grant, d.Server, d.RevokedCerts, nil
+}
+
+func (p *PostgresStore) DeleteGrantDetail(ctx context.Context, id string, now time.Time) (*GrantDeletion, error) {
 	var g *Grant
 	var server string
 	var n int64
+	ps := []string{}
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		var serverID string
-		err := tx.QueryRow(ctx, `SELECT server_id FROM grants WHERE id=$1`, id).Scan(&serverID)
+		var target TargetType
+		var serverID, groupID, tag string
+		err := tx.QueryRow(ctx, `SELECT target_type, COALESCE(server_id, ''), COALESCE(group_id, ''), COALESCE(tag, '')
+			FROM grants WHERE id=$1`, id).Scan(&target, &serverID, &groupID, &tag)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
+			return err
+		}
+		if target != TargetServer {
+			g, n, err = deleteTargetGrantTx(ctx, tx, id, target, groupID, tag, now, &ps)
 			return err
 		}
 		if err := lockServerTx(ctx, tx, serverID, false); err != nil {
@@ -360,13 +400,14 @@ func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Tim
 			return err
 		}
 		username, deviceID := revokeScope(g)
+		ps = append(ps, serverPrincipal(server, g.Account))
 		n, err = revokePrincipalTx(ctx, tx, serverPrincipal(server, g.Account), username, deviceID, now)
 		return err
 	})
 	if err != nil {
-		return nil, "", 0, err
+		return nil, err
 	}
-	return g, server, n, nil
+	return &GrantDeletion{Grant: g, Server: server, RevokedPrincipals: ps, RevokedCerts: n}, nil
 }
 func (p *PostgresStore) AccessFor(ctx context.Context, subj AccessSubjects, now time.Time) ([]Access, error) {
 	return accessFor(ctx, p.db, subj, now)
@@ -402,14 +443,25 @@ func accessFor(ctx context.Context, q querier, subj AccessSubjects, now time.Tim
 	if roles == nil {
 		roles = []string{}
 	}
+	// Each grant joined with every server it covers: the server itself, the
+	// members of its group, or the servers carrying its tag (group/tag
+	// targets only where the server has the account).
 	rows, err := q.Query(ctx, `SELECT `+grantCols+`, `+serverCols+`
-		FROM grants g JOIN servers s ON s.id = g.server_id
+		FROM grants g
+		JOIN servers s ON (g.target_type = 'server' AND s.id = g.server_id)
+		    OR (g.target_type = 'server_group' AND EXISTS (SELECT 1 FROM server_group_members m
+		            WHERE m.group_id = g.group_id AND m.server_id = s.id))
+		    OR (g.target_type = 'tag' AND EXISTS (SELECT 1 FROM server_tags t
+		            WHERE t.tag = g.tag AND t.server_id = s.id))
 		WHERE ((g.subject_type = 'user' AND $1 <> '' AND g.subject = $1)
 		    OR (g.subject_type = 'group' AND g.subject = ANY($2))
 		    OR (g.subject_type = 'role' AND g.subject = ANY($5))
-		    OR (g.subject_type = 'device' AND $4 <> '' AND g.subject = $4))
+		    OR (g.subject_type = 'device' AND $4 <> '' AND g.subject = $4)
+		    OR (g.subject_type = 'everyone' AND $6))
 		  AND (g.expires_at IS NULL OR g.expires_at > $3)
-		ORDER BY g.created_at, g.id`, subj.Username, groups, now, subj.DeviceID, roles)
+		  AND (g.target_type = 'server' OR EXISTS (SELECT 1 FROM server_accounts a
+		            WHERE a.server_id = s.id AND a.account = g.account))
+		ORDER BY g.created_at, g.id, s.name`, subj.Username, groups, now, subj.DeviceID, roles, subj.Everyone)
 	if err != nil {
 		return nil, err
 	}
@@ -417,11 +469,7 @@ func accessFor(ctx context.Context, q querier, subj AccessSubjects, now time.Tim
 	var out []Access
 	for rows.Next() {
 		var a Access
-		g, s := &a.Grant, &a.Server
-		if err := rows.Scan(&g.ID, &g.ServerID, &g.Account, &g.SubjectType, &g.Subject, &g.ExpiresAt,
-			&g.Reason, &g.CreatedBy, &g.CreatedAt,
-			&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub,
-			&s.CreatedAt, &s.UpdatedAt, &s.Accounts); err != nil {
+		if err := rows.Scan(append(grantDest(&a.Grant), serverDest(&a.Server)...)...); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

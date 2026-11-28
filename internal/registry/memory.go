@@ -23,11 +23,15 @@ type MemoryStore struct {
 	deleted map[string]DeletedDevice
 	// hostAllow: admin-managed host_allow patterns (memory_hostallow.go).
 	hostAllow map[string]HostAllowEntry
+	// groups: server groups (memory_groups.go). Membership lives in
+	// Server.GroupIDs of the stored servers; ServerGroup.ServerIDs is filled
+	// on read.
+	groups map[string]*ServerGroup
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{devices: map[string]*Device{}, servers: map[string]*Server{}, grants: map[string]*Grant{},
-		deleted: map[string]DeletedDevice{}, hostAllow: map[string]HostAllowEntry{}}
+		deleted: map[string]DeletedDevice{}, hostAllow: map[string]HostAllowEntry{}, groups: map[string]*ServerGroup{}}
 }
 
 // deviceIDTakenLocked reports why id cannot be used for a new device (nil
@@ -316,7 +320,9 @@ func (m *MemoryStore) CreateServer(_ context.Context, s *Server) error {
 	if m.nodeClientTaken(s.NodeClient, s.ID) {
 		return ErrNodeClientInUse
 	}
-	m.servers[s.ID] = cloneServer(s)
+	cp := cloneServer(s)
+	cp.Tags, cp.GroupIDs = nil, nil // SetServerTags / AddServerGroupMembers only
+	m.servers[s.ID] = cp
 	return nil
 }
 
@@ -398,6 +404,7 @@ func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, 
 	upd := cloneServer(s)
 	upd.Name, upd.CreatedAt = cur.Name, cur.CreatedAt
 	upd.NodeClientSub = keptNodeClientSub(cur, upd.NodeClient)
+	upd.Tags, upd.GroupIDs = slices.Clone(cur.Tags), slices.Clone(cur.GroupIDs)
 	res := &ServerMutation{RemovedAccounts: []string{}, DeletedGrants: []string{}}
 	for _, a := range cur.Accounts {
 		if !slices.Contains(upd.Accounts, a) {
@@ -446,27 +453,43 @@ func (m *MemoryStore) DeleteServer(_ context.Context, id string, now time.Time) 
 }
 func (m *MemoryStore) CreateGrant(_ context.Context, g *Grant) error {
 	// Mirror the Postgres CHECK constraints so tests catch bad values.
-	if !ValidSubjectType(g.SubjectType) || g.Subject == "" ||
-		(g.SubjectType == SubjectDevice && !grantIDRe.MatchString(g.Subject)) ||
-		(g.SubjectType == SubjectRole && (!ValidRoleName(g.Subject) || ReservedRole(g.Subject))) {
+	if !validGrant(g) {
 		return ErrInvalidGrant
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s, ok := m.servers[g.ServerID]
-	if !ok || !s.HasAccount(g.Account) {
-		return ErrNotFound
+	switch g.Target() {
+	case TargetServer:
+		s, ok := m.servers[g.ServerID]
+		if !ok || !s.HasAccount(g.Account) {
+			return ErrNotFound
+		}
+	case TargetServerGroup:
+		if _, ok := m.groups[g.GroupID]; !ok {
+			return ErrNotFound
+		}
 	}
 	if _, ok := m.grants[g.ID]; ok {
 		return ErrExists
 	}
 	for _, o := range m.grants {
-		if o.ServerID == g.ServerID && o.Account == g.Account && o.SubjectType == g.SubjectType && o.Subject == g.Subject {
+		if sameGrantKey(o, g) {
 			return ErrExists
 		}
 	}
-	m.grants[g.ID] = cloneGrant(g)
+	cp := cloneGrant(g)
+	cp.TargetType, cp.GroupName = g.Target(), ""
+	m.grants[g.ID] = cp
 	return nil
+}
+
+// grantOutLocked returns a copy of g with GroupName filled. Caller holds m.mu.
+func (m *MemoryStore) grantOutLocked(g *Grant) *Grant {
+	cp := cloneGrant(g)
+	if gr, ok := m.groups[g.GroupID]; ok && g.GroupID != "" {
+		cp.GroupName = gr.Name
+	}
+	return cp
 }
 
 func (m *MemoryStore) GetGrant(_ context.Context, id string) (*Grant, error) {
@@ -476,11 +499,14 @@ func (m *MemoryStore) GetGrant(_ context.Context, id string) (*Grant, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
-	return cloneGrant(g), nil
+	return m.grantOutLocked(g), nil
 }
 
 func (f *GrantFilter) match(g *Grant) bool {
 	return (f.ServerID == "" || g.ServerID == f.ServerID) &&
+		(f.TargetType == "" || g.Target() == f.TargetType) &&
+		(f.GroupID == "" || g.GroupID == f.GroupID) &&
+		(f.Tag == "" || g.Tag == f.Tag) &&
 		(f.SubjectType == "" || g.SubjectType == f.SubjectType) &&
 		(f.Subject == "" || g.Subject == f.Subject)
 }
@@ -491,7 +517,7 @@ func (m *MemoryStore) ListGrants(_ context.Context, f GrantFilter) ([]*Grant, er
 	var out []*Grant
 	for _, g := range m.grants {
 		if f.match(g) && (f.After == nil || f.After.after(g)) {
-			out = append(out, cloneGrant(g))
+			out = append(out, m.grantOutLocked(g))
 		}
 	}
 	sortGrants(out)
@@ -513,20 +539,64 @@ func (m *MemoryStore) CountGrants(_ context.Context, f GrantFilter) (int64, erro
 	return n, nil
 }
 
-func (m *MemoryStore) DeleteGrant(_ context.Context, id string, now time.Time) (*Grant, string, int64, error) {
+func (m *MemoryStore) DeleteGrant(ctx context.Context, id string, now time.Time) (*Grant, string, int64, error) {
+	d, err := m.DeleteGrantDetail(ctx, id, now)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return d.Grant, d.Server, d.RevokedCerts, nil
+}
+
+func (m *MemoryStore) DeleteGrantDetail(_ context.Context, id string, now time.Time) (*GrantDeletion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	g, ok := m.grants[id]
 	if !ok {
-		return nil, "", 0, ErrNotFound
+		return nil, ErrNotFound
 	}
+	res := &GrantDeletion{Grant: m.grantOutLocked(g), RevokedPrincipals: []string{}}
 	delete(m.grants, id)
+	if g.Target() != TargetServer {
+		for _, sv := range m.coveredLocked(g) {
+			res.RevokedCerts += m.revokeCoveredLocked(g, sv, now, &res.RevokedPrincipals)
+		}
+		return res, nil
+	}
 	sv, ok := m.servers[g.ServerID]
 	if !ok {
-		return g, "", 0, nil
+		return res, nil
+	}
+	res.Server = sv.Name
+	res.RevokedCerts = m.revokeCoveredLocked(g, sv, now, &res.RevokedPrincipals)
+	return res, nil
+}
+
+// coveredLocked returns the servers g covers that have g.Account, sorted by
+// name. Caller holds m.mu.
+func (m *MemoryStore) coveredLocked(g *Grant) []*Server {
+	var out []*Server
+	for _, s := range m.servers {
+		if g.Covers(s) && s.HasAccount(g.Account) {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// revokeCoveredLocked revokes live certs carrying '<s>:<g.Account>' within
+// g's subject scope (nothing if s lacks the account) and records the
+// principal in *principals when non-nil. Caller holds m.mu.
+func (m *MemoryStore) revokeCoveredLocked(g *Grant, s *Server, now time.Time, principals *[]string) int64 {
+	if !s.HasAccount(g.Account) {
+		return 0
+	}
+	p := serverPrincipal(s.Name, g.Account)
+	if principals != nil {
+		*principals = addPrincipal(*principals, p)
 	}
 	username, deviceID := revokeScope(g)
-	return g, sv.Name, m.revokePrincipalLocked(serverPrincipal(sv.Name, g.Account), username, deviceID, now), nil
+	return m.revokePrincipalLocked(p, username, deviceID, now)
 }
 
 func (m *MemoryStore) RevokeSerial(_ context.Context, serial uint64) error {
@@ -557,18 +627,25 @@ func (m *MemoryStore) AccessFor(_ context.Context, subj AccessSubjects, now time
 		if (g.SubjectType == SubjectUser && subj.Username != "" && g.Subject == subj.Username) ||
 			(g.SubjectType == SubjectGroup && slices.Contains(subj.Groups, g.Subject)) ||
 			(g.SubjectType == SubjectRole && slices.Contains(subj.Roles, g.Subject)) ||
-			(g.SubjectType == SubjectDevice && subj.DeviceID != "" && g.Subject == subj.DeviceID) {
+			(g.SubjectType == SubjectDevice && subj.DeviceID != "" && g.Subject == subj.DeviceID) ||
+			(g.SubjectType == SubjectEveryone && subj.Everyone) {
 			gs = append(gs, g)
 		}
 	}
 	sortGrants(gs)
 	out := make([]Access, 0, len(gs))
 	for _, g := range gs {
+		if g.Target() != TargetServer {
+			for _, s := range m.coveredLocked(g) {
+				out = append(out, Access{Grant: *m.grantOutLocked(g), Server: *cloneServer(s)})
+			}
+			continue
+		}
 		s, ok := m.servers[g.ServerID]
 		if !ok {
 			continue
 		}
-		out = append(out, Access{Grant: *cloneGrant(g), Server: *cloneServer(s)})
+		out = append(out, Access{Grant: *m.grantOutLocked(g), Server: *cloneServer(s)})
 	}
 	return out, nil
 }

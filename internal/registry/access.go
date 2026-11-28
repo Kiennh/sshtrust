@@ -38,9 +38,21 @@ type Server struct {
 	// when the CA itself created the client (PinNodeClientSub); "" for
 	// clients attached by hand. Cleared whenever NodeClient changes.
 	NodeClientSub string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Tags (sorted, unique; ValidTag) and GroupIDs (IDs of the server groups
+	// it belongs to, sorted) are read-only here: CreateServer and UpdateServer
+	// ignore them (SetServerTags, AddServerGroupMembers and
+	// RemoveServerGroupMember change them).
+	Tags      []string
+	GroupIDs  []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
+
+// HasTag reports whether s carries tag.
+func (s *Server) HasTag(tag string) bool { return tag != "" && slices.Contains(s.Tags, tag) }
+
+// InGroup reports whether s is a member of server group id.
+func (s *Server) InGroup(id string) bool { return id != "" && slices.Contains(s.GroupIDs, id) }
 
 // HasAccount reports whether account is a login account of s.
 func (s *Server) HasAccount(account string) bool { return slices.Contains(s.Accounts, account) }
@@ -58,17 +70,68 @@ const (
 	// proof-of-possession of /v1/ssh/sign), never to other devices of the
 	// same owner.
 	SubjectDevice SubjectType = "device"
+	// SubjectEveryone: every authenticated human user; Subject is always
+	// EveryoneSubject. Never applies to sensitive principals (policy), and
+	// never to the root account (also a CHECK constraint).
+	SubjectEveryone SubjectType = "everyone"
 )
+
+// EveryoneSubject is the Subject of every SubjectEveryone grant.
+const EveryoneSubject = "everyone"
+
+// RootAccount mirrors policy.RootAccount (registry cannot import policy).
+const rootAccount = "root"
 
 // ValidSubjectType reports whether t is a known grant subject type (matches
 // the CHECK constraint on grants.subject_type).
 func ValidSubjectType(t SubjectType) bool {
 	switch t {
-	case SubjectUser, SubjectGroup, SubjectRole, SubjectDevice:
+	case SubjectUser, SubjectGroup, SubjectRole, SubjectDevice, SubjectEveryone:
 		return true
 	}
 	return false
 }
+
+// TargetType is what a grant points at: one server, a server group, or a tag.
+type TargetType string
+
+const (
+	TargetServer      TargetType = "server"       // Grant.ServerID
+	TargetServerGroup TargetType = "server_group" // Grant.GroupID: every member server
+	TargetTag         TargetType = "tag"          // Grant.Tag: every server carrying it
+)
+
+// ValidTargetType reports whether t is a known grant target type.
+func ValidTargetType(t TargetType) bool {
+	switch t {
+	case TargetServer, TargetServerGroup, TargetTag:
+		return true
+	}
+	return false
+}
+
+// TagPattern is the format of a server tag (mirrored by server_tags and
+// grants_target_check).
+const TagPattern = `^[a-z0-9][a-z0-9-]{0,31}$`
+
+var tagRe = regexp.MustCompile(TagPattern)
+
+// ValidTag reports whether tag is a well-formed server tag.
+func ValidTag(tag string) bool { return tagRe.MatchString(tag) }
+
+// MaxTagsPerServer caps the tags of one server (mirrored by api).
+const MaxTagsPerServer = 16
+
+// ServerGroupNamePattern is the format of a server group name (same as
+// server names).
+const ServerGroupNamePattern = `^[a-z0-9][a-z0-9.-]{0,62}$`
+
+var groupNameRe = regexp.MustCompile(ServerGroupNamePattern)
+
+// ValidServerGroupName reports whether name is a well-formed group name.
+func ValidServerGroupName(name string) bool { return groupNameRe.MatchString(name) }
+
+var accountRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // RoleNamePattern is the format of a grantable realm role name: at most 128
 // characters, no space, '/' or ':' (':' stays free for "<client>:<role>"
@@ -99,13 +162,20 @@ type AccessSubjects struct {
 	Groups   []string // type group: group names under policy.group_prefix
 	Roles    []string // type role: grantable realm roles
 	DeviceID string   // type device; "" = no device grants
+	// Everyone: type everyone (the caller is an authenticated human user).
+	Everyone bool
 }
 
-// Grant lets Subject log into Account on ServerID. Unique per
-// (ServerID, Account, SubjectType, Subject).
+// Grant lets Subject log into Account on its target: ServerID (TargetServer,
+// also when TargetType is ""), every member of server group GroupID
+// (TargetServerGroup) or every server tagged Tag (TargetTag) that has Account.
+// Unique per (target, Account, SubjectType, Subject).
 type Grant struct {
 	ID          string
-	ServerID    string
+	TargetType  TargetType // "" = TargetServer
+	ServerID    string     // TargetServer only
+	GroupID     string     // TargetServerGroup only
+	Tag         string     // TargetTag only
 	Account     string
 	SubjectType SubjectType
 	Subject     string
@@ -113,12 +183,39 @@ type Grant struct {
 	Reason      string
 	CreatedBy   string // admin preferred_username, or "seed"
 	CreatedAt   time.Time
+	// GroupName: name of server group GroupID, filled by reads (ignored by
+	// CreateGrant); "" if unknown.
+	GroupName string
+}
+
+// Target returns the target type, TargetServer for "".
+func (g *Grant) Target() TargetType {
+	if g.TargetType == "" {
+		return TargetServer
+	}
+	return g.TargetType
 }
 
 // ActiveAt reports whether the grant has not expired at now.
 func (g *Grant) ActiveAt(now time.Time) bool { return g.ExpiresAt == nil || g.ExpiresAt.After(now) }
 
-// Access pairs a grant with its server, as input to policy evaluation.
+// Covers reports whether s is within the grant's target (ignoring the
+// account): the server itself, a member of the group, or a server carrying
+// the tag.
+func (g *Grant) Covers(s *Server) bool {
+	switch g.Target() {
+	case TargetServer:
+		return g.ServerID != "" && g.ServerID == s.ID
+	case TargetServerGroup:
+		return s.InGroup(g.GroupID)
+	case TargetTag:
+		return ValidTag(g.Tag) && s.HasTag(g.Tag)
+	}
+	return false
+}
+
+// Access pairs a grant with one server it covers, as input to policy
+// evaluation. A group or tag grant yields one Access per covered server.
 type Access struct {
 	Grant  Grant
 	Server Server
@@ -127,6 +224,9 @@ type Access struct {
 // GrantFilter selects grants; empty fields match everything.
 type GrantFilter struct {
 	ServerID    string
+	TargetType  TargetType
+	GroupID     string
+	Tag         string
 	SubjectType SubjectType
 	Subject     string
 	// After continues after this position of the (created_at, id) order
@@ -197,8 +297,37 @@ func (c *GrantCursor) after(g *Grant) bool {
 // principals of two servers into one account's principals file.
 var ErrNodeClientInUse = errors.New("registry: node_client already assigned to another server")
 
-// ErrInvalidGrant: subject_type/subject out of range (Postgres CHECK).
+// ErrInvalidGrant: subject_type/subject/target out of range (Postgres CHECK).
 var ErrInvalidGrant = errors.New("registry: invalid grant")
+
+// ErrInvalidTag: a malformed tag, or more than MaxTagsPerServer.
+var ErrInvalidTag = errors.New("registry: invalid tag")
+
+// validGrant mirrors the CHECK constraints on grants (memory store, and a
+// pre-check for PostgreSQL).
+func validGrant(g *Grant) bool {
+	if !ValidSubjectType(g.SubjectType) || g.Subject == "" || !accountRe.MatchString(g.Account) ||
+		(g.SubjectType == SubjectDevice && !grantIDRe.MatchString(g.Subject)) ||
+		(g.SubjectType == SubjectRole && (!ValidRoleName(g.Subject) || ReservedRole(g.Subject))) ||
+		(g.SubjectType == SubjectEveryone && (g.Subject != EveryoneSubject || g.Account == rootAccount)) {
+		return false
+	}
+	switch g.Target() {
+	case TargetServer:
+		return g.ServerID != "" && g.GroupID == "" && g.Tag == ""
+	case TargetServerGroup:
+		return g.ServerID == "" && g.GroupID != "" && g.Tag == ""
+	case TargetTag:
+		return g.ServerID == "" && g.GroupID == "" && ValidTag(g.Tag)
+	}
+	return false
+}
+
+// sameGrantKey reports whether a and b have the same uniqueness key.
+func sameGrantKey(a, b *Grant) bool {
+	return a.Target() == b.Target() && a.ServerID == b.ServerID && a.GroupID == b.GroupID && a.Tag == b.Tag &&
+		a.Account == b.Account && a.SubjectType == b.SubjectType && a.Subject == b.Subject
+}
 
 // RevokePlan returns the accounts of before whose principals must be revoked
 // when the server changes from before to after (policy.ServerRevokePlan).
@@ -247,16 +376,23 @@ type AccessStore interface {
 	// (After and Limit ignored).
 	CountGrants(ctx context.Context, f GrantFilter) (int64, error)
 	// DeleteGrant deletes the grant and atomically revokes live certs
-	// carrying its principal: only the subject's certs for a user grant,
-	// only certs issued to that device for a device grant, everyone's for a
-	// group or role grant (membership lives in Keycloak). Returns the grant, its
-	// server name ("" if the server is gone) and the count.
+	// carrying its principal(s) (for a group/tag grant: '<server>:<account>'
+	// of every server it covers that has the account): only the subject's
+	// certs for a user grant, only certs issued to that device for a device
+	// grant, everyone's for a group, role or everyone grant (membership lives
+	// in Keycloak). Returns the grant, its server name ("" if the server is
+	// gone, and for group/tag grants) and the count.
 	DeleteGrant(ctx context.Context, id string, now time.Time) (g *Grant, server string, revoked int64, err error)
+	// DeleteGrantDetail is DeleteGrant that also reports the revoked
+	// principals (audit).
+	DeleteGrantDetail(ctx context.Context, id string, now time.Time) (*GrantDeletion, error)
 	// AccessFor returns grants not expired at now whose subject is exactly
 	// subj.Username (type user), one of subj.Groups (type group), one of
-	// subj.Roles (type role) or subj.DeviceID (type device; "" = no device
-	// grants), with their servers. The caller must have proven possession
-	// of DeviceID's key.
+	// subj.Roles (type role), subj.DeviceID (type device; "" = no device
+	// grants) or, when subj.Everyone, type everyone; paired with every server
+	// they cover (a group/tag grant: each member/tagged server that has the
+	// account), ordered by grant (created_at, id) then server name. The caller
+	// must have proven possession of DeviceID's key.
 	AccessFor(ctx context.Context, subj AccessSubjects, now time.Time) ([]Access, error)
 	// AccessForRecheck is AccessFor serialised against DeleteGrant,
 	// UpdateServer and DeleteServer of lockServers (PostgreSQL: shared
@@ -291,9 +427,9 @@ func revokeAccounts(removed, planned []string) []string {
 }
 
 // revokeScope returns the (username, deviceID) restriction of the
-// revocation triggered by deleting g: user grants touch only that user's
-// certs, device grants only certs issued to that device, group and role
-// grants everyone's.
+// revocation triggered by deleting g (or taking a server out of its target):
+// user grants touch only that user's certs, device grants only certs issued
+// to that device, group, role and everyone grants everyone's.
 func revokeScope(g *Grant) (username, deviceID string) {
 	switch g.SubjectType {
 	case SubjectUser:
@@ -321,6 +457,8 @@ func keptNodeClientSub(cur *Server, nodeClient string) string {
 func cloneServer(s *Server) *Server {
 	cp := *s
 	cp.Accounts = slices.Clone(s.Accounts)
+	cp.Tags = slices.Clone(s.Tags)
+	cp.GroupIDs = slices.Clone(s.GroupIDs)
 	return &cp
 }
 
