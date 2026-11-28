@@ -101,7 +101,11 @@ type SSHParams struct {
 	CertPath   string // certificate for <server>:<account>
 	AgentSock  string // set for Secure Enclave keys: socket of the in-process agent (IdentityAgent)
 	KnownHosts string // sshtrust known_hosts (host CA); empty = not configured
-	Extra      []string
+	// CAHostPattern is the host_pattern the CA published (empty = none). Hosts it
+	// matches are certified by the host CA, so with KnownHosts they get
+	// StrictHostKeyChecking=yes; other hosts keep the normal known_hosts flow.
+	CAHostPattern string
+	Extra         []string
 }
 
 // sshValueOptions are the ssh(1) options that take a separate value argument
@@ -164,7 +168,8 @@ func sshValue(p string) (string, error) {
 // SSHArgs builds the argument vector (without the program name):
 //
 //	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
-//	[-o UserKnownHostsFile=...] <ssh options> -- HOSTNAME [remote command]
+//	[-o UserKnownHostsFile=K ~/.ssh/known_hosts [-o StrictHostKeyChecking=yes]]
+//	<ssh options> -- HOSTNAME [remote command]
 //
 // With AgentSock (Secure Enclave key) there is no private key file and no
 // CertificateFile: the options are
@@ -218,12 +223,72 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, "-o", "UserKnownHostsFile=~/.ssh/known_hosts "+kh)
+		// Our known_hosts goes first: its @cert-authority line verifies host
+		// certificates. A certified host (CA host_pattern matches) must present
+		// one, so an unknown or mismatched key is refused instead of accepted
+		// on first use (TOFU would store a MITM key in ~/.ssh/known_hosts).
+		args = append(args, "-o", "UserKnownHostsFile="+kh+" ~/.ssh/known_hosts")
+		if HostCertified(p.Server.Hostname, p.CAHostPattern) {
+			args = append(args, "-o", "StrictHostKeyChecking=yes")
+		}
 	}
 	opts, cmd := SplitSSHArgs(p.Extra)
 	args = append(args, opts...)
 	args = append(args, "--", p.Server.Hostname)
 	return append(args, cmd...), nil
+}
+
+// HostCertified reports whether host matches the CA's host_pattern, i.e. the
+// host CA is expected to certify it. The pattern uses known_hosts syntax:
+// comma-separated patterns with * and ?, a leading ! excludes. An empty
+// pattern certifies nothing, and patterns with a port ([host]:port) never
+// match (those hosts keep the default behaviour, which is the safe direction:
+// no forced strict checking).
+func HostCertified(host, pattern string) bool {
+	if host == "" || pattern == "" {
+		return false
+	}
+	host = strings.ToLower(host)
+	certified := false
+	for _, p := range strings.Split(pattern, ",") {
+		neg := strings.HasPrefix(p, "!")
+		p = strings.ToLower(strings.TrimPrefix(p, "!"))
+		if p == "" || !globMatch(p, host) {
+			continue
+		}
+		if neg {
+			return false
+		}
+		certified = true
+	}
+	return certified
+}
+
+// globMatch matches s against pat, where * matches any run and ? one byte.
+// It runs in linear-ish time (no recursion, one backtrack point).
+func globMatch(pat, s string) bool {
+	p, i := 0, 0
+	star, mark := -1, 0
+	for i < len(s) {
+		switch {
+		case p < len(pat) && pat[p] == '*':
+			star, mark = p, i
+			p++
+		case p < len(pat) && (pat[p] == '?' || pat[p] == s[i]):
+			p++
+			i++
+		case star >= 0:
+			p = star + 1
+			mark++
+			i = mark
+		default:
+			return false
+		}
+	}
+	for p < len(pat) && pat[p] == '*' {
+		p++
+	}
+	return p == len(pat)
 }
 
 // FindSSH locates the OpenSSH client or explains how to install it.

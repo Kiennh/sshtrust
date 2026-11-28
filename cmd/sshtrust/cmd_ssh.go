@@ -158,7 +158,7 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	if se, ok := a.ks.(*agent.SecureEnclaveKeyStore); ok {
 		return a.connectSE(se, srv, account, certPath, kh, extra, printOnly)
 	}
-	args, err := agent.SSHArgs(agent.SSHParams{Server: srv, Account: account, KeyPath: a.ks.UserKeyPath(), CertPath: certPath, KnownHosts: kh, Extra: extra})
+	args, err := agent.SSHArgs(agent.SSHParams{Server: srv, Account: account, KeyPath: a.ks.UserKeyPath(), CertPath: certPath, KnownHosts: kh, CAHostPattern: a.caHostPattern(), Extra: extra})
 	if err != nil {
 		return err
 	}
@@ -195,7 +195,7 @@ func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, accou
 		return errors.New("chứng chỉ không khớp khóa Secure Enclave hiện tại — chạy `sshtrust ssh` lại để xin chứng chỉ mới")
 	}
 	params := func(sock string) agent.SSHParams {
-		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, Extra: extra}
+		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, CAHostPattern: a.caHostPattern(), Extra: extra}
 	}
 	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s:%d)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), srv.Hostname, srv.Port)
 	if printOnly {

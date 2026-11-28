@@ -26,7 +26,7 @@ func TestRenderSSHConfigBlocks(t *testing.T) {
 	// Single account: User + CertificateFile inside the Host block.
 	for _, want := range []string{
 		"Host sshd-1.sshtrust\n    HostName 10.0.0.5\n    Port 22\n    User deploy\n    CertificateFile /h/.sshtrust/certs/sshd-1__deploy-cert.pub\n",
-		"IdentityFile /h/.sshtrust/id_ecdsa\n    IdentitiesOnly yes\n    UserKnownHostsFile ~/.ssh/known_hosts /h/.sshtrust/known_hosts\n",
+		"IdentityFile /h/.sshtrust/id_ecdsa\n    IdentitiesOnly yes\n    UserKnownHostsFile /h/.sshtrust/known_hosts ~/.ssh/known_hosts\n",
 		"Host db-prod.sshtrust\n    HostName db1.prod.internal\n    Port 2222\n",
 		// Several accounts: one Match block per account, no User in the Host block.
 		"Match originalhost db-prod.sshtrust user root\n    CertificateFile /h/.sshtrust/certs/db-prod__root-cert.pub\n",
@@ -146,5 +146,30 @@ func TestRenderSSHConfigNeverUsesBareServerNameAsHost(t *testing.T) {
 	}
 	if SSHAlias("sshd-1") != "sshd-1.sshtrust" || StripAlias("sshd-1.sshtrust") != "sshd-1" || StripAlias("sshd-1") != "sshd-1" {
 		t.Fatal("alias helpers")
+	}
+}
+
+func TestRenderSSHConfigStrictForCertifiedHost(t *testing.T) {
+	out, _, err := RenderSSHConfig(SSHConfigParams{Servers: sampleServers(), Dir: "/h/.sshtrust", KeyPath: "/h/.sshtrust/id_ecdsa",
+		KnownHosts: "/h/.sshtrust/known_hosts", CAHostPattern: "10.0.0.5,db1.prod.internal", Now: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// sshd-1 (10.0.0.5) is certified; db-prod (db1.prod.internal) is too; web.eu is not listed.
+	block := func(alias string) string {
+		b := out[strings.Index(out, "Host "+alias+"\n"):]
+		if i := strings.Index(b[1:], "\nHost "); i >= 0 {
+			b = b[:i+1]
+		}
+		return b
+	}
+	if !strings.Contains(block("sshd-1.sshtrust"), "    StrictHostKeyChecking yes\n") {
+		t.Errorf("certified host lacks strict option:\n%s", out)
+	}
+	if !strings.Contains(block("db-prod.sshtrust"), "    StrictHostKeyChecking yes\n") {
+		t.Errorf("db-prod is certified too:\n%s", out)
+	}
+	if strings.Contains(block("web.eu.sshtrust"), "StrictHostKeyChecking") {
+		t.Errorf("uncertified host must not be strict:\n%s", out)
 	}
 }

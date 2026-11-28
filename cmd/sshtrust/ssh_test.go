@@ -63,7 +63,7 @@ func TestSSHPrintIssuesCertForExactPrincipal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.a.dir, "known_hosts")); err != nil {
 		t.Fatalf("known_hosts: %v", err)
 	}
-	if !strings.Contains(line, "UserKnownHostsFile=~/.ssh/known_hosts") {
+	if !strings.Contains(line, "UserKnownHostsFile=") || !strings.Contains(line, "known_hosts ~/.ssh/known_hosts'") {
 		t.Errorf("known_hosts option expected: %s", line)
 	}
 }

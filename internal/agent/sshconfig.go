@@ -14,7 +14,10 @@ type SSHConfigParams struct {
 	Dir        string // state dir: certificates live under Dir/certs
 	KeyPath    string
 	KnownHosts string // sshtrust known_hosts; empty = host CA not stored yet
-	Now        time.Time
+	// CAHostPattern: host_pattern the CA published; matching hosts get
+	// StrictHostKeyChecking yes (only when KnownHosts is set). See SSHParams.
+	CAHostPattern string
+	Now           time.Time
 }
 
 // SkippedServer is a server left out of the generated config and why.
@@ -61,7 +64,8 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		kh = "~/.ssh/known_hosts " + v
+		// Our file first: its @cert-authority line verifies host certificates.
+		kh = v + " ~/.ssh/known_hosts"
 	}
 	for _, s := range p.Servers {
 		if err := ValidServer(s); err != nil {
@@ -91,6 +95,9 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 		fmt.Fprintf(&b, "    IdentityFile %s\n    IdentitiesOnly yes\n", key)
 		if kh != "" {
 			fmt.Fprintf(&b, "    UserKnownHostsFile %s\n", kh)
+			if HostCertified(s.Hostname, p.CAHostPattern) {
+				b.WriteString("    StrictHostKeyChecking yes\n")
+			}
 		}
 		if len(accounts) > 1 {
 			// One certificate per account; Match picks the right one from the

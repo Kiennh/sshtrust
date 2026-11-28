@@ -30,7 +30,7 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 		kh = ""
 	}
 	content, skipped, err := agent.RenderSSHConfig(agent.SSHConfigParams{
-		Servers: servers, Dir: a.dir, KeyPath: a.ks.UserKeyPath(), KnownHosts: kh, Now: a.now(),
+		Servers: servers, Dir: a.dir, KeyPath: a.ks.UserKeyPath(), KnownHosts: kh, CAHostPattern: a.caHostPattern(), Now: a.now(),
 	})
 	if err != nil {
 		return err

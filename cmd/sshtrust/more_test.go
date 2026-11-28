@@ -31,7 +31,7 @@ func TestSyncConfigWritesFileAndInstructions(t *testing.T) {
 	}
 	cfg := string(b)
 	for _, want := range []string{"Host sshd-1.sshtrust", "Host web.eu.sshtrust", "HostName web-eu.example.com", "User deploy", "IdentitiesOnly yes",
-		"Match originalhost sshd-1.sshtrust user ubuntu", "UserKnownHostsFile ~/.ssh/known_hosts"} {
+		"Match originalhost sshd-1.sshtrust user ubuntu", " ~/.ssh/known_hosts\n"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("ssh_config lacks %q:\n%s", want, cfg)
 		}

@@ -281,6 +281,20 @@ func (a *app) hostPattern() string {
 	return defaultHostPattern
 }
 
+// caHostPattern is the host_pattern the CA published, or "" when it has none
+// (or is not resolved yet). Unlike hostPattern it never falls back to "*": only
+// the CA's own word says which hosts carry host certificates.
+func (a *app) caHostPattern() string {
+	d := a.disc
+	if !a.discDone {
+		d = a.discoverer.Cached()
+	}
+	if d != nil {
+		return d.HostPattern
+	}
+	return ""
+}
+
 func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	root := commandTree()
 	if len(args) == 0 {
@@ -542,7 +556,7 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 		fmt.Fprintf(a.out, "Dùng: ssh -i %s user@host\n", a.ks.UserKeyPath())
 	}
 	if kh, _ := agent.WriteKnownHosts(a.dir, a.hostPattern(), resp.HostCA); kh != "" {
-		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile ~/.ssh/known_hosts %s` vào ~/.ssh/config\n", kh, kh)
+		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)
 	}
 	fmt.Fprintln(a.out, "Mẹo: `sshtrust ssh <server>` hoặc `sshtrust connect` tự xin chứng chỉ và kết nối.")
 	a.refreshServersQuietWith(ctx, tok)
@@ -696,6 +710,11 @@ func loadConfig(dir string) (*clientConfig, error) {
 	if cfg.CAURL == "" {
 		return nil, fmt.Errorf("Thiếu cấu hình: đặt ca_url trong %s (hoặc biến SSHTRUST_CA_URL); issuer, client_id và host_pattern tự lấy từ CA", filepath.Join(dir, "config.json"))
 	}
+	// Every request to the CA carries the user's token: plain http is allowed
+	// for localhost only.
+	if err := agent.CheckCAURL(cfg.CAURL); err != nil {
+		return nil, fmt.Errorf("%w (đặt ca_url https; http chỉ dùng cho localhost)", err)
+	}
 	return cfg, nil
 }
 
@@ -703,11 +722,11 @@ func loadConfig(dir string) (*clientConfig, error) {
 // older versions are dropped here. SSHTRUST_CA_URL, if set, is written too, as
 // before.
 func saveConfig(dir string, cfg *clientConfig) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := agent.EnsurePrivateDir(dir); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+	return agent.WriteFileAtomic(filepath.Join(dir, "config.json"), b, 0o600)
 }
 
 // forgetDevice wipes this machine's device identity: the keys (for Secure

@@ -34,18 +34,22 @@ func (f FileTokenStore) Load() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := tightenFile(f.path()); err != nil {
+		return nil, err
+	}
 	return unmarshalToken(b)
 }
 
 func (f FileTokenStore) Save(t *oauth2.Token) error {
-	if err := os.MkdirAll(f.Dir, 0o700); err != nil {
+	if err := EnsurePrivateDir(f.Dir); err != nil {
 		return err
 	}
 	b, err := marshalToken(t)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(f.path(), b, 0o600)
+	// Atomic and always 0600: os.WriteFile would keep the mode of an existing file.
+	return WriteFileAtomic(f.path(), b, 0o600)
 }
 
 func (f FileTokenStore) Delete() error {

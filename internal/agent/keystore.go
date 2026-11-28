@@ -47,6 +47,9 @@ func (s *SoftwareKeyStore) UserKeyPath() string { return filepath.Join(s.Dir, "i
 func (s *SoftwareKeyStore) loadOrCreate(name string) (ssh.Signer, any, error) {
 	path := filepath.Join(s.Dir, name)
 	if b, err := os.ReadFile(path); err == nil {
+		if err := tightenFile(path); err != nil {
+			return nil, nil, err
+		}
 		raw, err := ssh.ParseRawPrivateKey(b)
 		if err != nil {
 			return nil, nil, err
@@ -56,7 +59,7 @@ func (s *SoftwareKeyStore) loadOrCreate(name string) (ssh.Signer, any, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := EnsurePrivateDir(s.Dir); err != nil {
 		return nil, nil, err
 	}
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -67,14 +70,15 @@ func (s *SoftwareKeyStore) loadOrCreate(name string) (ssh.Signer, any, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+	// Atomic: a crash cannot leave a truncated private key behind.
+	if err := WriteFileAtomic(path, pem.EncodeToMemory(block), 0o600); err != nil {
 		return nil, nil, err
 	}
 	sg, err := ssh.NewSignerFromKey(k)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := os.WriteFile(path+".pub", ssh.MarshalAuthorizedKey(sg.PublicKey()), 0o644); err != nil {
+	if err := WriteFileAtomic(path+".pub", ssh.MarshalAuthorizedKey(sg.PublicKey()), 0o644); err != nil {
 		return nil, nil, err
 	}
 	return sg, k, nil

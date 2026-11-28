@@ -29,7 +29,7 @@ func TestSSHArgsIsPlainArgv(t *testing.T) {
 		"-o", "IdentitiesOnly=yes",
 		"-o", "IdentityFile=/h/.sshtrust/id_ecdsa",
 		"-o", "CertificateFile=/h/.sshtrust/certs/sshd-1__ubuntu-cert.pub",
-		"-o", "UserKnownHostsFile=~/.ssh/known_hosts /h/.sshtrust/known_hosts",
+		"-o", "UserKnownHostsFile=/h/.sshtrust/known_hosts ~/.ssh/known_hosts",
 		"--", "host.example.com"}
 	if runtime.GOOS == "windows" {
 		t.Skip("path separators differ")
@@ -265,5 +265,74 @@ func TestSSHArgsAgentMode(t *testing.T) {
 	if strings.Contains(strings.Join(plain, " "), "IdentityAgent") || strings.Contains(strings.Join(plain, " "), "ForwardAgent") ||
 		!strings.Contains(strings.Join(plain, " "), "CertificateFile=/c") {
 		t.Errorf("software args changed: %v", plain)
+	}
+}
+
+func TestHostCertified(t *testing.T) {
+	cases := []struct {
+		host, pattern string
+		want          bool
+	}{
+		{"host.example.com", "*", true},
+		{"host.example.com", "*.example.com", true},
+		{"HOST.Example.COM", "*.example.com", true},
+		{"host.example.com", "*.example.org", false},
+		{"host.example.com", "host.example.com,10.0.0.1", true},
+		{"10.0.0.1", "host.example.com,10.0.0.1", true},
+		{"host.example.com", "*.example.com,!host.example.com", false},
+		{"db.example.com", "*.example.com,!host.example.com", true},
+		{"host.example.com", "[host.example.com]:2222", false},
+		{"host.example.com", "", false},
+		{"", "*", false},
+		{"host.example.com", "h?st.example.com", true},
+		{"host.example.com", "h?st.example.co", false},
+		{"a.b.example.com", "*.example.com", true},
+		{"example.com", "*.example.com", false},
+	}
+	for _, c := range cases {
+		if got := HostCertified(c.host, c.pattern); got != c.want {
+			t.Errorf("HostCertified(%q, %q) = %v, want %v", c.host, c.pattern, got, c.want)
+		}
+	}
+}
+
+// A host the CA certifies gets StrictHostKeyChecking=yes, placed before the
+// extra options (ssh keeps the first value) and after our known_hosts file,
+// which goes first in UserKnownHostsFile.
+func TestSSHArgsStrictForCertifiedHost(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("path separators differ")
+	}
+	p := SSHParams{Server: goodServer(), Account: "ubuntu", KeyPath: "/k", CertPath: "/c",
+		KnownHosts: "/h/.sshtrust/known_hosts", CAHostPattern: "*.example.com",
+		Extra: []string{"-o", "StrictHostKeyChecking=no"}}
+	args, err := SSHArgs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, "\x00")
+	want := "-o\x00UserKnownHostsFile=/h/.sshtrust/known_hosts ~/.ssh/known_hosts\x00-o\x00StrictHostKeyChecking=yes\x00-o\x00StrictHostKeyChecking=no"
+	if !strings.Contains(joined, want) {
+		t.Fatalf("args = %q", args)
+	}
+}
+
+// Without the host CA stored, or for a host the CA does not certify, nothing
+// forces strict checking: those hosts keep the normal known_hosts flow.
+func TestSSHArgsNoStrictWhenNotCertified(t *testing.T) {
+	cases := map[string]SSHParams{
+		"no known_hosts":     {CAHostPattern: "*"},
+		"host not in CA set": {KnownHosts: "/h/kh", CAHostPattern: "*.other.org"},
+		"no CA pattern":      {KnownHosts: "/h/kh"},
+	}
+	for name, p := range cases {
+		p.Server, p.Account, p.KeyPath, p.CertPath = goodServer(), "ubuntu", "/k", "/c"
+		args, err := SSHArgs(p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(strings.Join(args, " "), "StrictHostKeyChecking") {
+			t.Errorf("%s: unexpected strict option in %q", name, args)
+		}
 	}
 }

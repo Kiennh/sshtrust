@@ -112,7 +112,7 @@ func (s *SecureEnclaveKeyStore) absDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(d, 0o700); err != nil {
+	if err := EnsurePrivateDir(d); err != nil {
 		return "", err
 	}
 	return d, nil

@@ -158,6 +158,13 @@ func clip(s string) string {
 	return s
 }
 
+// CheckCAURL applies the ca_url transport rule (https, or http on loopback
+// only) to every CA request, not just discovery.
+func CheckCAURL(caURL string) error {
+	_, err := checkDiscoveryURL(caURL)
+	return err
+}
+
 // checkDiscoveryURL refuses to discover over a channel an attacker can alter.
 func checkDiscoveryURL(caURL string) (*url.URL, error) {
 	u, err := url.Parse(caURL)
