@@ -37,7 +37,7 @@ SwiftUI, dựng bằng XcodeGen (`project.yml`), logic không UI trong package `
 ```
 Package.swift            # SPM: executable SSHTrust + sshtrust-se, library SSHTrustMacCore + SSHTrustSEHelper, test
 Info.plist               # LSUIElement, URL scheme sshtrust, ATS chỉ cho phép mạng local
-build-app.sh             # dựng build/SSHTrust.app (có Contents/MacOS/sshtrust-se), ký ad-hoc (không Developer ID, không notarize)
+build-app.sh             # dựng build/SSHTrust.app (có Contents/Helpers/{sshtrust,sshtrust-se}), ký ad-hoc (không Developer ID, không notarize)
 build-helper.sh          # dựng build/sshtrust-se (release, ký ad-hoc --identifier vn.evgcorp.sshtrust.se)
 project.yml              # XcodeGen -> SSHTrustMac.xcodeproj (được commit): mở trong Xcode, ký bằng Personal Team
 Base.xcconfig            # cấu hình chung của project; `#include?` Local.xcconfig (gitignore, chứa DEVELOPMENT_TEAM)
@@ -97,6 +97,18 @@ Ghi chú:
 Luồng: đăng nhập (ASWebAuthenticationSession, PKCE) -> đăng ký thiết bị (tên mặc định = tên máy, gửi
 phiên bản macOS + serial như CLI) -> chờ admin duyệt (tự poll 5 giây) -> chọn `account@server` trên menu.
 Duyệt thiết bị trong dev: bước 5 của mục "Client macOS" ở README gốc (dùng token của `kien`).
+
+**Chế độ nhẹ (mặc định của app macOS): app là giao diện của CLI `sshtrust` (Go).** App không tự giữ khóa/token nữa:
+đăng nhập, enroll, unenroll, danh sách server, nhật ký và kết nối đều gọi `sshtrust` (`login`, `enroll --json`, `unenroll --yes`,
+`servers --json`, `log --json`, `status --json`, và Terminal chạy `sshtrust ssh <account>@<server>`). Cấu hình, khóa, token, chứng chỉ
+dùng chung với dòng lệnh: `~/.sshtrust/` (hoặc `SSHTRUST_HOME`; `config.json` là nguồn cấu hình, app ghi các khóa
+ca_url/issuer/client_id/host_pattern khi lưu Cài đặt) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở CA, dù bấm trên
+app hay gõ lệnh. Tên thiết bị và ưu tiên Secure Enclave vẫn nằm ở UserDefaults của app (ưu tiên tắt → app đặt
+`SSHTRUST_KEY_PROTECTION=software` khi enroll).
+App tìm binary theo thứ tự: `SSHTRUST_BIN`, `Contents/Helpers/sshtrust` (do `build-app.sh` gói; không đặt ở `MacOS/` vì
+macOS không phân biệt hoa/thường, trùng tên `SSHTrust`), `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `~/go/bin`. Bản dựng từ
+Xcode (`project.yml`) chưa gói `sshtrust`: cài vào một trong các chỗ trên hoặc đặt `SSHTRUST_BIN`. Mã `LiveBackend`/`Connector`/
+`SSHAgent` (app tự giữ khóa) còn trong repo cho test và app iOS, không còn dùng ở app macOS. Đoạn "Kết nối" dưới đây mô tả cách cũ đó.
 
 Kết nối: xin cert đúng principal `<server>:<account>` nếu chưa có cert còn >= 3 phút cho đúng khóa, ghi
 `certs/<server>__<account>-cert.pub`, `id_ecdsa` (0600) và `known_hosts` vào
