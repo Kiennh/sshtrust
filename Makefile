@@ -17,9 +17,11 @@ lint: check-install
 	test -z "$$(gofmt -l .)"
 
 # install-node.sh: cú pháp bash + khớp các dòng hardening của unit mẫu (deploy/sshtrust-node.service).
+# envcheck.sh: thư viện kiểm tra .env của real-config, phải là POSIX sh hợp lệ (dash/bash).
 check-install:
 	bash -n deploy/install-node.sh
 	bash deploy/check-install.sh
+	sh -n deploy/envcheck.sh
 
 # Client CLI cho 5 mục tiêu desktop
 clients:
@@ -80,31 +82,39 @@ migrate:
 # Sinh deploy/.generated/ca.yaml từ configs/ca.dev.yaml + .env (`make up` gọi tự động). LUÔN ghi
 # keycloak.admin_portal_client (= ADMIN_CLIENT_ID, mặc định sshtrust-admin; CA từ chối khởi động nếu thiếu, và chỉ nhận
 # /v1/admin/* từ token của client này hoặc client nâng quyền; token client CLI luôn bị 403) kể cả khi ADMIN_API tắt;
-# giá trị phải khớp regex ^[A-Za-z0-9._-]{1,100}$. ADMIN_API=true thêm keycloak.admin_api: true (CA gọi Keycloak Admin
+# giá trị chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự; kiểm bằng deploy/envcheck.sh, không grep).
+# ADMIN_API=true thêm keycloak.admin_api: true (CA gọi Keycloak Admin
 # API bằng token của CHÍNH admin đang đăng nhập; không còn service account provisioner/directory) cùng
-# keycloak.admin_elevated_client (= ADMIN_ELEVATED_CLIENT_ID, client nâng quyền; phải khác ADMIN_CLIENT_ID và khớp cùng
-# regex); ADMIN_REAUTH_MAX_AGE (vd 5m) đặt admin_reauth_max_age. PROVISIONER_* / DIRECTORY_*
+# keycloak.admin_elevated_client (= ADMIN_ELEVATED_CLIENT_ID, client nâng quyền; phải khác ADMIN_CLIENT_ID và có cùng
+# ràng buộc ký tự); ADMIN_REAUTH_MAX_AGE (vd 5m) đặt admin_reauth_max_age. PROVISIONER_* / DIRECTORY_*
 # cũ trong .env bị TỪ CHỐI (không lặng lẽ bỏ qua). Mục `seed` (server/grant dev, đòi
 # seed.enabled: true) bị CẮT BỎ: với Keycloak thật không có dữ liệu mẫu dev; tạo server/grant qua API admin.
+# LUÔN ghi keycloak.ios_client_id (= IOS_CLIENT_ID, bắt buộc: client PKCE công khai của app iOS; CA công bố qua
+# GET /v1/client-config, app KHÔNG nhập). DESKTOP_CLIENT_ID (tùy chọn) ghi đè keycloak.client_id (CLI/app macOS);
+# để trống thì giữ mặc định của configs/ca.dev.yaml (sshtrust-client). Cả hai: bắt đầu bằng chữ/số, chỉ gồm chữ, số, '.', '_', '-', tối đa 128 ký tự (deploy/envcheck.sh)
+# và khác audience, ADMIN_CLIENT_ID (và ADMIN_ELEVATED_CLIENT_ID khi ADMIN_API=true).
 real-config:
 	@set -e; \
 	test -f $(ENV_FILE) || { echo "Thiếu file $(ENV_FILE): chạy 'cp .env.example .env' rồi điền giá trị."; exit 1; }; \
 	set -a; . $(abspath $(ENV_FILE)); set +a; \
+	LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
 	[ -n "$$KEYCLOAK_ISSUER" ] || { echo "Thiếu KEYCLOAK_ISSUER trong .env (dạng https://<sso>/realms/<realm>)."; exit 1; }; \
 	[ -n "$$IOS_CLIENT_ID" ] || { echo "Thiếu IOS_CLIENT_ID trong .env."; exit 1; }; \
-	case "$$KEYCLOAK_ISSUER" in https://*) ;; *) echo "KEYCLOAK_ISSUER phải bắt đầu bằng https://"; exit 1;; esac; \
+	issuer_ok "$$KEYCLOAK_ISSUER" || { echo "KEYCLOAK_ISSUER phải có dạng https://<sso>/realms/<realm>, chỉ gồm chữ, số, '.', '_', '-', '~', '%', ':', '/' (không khoảng trắng, không xuống dòng, tối đa 512 ký tự)."; exit 1; }; \
 	aud="$${CA_AUDIENCE:-sshtrust-ca}"; adm="$${ADMIN_GROUP:-/sshtrust/admins}"; pfx="$${GROUP_PREFIX:-/ssh/}"; \
-	for v in "$$KEYCLOAK_ISSUER" "$$aud" "$$adm" "$$pfx" "$${ADMIN_CLIENT_ID:-sshtrust-admin}" "$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}" "$${ADMIN_CA_URL:-http://localhost:8443}"; do \
-	  case "$$v" in *'"'*|*'|'*|*'&'*|*'\'*) echo "Giá trị trong .env chứa ký tự không hợp lệ (dấu nháy kép, |, & hoặc \\)."; exit 1;; esac; done; \
+	path_ok "$$aud" 256 || { echo "CA_AUDIENCE chỉ gồm chữ, số, '.', '_', '-', '~', '%', ':', '/' (không khoảng trắng, tối đa 256 ký tự)."; exit 1; }; \
+	path_ok "$$adm" 256 || { echo "ADMIN_GROUP chỉ gồm chữ, số, '.', '_', '-', '~', '%', ':', '/' (không khoảng trắng, tối đa 256 ký tự)."; exit 1; }; \
+	path_ok "$$pfx" 256 || { echo "GROUP_PREFIX chỉ gồm chữ, số, '.', '_', '-', '~', '%', ':', '/' (không khoảng trắng, tối đa 256 ký tự)."; exit 1; }; \
+	case "$${ADMIN_CA_URL:-http://localhost:8443}" in *'"'*|*'|'*|*'&'*|*'\'*) echo "ADMIN_CA_URL chứa ký tự không hợp lệ (dấu nháy kép, |, & hoặc \\)."; exit 1;; esac; \
 	corsx=""; \
 	if [ -n "$${ADMIN_PUBLIC_URL:-}" ]; then \
-	  echo "$$ADMIN_PUBLIC_URL" | grep -q -E '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$$' || { echo "ADMIN_PUBLIC_URL phải có dạng https://host[:port] (origin, không có đường dẫn hay '/' cuối)."; exit 1; }; \
+	  origin_ok "$$ADMIN_PUBLIC_URL" || { echo "ADMIN_PUBLIC_URL phải có dạng https://host[:port] (origin, không có đường dẫn hay '/' cuối; chỉ chữ, số, '.', '-', ':')."; exit 1; }; \
 	  case "$$ADMIN_PUBLIC_URL" in https://*) ;; *) echo "CẢNH BÁO: ADMIN_PUBLIC_URL không phải https (chỉ nên dùng http cho thử nghiệm cục bộ)." >&2;; esac; \
 	  corsx=", \"$$ADMIN_PUBLIC_URL\""; \
 	fi; \
 	puburl="http://localhost:8443"; \
 	if [ -n "$${CA_PUBLIC_URL:-}" ]; then \
-	  echo "$$CA_PUBLIC_URL" | grep -q -E '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$$' || { echo "CA_PUBLIC_URL phải có dạng https://host[:port] (origin, không có đường dẫn hay '/' cuối)."; exit 1; }; \
+	  origin_ok "$$CA_PUBLIC_URL" || { echo "CA_PUBLIC_URL phải có dạng https://host[:port] (origin, không có đường dẫn hay '/' cuối; chỉ chữ, số, '.', '-', ':')."; exit 1; }; \
 	  case "$$CA_PUBLIC_URL" in \
 	    https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*) puburl="$$CA_PUBLIC_URL";; \
 	    *) echo "Bỏ qua CA_PUBLIC_URL=$$CA_PUBLIC_URL cho ca.yaml (http chỉ hợp lệ với localhost/127.0.0.1); public_url giữ $$puburl." >&2;; \
@@ -128,38 +138,54 @@ real-config:
 	case "$$api" in true|false) ;; *) echo "ADMIN_API chỉ nhận true hoặc false (hiện là '$$api')."; exit 1;; esac; \
 	reauth="$${ADMIN_REAUTH_MAX_AGE:-}"; \
 	if [ -n "$$reauth" ]; then \
-	  echo "$$reauth" | grep -q -E '^([0-9]+(ms|s|m|h))+$$' || { echo "ADMIN_REAUTH_MAX_AGE phải là khoảng thời gian Go, ví dụ 5m, 90s, 1h."; exit 1; }; \
+	  duration_ok "$$reauth" || { echo "ADMIN_REAUTH_MAX_AGE phải là khoảng thời gian Go, ví dụ 5m, 90s, 1h."; exit 1; }; \
 	fi; \
 	pc="$${ADMIN_CLIENT_ID:-sshtrust-admin}"; ec="$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}"; \
-	echo "$$pc" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_CLIENT_ID (client portal thường, luôn ghi vào keycloak.admin_portal_client) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự)."; exit 1; }; \
+	ident_ok "$$pc" 100 || { echo "ADMIN_CLIENT_ID (client portal thường, luôn ghi vào keycloak.admin_portal_client) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự)."; exit 1; }; \
+	ident_ok "$$ec" 100 || { echo "ADMIN_ELEVATED_CLIENT_ID (client nâng quyền) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự)."; exit 1; }; \
 	if [ "$$api" = true ]; then \
-	  echo "$$ec" | grep -q -E '^[A-Za-z0-9._-]{1,100}$$' || { echo "ADMIN_ELEVATED_CLIENT_ID (client nâng quyền) chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự) khi ADMIN_API=true."; exit 1; }; \
 	  [ "$$pc" != "$$ec" ] || { echo "ADMIN_CLIENT_ID và ADMIN_ELEVATED_CLIENT_ID phải KHÁC nhau: client nâng quyền (manage-clients, token ngắn hạn) tách khỏi client portal thường."; exit 1; }; \
+	fi; \
+	ios="$$IOS_CLIENT_ID"; dsk="$${DESKTOP_CLIENT_ID:-}"; \
+	ident_ok "$$ios" 128 alnum || { echo "IOS_CLIENT_ID chỉ gồm chữ, số, '.', '_', '-', bắt đầu bằng chữ hoặc số, tối đa 128 ký tự."; exit 1; }; \
+	[ "$$ios" != "$$aud" ] && [ "$$ios" != "$$pc" ] || { echo "IOS_CLIENT_ID không được trùng audience (CA_AUDIENCE) hoặc ADMIN_CLIENT_ID."; exit 1; }; \
+	if [ "$$api" = true ]; then [ "$$ios" != "$$ec" ] || { echo "IOS_CLIENT_ID không được trùng ADMIN_ELEVATED_CLIENT_ID khi ADMIN_API=true."; exit 1; }; fi; \
+	if [ -n "$$dsk" ]; then \
+	  ident_ok "$$dsk" 128 alnum || { echo "DESKTOP_CLIENT_ID (tùy chọn) chỉ gồm chữ, số, '.', '_', '-', bắt đầu bằng chữ hoặc số, tối đa 128 ký tự."; exit 1; }; \
+	  [ "$$dsk" != "$$aud" ] && [ "$$dsk" != "$$pc" ] || { echo "DESKTOP_CLIENT_ID không được trùng audience (CA_AUDIENCE) hoặc ADMIN_CLIENT_ID."; exit 1; }; \
+	  if [ "$$api" = true ]; then [ "$$dsk" != "$$ec" ] || { echo "DESKTOP_CLIENT_ID không được trùng ADMIN_ELEVATED_CLIENT_ID khi ADMIN_API=true."; exit 1; }; fi; \
 	fi; \
 	for f in keycloak-provisioner.secret keycloak-directory.secret; do \
 	  if [ -e deploy/dev-secrets/$$f ]; then echo "CẢNH BÁO: deploy/dev-secrets/$$f là secret cũ, không còn dùng; hãy xóa tay file này." >&2; fi; \
 	done; \
 	mkdir -p deploy/.generated; \
+	gen=deploy/.generated; rm -f $$gen/ca.yaml.sed $$gen/ca.yaml.tmp; \
 	sed -e "s|^  issuer: .*|  issuer: \"$$KEYCLOAK_ISSUER\"|" \
 	    -e "s|^cors_origins: \[\([^]]*\)\].*|cors_origins: [\1$$corsx]|" \
 	    -e "s|^public_url: .*|public_url: \"$$puburl\"|" \
 	    -e "s|^  audience: .*|  audience: \"$$aud\"|" \
 	    -e "s|^admin_group: [^ #]*|admin_group: \"$$adm\"|" \
 	    -e "s|^  group_prefix: .*|  group_prefix: \"$$pfx\"|" \
-	    configs/ca.dev.yaml \
-	  | awk -v api="$$api" -v reauth="$$reauth" -v pc="$$pc" -v ec="$$ec" '\
+	    configs/ca.dev.yaml > $$gen/ca.yaml.sed || { rm -f $$gen/ca.yaml.sed; echo "Không sinh được ca.yaml (sed lỗi); giữ nguyên deploy/.generated/ca.yaml cũ."; exit 1; }; \
+	awk -v api="$$api" -v reauth="$$reauth" -v pc="$$pc" -v ec="$$ec" -v ios="$$ios" -v dsk="$$dsk" '\
 	      /^seed:/ { skip = 1; next } \
 	      skip && /^[^ \t#]/ { skip = 0 } \
 	      skip { next } \
-	      /^  (admin_api|admin_portal_client|admin_elevated_client):/ { next } \
+	      /^  (admin_api|admin_portal_client|admin_elevated_client|ios_client_id):/ { next } \
+	      dsk != "" && /^  client_id:/ { next } \
 	      reauth != "" && /^admin_reauth_max_age:/ { next } \
 	      { print } \
-	      /^  audience:/ { print "  admin_portal_client: \"" pc "\""; if (api == "true") { print "  admin_api: true"; print "  admin_elevated_client: \"" ec "\"" } } \
+	      /^  audience:/ { print "  ios_client_id: \"" ios "\""; if (dsk != "") { print "  client_id: \"" dsk "\"" } print "  admin_portal_client: \"" pc "\""; if (api == "true") { print "  admin_api: true"; print "  admin_elevated_client: \"" ec "\"" } } \
 	      /^admin_group:/ && reauth != "" { print "admin_reauth_max_age: " reauth }' \
-	  > deploy/.generated/ca.yaml.tmp; \
-	if grep -q -E '^[[:space:]]*(seed:|servers:|grants:|enabled: true)' deploy/.generated/ca.yaml.tmp; then \
-	  echo "ca.yaml sinh ra vẫn còn mục seed dev; dừng (không ghi deploy/.generated/ca.yaml)."; exit 1; fi; \
-	mv deploy/.generated/ca.yaml.tmp deploy/.generated/ca.yaml
+	  $$gen/ca.yaml.sed > $$gen/ca.yaml.tmp || { rm -f $$gen/ca.yaml.sed $$gen/ca.yaml.tmp; echo "Không sinh được ca.yaml (awk lỗi); giữ nguyên deploy/.generated/ca.yaml cũ."; exit 1; }; \
+	rm -f $$gen/ca.yaml.sed; \
+	[ -s $$gen/ca.yaml.tmp ] || { rm -f $$gen/ca.yaml.tmp; echo "ca.yaml sinh ra rỗng; dừng (giữ nguyên deploy/.generated/ca.yaml cũ)."; exit 1; }; \
+	for k in '^keycloak:' '^  issuer: ' '^  audience: ' '^public_url: ' '^cors_origins: '; do \
+	  grep -q -E "$$k" $$gen/ca.yaml.tmp || { rm -f $$gen/ca.yaml.tmp; echo "ca.yaml sinh ra thiếu khóa bắt buộc ($$k); dừng (giữ nguyên deploy/.generated/ca.yaml cũ)."; exit 1; }; \
+	done; \
+	if grep -q -E '^[[:space:]]*(seed:|servers:|grants:|enabled: true)' $$gen/ca.yaml.tmp; then \
+	  rm -f $$gen/ca.yaml.tmp; echo "ca.yaml sinh ra vẫn còn mục seed dev; dừng (không ghi deploy/.generated/ca.yaml)."; exit 1; fi; \
+	mv $$gen/ca.yaml.tmp $$gen/ca.yaml
 
 # KEYCLOAK_ISSUER giả chỉ để compose phân giải được file khi .env thiếu/chưa điền (down không dùng giá trị đó).
 down:

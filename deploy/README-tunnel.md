@@ -18,6 +18,7 @@ Mục đích: iPhone/app iOS gọi CA qua HTTPS công khai, đăng nhập bằng
 2. Tab Public Hostname: thêm hostname (vd `ca-dev.example.com`), Service = `http://ca:8443` (đúng như vậy, không phải localhost).
 3. `cp .env.example .env`, điền `KEYCLOAK_ISSUER`, `IOS_CLIENT_ID`, `CLOUDFLARE_TUNNEL_TOKEN`, và `CA_PUBLIC_URL=https://<hostname>`.
    `make real-config` ghi giá trị này vào `public_url` của `deploy/.generated/ca.yaml`, nên `install.sh` và lệnh cài node trỏ đúng hostname tunnel (không còn `localhost:8443`). Giá trị `http://` không phải localhost bị bỏ qua kèm thông báo.
+   Client (app iOS, CLI, app macOS) không cần nhập issuer hay client ID: chỉ nhập CA URL.
 4. `make up` (có token thì tự bật `--profile tunnel`).
 5. Kiểm tra: `curl https://<hostname>/healthz` trả `ok`.
 
@@ -53,8 +54,10 @@ URL đổi mỗi lần chạy: app iOS phải nhập lại CA URL.
 
 ## Cấu hình app iOS
 
-CA URL = `CA_PUBLIC_URL` (https); Issuer = `KEYCLOAK_ISSUER`; Client ID = `IOS_CLIENT_ID`
-(public client, PKCE S256, redirect `sshtrust://callback`).
+Người dùng chỉ nhập CA URL = `CA_PUBLIC_URL` (https). Issuer, client ID và host pattern app lấy từ
+`GET <CA URL>/v1/client-config` (công khai, không token). Client ID iOS là `IOS_CLIENT_ID` trong `.env`
+(`make real-config` ghi vào `keycloak.ios_client_id`; public client, PKCE S256, redirect `sshtrust://callback`).
+Kiểm tra: `curl https://<hostname>/v1/client-config` trả issuer và client_id khớp `.env`.
 
 ## Xử lý sự cố
 
