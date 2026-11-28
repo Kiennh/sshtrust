@@ -15,23 +15,31 @@ public struct ConfigFile: Sendable {
     public var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// Phủ giá trị trong file lên `base`. `device_id`/`key_protection` lấy theo file kể cả khi rỗng (CLI là nguồn sự thật).
+    /// `issuer`/`client_id`/`host_pattern` lấy theo file: khóa vắng nghĩa là "tự động từ CA", không lấy từ `base`
+    /// (UserDefaults có thể còn giá trị mặc định cũ). Khi file chưa có, `base` được chuẩn hóa như bình thường.
     public func overlay(_ base: AppSettings) -> AppSettings {
-        guard let j = read() else { return base }
+        guard let j = read() else { return base.normalized() }
         var s = base
         func str(_ k: String) -> String? { (j[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         if let v = str("ca_url") { s.caURL = v }
-        if let v = str("issuer") { s.issuer = v }
-        if let v = str("client_id") { s.clientID = v }
-        if let v = str("host_pattern") { s.hostPattern = v }
+        s.issuer = str("issuer") ?? ""
+        s.clientID = str("client_id") ?? ""
+        s.hostPattern = str("host_pattern") ?? ""
         s.deviceID = (j["device_id"] as? String) ?? ""
         s.keyProtection = (j["key_protection"] as? String) ?? ""
-        return s
+        return s.normalized()
     }
 
     /// Ghi (gộp) các khóa chia sẻ, giữ khóa lạ; 0600.
+    /// `issuer`/`client_id`/`host_pattern` chỉ ghi khi người dùng nhập (khác rỗng); rỗng thì XÓA khóa khỏi file
+    /// để CLI tự lấy từ CA. Mặc định cũ của app (`client_id`=sshtrust-client, `host_pattern`=*) cũng bị xóa.
     public func write(_ s: AppSettings) throws {
         var j = read() ?? [:]
-        j["ca_url"] = s.caURL; j["issuer"] = s.issuer; j["client_id"] = s.clientID; j["host_pattern"] = s.hostPattern
+        let n = s.normalized()
+        j["ca_url"] = n.caURL
+        for (key, value) in [("issuer", n.issuer), ("client_id", n.clientID), ("host_pattern", n.hostPattern)] {
+            if value.isEmpty { j.removeValue(forKey: key) } else { j[key] = value }
+        }
         if s.deviceID.isEmpty { j.removeValue(forKey: "device_id") } else { j["device_id"] = s.deviceID }
         if s.keyProtection.isEmpty { j.removeValue(forKey: "key_protection") } else { j["key_protection"] = s.keyProtection }
         let d = try JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])

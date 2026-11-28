@@ -81,6 +81,14 @@ final class CLIBackendTests: XCTestCase {
         XCTAssertNil(b.sshInvocation(server: "web1", account: "-oProxyCommand=x"))
     }
 
+    func testResolvedIssuerFromStatus() async throws {
+        let b = backend()
+        XCTAssertNil(b.resolvedIssuer)
+        cli.results["status"] = ok(#"{"ca_url":"http://ca","issuer":"http://kc/realms/r","device_id":"","key_protection":"","logged_in":false,"devices":[]}"#)
+        _ = await b.hasSession()
+        XCTAssertEqual(b.resolvedIssuer, "http://kc/realms/r")
+    }
+
     func testConfigFileSharedWithCLI() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cfg-" + UUID().uuidString)
         let f = ConfigFile(dir: dir)

@@ -102,13 +102,25 @@ Duyệt thiết bị trong dev: bước 5 của mục "Client macOS" ở README 
 đăng nhập, enroll, unenroll, danh sách server, nhật ký và kết nối đều gọi `sshtrust` (`login`, `enroll --json`, `unenroll --yes`,
 `servers --json`, `log --json`, `status --json`, và Terminal chạy `sshtrust ssh <account>@<server>`). Cấu hình, khóa, token, chứng chỉ
 dùng chung với dòng lệnh: `~/.sshtrust/` (hoặc `SSHTRUST_HOME`; `config.json` là nguồn cấu hình, app ghi các khóa
-ca_url/issuer/client_id/host_pattern khi lưu Cài đặt) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở CA, dù bấm trên
+chỉ ghi `ca_url` và các khóa tường minh người dùng nhập, xem "Cài đặt" bên dưới) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở CA, dù bấm trên
 app hay gõ lệnh. Tên thiết bị và ưu tiên Secure Enclave vẫn nằm ở UserDefaults của app (ưu tiên tắt → app đặt
 `SSHTRUST_KEY_PROTECTION=software` khi enroll).
 App tìm binary theo thứ tự: `SSHTRUST_BIN`, `Contents/Helpers/sshtrust` (do `build-app.sh` gói; không đặt ở `MacOS/` vì
 macOS không phân biệt hoa/thường, trùng tên `SSHTrust`), `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `~/go/bin`. Bản dựng từ
 Xcode (`project.yml`) chưa gói `sshtrust`: cài vào một trong các chỗ trên hoặc đặt `SSHTRUST_BIN`. Mã `LiveBackend`/`Connector`/
 `SSHAgent` (app tự giữ khóa) còn trong repo cho test và app iOS, không còn dùng ở app macOS. Đoạn "Kết nối" dưới đây mô tả cách cũ đó.
+
+Cài đặt (tab Cài đặt): chỉ có **Địa chỉ CA** là bắt buộc. Ba ô trong "Nâng cao (tùy chọn)" (Issuer Keycloak, Client ID,
+Mẫu host CA) để trống nghĩa là "tự động lấy từ CA": CLI gọi `GET <ca_url>/v1/client-config` và cache ở `~/.sshtrust/discovery.json`.
+Khi lưu, app chỉ ghi vào `config.json` những khóa người dùng thật sự nhập (khác rỗng); ô trống thì xóa khóa đó khỏi file, còn
+`device_id`, `key_protection` và mọi khóa lạ được giữ nguyên. Giá trị tường minh trong `config.json` luôn thắng giá trị CA, nên
+đừng nhập thứ không cần thiết. Tab Trạng thái và ô Nâng cao hiện issuer CLI đang dùng (từ `sshtrust status --json`) khi ô để trống.
+
+- Migration: `config.json` cũ do app ghi có thể còn `client_id = sshtrust-client` và `host_pattern = "*"`. Đó là mặc định cũ
+  của app, nên app hiển thị hai ô này như trống; khi bấm Lưu, app xóa hai khóa đó khỏi file. App không xóa ngầm khi khởi động.
+  `issuer` cũ được giữ nguyên (có thể do người dùng nhập); muốn tự động thì xóa ô Issuer và Lưu.
+- CA cũ chưa có `/v1/client-config`: nhập Issuer Keycloak trong mục Nâng cao, nếu không CLI báo thiếu issuer khi đăng nhập.
+- "Về mặc định dev" đặt CA về `http://localhost:8443` và để ba ô Nâng cao trống.
 
 Kết nối: xin cert đúng principal `<server>:<account>` nếu chưa có cert còn >= 3 phút cho đúng khóa, ghi
 `certs/<server>__<account>-cert.pub`, `id_ecdsa` (0600) và `known_hosts` vào

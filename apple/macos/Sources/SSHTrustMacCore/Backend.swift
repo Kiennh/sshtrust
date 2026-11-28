@@ -38,9 +38,12 @@ public protocol Backend: Sendable {
     var keyProtection: KeyProtection { get }
     /// Khóa người dùng để agent ký (chỉ dùng cho khóa không xuất được).
     func userSigningKey() throws -> any UserSigningKey
+    /// Issuer Keycloak mà CLI đang dùng (đã resolve, kể cả lấy từ CA) lần `status` gần nhất; nil nếu chưa biết.
+    var resolvedIssuer: String? { get }
 }
 
 public extension Backend {
+    var resolvedIssuer: String? { nil }
     func revokeDevice(id: String) async throws {}
     func sshInvocation(server: String, account: String) -> [String]? { nil }
     var keyProtection: KeyProtection { .software }
@@ -58,7 +61,8 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     /// `keys` nil = chọn theo `KeyStoreSelection` (Secure Enclave nếu bật ưu tiên và máy có; đã enroll thì giữ loại đã ghi).
     public init(settings: AppSettings, browser: BrowserAuthenticating, dir: StateDir = .standard(),
                 tokens: TokenStore = KeychainTokenStore(), keys: (any KeyStore)? = nil) throws {
-        let cfg = OIDCConfig(issuer: try settings.issuerURL(), clientID: settings.clientID.trimmingCharacters(in: .whitespaces))
+        let cfg = OIDCConfig(issuer: try settings.issuerURL(),
+                             clientID: settings.clientID.isEmpty ? AppSettings.legacyClientID : settings.clientID)
         self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: tokens)
         self.ca = CAClient(baseURL: try settings.caBaseURL())
         self.tokens = tokens

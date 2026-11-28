@@ -9,6 +9,7 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     private let preferSecureEnclave: Bool
     private let lock = NSLock()
     private var _protection: KeyProtection
+    private var _resolvedIssuer: String?
 
     /// `settings`: ghi `config.json` nếu CLI chưa có (để CLI biết CA/Keycloak), không đè file đã có.
     public init(settings: AppSettings, runner: CLIRunner, config: ConfigFile? = nil) {
@@ -19,6 +20,8 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     }
 
     public var keyProtection: KeyProtection { lock.lock(); defer { lock.unlock() }; return _protection }
+    public var resolvedIssuer: String? { lock.lock(); defer { lock.unlock() }; return _resolvedIssuer }
+    private func setResolvedIssuer(_ v: String?) { lock.lock(); defer { lock.unlock() }; _resolvedIssuer = v }
     private func setProtection(_ raw: String) {
         lock.lock(); defer { lock.unlock() }
         _protection = KeyProtection(rawValue: raw) ?? .software
@@ -47,8 +50,10 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     private struct Status: Decodable {
         var loggedIn: Bool
         var keyProtection: String?
+        /// Issuer đã resolve (tường minh hoặc từ CA); rỗng nếu chưa lấy được.
+        var issuer: String?
         var devices: [DeviceResponse]
-        enum CodingKeys: String, CodingKey { case loggedIn = "logged_in", keyProtection = "key_protection", devices }
+        enum CodingKeys: String, CodingKey { case loggedIn = "logged_in", keyProtection = "key_protection", issuer, devices }
     }
 
     private func status() async throws -> Status {
@@ -56,6 +61,7 @@ public final class CLIBackend: Backend, @unchecked Sendable {
         do {
             let s = try APICoding.makeDecoder().decode(Status.self, from: d)
             if let k = s.keyProtection, !k.isEmpty { setProtection(k) }
+            setResolvedIssuer(s.issuer.flatMap { $0.isEmpty ? nil : $0 })
             return s
         } catch { throw ConnectError(message: "sshtrust trả về dữ liệu trạng thái không đọc được: \(error.localizedDescription)") }
     }
