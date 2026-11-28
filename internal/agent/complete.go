@@ -168,9 +168,13 @@ func (c *completer) target(kind ArgKind, cur, prefix string, now time.Time) []Ca
 	}
 	if srv, _, ok := strings.Cut(cur, api.PrincipalSeparator); ok {
 		for _, s := range c.d.Servers {
-			if s.Name == srv {
+			if s.Name == srv && api.ServerNameRe.MatchString(s.Name) {
 				for _, a := range UsableAccounts(s, now) {
-					add(srv+api.PrincipalSeparator+a.Account, accountDesc(a))
+					// Same filter as the exact-name branch below: the candidate ends up
+					// in a shell script, so only validated account names may pass.
+					if api.AccountRe.MatchString(a.Account) {
+						add(srv+api.PrincipalSeparator+a.Account, accountDesc(a))
+					}
 				}
 			}
 		}

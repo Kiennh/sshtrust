@@ -167,3 +167,18 @@ func TestCompleteShellArg(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// A hostile account name from the CA must never be offered as a
+// server:account candidate (the shell completion script does not escape it).
+func TestCompleteServerAccountRejectsUnsafeAccount(t *testing.T) {
+	servers := []api.MyServer{{Name: "sshd-1", Hostname: "10.0.0.5", Port: 22, Env: "dev", Accounts: []api.MyAccount{
+		acc("deploy"), acc("x;touch${IFS}/tmp/pwn"), acc("a$(id)"), acc("b`id`"),
+	}}}
+	d := CompleteData{Servers: servers, Now: testNow}
+	for _, args := range [][]string{{"ssh", "sshd-1:"}, {"cert", "-s", "sshd-1:"}} {
+		got := values(Complete(testTree(), args, d))
+		if !reflect.DeepEqual(got, []string{"sshd-1:deploy"}) {
+			t.Fatalf("%v: %q (unsafe account must be filtered)", args, got)
+		}
+	}
+}
