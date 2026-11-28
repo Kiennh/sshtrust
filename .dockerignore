@@ -1,0 +1,30 @@
+# Build context của gốc repo (Dockerfile: CA; deploy/sshd/Dockerfile: sshd dev). Hai Dockerfile này chỉ COPY
+# các thư mục cần thiết (allowlist); file dưới đây là lưới an toàn thứ hai: secret và khóa không được vào
+# context (và từ đó vào layer cache của builder) dù ai thêm `COPY . .` sau này.
+# Mẫu theo quy tắc .dockerignore của Docker (gốc context; **/ = mọi cấp).
+
+# Git và bí mật cục bộ
+.git
+**/.git
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+
+# Khóa CA dev, cấu hình sinh ra có thể chứa DSN/token
+deploy/dev-secrets
+deploy/.generated
+deploy/prod
+
+# Sản phẩm build và mã không thuộc image CA/node
+bin
+web
+apple
+mobile
+gateway
+docs
+**/node_modules

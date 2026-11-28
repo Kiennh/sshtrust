@@ -1,7 +1,12 @@
 # sshd thử nghiệm cho môi trường dev
 FROM golang:1.26-alpine AS build
 WORKDIR /src
-COPY . .
+# Allowlist như Dockerfile gốc (xem .dockerignore ở gốc repo): chỉ cmd/sshtrust-node và internal (node import
+# internal/api, internal/node; đã kiểm bằng go list -deps). Không COPY . . để .env*, deploy/prod, khóa dev không vào context.
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/sshtrust-node ./cmd/sshtrust-node
+COPY internal ./internal
 RUN CGO_ENABLED=0 go build -o /out/sshtrust-node ./cmd/sshtrust-node
 
 FROM ubuntu:24.04
