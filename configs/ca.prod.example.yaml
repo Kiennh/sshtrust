@@ -84,7 +84,7 @@ cors_origins: []
 # Không dùng /0. Caddy phải GHI ĐÈ X-Forwarded-For của client (mặc định của Caddy khi không đặt trusted_proxies cho nó)
 # và CA không được truy cập được trực tiếp từ ngoài mạng proxy (xem docs/keys.md mục 11).
 # http:
-#   trusted_proxies: ["172.18.0.0/16"]   # subnet mạng Docker nối Caddy và CA (docker network inspect)
+#   trusted_proxies: ["198.18.250.2/32"]   # CHỈ IP của proxy (Caddy) — không khai cả subnet; với compose prod của repo là IP ghim của Caddy (deploy/README-prod.md mục 6)
 # Giới hạn tần suất mỗi IP (IPv6: mỗi /64), đếm riêng ở từng bản CA; 0/bỏ trống = mặc định, số âm = tắt.
 # Khóa theo địa chỉ TCP, hoặc theo client trong X-Forwarded-For khi peer thuộc http.trusted_proxies (ngay bên dưới):
 # sau proxy mà CHƯA đặt trusted_proxies thì mọi client dùng chung một ngân sách.

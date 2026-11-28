@@ -22,6 +22,8 @@ check-install:
 	bash -n deploy/install-node.sh
 	bash deploy/check-install.sh
 	sh -n deploy/envcheck.sh
+	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
+	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
 
 # Client CLI cho 5 mục tiêu desktop
 clients:

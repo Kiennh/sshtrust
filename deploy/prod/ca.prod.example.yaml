@@ -42,7 +42,10 @@ database:
   dsn: "${SSHTRUST_DB_DSN}"
 
 signer:
-  type: vault
+  type: vault          # local | vault; giá trị khác bị từ chối lúc khởi động
+  # user_mount và host_mount phải là HAI mount (hai khóa CA) khác nhau. Role Vault không được đặt
+  # default_critical_options/default_extensions khác CA: CA kiểm chứng chỉ Vault trả về và từ chối cert lệch
+  # (docs/keys.md mục 8).
   vault:
     # Vault trong compose (service `vault`, deploy/vault/README.md): HTTP nội bộ, cổng chỉ ra loopback của host.
     # Vault ngoài compose: dùng HTTPS với chứng chỉ CA công khai, vd "https://vault.evgcorp.net:8200".
@@ -54,7 +57,7 @@ signer:
   # token: env SSHTRUST_VAULT_TOKEN (periodic, policy sshtrust-ca; CA tự gia hạn bằng renew-self, xem deploy/vault/README.md mục 6)
 
 admin_group: "/sshtrust/admins"
-auto_approve: false
+auto_approve: false   # true = thiết bị active ngay, KHÔNG có admin duyệt; chỉ dev (CA ghi cảnh báo khi bật)
 # Thao tác admin nguy hiểm (tạo server kèm provision_node_client, đổi node_client hoặc env, xóa server, tạo phiên
 # cài một lần, xoay secret node, tạo grant, duyệt thiết bị) yêu cầu admin vừa đăng nhập (claim auth_time) trong
 # khoảng này; quá hạn ⇒ 401 reauth_required, portal bắt đăng nhập lại. Mặc định 5m, hợp lệ 1m..1h.
@@ -73,19 +76,30 @@ cors_origins: []
 # public_url: "https://ca.evgcorp.net"
 # Thư mục tuyệt đối chứa sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS (make node-dist).
 # node_dist_dir: /opt/sshtrust/dist
+# Reverse proxy đứng trước CA (production luôn có Caddy). Mặc định rỗng = KHÔNG tin X-Forwarded-For: khi đó mọi request
+# tới CA mang địa chỉ của Caddy, nên giới hạn tần suất theo IP thành MỘT ngân sách chung cho cả Internet và cột audit
+# remote_addr (và issued_certs.remote_addr) chỉ ghi IP container Caddy. Liệt kê CIDR (hoặc IP đơn) của proxy do bạn
+# kiểm soát, vd mạng Docker của Caddy. CA chỉ đọc X-Forwarded-For khi peer TCP thuộc danh sách, và lấy phần tử phải nhất
+# KHÔNG thuộc danh sách làm client (phần bên trái do client tự ghi, bị bỏ qua); header hỏng thì dùng địa chỉ peer.
+# Không dùng /0. Caddy phải GHI ĐÈ X-Forwarded-For của client (mặc định của Caddy khi không đặt trusted_proxies cho nó)
+# và CA không được truy cập được trực tiếp từ ngoài mạng proxy (xem docs/keys.md mục 11).
+# http:
+#   trusted_proxies: ["198.18.250.2/32"]   # CHỈ IP của proxy (Caddy) — không khai cả subnet; với compose prod của repo là IP ghim của Caddy (deploy/README-prod.md mục 6)
 # Giới hạn tần suất mỗi IP (IPv6: mỗi /64), đếm riêng ở từng bản CA; 0/bỏ trống = mặc định, số âm = tắt.
-# Khóa theo địa chỉ TCP (không tin X-Forwarded-For): sau proxy/tunnel không giữ IP thật thì mọi
-# client dùng chung một ngân sách — khi đó đặt giới hạn ở Cloudflare/LB.
+# Khóa theo địa chỉ TCP, hoặc theo client trong X-Forwarded-For khi peer thuộc http.trusted_proxies (ngay bên dưới):
+# sau proxy mà CHƯA đặt trusted_proxies thì mọi client dùng chung một ngân sách.
 # rate_limits:
 #   install_per_minute: 120      # /install.sh, /i/<token>, /dl/SHA256SUMS
 #   client_config_per_minute: 120  # /v1/client-config (ngân sách riêng, không chung với install)
 #   node_binary_per_minute: 10   # /dl/sshtrust-node-linux-{amd64,arm64}
+#   krl_per_minute: 120          # /v1/krl và /v1/krl/host (chung ngân sách; KRL còn được cache 5 giây mỗi bản CA)
 # GET /v1/client-config là công khai (không token) và, mặc định, trả host_pattern = MỌI hostname/IP/glob mà CA có
 # thể cấp host cert (host_allow hiệu lực ∪ hostnames của policy.hosts; tên chính xác và IP đều lộ ra) để client chỉ cần
 # ca_url. Danh sách này được cache ≤ 5 giây (đổi host-allow qua admin API hiệu lực ngay ở bản CA nhận lệnh; các bản
 # khác trễ tối đa 5 giây). Quá 1024 ký tự thì CA bỏ trường (log WARN). Inventory máy chủ nhạy cảm thì tắt:
-# expose_host_pattern: false   # mặc định true; false = bỏ host_pattern: CLI dùng "*", app iOS KHÔNG xác minh được host key
-#                              # bằng host cert (iOS từ chối "*"), vì client không còn cách tự đặt host_pattern
+# expose_host_pattern: false   # mặc định true; false = bỏ host_pattern: client KHÔNG ghi @cert-authority và không ép
+#                              # host cert (host chưa có cert vẫn dùng TOFU; client không bao giờ dùng "*"), app iOS
+#                              # KHÔNG xác minh được host key bằng host cert
 # Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
 
 audit:
@@ -93,10 +107,14 @@ audit:
 
 policy:
   # Grant (qua /v1/admin/grants) có subject_type user | group | role | device.
-  # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles,
-  # client của người dùng cần client scope "roles" và scope mapping role đó khi fullScopeAllowed=false).
+  # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles). Client của người
+  # dùng dùng MỘT client scope riêng chỉ có mapper "User Realm Role" (KHÔNG dùng client scope "roles" có sẵn,
+  # KHÔNG bật fullScopeAllowed) và khai role trong Scope mapping (docs/keys.md mục 7).
+  # Principal cũ (nhóm dưới group_prefix, claim ssh_principals) chỉ nhận tên ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$;
+  # principal "root" luôn nhạy cảm và chỉ cho khóa phần cứng (docs/keys.md mục 3.3).
   # Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
   group_prefix: "/ssh/"
+  # default_ttl, sensitive_ttl, software_key_ttl: trong khoảng 1m..24h (ngoài khoảng đó CA không khởi động).
   default_ttl: 8h
   sensitive: ["root", "prod-*"]
   sensitive_ttl: 1h
@@ -120,9 +138,12 @@ policy:
   admin_attestation: false
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
-  # Host certificate KHÔNG thu hồi được (KRL chỉ dành cho User CA): cert đã cấp hợp lệ tới hết host_ttl
-  # dù server bị xóa, đổi hostname/node_client hay node bị chiếm. Cách duy nhất cắt sớm là đổi khóa Host CA
-  # (mọi client phải tin khóa mới). Vì vậy dùng TTL ngắn: 7 ngày (node tự gia hạn khi còn < 1/3 thời hạn).
+  # Host certificate thu hồi được từ API 0.13.0 (docs/keys.md mục 9): xóa server, đổi hostname/node_client,
+  # xoay secret client node đưa cert còn hạn vào KRL của Host CA (GET /v1/krl/host); client phải dùng KRL đó
+  # (RevokedHostKeys, chưa cài ở client) thì mới có hiệu lực. Cert chưa thu hồi hợp lệ tới hết host_ttl.
+  # Với client chưa dùng KRL host, cert đã cấp vẫn hợp lệ tới hết host_ttl dù server bị xóa, đổi hostname/node_client
+  # hay node bị chiếm; cắt tuyệt đối sớm hơn chỉ còn đổi khóa Host CA (mọi client phải tin khóa mới).
+  # Vì vậy vẫn dùng TTL ngắn: 7 ngày (node tự gia hạn khi còn < 1/3 thời hạn).
   host_ttl: 168h                  # 7 ngày; mặc định 720h (30 ngày), tối đa 2160h (90 ngày)
   # Node xác thực bằng service account Keycloak (grant client_credentials).
   #
