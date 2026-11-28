@@ -6,6 +6,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # TODO(L4): ghim commit SHA cho mọi action (checkout, setup-go, setup-node) khi xác minh được SHA từ repo chính thức.
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
@@ -13,3 +14,22 @@ jobs:
       - run: make lint test
       - run: make clients
       - run: make node-dist
+      # TODO(L4): govulncheck chưa có: chưa có phiên bản x/vuln đã xác minh để ghim (xem deploy/README-prod.md, mục 5).
+
+  # Admin portal: không cần secret (VITE_* chỉ dùng khi chạy thật). Khớp Node của deploy/admin/Dockerfile.
+  admin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/admin/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
