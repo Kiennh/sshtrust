@@ -66,6 +66,40 @@ origin_ok() {
   return 0
 }
 
+# prod_issuer_ok GIÁ_TRỊ: như issuer_ok nhưng KHÔNG có '/' cuối (CSP ghép '/' vào issuer; '//' làm hỏng CSP).
+prod_issuer_ok() {
+  issuer_ok "$1" || return 1
+  case "$1" in
+    */) return 1 ;;
+  esac
+  return 0
+}
+
+# site_ok GIÁ_TRỊ: SSHTRUST_SITE là ":80" (HTTP sau Cloudflare Tunnel/LB) hoặc hostname công khai (chữ, số, '.', '-').
+site_ok() {
+  case "$1" in
+    :80) return 0 ;;
+    ""|*[!A-Za-z0-9.-]*) return 1 ;;
+  esac
+  [ "${#1}" -le 253 ]
+}
+
+# http_bind_ok SITE BIND: SSHTRUST_HTTP_BIND (IP bind cổng publish của Caddy). Khi SITE là ":80" thì HTTP không có
+# TLS, nên BIND phải là loopback: bind 0.0.0.0 phơi HTTP thuần ra mọi giao diện và đi vòng WAF/Access của tunnel
+# (Docker publish cũng vòng qua ufw). Hostname (Caddy tự TLS) cho phép IPv4 bất kỳ. BIND rỗng = 127.0.0.1.
+http_bind_ok() {
+  case "$2" in
+    ""|127.0.0.1|localhost) return 0 ;;
+  esac
+  case "$1" in
+    :80) return 1 ;;
+  esac
+  case "$2" in
+    *[!0-9.]*) return 1 ;;
+  esac
+  [ "${#2}" -le 15 ]
+}
+
 # duration_ok GIÁ_TRỊ: khoảng thời gian kiểu Go (5m, 90s, 1h30m, 5ms), đúng dạng ([0-9]+(ms|s|m|h))+, tối đa 20 ký tự.
 duration_ok() {
   case "$1" in

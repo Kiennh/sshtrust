@@ -14,10 +14,20 @@ và `deploy/README-tunnel.md`. Các mục dưới là kết quả rà soát bả
 
 ## 2. CSP và HSTS cho admin portal (L3)
 
-- Prod (`deploy/prod/Caddyfile`): CSP chỉ áp cho nhánh SPA (`handle` admin), không áp cho CA. `connect-src` và `frame-src` tới
-  `KEYCLOAK_ISSUER` (có `/` cuối để khớp mọi đường dẫn dưới realm). `KEYCLOAK_ISSUER` được truyền vào service `caddy` trong
-  `docker-compose.prod.yml` (bắt buộc). HSTS `max-age=31536000` ở mức site, không có `includeSubDomains`/`preload`.
-- Nginx (`deploy/admin/Dockerfile`): cùng CSP, thế `VITE_OIDC_ISSUER` và `VITE_CA_URL` lúc build (build từ chối nếu thiếu issuer).
+- **Một nơi phát CSP: nginx của image admin** (`deploy/admin/Dockerfile`), cho cả dev và prod. Caddy prod (`deploy/prod/Caddyfile`)
+  KHÔNG đặt CSP, chỉ chuyển tiếp header của upstream. Lý do: trước đây CSP có hai nguồn (Caddy lấy `KEYCLOAK_ISSUER` lúc chạy,
+  nginx lấy `VITE_OIDC_ISSUER` lúc build); lệch nhau hoặc khác `/` cuối làm vỡ đăng nhập mà không báo lỗi. Giờ issuer của CSP và của
+  bundle là MỘT biến lúc build (`make prod-build`), nên không lệch được. `KEYCLOAK_ISSUER` không còn cần lúc chạy.
+- Issuer phải là `https://<sso>/realms/<realm>` KHÔNG có `/` cuối: `make prod-check` và `make prod-build` từ chối nếu có. Dockerfile
+  còn tự bỏ `/` cuối (lưới an toàn) và từ chối ký tự ngoài `A-Za-z0-9._~%:/-` trong issuer/CA URL (không được chèn vào CSP).
+- CSP: `default-src 'self'`; `connect-src 'self'` + issuer + CA (nếu khác origin); `frame-src 'self'` + issuer; `form-action 'self'`;
+  `img-src 'self' data:`; `frame-ancestors 'none'`; `base-uri 'none'`; `object-src 'none'`. `frame-src 'self'` là BẮT BUỘC: portal
+  gia hạn token ngầm bằng iframe (`automaticSilentRenew`, oidc-client-ts), Keycloak chuyển iframe về `silent_redirect_uri` (mặc định
+  = `redirect_uri`, cùng origin portal), và điều hướng iframe cũng bị `frame-src` chặn nếu thiếu `'self'`. Portal không submit form
+  ra ngoài, nên `form-action 'self'` không chặn gì hợp lệ.
+- HSTS `max-age=31536000` ở mức site (Caddy), không có `includeSubDomains`/`preload`.
+- Chưa kiểm chứng trong trình duyệt: silent renew và CSP chưa được chạy thật với Keycloak. Kiểm: đăng nhập, để token hết hạn (hoặc
+  `access.token.lifespan` ngắn) rồi thao tác, không có lỗi `Content Security Policy` trong console.
 - `img-src data:` là phần thêm vào so với mẫu ban đầu: CSS của Tabler dùng `url("data:image/svg+xml,...")`.
 - Chưa kiểm chứng trong trình duyệt. Kiểm tra sau khi triển khai: mở console, đăng nhập, mở màn hình có biểu tượng,
   xem không có lỗi `Content Security Policy`. Nếu sau này dùng `style` trong HTML tĩnh hoặc `innerHTML` có style,
@@ -87,6 +97,25 @@ CA đứng sau Caddy. Mặc định CA không tin `X-Forwarded-For`, nên mọi 
 
 **Phía Caddy:** không đặt `trusted_proxies` cho Caddy khi không có CDN hay tunnel. Khi đó `reverse_proxy` ghi đè `X-Forwarded-For` của client bằng IP peer mà Caddy thấy (đúng điều CA cần).
 
+**Tunnel đi qua docker-proxy: mọi client gộp một ngân sách (chưa sửa mặc định):**
+
+- **Hiện tượng.** Cổng publish của Caddy (`127.0.0.1:8000` cho tunnel trên host, hoặc đường IPv6/loopback qua `docker-proxy`) đưa
+  kết nối tới Caddy với nguồn là IP gateway của mạng compose (`198.18.250.1` cho `proxy`, `198.18.251.1` cho `portal`), không phải
+  IP client. Caddy ghi đè `X-Forwarded-For` bằng IP đó; CA không tin gateway nên coi gateway là client duy nhất. Hậu quả: rate limit
+  (`/dl/*`, `/install.sh`, `/i/*`, `/v1/client-config`, `/v1/krl*`) gộp cho toàn bộ tunnel, và audit chỉ ghi IP gateway.
+- **Cách đo.** Thực hiện một thao tác có audit qua tunnel (đăng nhập portal hoặc `sshtrust login`), rồi xem cột `remote_addr` của
+  audit trong DB. Nếu là `198.18.250.1`/`198.18.251.1` (hoặc `198.18.25x.x` không phải IP client) thì đang bị gộp. Nếu là IP client
+  thật thì đường đó không bị ảnh hưởng. Gateway của từng mạng: `docker network inspect sshtrust-prod_proxy` (hoặc `_portal`).
+- **Cách xử lý (làm có chủ đích, không mặc định):**
+  1. Đưa `cloudflared` vào mạng `portal` (đích `http://caddy:80`), KHÔNG vào `proxy`: `proxy` chỉ có Caddy và CA (mục 3).
+     Khi đó Caddy thấy IP cloudflared, không phải gateway; vẫn cần bước 2 để IP client thật đến CA.
+  2. Cấu hình Caddy tin đúng dải/IP của nguồn tunnel: khối `servers { trusted_proxies static <dải cụ thể> }` trong
+     `deploy/prod/Caddyfile` (khối này CHƯA có trong repo). Rồi thêm ĐÚNG dải đó vào `http.trusted_proxies` của `deploy/prod/ca.yaml`
+     (cùng cảnh báo `/32` ở trên: không dải rộng). Đo lại `remote_addr` sau khi đổi.
+  3. Song song: rate limiting/WAF ở Cloudflare (như `deploy/README-tunnel.md`). Đây là lớp duy nhất giảm tải cho tới khi bước 1-2 xong.
+- **Chưa kiểm chứng:** không chạy Docker/Caddy/cloudflared trong lượt này; hành vi gateway và `X-Forwarded-For` ở trên là suy ra
+  từ cấu hình compose và cần đo trên máy thật.
+
 **Cảnh báo:**
 
 - **Chỉ khai `/32` của Caddy.** Không dùng `/0`, không dùng cả dải `198.18.250.0/28`, không dùng cả mạng công ty hay VPC: mọi IP được tin sẽ đặt được `X-Forwarded-For` tùy ý mà proxy không ghi đè. Nếu đổi IP Caddy trong compose thì đổi cả `trusted_proxies` trong `ca.yaml`, không thì CA rơi về ngân sách chung.
@@ -94,3 +123,20 @@ CA đứng sau Caddy. Mặc định CA không tin `X-Forwarded-For`, nên mọi 
 - **Sau Cloudflare Tunnel hoặc CDN:** nguồn mà Caddy thấy là tunnel/CDN, không phải client. Cần cả hai: Caddy tin dải đó (khối `servers { trusted_proxies static ... }` trong `deploy/prod/Caddyfile`) **và** dải đó nằm trong `http.trusted_proxies` của CA. Cách này làm CA tin thêm nguồn ngoài, nên phải viết lại `/32` thành dải cụ thể. Chưa kiểm chứng cấu hình này trong repo (không chạy Caddy thật); đo `remote_addr` và log Caddy trước khi tin.
 
 **Chưa kiểm chứng:** lượt này không chạy Docker, nên subnet, mạng compose và hành vi X-Forwarded-For của Caddy chỉ kiểm bằng đọc cấu hình. Cần `docker compose config` và bước kiểm mục 3-4 trên môi trường thật.
+
+## 7. Cổng publish, bind và firewall
+
+Lên prod: `make prod-check` rồi `make prod-up` (dùng `deploy/prod/.env`). `prod-check` kiểm `SSHTRUST_SITE`, `SSHTRUST_HTTP_BIND`,
+`SSHTRUST_REGISTRY`, `POSTGRES_PASSWORD` và có `deploy/prod/ca.yaml`. Chạy `docker compose ... up` tay thì bỏ qua bước này.
+
+- **Mặc định `SSHTRUST_HTTP_BIND=127.0.0.1`** (compose và `.env.example`). Cổng 8000/44300 của Caddy chỉ nghe loopback của host.
+- **`SSHTRUST_SITE=:80` (sau tunnel/LB):** bind BẮT BUỘC `127.0.0.1`. Caddy nói HTTP thuần (không TLS), nên bind `0.0.0.0` sẽ phơi
+  HTTP ra mọi giao diện và đi vòng WAF/Access của Cloudflare. `prod-check` từ chối giá trị khác.
+- **`SSHTRUST_SITE` là hostname (Caddy tự cấp TLS):** đặt `SSHTRUST_HTTP_BIND=0.0.0.0`. **Việc dở:** Let's Encrypt kết nối tới cổng
+  80/443 công khai, còn compose publish 8000/44300 trên host. Phải có DNAT `80 -> 8000` và `443 -> 44300` trên host (iptables/nftables),
+  hoặc đổi cổng publish trong compose. Chưa kiểm chứng ACME (không chạy Docker). Hostname với bind `127.0.0.1` chỉ đúng khi có
+  reverse proxy trên host; `prod-check` cảnh báo trường hợp này.
+- **Docker và ufw:** Docker ghi rule publish vào chain `DOCKER` trước các rule của ufw/firewalld, nên `ufw deny 8000` KHÔNG chặn cổng
+  publish. Cách chặn đúng là bind loopback (mặc định ở đây). Muốn lọc theo nguồn thì làm ở chain `DOCKER-USER`, không dựa vào ufw.
+- Chưa kiểm chứng trong repo: `prod-check` và các hàm `envcheck.sh` được test bằng `deploy/envcheck_test.sh` (chạy trong `make lint`),
+  còn compose và bind thật chưa chạy được (không có Docker trong lượt này).

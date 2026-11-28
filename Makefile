@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-build prod-push
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up
 
 all: test build
 
@@ -22,6 +22,7 @@ check-install:
 	bash -n deploy/install-node.sh
 	bash deploy/check-install.sh
 	sh -n deploy/envcheck.sh
+	sh deploy/envcheck_test.sh
 	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
 	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
 
@@ -215,7 +216,9 @@ test-tunnel:
 	bash deploy/test-tunnel.sh
 
 # Image PRODUCTION (deploy/docker-compose.prod.yml). Cần deploy/prod/.env (SSHTRUST_REGISTRY, KEYCLOAK_ISSUER, ADMIN_CA_URL...).
-#   make prod-build   # build sshtrust-ca và sshtrust-admin, tag $(VERSION) và latest
+#   make prod-build   # build sshtrust-ca và sshtrust-admin, tag $(VERSION) và latest (KEYCLOAK_ISSUER không có '/' cuối)
+#   make prod-check   # kiểm .env: SITE, BIND (loopback khi :80), KEYCLOAK_ISSUER... (prod-up tự chạy)
+#   make prod-up      # docker compose up -d sau prod-check (README-prod.md mục 7)
 #   make prod-push    # đẩy cả hai tag lên registry (cần `docker login` trước)
 # Build linux/amd64 (server prod); đổi bằng PLATFORM=linux/arm64.
 PROD_ENV ?= deploy/prod/.env
@@ -223,6 +226,8 @@ PLATFORM ?= linux/amd64
 prod-build:
 	@set -e; test -f $(PROD_ENV) || { echo "Thiếu $(PROD_ENV)"; exit 1; }; set -a; . $(abspath $(PROD_ENV)); set +a; \
 	: "$${SSHTRUST_REGISTRY:?}" "$${KEYCLOAK_ISSUER:?}"; \
+	LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
+	prod_issuer_ok "$$KEYCLOAK_ISSUER" || { echo "KEYCLOAK_ISSUER phải là https://<sso>/realms/<realm> KHÔNG có '/' cuối (chỉ chữ, số, '.', '_', '-', '~', '%', ':', '/')."; exit 1; }; \
 	docker build --platform $(PLATFORM) --build-arg VERSION=$(VERSION) \
 	  -t $$SSHTRUST_REGISTRY/sshtrust-ca:$(VERSION) -t $$SSHTRUST_REGISTRY/sshtrust-ca:latest -f Dockerfile .; \
 	docker build --platform $(PLATFORM) \
@@ -232,6 +237,26 @@ prod-build:
 	  --build-arg VITE_ADMIN_GROUP=$${ADMIN_GROUP:-/sshtrust/admins} \
 	  -t $$SSHTRUST_REGISTRY/sshtrust-admin:$(VERSION) -t $$SSHTRUST_REGISTRY/sshtrust-admin:latest \
 	  -f deploy/admin/Dockerfile web/admin
+
+# prod-check: kiểm PROD_ENV trước khi lên prod (prod-up gọi). Bắt SSHTRUST_HTTP_BIND khác loopback khi SSHTRUST_SITE là
+# ":80" (HTTP không TLS: bind 0.0.0.0 phơi HTTP thuần ra mọi giao diện, đi vòng WAF/Access của tunnel). Không kiểm được
+# mọi thứ: chạy `docker compose ... up` tay vẫn bỏ qua bước này, nên dùng `make prod-up`.
+prod-check:
+	@set -e; test -f $(PROD_ENV) || { echo "Thiếu $(PROD_ENV): cp deploy/prod/.env.example $(PROD_ENV) rồi điền giá trị."; exit 1; }; \
+	test -f deploy/prod/ca.yaml || { echo "Thiếu deploy/prod/ca.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.yaml rồi sửa (xem deploy/README-prod.md mục 6)."; exit 1; }; \
+	set -a; . $(abspath $(PROD_ENV)); set +a; \
+	LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
+	: "$${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY trong $(PROD_ENV)}" "$${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong $(PROD_ENV)}"; \
+	site="$${SSHTRUST_SITE:-}"; \
+	site_ok "$$site" || { echo "SSHTRUST_SITE phải là hostname công khai (vd trust.example.com) hoặc :80 (sau tunnel/LB); hiện: '$$site'."; exit 1; }; \
+	bind="$${SSHTRUST_HTTP_BIND:-127.0.0.1}"; \
+	http_bind_ok "$$site" "$$bind" || { echo "SSHTRUST_HTTP_BIND=$$bind không được phép: với SSHTRUST_SITE=:80 (HTTP thuần) chỉ dùng 127.0.0.1; hostname thì dùng IPv4 (vd 0.0.0.0)."; exit 1; }; \
+	case "$$site" in :80) ;; *) case "$$bind" in 127.0.0.1|localhost) echo "CẢNH BÁO: SSHTRUST_SITE=$$site là hostname nhưng bind loopback: Caddy không nhận được kết nối từ Internet để cấp TLS (chỉ ổn khi có reverse proxy trên host). Xem deploy/README-prod.md mục 7.";; esac;; esac; \
+	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$site, SSHTRUST_HTTP_BIND=$$bind)."
+
+# prod-up: `up -d` của compose prod, luôn sau prod-check. Dùng file .env (--env-file) như prod-build.
+prod-up: prod-check
+	docker compose --env-file $(abspath $(PROD_ENV)) -f deploy/docker-compose.prod.yml up -d
 
 prod-push:
 	@set -e; set -a; . $(abspath $(PROD_ENV)); set +a; : "$${SSHTRUST_REGISTRY:?}"; \

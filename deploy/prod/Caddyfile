@@ -9,12 +9,10 @@
 	handle @ca {
 		reverse_proxy ca:8443
 	}
-	# Admin portal (SPA): CSP chặt (security review L3). connect-src/frame-src chỉ tới issuer Keycloak, lấy từ
-	# KEYCLOAK_ISSUER (bắt buộc trong docker-compose.prod.yml); '/' cuối = mọi đường dẫn dưới realm (CSP
-	# chỉ khớp tiền tố khi nguồn kết thúc bằng '/'). CA cùng origin nên 'self' đủ. Không áp CSP cho CA
-	# (JSON/API, install.sh) để không đổi hành vi của các endpoint đó.
+	# Admin portal (SPA). KHÔNG đặt CSP ở đây: nginx của image admin là nơi phát CSP duy nhất (deploy/admin/Dockerfile),
+	# issuer lấy cùng lúc với bundle (VITE_OIDC_ISSUER lúc build) nên CSP và bundle không lệch nhau. Caddy chỉ chuyển tiếp
+	# header của upstream nguyên vẹn (reverse_proxy không thêm/thay CSP). Không áp CSP cho CA (JSON/API, install.sh).
 	handle {
-		header Content-Security-Policy "default-src 'self'; connect-src 'self' {$KEYCLOAK_ISSUER}/; frame-src {$KEYCLOAK_ISSUER}/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 		reverse_proxy admin:8080
 	}
 

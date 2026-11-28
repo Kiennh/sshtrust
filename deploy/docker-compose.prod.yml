@@ -1,10 +1,14 @@
 # SSHTrust PRODUCTION: chạy từ image đã build sẵn (không build tại chỗ).
 #   cp deploy/prod/.env.example deploy/prod/.env          # điền giá trị thật (file .env bị .gitignore)
 #   cp configs/ca.prod.example.yaml deploy/prod/ca.yaml   # sửa issuer, vault, cors_origins, public_url...
-#   docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml up -d
-# Image: `make prod-build prod-push` (xem Makefile). Caddy là cổng vào duy nhất, CA và admin dùng CHUNG một origin
-# (https://<SSHTRUST_SITE>): ADMIN_CA_URL, public_url trong ca.yaml phải bằng origin đó; cors_origins để rỗng.
-# Sau Cloudflare Tunnel: SSHTRUST_SITE=:80, SSHTRUST_HTTP_BIND=127.0.0.1, tunnel trỏ tới http://caddy:80.
+#   make prod-check && make prod-up                     # (tương đương docker compose ... up -d, nhưng có kiểm .env trước)
+# Image: `make prod-build prod-push` (xem Makefile). Lên: `make prod-up` (chạy `make prod-check` trước). Caddy là cổng
+# vào duy nhất, CA và admin dùng CHUNG một origin (https://<SSHTRUST_SITE>): ADMIN_CA_URL, public_url trong ca.yaml
+# phải bằng origin đó; cors_origins để rỗng.
+# Sau Cloudflare Tunnel: SSHTRUST_SITE=:80, SSHTRUST_HTTP_BIND=127.0.0.1 (bắt buộc với :80, prod-check kiểm), và tunnel
+# trỏ tới MỘT trong hai đích: (a) http://127.0.0.1:8000 khi cloudflared chạy trên host (cổng publish loopback);
+# (b) http://caddy:80 khi cloudflared là container trong mạng `portal` (không vào `proxy`: mạng đó chỉ Caddy và CA).
+# Qua tunnel, mọi client hiện chung một ngân sách rate limit ở CA (nguồn là gateway docker): deploy/README-prod.md mục 6-7.
 # Khóa CA nằm ở Vault (signer.type: vault, service `vault` trong file này hoặc Vault ngoài), KHÔNG mount khóa vào container.
 # Vault prod cần init/unseal thủ công lần đầu và sau mỗi lần restart: xem deploy/vault/README.md.
 # BẮT BUỘC: ca.yaml phải có `http: { trusted_proxies: ["198.18.250.2/32"] }` (IP CỐ ĐỊNH của Caddy trong mạng `proxy`).
@@ -105,15 +109,15 @@ services:
     depends_on: [ca, admin]
     environment:
       SSHTRUST_SITE: "${SSHTRUST_SITE:?Thiếu SSHTRUST_SITE (hostname công khai hoặc :80 sau tunnel/LB)}"
-      # Chỉ để Caddy lắp issuer vào CSP của admin portal (deploy/prod/Caddyfile); không phải secret.
-      KEYCLOAK_ISSUER: "${KEYCLOAK_ISSUER:?Thiếu KEYCLOAK_ISSUER (dạng https://<sso>/realms/<realm>, cùng giá trị với build admin)}"
     volumes:
       - ./prod/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    # Mặc định 127.0.0.1 (an toàn: không phơi HTTP ra mọi giao diện). Hostname + TLS tự cấp: đặt SSHTRUST_HTTP_BIND=0.0.0.0
+    # trong .env (Let's Encrypt cần 80/443 công khai: xem deploy/README-prod.md mục 7). Docker publish vòng qua ufw.
     ports:
-      - "${SSHTRUST_HTTP_BIND:-0.0.0.0}:8000:80"
-      - "${SSHTRUST_HTTP_BIND:-0.0.0.0}:44300:443"
+      - "${SSHTRUST_HTTP_BIND:-127.0.0.1}:8000:80"
+      - "${SSHTRUST_HTTP_BIND:-127.0.0.1}:44300:443"
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]

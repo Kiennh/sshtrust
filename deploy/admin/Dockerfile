@@ -17,13 +17,23 @@ ENV VITE_CA_URL=$VITE_CA_URL \
     VITE_OIDC_CLIENT_ID=$VITE_OIDC_CLIENT_ID \
     VITE_OIDC_ELEVATED_CLIENT_ID=$VITE_OIDC_ELEVATED_CLIENT_ID \
     VITE_ADMIN_GROUP=$VITE_ADMIN_GROUP
-RUN npm run build
+# Issuer được chuẩn hóa MỘT lần ở đây: bỏ '/' cuối. Bundle và CSP (stage dưới) cùng dùng giá trị này,
+# nên không thể lệch nhau. Thiếu issuer thì build từ chối (không có CSP connect-src, đăng nhập lỗi không báo rõ).
+RUN set -e; \
+    [ -n "$VITE_OIDC_ISSUER" ] || { echo "Thiếu build arg VITE_OIDC_ISSUER (bundle và CSP cần issuer)" >&2; exit 1; }; \
+    export VITE_OIDC_ISSUER="${VITE_OIDC_ISSUER%/}"; \
+    npm run build
 
 # Cấu hình nginx: mẫu có __CSP__, được thế bằng CSP thật ở stage build (root, ghi được /out). Stage chạy
 # không chạy sed trong image nginx-unprivileged vì user đó không ghi được /etc/nginx/conf.d.
-# CSP (security review L3): cùng chính sách với deploy/prod/Caddyfile. connect-src chỉ tới issuer (dấu '/'
-# cuối = mọi đường dẫn dưới realm) và CA (VITE_CA_URL nếu khác origin; trống = cùng origin). img-src data:
-# vì CSS của Tabler dùng url("data:image/svg+xml,...") (kiểm trong dist/assets/*.css).
+# CSP (security review L3) là NƠI PHÁT CSP DUY NHẤT của admin portal, cả dev lẫn prod (Caddy prod không đặt CSP,
+# chỉ chuyển tiếp header này). Các nguồn:
+#   - connect-src: issuer (dấu '/' cuối = mọi đường dẫn dưới realm) và CA (VITE_CA_URL nếu khác origin; trống = 'self');
+#   - frame-src: 'self' + issuer. 'self' là BẮT BUỘC: oidc-client-ts gia hạn ngầm bằng iframe (automaticSilentRenew);
+#     Keycloak chuyển iframe về silent_redirect_uri (mặc định = redirect_uri, cùng origin portal), frame navigation
+#     cũng bị frame-src chặn nếu thiếu 'self';
+#   - form-action 'self': portal không submit form ra ngoài (đăng nhập là chuyển hướng top-level);
+#   - img-src data: vì CSS của Tabler dùng url("data:image/svg+xml,...") (kiểm trong dist/assets/*.css).
 COPY <<'EOF' /out/default.conf.tmpl
 server {
     listen 8080;
@@ -49,10 +59,13 @@ server {
     }
 }
 EOF
-# Từ chối build nếu thiếu issuer (CSP thiếu connect-src sẽ chặn đăng nhập mà không báo lỗi rõ ràng).
-# Giá trị đã được deploy/envcheck.sh kiểm ký tự ở make real-config (ADMIN_CA_URL không chứa & | \ ").
-RUN set -e; [ -n "$VITE_OIDC_ISSUER" ] || { echo "Thiếu build arg VITE_OIDC_ISSUER (CSP cần issuer)" >&2; exit 1; }; \
-    csp="default-src 'self'; connect-src 'self' ${VITE_OIDC_ISSUER}/ ${VITE_CA_URL}; frame-src ${VITE_OIDC_ISSUER}/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"; \
+# Ký tự của issuer và CA được kiểm trước khi đưa vào CSP (CSP không được chứa khoảng trắng, nháy, ';').
+# Giá trị đã được deploy/envcheck.sh kiểm ở make prod-check / real-config; đây là lưới cuối ở image.
+RUN set -e; \
+    iss="${VITE_OIDC_ISSUER%/}"; ca="${VITE_CA_URL:-}"; \
+    case "$iss" in https://*|http://*) ;; *) echo "VITE_OIDC_ISSUER phải bắt đầu bằng https:// (http:// chỉ cho dev)" >&2; exit 1 ;; esac; \
+    case "$iss$ca" in *[!A-Za-z0-9._~%:/-]*) echo "VITE_OIDC_ISSUER/VITE_CA_URL chứa ký tự ngoài A-Za-z0-9._~%:/- (không đưa được vào CSP)" >&2; exit 1 ;; esac; \
+    csp="default-src 'self'; connect-src 'self' ${iss}/ ${ca}; frame-src 'self' ${iss}/; form-action 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"; \
     sed "s|__CSP__|${csp}|g" /out/default.conf.tmpl > /out/default.conf; \
     if grep -q '__CSP__' /out/default.conf; then echo "Không thế được __CSP__" >&2; exit 1; fi
 
