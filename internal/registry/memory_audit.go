@@ -32,19 +32,25 @@ func cloneEvent(e *AuditEvent) *AuditEvent {
 func (m *MemoryStore) AppendAudit(_ context.Context, e *AuditEvent) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendAuditLocked(e), nil
+}
+
+// appendAuditLocked stores e (false: duplicate idempotency key, not
+// stored). Caller holds m.mu for writing.
+func (m *MemoryStore) appendAuditLocked(e *AuditEvent) bool {
 	if m.audit.idem == nil {
 		m.audit.idem = map[string]bool{}
 	}
 	if e.IdemKey != "" {
 		if m.audit.idem[e.IdemKey] {
-			return false, nil
+			return false
 		}
 		m.audit.idem[e.IdemKey] = true
 	}
 	m.audit.nextID++
 	e.ID = m.audit.nextID
 	m.audit.events = append(m.audit.events, cloneEvent(e))
-	return true, nil
+	return true
 }
 
 func (m *MemoryStore) QueryAudit(_ context.Context, f AuditFilter) ([]*AuditEvent, error) {
@@ -150,9 +156,7 @@ func (m *MemoryStore) GetCert(_ context.Context, serial uint64) (*IssuedCert, er
 	defer m.mu.RUnlock()
 	for _, c := range m.certs {
 		if c.Serial == serial {
-			cp := *c
-			cp.Principals = slices.Clone(c.Principals)
-			return &cp, nil
+			return m.certCopyLocked(c), nil
 		}
 	}
 	return nil, ErrNotFound
@@ -169,15 +173,13 @@ func (m *MemoryStore) ListCerts(_ context.Context, f CertFilter) ([]*IssuedCert,
 		if f.Server != "" && !slices.ContainsFunc(c.Principals, func(p string) bool { return strings.HasPrefix(p, f.Server+":") }) {
 			continue
 		}
-		if !f.ActiveAt.IsZero() && (c.Revoked || !c.ValidUntil.After(f.ActiveAt) || c.ValidAfter.After(f.ActiveAt)) {
+		if !f.ActiveAt.IsZero() && (m.certRevokedLocked(c) || !c.ValidUntil.After(f.ActiveAt) || c.ValidAfter.After(f.ActiveAt)) {
 			continue
 		}
 		if f.After != nil && !f.After.before(c.CreatedAt, c.Serial) {
 			continue
 		}
-		cp := *c
-		cp.Principals = slices.Clone(c.Principals)
-		out = append(out, &cp)
+		out = append(out, m.certCopyLocked(c))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {

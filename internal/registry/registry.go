@@ -161,11 +161,14 @@ type Store interface {
 
 // DeviceStore holds devices and the audit trail of issued certificates.
 type DeviceStore interface {
+	// CreateDevice stores a new device: ErrExists if the ID is taken,
+	// ErrDeviceDeleted if it belongs to a deleted device (tombstone).
 	CreateDevice(ctx context.Context, d *Device) error
 	// CreateDeviceLimited is CreateDevice that, when d is pending, refuses it
 	// with ErrTooManyPending if d.OwnerSub already has maxPending (> 0)
 	// pending devices. Count and insert are atomic per owner, also across CA
-	// replicas sharing the database.
+	// replicas sharing the database. ErrExists / ErrDeviceDeleted as
+	// CreateDevice.
 	CreateDeviceLimited(ctx context.Context, d *Device, maxPending int) error
 	// ListDevicesFiltered returns devices matching f, newest first (created_at
 	// DESC, then id), at most f.Limit.
@@ -206,6 +209,24 @@ type DeviceStore interface {
 	// Returns the number of distinct devices concerned and of certs newly
 	// revoked (0, 0 when nothing was live).
 	RevokeCertsOfAdminAttested(ctx context.Context, now time.Time) (devices, certs int64, err error)
+
+	// DeleteDevice hard-deletes device id for administrator adminSub
+	// (device_delete.go, docs/keys.md 3.2), atomically: revokes every cert
+	// of the device still valid at now, deletes its device grants and the
+	// device row, and records a tombstone that makes CreateDevice refuse the
+	// same ID (ErrDeviceDeleted). Issued certs and audit events are kept.
+	// The device.delete event built by audit is stored in the same
+	// transaction: if audit returns an error or the event cannot be stored,
+	// nothing changes and that error is returned.
+	// Refusals (nothing changed): ErrNotFound, ErrSelfDelete (the device is
+	// owned by adminSub), ErrInvalidDevice (empty id or adminSub, nil audit).
+	//
+	// A /v1/ssh/sign racing with the delete may record a cert after the
+	// revocation statement and still see the device in its re-check. Such a
+	// cert counts as revoked anyway (its device has a tombstone, see
+	// device_delete.go); callers should still call RevokeCertsForDevice
+	// after it returns to set its revoked flag (second layer).
+	DeleteDevice(ctx context.Context, id, adminSub string, now time.Time, audit DeviceDeleteAudit) (*DeviceDeletion, error)
 
 	RecordCert(ctx context.Context, c *IssuedCert) error
 	// RevokedSerials returns serials of revoked certs that have not yet expired (KRL input).

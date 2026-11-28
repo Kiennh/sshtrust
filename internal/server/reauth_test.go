@@ -25,6 +25,7 @@ type reauthFixture struct {
 	prov       api.ServerCreateResponse // server with a CA-created node client
 	pending    string                   // a pending device of kien
 	attestable string                   // an active tpm device of kien (admin attestation)
+	deletable  string                   // an active device of kien (hard delete)
 }
 
 func newReauthFixture(t *testing.T) *reauthFixture {
@@ -62,12 +63,20 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 	if err := f.store.CreateDevice(context.Background(), a); err != nil {
 		t.Fatal(err)
 	}
-	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID}
+	del := signer(t)
+	x := &registry.Device{ID: registry.DeviceID(del.PublicKey()), OwnerSub: "u1", OwnerUsername: "kien", Name: "old",
+		Platform: registry.Linux, PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(del.PublicKey()))),
+		KeyProtection: registry.KeySoftware, Status: registry.StatusActive, CreatedAt: f.now, LastSeenAt: f.now}
+	if err := f.store.CreateDevice(context.Background(), x); err != nil {
+		t.Fatal(err)
+	}
+	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID, deletable: x.ID}
 }
 
 type state struct {
 	servers, grants, sessions, kcReq, kcClients, rotations int
 	nodeClient, env, pendingStatus, attestation            string
+	deletableExists                                        bool
 }
 
 func (f *reauthFixture) state(t *testing.T) state {
@@ -84,6 +93,8 @@ func (f *reauthFixture) state(t *testing.T) state {
 	if d, err := f.store.GetDevice(context.Background(), f.attestable); err == nil {
 		st.attestation = string(d.AttestationMethod)
 	}
+	_, err := f.store.GetDevice(context.Background(), f.deletable)
+	st.deletableExists = err == nil
 	return st
 }
 
@@ -106,6 +117,7 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 		{opRotateNodeClientSecret, "POST", "/v1/admin/servers/" + f.prov.ID + "/node-client/rotate-secret", nil, http.StatusOK},
 		{opApproveDevice, "POST", "/v1/admin/devices/" + f.pending + "/approve", nil, http.StatusNoContent},
 		{opAttestDevice, "POST", "/v1/admin/devices/" + f.attestable + "/attest", api.AttestRequest{Note: "đã xem trực tiếp máy"}, http.StatusOK},
+		{opDeleteDevice, "DELETE", "/v1/admin/devices/" + f.deletable, nil, http.StatusNoContent},
 		{opChangeServerEnv, "PUT", "/v1/admin/servers/" + f.prov.ID, env, http.StatusOK},
 		{opChangeNodeClient, "PUT", "/v1/admin/servers/" + f.prov.ID, upd, http.StatusOK},
 		{opDeleteServer, "DELETE", "/v1/admin/servers/" + f.prov.ID, nil, http.StatusOK},

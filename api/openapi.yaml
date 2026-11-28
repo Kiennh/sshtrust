@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -22,7 +22,8 @@ info:
     (prod/root ⇒ step-up MFA và TTL ngắn; prod không cấp cho khóa phần mềm) và giới hạn TTL theo expires_at giữ nguyên.
     Tạo grant thiết bị: thiết bị phải tồn tại (400 `code: device_not_found`) và chưa bị thu hồi (409
     `code: device_revoked`); thiết bị `pending` được phép (có hiệu lực sau khi duyệt). Không tra Keycloak. Thiết bị bị
-    thu hồi sau đó: grant vẫn còn nhưng không cấp gì (thiết bị không active).
+    thu hồi sau đó: grant vẫn còn nhưng không cấp gì (thiết bị không active). Thiết bị bị admin xoá (0.6.0,
+    `DELETE /v1/admin/devices/{id}`): grant thiết bị của nó bị xoá theo trong cùng giao dịch.
 
     Chính sách: principal của server `env=prod` và của account `root` (mọi server) là *nhạy cảm*
     (cần step-up MFA `acr = policy.required_acr`, TTL ≤ `policy.sensitive_ttl`); principal của server
@@ -128,7 +129,8 @@ components:
         code:
           type: string
           enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked,
-                 admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested, not_admin_attested]
+                 admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested, not_admin_attested,
+                 self_delete, device_deleted]
           description: >
             Lý do máy đọc được (chỉ có ở một số lỗi). reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
             auth_time_missing (403): token admin không có claim auth_time — sửa cấu hình Keycloak (client scope "basic").
@@ -140,7 +142,9 @@ components:
             /v1/admin/devices/{id}/attest): admin_attestation_disabled (403, policy.admin_attestation tắt; chỉ POST),
             self_attest (403, thiết bị của chính admin), device_not_active (409, thiết bị pending/revoked),
             software_key (409, thiết bị khai key_protection software), platform_attested (409, đã có attestation thật),
-            not_admin_attested (409, DELETE khi không có xác nhận thủ công).
+            not_admin_attested (409, DELETE khi không có xác nhận thủ công). Xoá thiết bị (0.6.0): self_delete (403,
+            DELETE /v1/admin/devices/{id} trên thiết bị của chính admin), device_deleted (409, POST /v1/devices bằng khóa
+            của thiết bị đã bị admin xoá — khóa bị loại vĩnh viễn, phải tạo khóa mới).
         max_age_seconds: { type: integer, description: "Chỉ với code=reauth_required: tuổi tối đa của lần đăng nhập (admin_reauth_max_age)" }
         elevated: { type: boolean, description: "Chỉ với code=reauth_required: true ⇒ phải đăng nhập lại bằng client nâng quyền (keycloak.admin_elevated_client); token portal thường không dùng được" }
     EnrollRequest:
@@ -577,7 +581,7 @@ components:
           enum: [device.enroll, device.approve, device.revoke, cert.issue, cert.deny, host_cert.issue, host_cert.deny,
                  server.create, server.update, server.delete, grant.create, grant.delete, user.revoke, ssh.login, ssh.login_failed,
                  install_session.create, install_session.consume, node_client.rotate_secret, device.attest, device.unattest,
-                 device.attest_revoked_policy]
+                 device.attest_revoked_policy, device.delete]
         result: { type: string, enum: [ok, denied, error] }
         actor_sub: { type: string, description: "Người/service account thực hiện; với node event là service account của node" }
         actor_username: { type: string }
@@ -619,9 +623,16 @@ components:
             kèm note_bytes, device not found, own device, device not active, software key, platform attested,
             not admin attested), kèm note khi ghi chú hợp lệ và vân tay khi biết thiết bị. device.attest_revoked_policy
             (source ca, không có actor, target_id rỗng; ghi lúc CA khởi động với policy.admin_attestation tắt và có chứng chỉ
-            bị thu hồi): reason, devices (số thiết bị), revoked_certs.
+            bị thu hồi): reason, devices (số thiết bị), revoked_certs. device.delete (0.6.0, target_type device,
+            user/user_sub = chủ thiết bị, actor = quản trị viên): name, platform, owner_username, owner_sub,
+            device_fingerprint, key_protection, attestation_method, previous_status, previously_revoked (đã bị thu hồi
+            trước khi xoá chưa), revoked_certs (số chứng chỉ còn hạn bị thu hồi lúc xoá), deleted_grants (+ deleted_grant_ids
+            khi ≤ 20). Sự kiện device.delete thành công được ghi trong CÙNG giao dịch xoá: không ghi được thì không xoá
+            (500, không có gì thay đổi; một sự kiện result=error được ghi theo kiểu best-effort). Bị từ chối (result denied): reason
+            (admin authorization failed, device not found, own device). device.enroll bị từ chối với reason
+            "device key retired (device deleted)" khi enroll lại khóa đã bị xoá.
             Không bao giờ chứa token phiên hay client secret. Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
-            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll/attest/unattest denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
+            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll/attest/unattest/delete denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
             Sự kiện tạo bởi seed có source "seed".
     AuditPage:
       type: object
@@ -807,7 +818,7 @@ paths:
       responses:
         "201": { description: enrolled, content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
         "400": { description: "JSON sai, name/os_version/serial vượt giới hạn hoặc chứa ký tự cấm, device_public_key không phải ecdsa-sha2-nistp256, proof sai/hết hạn", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "Thiết bị đã đăng ký, hoặc đã có 5 thiết bị đang chờ duyệt", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Thiết bị đã đăng ký, hoặc đã có 5 thiết bị đang chờ duyệt, hoặc (0.6.0) code=device_deleted: khóa thuộc thiết bị đã bị admin xoá, không dùng lại được — tạo khóa mới rồi enroll", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/TooManyRequests" }
     get:
       summary: List my devices
@@ -908,6 +919,28 @@ paths:
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "code=not_admin_attested: thiết bị không có xác nhận thủ công", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /v1/admin/devices/{id}:
+    delete:
+      summary: Thu hồi và xoá hẳn một thiết bị (admin, 0.6.0, docs/keys.md 3.2)
+      description: >
+        Một giao dịch NGUYÊN TỬ: thu hồi mọi chứng chỉ còn hạn của thiết bị (chưa revoked thì thu hồi trước; chứng chỉ vào
+        KRL và ở lại KRL tới khi hết hạn — bản ghi chứng chỉ không bị xoá), xoá grant thiết bị (subject_type=device,
+        subject = id), xoá bản ghi thiết bị và để lại "bia mộ" (id, chủ, tên, vân tay khóa, admin xoá, thời điểm). Audit
+        cũ giữ nguyên; sự kiện device.delete được ghi trong chính giao dịch đó (ghi audit lỗi ⇒ 500, không xoá gì).
+        Chứng chỉ của thiết bị đã xoá luôn được coi là đã thu hồi (KRL, revoked trong GET /v1/admin/certs và danh
+        sách chứng chỉ), kể cả chứng chỉ được ký đồng thời với lúc xoá. ID thiết bị suy ra từ khóa công khai nên bia mộ LOẠI VĨNH VIỄN khóa
+        đó: enroll lại cùng khóa ⇒ 409 code=device_deleted; chủ thiết bị enroll bằng khóa MỚI (thiết bị mới, pending,
+        cần duyệt lại) như bình thường. Không xoá được thiết bị của chính mình (403 self_delete, tách nhiệm vụ; tự thu
+        hồi bằng POST /v1/devices/{id}/revoke). Thao tác nguy hiểm: cần đăng nhập gần đây (và token client nâng quyền
+        nếu cấu hình); chỉ muốn cắt quyền nhanh thì dùng POST /v1/devices/{id}/revoke (không cần đăng nhập lại). Mọi
+        lần thành công và từ chối (kể cả không phải admin) ghi audit device.delete. Gọi lại sau khi đã xoá ⇒ 404.
+      security: [{ keycloak: [] }]
+      parameters: [{ $ref: "#/components/parameters/PathID" }]
+      responses:
+        "204": { description: "Đã thu hồi và xoá" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { description: "Như AdminForbidden, hoặc code=self_delete. Chưa có gì bị thay đổi.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/admin/users/{sub}/revoke:
     post:
       summary: Revoke all devices and certs of a user (Keycloak event listener)

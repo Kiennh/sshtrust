@@ -116,7 +116,7 @@ func lockServerTx(ctx context.Context, tx pgx.Tx, serverID string, shared bool) 
 // further restricts it to certs issued to that device.
 func revokePrincipalTx(ctx context.Context, tx pgx.Tx, principal, username, deviceID string, now time.Time) (int64, error) {
 	tag, err := tx.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE
-		WHERE principals @> ARRAY[$1]::text[] AND valid_until > $2 AND NOT revoked
+		WHERE principals @> ARRAY[$1]::text[] AND valid_until > $2 AND NOT `+certRevokedExpr+`
 		  AND ($3 = '' OR key_id = $3 || '@' || device_id)
 		  AND ($4 = '' OR device_id = $4)`, principal, now, username, deviceID)
 	if err != nil {
@@ -418,8 +418,7 @@ func (p *PostgresStore) RevokeCertsWithPrincipal(ctx context.Context, principal,
 	return n, err
 }
 func (p *PostgresStore) LiveCertsForOwner(ctx context.Context, sub string, now time.Time) ([]*IssuedCert, error) {
-	rows, err := p.db.Query(ctx, `SELECT serial::text, key_id, owner_sub, device_id, principals,
-		valid_after, valid_until, remote_addr, revoked, created_at
+	rows, err := p.db.Query(ctx, `SELECT `+certCols+`
 		FROM issued_certs WHERE owner_sub=$1 AND valid_until > $2 ORDER BY valid_until`, sub, now)
 	if err != nil {
 		return nil, err

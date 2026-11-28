@@ -28,6 +28,8 @@ import (
 //   - fail-closed: cert.issue, host_cert.issue (the certificate is not
 //     returned if its audit event cannot be stored) and POST /v1/node/events
 //     (500, the node retries; resends are deduplicated);
+//   - transactional: device.delete (ok) is stored in the delete's own
+//     store transaction; a failed write rolls the delete back (500);
 //   - best-effort: everything else (admin mutations, device events,
 //     denials). The action has already taken effect; a failed write is
 //     logged at ERROR with the full event so the log is the fallback record.
@@ -35,6 +37,24 @@ import (
 
 // audit fills defaults from the request, logs e and stores it.
 func (s *Server) audit(r *http.Request, e registry.AuditEvent) error {
+	s.auditFill(r, &e)
+	attrs := auditAttrs(&e)
+	// Detached from the request: the action it records has already been
+	// committed, so a client disconnect must not lose the audit row.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditWriteTimeout)
+	defer cancel()
+	if _, err := s.Store.AppendAudit(ctx, &e); err != nil {
+		s.Log.Error("audit write failed", append(attrs, "err", err)...)
+		return err
+	}
+	s.Log.Info("audit", attrs...)
+	return nil
+}
+
+// auditFill fills e's defaults from the request (actor, source, time,
+// result, remote address) and caps its detail, as audit does before storing.
+// For events a store writes inside its own transaction.
+func (s *Server) auditFill(r *http.Request, e *registry.AuditEvent) {
 	if id, ok := authn.FromContext(r.Context()); ok && e.ActorSub == "" && e.Source == "" {
 		e.ActorSub, e.ActorUsername = id.Subject, id.PreferredUsername
 	}
@@ -51,6 +71,10 @@ func (s *Server) audit(r *http.Request, e registry.AuditEvent) error {
 		e.RemoteAddr = clientIP(r)
 	}
 	e.Detail = capDetail(e.Detail)
+}
+
+// auditAttrs is e as structured log attributes.
+func auditAttrs(e *registry.AuditEvent) []any {
 	attrs := []any{"action", e.Action, "result", e.Result, "source", e.Source, "actor", e.ActorUsername,
 		"actor_sub", e.ActorSub, "target_type", e.TargetType, "target_id", e.TargetID, "user", e.User,
 		"server", e.Server, "account", e.Account, "device", e.DeviceID, "remote", e.RemoteAddr}
@@ -60,16 +84,7 @@ func (s *Server) audit(r *http.Request, e registry.AuditEvent) error {
 	if len(e.Detail) > 0 {
 		attrs = append(attrs, "detail", e.Detail)
 	}
-	// Detached from the request: the action it records has already been
-	// committed, so a client disconnect must not lose the audit row.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditWriteTimeout)
-	defer cancel()
-	if _, err := s.Store.AppendAudit(ctx, &e); err != nil {
-		s.Log.Error("audit write failed", append(attrs, "err", err)...)
-		return err
-	}
-	s.Log.Info("audit", attrs...)
-	return nil
+	return attrs
 }
 
 func serialPtr(v uint64) *uint64 { return &v }

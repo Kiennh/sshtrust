@@ -172,6 +172,9 @@ func (s *Server) Handler() http.Handler {
 		s.admin(s.fresh(opAttestDevice, s.reached(s.attestDevice))))))
 	mux.Handle("DELETE /v1/admin/devices/{id}/attest", s.auth(s.auditedAdmin(api.ActionDeviceUnattest,
 		s.admin(s.reached(s.unattestDevice)))))
+	// Hard delete (devicedelete.go): dangerous, refusals audited like attest.
+	mux.Handle("DELETE /v1/admin/devices/{id}", s.auth(s.auditedAdmin(api.ActionDeviceDelete,
+		s.admin(s.fresh(opDeleteDevice, s.reached(s.adminDeleteDevice))))))
 	mux.Handle("POST /v1/admin/users/{sub}/revoke", s.auth(s.admin(s.revokeUser)))
 	mux.Handle("GET /v1/admin/devices", s.auth(s.admin(s.adminListDevices)))
 	mux.Handle("GET /v1/admin/users", s.auth(s.admin(s.adminListUsers)))
@@ -434,8 +437,9 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		method = registry.AttestPlatform
 	}
 	// A new device is never admin-attested: re-enrolling the same key is
-	// refused (ErrExists, 409) and a new key is a new device ID, so an admin
-	// attestation can never carry over to another key or declaration.
+	// refused (ErrExists, 409; ErrDeviceDeleted, 409 once an admin deleted
+	// the device) and a new key is a new device ID, so an admin attestation
+	// can never carry over to another key or declaration.
 	d := &registry.Device{
 		ID: registry.DeviceID(pub), OwnerSub: id.Subject, OwnerUsername: id.PreferredUsername,
 		Name: req.Name, Platform: platform, OSVersion: req.OSVersion, Serial: req.Serial,
@@ -446,6 +450,15 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.CreateDeviceLimited(r.Context(), d, maxPendingDevicesPerOwner); err != nil {
 		if errors.Is(err, registry.ErrExists) {
 			writeErr(w, http.StatusConflict, "device already enrolled")
+			return
+		}
+		if errors.Is(err, registry.ErrDeviceDeleted) {
+			s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
+				TargetType: "device", TargetID: d.ID, DeviceID: d.ID, User: id.PreferredUsername, UserSub: id.Subject,
+				Detail: map[string]any{"reason": "device key retired (device deleted)", "device_fingerprint": ssh.FingerprintSHA256(pub)}})
+			writeErrCode(w, http.StatusConflict, api.ErrCodeDeviceDeleted,
+				"khóa thiết bị này thuộc một thiết bị đã bị quản trị viên xoá nên không đăng ký lại được; "+
+					"hãy xoá khóa cục bộ (sshtrust unenroll --local) rồi enroll lại để tạo khóa mới")
 			return
 		}
 		if errors.Is(err, registry.ErrTooManyPending) {

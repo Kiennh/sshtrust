@@ -35,11 +35,15 @@ import (
 //	opApproveDevice        POST   /v1/admin/devices/{id}/approve     always                            (route, s.fresh)
 //	opChangeServerEnv      PUT    /v1/admin/servers/{id}             when env changes                  (adminUpdateServer)
 //	opAttestDevice         POST   /v1/admin/devices/{id}/attest      always                            (route, s.fresh)
+//	opDeleteDevice         DELETE /v1/admin/devices/{id}             always                            (route, s.fresh)
 //
 // DELETE server is on the list on purpose (it can cut every user off a
 // server and deletes its node client): a stale session must not be enough.
 // The certificate revocation it performs never depends on Keycloak
-// permissions, though (removeNodeClient is best-effort).
+// permissions, though (removeNodeClient is best-effort). DELETE device is on
+// it too: besides revoking, it destroys the device record and retires its
+// key for good (devicedelete.go); plain revocation (POST
+// /v1/devices/{id}/revoke) stays available without a re-login.
 //
 // Everything else (reads, user directory search, device revoke, user
 // revoke, withdrawing an admin attestation (DELETE .../attest), grant
@@ -58,13 +62,14 @@ const (
 	opApproveDevice          reauthOp = "device.approve"
 	opChangeServerEnv        reauthOp = "server.update.env"
 	opAttestDevice           reauthOp = "device.attest"
+	opDeleteDevice           reauthOp = "device.delete"
 )
 
 // AdminReauthOps lists every operation that requires a recent login, for
 // tests and documentation.
 var AdminReauthOps = []reauthOp{
 	opProvisionNodeClient, opChangeNodeClient, opDeleteServer, opCreateInstallSession, opCreateGrant,
-	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice,
+	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice, opDeleteDevice,
 }
 
 const (

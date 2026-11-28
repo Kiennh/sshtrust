@@ -19,10 +19,25 @@ type MemoryStore struct {
 	audit   memAudit
 	// installs: one-time install sessions (memory_install.go).
 	installs []*InstallSession
+	// deleted: tombstones of deleted devices (memory_delete.go).
+	deleted map[string]DeletedDevice
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{devices: map[string]*Device{}, servers: map[string]*Server{}, grants: map[string]*Grant{}}
+	return &MemoryStore{devices: map[string]*Device{}, servers: map[string]*Server{}, grants: map[string]*Grant{},
+		deleted: map[string]DeletedDevice{}}
+}
+
+// deviceIDTakenLocked reports why id cannot be used for a new device (nil
+// if it can). Caller holds m.mu.
+func (m *MemoryStore) deviceIDTakenLocked(id string) error {
+	if _, ok := m.deleted[id]; ok {
+		return ErrDeviceDeleted
+	}
+	if _, ok := m.devices[id]; ok {
+		return ErrExists
+	}
+	return nil
 }
 
 func (m *MemoryStore) CreateDevice(_ context.Context, d *Device) error {
@@ -33,8 +48,8 @@ func (m *MemoryStore) CreateDevice(_ context.Context, d *Device) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.devices[d.ID]; ok {
-		return ErrExists
+	if err := m.deviceIDTakenLocked(d.ID); err != nil {
+		return err
 	}
 	m.devices[d.ID] = &cp
 	d.AttestationMethod = cp.AttestationMethod
@@ -48,8 +63,8 @@ func (m *MemoryStore) CreateDeviceLimited(_ context.Context, d *Device, maxPendi
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.devices[d.ID]; ok {
-		return ErrExists
+	if err := m.deviceIDTakenLocked(d.ID); err != nil {
+		return err
 	}
 	if d.Status == StatusPending && maxPending > 0 {
 		n := 0
@@ -215,7 +230,7 @@ func (m *MemoryStore) RevokedSerials(_ context.Context, now time.Time) ([]uint64
 	defer m.mu.RUnlock()
 	var out []uint64
 	for _, c := range m.certs {
-		if c.Revoked && c.ValidUntil.After(now) {
+		if m.certRevokedLocked(c) && c.ValidUntil.After(now) {
 			out = append(out, c.Serial)
 		}
 	}
@@ -276,9 +291,7 @@ func (m *MemoryStore) LiveCertsForOwner(_ context.Context, sub string, now time.
 	var out []*IssuedCert
 	for _, c := range m.certs {
 		if c.OwnerSub == sub && c.ValidUntil.After(now) {
-			cp := *c
-			cp.Principals = slices.Clone(c.Principals)
-			out = append(out, &cp)
+			out = append(out, m.certCopyLocked(c))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ValidUntil.Before(out[j].ValidUntil) })
@@ -323,7 +336,8 @@ func (m *MemoryStore) nodeClientTaken(client, exceptID string) bool {
 func (m *MemoryStore) revokePrincipalLocked(principal, username, deviceID string, now time.Time) int64 {
 	var n int64
 	for _, c := range m.certs {
-		if c.Revoked || !c.ValidUntil.After(now) || !slices.Contains(c.Principals, principal) {
+		// Certs of deleted devices are revoked already (not "newly").
+		if m.certRevokedLocked(c) || !c.ValidUntil.After(now) || !slices.Contains(c.Principals, principal) {
 			continue
 		}
 		if username != "" && !keyIDOwnedBy(c.KeyID, username, c.DeviceID) {

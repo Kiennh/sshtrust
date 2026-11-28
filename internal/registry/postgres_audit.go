@@ -27,6 +27,17 @@ func nullIfEmpty(s string) *string {
 }
 
 func (p *PostgresStore) AppendAudit(ctx context.Context, e *AuditEvent) (bool, error) {
+	return appendAudit(ctx, p.db, e)
+}
+
+// rowQuerier is a pool or a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// appendAudit is AppendAudit on q (a transaction when the event must commit
+// or roll back with the change it records).
+func appendAudit(ctx context.Context, q rowQuerier, e *AuditEvent) (bool, error) {
 	detail, err := json.Marshal(e.Detail)
 	if err != nil {
 		return false, err
@@ -34,7 +45,7 @@ func (p *PostgresStore) AppendAudit(ctx context.Context, e *AuditEvent) (bool, e
 	if e.Detail == nil {
 		detail = []byte("{}")
 	}
-	err = p.db.QueryRow(ctx, `INSERT INTO audit_events
+	err = q.QueryRow(ctx, `INSERT INTO audit_events
 		(at, source, actor_sub, actor_username, action, target_type, target_id, username, user_sub,
 		 server, account, device_id, serial, result, remote_addr, verified, detail, idem_key)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::numeric,$14,$15,$16,$17::jsonb,$18)
@@ -219,7 +230,12 @@ func (p *PostgresStore) PurgeAudit(ctx context.Context, cutoff, now time.Time) (
 	return total, err
 }
 
-const certCols = `serial::text, key_id, owner_sub, device_id, principals, valid_after, valid_until, remote_addr, revoked, created_at`
+// certRevokedExpr: a cert of issued_certs counts as revoked if its flag is
+// set or its device has a tombstone (device_delete.go, effective revocation).
+const certRevokedExpr = `(issued_certs.revoked OR EXISTS (SELECT 1 FROM deleted_devices dd WHERE dd.id = issued_certs.device_id))`
+
+const certCols = `serial::text, key_id, owner_sub, device_id, principals, valid_after, valid_until, remote_addr, ` +
+	certRevokedExpr + `, created_at`
 
 func scanCert(row pgx.Row) (*IssuedCert, error) {
 	var c IssuedCert
@@ -249,7 +265,7 @@ func (p *PostgresStore) ListCerts(ctx context.Context, f CertFilter) ([]*IssuedC
 		w.add("EXISTS (SELECT 1 FROM unnest(principals) pr WHERE pr LIKE ?)", likeEscape(f.Server)+":%")
 	}
 	if !f.ActiveAt.IsZero() {
-		w.add("NOT revoked AND valid_until > ? AND valid_after <= ?", f.ActiveAt, f.ActiveAt)
+		w.add("NOT "+certRevokedExpr+" AND valid_until > ? AND valid_after <= ?", f.ActiveAt, f.ActiveAt)
 	}
 	if f.After != nil {
 		w.add("(created_at, serial) < (?, ?::numeric)", f.After.At, u64str(f.After.ID))

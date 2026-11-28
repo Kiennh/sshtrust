@@ -500,6 +500,11 @@ const (
 	ActionSSHLogin                  = "ssh.login"
 	ActionSSHLoginFailed            = "ssh.login_failed"
 
+	// ActionDeviceDelete: an administrator hard-deleted a device
+	// (DELETE /v1/admin/devices/{id}, docs/keys.md 3.2) after revoking its
+	// live certs. Denials are recorded too (result denied, detail.reason).
+	ActionDeviceDelete = "device.delete"
+
 	// Install sessions: create (admin) and consume (GET /i/{token}, public).
 	ActionInstallSessionCreate  = "install_session.create"
 	ActionInstallSessionConsume = "install_session.consume"
@@ -614,7 +619,8 @@ const (
 	// POST /v1/admin/servers/{id}/install-sessions; POST /v1/admin/grants;
 	// POST /v1/admin/servers/{id}/node-client/rotate-secret;
 	// POST /v1/admin/devices/{id}/approve; PUT /v1/admin/servers/{id}
-	// changing env; POST /v1/admin/devices/{id}/attest. With keycloak.admin_elevated_client set they also need
+	// changing env; POST /v1/admin/devices/{id}/attest;
+	// DELETE /v1/admin/devices/{id}. With keycloak.admin_elevated_client set they also need
 	// a token of that client (Elevated = true when that is what is missing).
 	ErrCodeReauthRequired = "reauth_required"
 	// ErrCodeAuthTimeMissing (HTTP 403): the admin's token has no auth_time
@@ -657,6 +663,14 @@ const (
 	// ErrCodeNotAdminAttested (HTTP 409): DELETE on a device without an
 	// admin attestation.
 	ErrCodeNotAdminAttested = "not_admin_attested"
+	// ErrCodeSelfDelete (HTTP 403): DELETE /v1/admin/devices/{id} on a
+	// device of the calling administrator (separation of duties); nothing
+	// changed.
+	ErrCodeSelfDelete = "self_delete"
+	// ErrCodeDeviceDeleted (HTTP 409): POST /v1/devices with the key of a
+	// device an administrator deleted; the key is retired for good and the
+	// owner must enroll with a new key.
+	ErrCodeDeviceDeleted = "device_deleted"
 )
 
 // MaxClockSkew bounds how old a proof timestamp may be.

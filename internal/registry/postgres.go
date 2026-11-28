@@ -62,7 +62,13 @@ func (p *PostgresStore) CreateDevice(ctx context.Context, d *Device) error {
 	if err := prepareNewDevice(d); err != nil {
 		return err
 	}
-	_, err := p.db.Exec(ctx, insertDevice, insertDeviceArgs(d)...)
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if err := checkNotDeletedTx(ctx, tx, d.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, insertDevice, insertDeviceArgs(d)...)
+		return err
+	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return ErrExists
@@ -79,6 +85,12 @@ func (p *PostgresStore) CreateDeviceLimited(ctx context.Context, d *Device, maxP
 		return err
 	}
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		// Device-ID lock first, owner lock second (DeleteDevice takes only
+		// the former): a retired key is refused before the pending count,
+		// like MemoryStore.
+		if err := checkNotDeletedTx(ctx, tx, d.ID); err != nil {
+			return err
+		}
 		if d.Status == StatusPending && maxPending > 0 {
 			// Serialise enrollments of one owner so that concurrent requests
 			// (possibly on other replicas) cannot all pass the count.
@@ -219,7 +231,12 @@ func (p *PostgresStore) RecordCert(ctx context.Context, c *IssuedCert) error {
 }
 
 func (p *PostgresStore) RevokedSerials(ctx context.Context, now time.Time) ([]uint64, error) {
-	rows, err := p.db.Query(ctx, `SELECT serial::text FROM issued_certs WHERE revoked AND valid_until > $1`, now)
+	// Flagged certs (partial index), plus certs of deleted devices whose
+	// flag is not set yet (effective revocation, device_delete.go).
+	rows, err := p.db.Query(ctx, `SELECT serial::text FROM issued_certs WHERE revoked AND valid_until > $1
+		UNION ALL
+		SELECT c.serial::text FROM issued_certs c JOIN deleted_devices d ON d.id = c.device_id
+		 WHERE NOT c.revoked AND c.valid_until > $1`, now)
 	if err != nil {
 		return nil, err
 	}
