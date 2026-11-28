@@ -141,6 +141,7 @@ func validClaims(iss string) map[string]any {
 		"ssh_principals":     []string{"alice", "deploy"},
 		"acr":                "2",
 		"azp":                "sshtrust-cli",
+		"typ":                "Bearer",
 		"iat":                now.Unix(),
 		"exp":                now.Add(5 * time.Minute).Unix(),
 	}
@@ -525,5 +526,36 @@ func TestVerifyParsesResourceAccess(t *testing.T) {
 	var nilID *authn.Identity
 	if nilID.HasClientRole("realm-management", "manage-clients") {
 		t.Fatal("nil identity has a role")
+	}
+}
+
+// Security review L2: only Keycloak access tokens (typ Bearer) are accepted.
+// An ID token (typ ID) whose aud was widened to the CA audience, a refresh or
+// offline token, and a token without typ are refused.
+func TestVerifyRequiresBearerTokenType(t *testing.T) {
+	srv := idpServer(t, "")
+	v := newVerifier(t, srv)
+	key := mustKey(t, trustedKeyOnce)
+	for _, typ := range []string{"ID", "Refresh", "Offline", "Logout", "JWT", "", "bearer-x", "Bearer "} {
+		c := with(validClaims(srv.URL), map[string]any{"typ": typ})
+		if id, err := v.Verify(context.Background(), signRS256(t, key, "k1", c)); err == nil {
+			t.Errorf("typ %q accepted: %+v", typ, id)
+		}
+	}
+	if id, err := v.Verify(context.Background(), signRS256(t, key, "k1", without(validClaims(srv.URL), "typ"))); err == nil {
+		t.Errorf("missing typ accepted: %+v", id)
+	}
+	// Non-string typ.
+	if _, err := v.Verify(context.Background(), signRS256(t, key, "k1", with(validClaims(srv.URL), map[string]any{"typ": 1}))); err == nil {
+		t.Error("numeric typ accepted")
+	}
+	// Access tokens: human and service-account (client credentials) alike.
+	for _, claims := range []map[string]any{
+		validClaims(srv.URL),
+		with(validClaims(srv.URL), map[string]any{"preferred_username": "service-account-node1", "azp": "node1", "client_id": "node1"}),
+	} {
+		if _, err := v.Verify(context.Background(), signRS256(t, key, "k1", claims)); err != nil {
+			t.Errorf("access token rejected: %v", err)
+		}
 	}
 }

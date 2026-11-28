@@ -23,6 +23,10 @@ type Identity struct {
 	SSHPrincipals     []string `json:"ssh_principals"` // optional custom mapper
 	ACR               string   `json:"acr"`            // step-up level ("1" = password, "2" = MFA)
 	AuthorizedParty   string   `json:"azp"`
+	// TokenType: Keycloak's typ claim. Only "Bearer" (an access token, also
+	// of a service account) is accepted; ID ("ID"), refresh ("Refresh") and
+	// offline ("Offline") tokens are refused even when their aud matches.
+	TokenType string `json:"typ"`
 	// ClientID / LegacyClientID: Keycloak's "Client ID" mapper on
 	// service-account tokens (`client_id` since Keycloak 20, `clientId`
 	// before). Absent on human tokens; when present must equal azp.
@@ -67,6 +71,9 @@ func (id *Identity) HasClientRole(client, role string) bool {
 	return slices.Contains(id.ResourceAccess[client].Roles, role)
 }
 
+// TokenTypeBearer is the typ claim of a Keycloak access token.
+const TokenTypeBearer = "Bearer"
+
 // Verifier validates bearer tokens issued by the company Keycloak realm.
 type Verifier struct {
 	v   *oidc.IDTokenVerifier
@@ -102,6 +109,11 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 	var id Identity
 	if err := tok.Claims(&id); err != nil {
 		return nil, err
+	}
+	// Fail closed: a missing or different typ is not an access token. An ID
+	// token with an audience mapper to sshtrust-ca would otherwise pass.
+	if !strings.EqualFold(id.TokenType, TokenTypeBearer) {
+		return nil, errors.New("token is not an access token (claim typ must be Bearer)")
 	}
 	if id.Subject == "" || id.PreferredUsername == "" {
 		return nil, errors.New("token missing sub or preferred_username")
