@@ -1,14 +1,24 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { describeGrantError, toShownError, type ShownError } from '../lib/apiErrors';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
-import type { Server, SubjectType } from '../api/types';
+import type { Server, SubjectType, TargetType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
 import { isoToLocalInput, localInputToISO } from '../lib/auditFilter';
 import { resolveSubject } from '../lib/directorySearch';
 import { useAsync } from '../lib/useAsync';
 import { deviceSelectionError } from '../lib/devicePicker';
-import { grantWarnings, validateSubject } from '../lib/validate';
+import { validateSubject } from '../lib/validate';
+import {
+  TARGET_LABELS,
+  accountError,
+  everyoneError,
+  formWarnings,
+  groupAccountHints,
+  needsAck,
+  targetRequestFields,
+  targetSelectionError,
+} from '../lib/grantTarget';
 import { subjectHint } from '../lib/grantSubject';
 import { DevicePicker } from './DevicePicker';
 import { UserPicker } from './UserPicker';
@@ -16,7 +26,10 @@ import { ShownErrorBox } from './ElevateAction';
 import { Alert, Check, Field, Modal, ctl } from './ui';
 
 export interface GrantDraft {
+  targetType?: TargetType;
   serverId?: string;
+  groupId?: string;
+  tag?: string;
   account?: string;
   subjectType?: SubjectType;
   subject?: string;
@@ -32,7 +45,17 @@ export function GrantForm({ servers, draft, onClose }: Props) {
   const { api } = useAuth();
   const dangerous = useDangerous('grant');
   const users = useAsync(() => api.listUsers(), [api]);
+  const [targetType, setTargetType] = useState<TargetType>(draft?.targetType ?? 'server');
   const [serverId, setServerId] = useState(draft?.serverId ?? '');
+  const [groupId, setGroupId] = useState(draft?.groupId ?? '');
+  const [tag, setTag] = useState(draft?.tag ?? '');
+  // Nhóm và tag chỉ tải khi chọn loại mục tiêu tương ứng (CA cũ chưa có endpoint thì chỉ lỗi ở đúng nhánh đó).
+  const wantGroups = useRef(draft?.targetType === 'server_group');
+  const wantTags = useRef(draft?.targetType === 'tag');
+  if (targetType === 'server_group') wantGroups.current = true;
+  if (targetType === 'tag') wantTags.current = true;
+  const groups = useAsync(() => (wantGroups.current ? api.listServerGroups() : Promise.resolve(undefined)), [api, wantGroups.current]);
+  const tags = useAsync(() => (wantTags.current ? api.listTags() : Promise.resolve(undefined)), [api, wantTags.current]);
   const [account, setAccount] = useState(draft?.account ?? '');
   const [subjectType, setSubjectType] = useState<SubjectType>(draft?.subjectType ?? 'user');
   // `subject`: ô nhập tự do (nhóm, hoặc người dùng khi CA chưa bật thư mục). `picked`: người dùng đã chọn từ
@@ -55,37 +78,47 @@ export function GrantForm({ servers, draft, onClose }: Props) {
   const [apiError, setApiError] = useState<ShownError | undefined>();
 
   const server = useMemo(() => servers.find((s) => s.id === serverId), [servers, serverId]);
-  const warnings = grantWarnings(server, account);
-  const sensitive = warnings.length > 0;
+  const group = useMemo(() => groups.data?.find((g) => g.id === groupId), [groups.data, groupId]);
+  const warnings = formWarnings(targetType, server, account, subjectType);
+  const sensitive = needsAck(warnings);
+  const accountHints = useMemo(() => groupAccountHints(group, servers), [group, servers]);
 
   async function submit(ev?: FormEvent) {
     ev?.preventDefault();
     const errs: Record<string, string> = {};
-    if (!server) errs.server = 'Chọn server.';
-    if (!account || !server?.accounts.includes(account)) errs.account = 'Chọn account của server.';
+    const targetMsg = targetSelectionError({ type: targetType, serverId, groupId, tag });
+    if (targetMsg) errs.server = targetMsg;
+    const accMsg = accountError(targetType, account, server?.accounts);
+    if (accMsg) errs.account = accMsg;
+    if (subjectType === 'everyone') {
+      const ev = everyoneError(targetType, account, server?.env);
+      if (ev) errs.subject = ev;
+    }
     const resolved =
-      subjectType === 'device' ? { subject: deviceId, pickError: undefined } : resolveSubject({ directory, type: subjectType, picked, free: subject });
+      subjectType === 'everyone' ? { subject: 'everyone', pickError: undefined } : subjectType === 'device' ? { subject: deviceId, pickError: undefined } : resolveSubject({ directory, type: subjectType, picked, free: subject });
     const subjectMsg =
-      subjectType === 'device'
+      subjectType === 'everyone'
+        ? null
+        : subjectType === 'device'
         ? deviceId === ''
           ? deviceSelectionError(deviceId, devices.data)
           : (validateSubject('device', deviceId) ?? deviceSelectionError(deviceId, devices.data))
         : (resolved.pickError ?? validateSubject(subjectType, resolved.subject));
-    if (subjectMsg) errs.subject = subjectMsg;
+    if (subjectMsg && !errs.subject) errs.subject = subjectMsg;
     const expISO = localInputToISO(expires);
     if (expires && !expISO) errs.expires = 'Thời gian không hợp lệ.';
     else if (expISO && Date.parse(expISO) <= Date.now()) errs.expires = 'Hạn phải ở tương lai.';
     if (reason.length > 500) errs.reason = 'Tối đa 500 ký tự.';
     if (sensitive && !ack) errs.ack = 'Cần xác nhận đã hiểu rủi ro.';
     setErrors(errs);
-    if (Object.keys(errs).length || !server) return;
+    if (Object.keys(errs).length) return;
     setApiError(undefined);
     // Mọi grant đều là thao tác nguy hiểm: token nâng quyền/đăng nhập gần đây (CA vẫn quyết định); form được giữ nguyên.
     setBusy(true);
     try {
       const r = await dangerous.run(() =>
         api.createGrant({
-          server_id: server.id,
+          ...targetRequestFields({ type: targetType, serverId, groupId, tag }),
           account,
           subject_type: subjectType,
           subject: resolved.subject,
@@ -114,36 +147,115 @@ export function GrantForm({ servers, draft, onClose }: Props) {
       <Modal title="Thêm quyền" onClose={() => !busy && onClose(false)} wide>
         <form onSubmit={submit} noValidate>
           <div className="modal-body">
-            <div className="row g-3 mb-3">
-              <Field label="Server" error={errors.server} className="col-sm-8">
-                <select
-                  className={ctl(errors.server, 'form-select')}
-                  value={serverId}
-                  onChange={(e) => {
-                    setServerId(e.target.value);
-                    setAccount('');
+            <fieldset className="mb-3">
+              <legend className="form-label float-none">Mục tiêu</legend>
+              {(['server', 'server_group', 'tag'] as const).map((t) => (
+                <Check
+                  key={t}
+                  type="radio"
+                  inline
+                  checked={targetType === t}
+                  onChange={() => {
+                    setTargetType(t);
+                    setErrors((e) => ({ ...e, server: '', account: '' }));
                   }}
                 >
-                  <option value="">- chọn server -</option>
-                  {servers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.env})
-                    </option>
-                  ))}
-                </select>
-              </Field>
+                  {t === 'server' ? 'Một server' : t === 'server_group' ? 'Nhóm server' : 'Tag'}
+                </Check>
+              ))}
+            </fieldset>
+            <div className="row g-3 mb-3">
+              {targetType === 'server' && (
+                <Field label="Server" error={errors.server} className="col-sm-8">
+                  <select
+                    className={ctl(errors.server, 'form-select')}
+                    value={serverId}
+                    onChange={(e) => {
+                      setServerId(e.target.value);
+                      setAccount('');
+                    }}
+                  >
+                    <option value="">- chọn server -</option>
+                    {servers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.env})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {targetType === 'server_group' && (
+                <Field label="Nhóm server" error={errors.server} className="col-sm-8">
+                  <select className={ctl(errors.server, 'form-select')} value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+                    <option value="">{groups.loading && !groups.data ? 'Đang tải…' : '- chọn nhóm -'}</option>
+                    {groups.data?.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.servers.length} server)
+                      </option>
+                    ))}
+                  </select>
+                  {groups.error && <div className="text-danger small">{groups.error}</div>}
+                  {groups.data?.length === 0 && <div className="form-hint text-secondary small mt-1">Chưa có nhóm server nào; tạo ở trang "Nhóm server".</div>}
+                </Field>
+              )}
+              {targetType === 'tag' && (
+                <Field label="Tag" error={errors.server} className="col-sm-8">
+                  <input
+                    className={ctl(errors.server)}
+                    value={tag}
+                    onChange={(e) => setTag(e.target.value.trim())}
+                    list="known-tags"
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="vd. web"
+                  />
+                  <datalist id="known-tags">
+                    {tags.data?.map((t) => (
+                      <option key={t.tag} value={t.tag} />
+                    ))}
+                  </datalist>
+                  <div className="form-hint text-secondary small mt-1">
+                    Chữ thường/số/gạch ngang, so khớp chính xác. Tag chưa gắn cho server nào vẫn tạo được (có hiệu lực khi gắn).
+                  </div>
+                </Field>
+              )}
               <Field label="Account" error={errors.account} className="col-sm-4">
-                <select className={ctl(errors.account, 'form-select')} value={account} onChange={(e) => setAccount(e.target.value)} disabled={!server}>
-                  <option value="">- chọn -</option>
-                  {server?.accounts.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
+                {targetType === 'server' ? (
+                  <select className={ctl(errors.account, 'form-select')} value={account} onChange={(e) => setAccount(e.target.value)} disabled={!server}>
+                    <option value="">- chọn -</option>
+                    {server?.accounts.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <>
+                    <input
+                      className={ctl(errors.account)}
+                      value={account}
+                      onChange={(e) => setAccount(e.target.value.trim())}
+                      list="group-accounts"
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder="vd. deploy"
+                    />
+                    <datalist id="group-accounts">
+                      {accountHints.map((a) => (
+                        <option key={a} value={a} />
+                      ))}
+                    </datalist>
+                  </>
+                )}
               </Field>
             </div>
-            {server && server.accounts.length === 0 && (
+            {targetType !== 'server' && (
+              <p className="text-secondary small">
+                {TARGET_LABELS[targetType]}: quyền phủ mọi server thuộc mục tiêu <strong>có account này</strong>; server không có account thì không được gì
+                (không lỗi). Tính lúc xin chứng chỉ.
+              </p>
+            )}
+            {targetType === 'server' && server && server.accounts.length === 0 && (
               <Alert kind="warn">Server này chưa có account. Thêm account ở trang chi tiết server trước.</Alert>
             )}
             <div className="row g-3 mb-3">
@@ -161,8 +273,17 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 <Check type="radio" checked={subjectType === 'device'} onChange={() => setSubjectType('device')}>
                   Thiết bị
                 </Check>
+                <Check type="radio" checked={subjectType === 'everyone'} onChange={() => setSubjectType('everyone')}>
+                  Mọi người dùng
+                </Check>
               </fieldset>
-              {subjectType === 'device' ? (
+              {subjectType === 'everyone' ? (
+                <div className="col-sm-7">
+                  <div className="form-label">Chủ thể</div>
+                  <div>Mọi người dùng đã xác thực (không gồm service account).</div>
+                  {errors.subject && <div className="text-danger small mt-1">{errors.subject}</div>}
+                </div>
+              ) : subjectType === 'device' ? (
                 <div className="col-sm-7">
                   <DevicePicker
                     label="Thiết bị (chỉ thiết bị này dùng được quyền)"

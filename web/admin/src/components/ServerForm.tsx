@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
+import { runWithReauthOnDemand } from '../lib/reauthFlow';
 import { serverCreateIsDangerous, serverUpdateIsDangerous } from '../lib/dangerous';
 import { hostAllowActive, isHostAllowServerError } from '../lib/hostAllow';
 import { Link } from 'react-router-dom';
@@ -84,9 +85,9 @@ export function ServerForm({ server, onClose }: Props) {
       : serverUpdateIsDangerous(server, req, hostAllowOn);
     setBusy(true);
     try {
-      const call = async () => {
+      const call = async (retry = false) => {
         if (server) {
-          const r = await api.updateServer(server.id, req, { dangerous: dangerousOp });
+          const r = await api.updateServer(server.id, req, { dangerous: dangerousOp || retry });
           return () => onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs });
         }
         const { node_client_secret, ...created } = await api.createServer(doProvision ? { ...req, provision_node_client: true } : req, {
@@ -94,7 +95,12 @@ export function ServerForm({ server, onClose }: Props) {
         });
         return () => onClose(created, undefined, node_client_secret);
       };
-      const done = dangerousOp ? await dangerous.run(call) : await call();
+      // Sửa server mà UI tưởng không nguy hiểm vẫn có thể bị CA đòi đăng nhập lại: thử lại bằng token nâng quyền, form giữ nguyên.
+      const done = dangerousOp
+        ? await dangerous.run(() => call())
+        : server
+          ? await runWithReauthOnDemand(dangerous.run, call)
+          : await call();
       if (done === CANCELLED) {
         setBusy(false);
         return;

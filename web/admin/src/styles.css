@@ -22,3 +22,9 @@ dialog.native-modal::backdrop { background: rgb(0 0 0 / 0.5); }
 /* ô chọn người dùng từ thư mục Keycloak: danh sách nằm trong luồng (không absolute) để không bị hộp thoại cắt */
 .picker-list { max-height: 14rem; overflow-y: auto; }
 .picker-list .list-group-item-action { cursor: pointer; }
+
+/* Danh sách chọn thành viên nhóm server: cuộn khi nhiều server. */
+.member-pick {
+  max-height: 16rem;
+  overflow-y: auto;
+}

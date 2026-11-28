@@ -19,6 +19,23 @@ export const ELEVATED_NOT_CONFIGURED =
   'CA yêu cầu token nâng quyền nhưng portal chưa cấu hình VITE_OIDC_ELEVATED_CLIENT_ID. Báo quản trị hệ thống.';
 
 /**
+ * Thao tác mà UI tưởng KHÔNG nguy hiểm (chỉ gỡ tag, chỉ bớt account) nhưng CA vẫn có thể đòi đăng nhập lại (vd. tag vừa bị
+ * đổi song song nên thực ra có tag mới). Gọi `call(false)` trước; nếu 401 reauth_required thì chạy `run` (luồng đăng nhập
+ * lại/token nâng quyền, thử lại đúng một lần) với `call(true)`: `retry = true` => nơi gọi phải gửi token nâng quyền.
+ */
+export async function runWithReauthOnDemand<T>(
+  run: (op: () => Promise<T>) => Promise<T | typeof CANCELLED>,
+  call: (retry: boolean) => Promise<T>,
+): Promise<T | typeof CANCELLED> {
+  try {
+    return await call(false);
+  } catch (e) {
+    if (!isReauthRequired(e)) throw e;
+    return run(() => call(true));
+  }
+}
+
+/**
  * Chạy thao tác nguy hiểm: (1) kiểm tra trước, (2) gửi, (3) nếu CA trả 401 reauth_required thì lấy token mới và thử
  * lại ĐÚNG MỘT lần (lần hai vẫn bị từ chối => ném lỗi, không lặp vô hạn). Lỗi khác ném nguyên.
  */

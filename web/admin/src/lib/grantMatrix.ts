@@ -16,7 +16,7 @@ export interface Matrix {
 
 export const subjectKey = (t: SubjectType, s: string) => `${t}:${s}`;
 
-const TYPE_ORDER: Record<SubjectType, number> = { user: 0, group: 1, role: 2, device: 3 };
+const TYPE_ORDER: Record<SubjectType, number> = { user: 0, group: 1, role: 2, device: 3, everyone: 4 };
 
 /** Ma trận account (hàng) x chủ thể (cột) của một server; ô = grant (có thể đã hết hạn). Cột: người dùng, nhóm, thiết bị. */
 export function buildMatrix(server: Pick<Server, 'accounts'>, grants: readonly Grant[]): Matrix {

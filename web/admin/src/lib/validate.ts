@@ -55,6 +55,8 @@ export function isForbiddenRole(name: string): boolean {
 }
 
 export function validateSubject(type: SubjectType, subject: string): string | null {
+  // everyone: không có chủ thể cụ thể (CA nhận rỗng hoặc "everyone").
+  if (type === 'everyone') return subject === '' || subject === 'everyone' ? null : 'Chủ thể "Mọi người dùng" không có tên cụ thể.';
   if (type === 'role') {
     if (!RE_ROLE_SUBJECT.test(subject)) {
       return 'Tên realm role: chữ/số và . _ -, bắt đầu bằng chữ hoặc số, tối đa 128 ký tự.';
@@ -73,7 +75,7 @@ export function validateSubject(type: SubjectType, subject: string): string | nu
 }
 
 export interface GrantWarning {
-  kind: 'prod' | 'root';
+  kind: 'prod' | 'root' | 'target' | 'everyone';
   text: string;
 }
 

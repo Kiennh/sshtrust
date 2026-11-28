@@ -643,4 +643,68 @@ describe('grants: phân trang và chủ thể thiết bị', () => {
     await api.updateServer('id1', req, { dangerous: true });
     expect(auths).toEqual(['Bearer normal', 'Bearer elevated', 'Bearer normal', 'Bearer elevated']);
   });
+  it('nhóm server/tag: đúng phương thức, đường dẫn và thân; token nâng quyền chỉ cho thêm thành viên và thêm tag', async () => {
+    const calls: { method: string; url: string; auth?: string; body?: unknown }[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({
+        method: init.method ?? 'GET',
+        url,
+        auth: (init.headers as Record<string, string>).Authorization,
+        body: init.body ? JSON.parse(init.body as string) : undefined,
+      });
+      return jsonRes({});
+    }) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: 'http://ca.test', getToken: () => 'normal', getElevatedToken: () => 'elevated', fetchImpl });
+    await api.listServerGroups();
+    await api.createServerGroup({ name: 'web', server_ids: ['a'.repeat(32)] });
+    await api.updateServerGroup('g1', { name: 'web2', description: '' });
+    await api.deleteServerGroup('g1');
+    await api.addServerGroupMembers('g1', ['s1']);
+    await api.removeServerGroupMember('g1', 's1');
+    await api.setServerTags('s1', ['web']); // chỉ gỡ/giữ tag
+    await api.setServerTags('s1', ['web', 'db'], { dangerous: true }); // thêm tag mới
+    await api.listTags();
+    expect(calls.map((c) => `${c.method} ${c.url.replace('http://ca.test', '')}`)).toEqual([
+      'GET /v1/admin/server-groups',
+      'POST /v1/admin/server-groups',
+      'PUT /v1/admin/server-groups/g1',
+      'DELETE /v1/admin/server-groups/g1',
+      'POST /v1/admin/server-groups/g1/members',
+      'DELETE /v1/admin/server-groups/g1/members/s1',
+      'PUT /v1/admin/servers/s1/tags',
+      'PUT /v1/admin/servers/s1/tags',
+      'GET /v1/admin/tags',
+    ]);
+    expect(calls[4]!.body).toEqual({ server_ids: ['s1'] });
+    expect(calls[7]!.body).toEqual({ tags: ['web', 'db'] });
+    expect(calls.map((c) => c.auth)).toEqual([
+      'Bearer normal',
+      'Bearer normal',
+      'Bearer normal',
+      'Bearer normal',
+      'Bearer elevated',
+      'Bearer normal',
+      'Bearer normal',
+      'Bearer elevated',
+      'Bearer normal',
+    ]);
+  });
+
+  it('thêm thành viên/thêm tag: 401 reauth_required mang code, không gọi onUnauthorized', async () => {
+    const { api, onUnauthorized } = setup(() => jsonRes({ error: 'cần đăng nhập lại', code: 'reauth_required', max_age_seconds: 300 }, 401));
+    const e1 = await api.addServerGroupMembers('g', ['s']).catch((e: unknown) => e);
+    const e2 = await api.setServerTags('s', ['x'], { dangerous: true }).catch((e: unknown) => e);
+    for (const e of [e1, e2]) expect(e).toMatchObject({ status: 401, code: 'reauth_required', maxAgeSeconds: 300 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('listGrants lọc theo mục tiêu: target_type, server_group_id, tag', async () => {
+    const { api, calls } = setup(() => jsonRes([]));
+    await api.listGrants({ target_type: 'server_group', server_group_id: 'g'.repeat(32) });
+    await api.listGrants({ target_type: 'tag', tag: 'web', subject_type: 'everyone' });
+    expect(calls[0]!.url).toContain('target_type=server_group');
+    expect(calls[0]!.url).toContain(`server_group_id=${'g'.repeat(32)}`);
+    expect(calls[1]!.url).toContain('tag=web');
+    expect(calls[1]!.url).toContain('subject_type=everyone');
+  });
 });

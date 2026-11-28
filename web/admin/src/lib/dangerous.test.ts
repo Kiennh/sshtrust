@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dangerRule, needsElevatedToken, serverCreateIsDangerous, serverUpdateIsDangerous } from './dangerous';
+import { accountsAdded, dangerRule, needsElevatedToken, serverCreateIsDangerous, serverUpdateIsDangerous } from './dangerous';
 
 describe('danh sách thao tác nguy hiểm', () => {
   it('thao tác luôn nguy hiểm', () => {
@@ -35,6 +35,25 @@ describe('danh sách thao tác nguy hiểm', () => {
     expect(needsElevatedToken('POST', '/v1/admin/servers', true)).toBe(true);
     expect(needsElevatedToken('PUT', '/v1/admin/servers/abc')).toBe(false);
     expect(needsElevatedToken('PUT', '/v1/admin/servers/abc', true)).toBe(true);
+  });
+  it('thêm server vào nhóm luôn nguy hiểm; bớt/xóa nhóm/tạo/đổi tên thì không', () => {
+    expect(dangerRule('POST', '/v1/admin/server-groups/g1/members')).toBe('always');
+    expect(needsElevatedToken('POST', '/v1/admin/server-groups/g1/members')).toBe(true);
+    for (const [m, p] of [
+      ['POST', '/v1/admin/server-groups'],
+      ['PUT', '/v1/admin/server-groups/g1'],
+      ['DELETE', '/v1/admin/server-groups/g1'],
+      ['DELETE', '/v1/admin/server-groups/g1/members/s1'],
+      ['GET', '/v1/admin/server-groups'],
+      ['GET', '/v1/admin/tags'],
+    ] as const) {
+      expect(needsElevatedToken(m, p, true), `${m} ${p}`).toBe(false);
+    }
+  });
+  it('đặt tag chỉ nguy hiểm khi có thêm tag mới (điều kiện do nơi gọi quyết định)', () => {
+    expect(dangerRule('PUT', '/v1/admin/servers/s1/tags')).toBe('conditional');
+    expect(needsElevatedToken('PUT', '/v1/admin/servers/s1/tags')).toBe(false);
+    expect(needsElevatedToken('PUT', '/v1/admin/servers/s1/tags', true)).toBe(true);
   });
   it('thao tác thường dùng token thường', () => {
     for (const [m, p] of [
@@ -76,5 +95,22 @@ describe('danh sách thao tác nguy hiểm', () => {
     expect(serverCreateIsDangerous({ node_client: 'n1' }, true)).toBe(true);
     expect(serverCreateIsDangerous({ node_client: '  ' }, true)).toBe(false);
     expect(serverCreateIsDangerous({}, true)).toBe(false);
+  });
+});
+
+describe('thêm account (0.10.0)', () => {
+  it('accountsAdded: chỉ khi có account mới; bớt/giữ nguyên thì không', () => {
+    expect(accountsAdded(['a'], ['a', 'b'])).toBe(true);
+    expect(accountsAdded(['a', 'b'], ['a'])).toBe(false);
+    expect(accountsAdded(['a'], ['a'])).toBe(false);
+    expect(accountsAdded(['a', 'b'], ['b', 'c'])).toBe(true);
+    expect(accountsAdded([], ['a'])).toBe(true);
+    expect(accountsAdded(undefined, ['a'])).toBe(false);
+  });
+  it('serverUpdateIsDangerous: account mới => nguy hiểm dù node_client/env không đổi', () => {
+    const cur = { node_client: 'n1', env: 'dev' as const, accounts: ['a'] };
+    expect(serverUpdateIsDangerous(cur, { node_client: 'n1', env: 'dev', accounts: ['a'] })).toBe(false);
+    expect(serverUpdateIsDangerous(cur, { node_client: 'n1', env: 'dev', accounts: [] })).toBe(false);
+    expect(serverUpdateIsDangerous(cur, { node_client: 'n1', env: 'dev', accounts: ['a', 'b'] })).toBe(true);
   });
 });

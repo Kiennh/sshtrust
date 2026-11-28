@@ -8,6 +8,8 @@ import { CertsPage } from './pages/CertsPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { GrantsPage } from './pages/GrantsPage';
 import { HostAllowPage } from './pages/HostAllowPage';
+import { ServerGroupDetailPage } from './pages/ServerGroupDetailPage';
+import { ServerGroupsPage } from './pages/ServerGroupsPage';
 import { ServerByName, ServerDetailPage } from './pages/ServerDetailPage';
 import { ServersPage } from './pages/ServersPage';
 import { UserDetailPage, UsersPage } from './pages/UsersPage';
@@ -70,6 +72,7 @@ function Gate() {
 
 const NAV = [
   ['/servers', 'Servers', 'server'],
+  ['/server-groups', 'Nhóm server', 'category'],
   ['/grants', 'Quyền', 'key'],
   ['/users', 'Người dùng', 'users'],
   ['/devices', 'Thiết bị', 'devices'],
@@ -168,6 +171,8 @@ function Shell() {
               <Route path="servers" element={<ServersPage />} />
               <Route path="servers/by-name/:name" element={<ServerByName />} />
               <Route path="servers/:id" element={<ServerDetailPage />} />
+              <Route path="server-groups" element={<ServerGroupsPage />} />
+              <Route path="server-groups/:id" element={<ServerGroupDetailPage />} />
               <Route path="grants" element={<GrantsPage />} />
               <Route path="users" element={<UsersPage />} />
               <Route path="users/:username" element={<UserDetailPage />} />

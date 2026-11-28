@@ -2,7 +2,7 @@
 
 Giao diện quản trị (tiếng Việt) cho `sshtrust-ca`: quản lý server và account, cấp/thu hồi quyền (grant),
 người dùng, thiết bị, chứng chỉ và tra cứu log truy cập. Chỉ gọi các endpoint có trong `api/openapi.yaml`
-(`/v1/admin/*` và `/v1/devices/{id}/revoke`); không có mock.
+(`/v1/admin/*` và `/v1/devices/{id}/revoke`); không có mock. Bám API 0.10.0 (nhóm server, tag, grant theo mục tiêu, chủ thể `everyone`; xem `docs/access.md`).
 
 Stack: React 19 + Vite + TypeScript, `react-router-dom`, `oidc-client-ts`; giao diện theme admin Bootstrap 5
 [Tabler](https://tabler.io) (`@tabler/core`) + `@tabler/icons-webfont`, cài qua npm và tự host (không CDN, không nạp
@@ -66,9 +66,9 @@ npm run build    # tsc --noEmit + vite build => dist/
   trả 403 `keycloak_forbidden`; token thiếu claim `auth_time` => 403 `auth_time_missing`; token của client portal thường mang `realm-management`
   (cấu hình Keycloak sai, CA chặn mọi `/v1/admin/*`) => 403 `portal_token_overprivileged`. Ba mã này là lỗi
   cấu hình/quyền: portal hiển thị thông điệp nêu rõ quyền cần có, KHÔNG kích hoạt đăng nhập lại.
-- Thao tác nguy hiểm (10, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
+- Thao tác nguy hiểm (17, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
   (`provision_node_client`), đổi `node_client` hoặc ĐỔI `env` khi sửa server, xóa server, tạo phiên cài, tạo lại secret
-  của node, tạo quyền (mọi grant), duyệt thiết bị, xác nhận phần cứng thủ công (`POST /v1/admin/devices/{id}/attest`; gỡ xác nhận bằng `DELETE` không nguy hiểm), xoá hẳn thiết bị (`DELETE /v1/admin/devices/{id}`). CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
+  của node, tạo quyền (mọi grant), duyệt thiết bị, xác nhận phần cứng thủ công (`POST /v1/admin/devices/{id}/attest`; gỡ xác nhận bằng `DELETE` không nguy hiểm), xoá hẳn thiết bị (`DELETE /v1/admin/devices/{id}`), thêm server vào nhóm (`POST /v1/admin/server-groups/{id}/members`, luôn) và đặt tag khi CÓ THÊM tag mới (`PUT /v1/admin/servers/{id}/tags`; chỉ gỡ tag thì không; `tagsAdded` ở `src/lib/serverGroups.ts`). CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
   `GET /v1/admin/features` (mặc định 300 giây) và, khi cấu hình client nâng quyền, nếu token không phải của client đó.
   Phân biệt rõ với 401 thường:
   - **Token nâng quyền (khuyến nghị, `VITE_OIDC_ELEVATED_CLIENT_ID`)**: token của portal thường (`VITE_OIDC_CLIENT_ID`)
@@ -119,8 +119,9 @@ npm run build    # tsc --noEmit + vite build => dist/
 
 | Đường dẫn | Chức năng | Endpoint |
 | --- | --- | --- |
-| `/servers` | Danh sách, tìm kiếm, lọc env, tạo server | `GET/POST /v1/admin/servers` |
-| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
+| `/servers` | Danh sách, tìm kiếm, lọc env và tag (`?tag=`), cột tag/nhóm server, tạo server | `GET/POST /v1/admin/servers`, `GET /v1/admin/tags`, `GET /v1/admin/server-groups` |
+| `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features`, `PUT /v1/admin/servers/{id}/tags`, `GET /v1/admin/tags`, `GET /v1/admin/server-groups` |
+| `/server-groups`, `/server-groups/:id` | Danh sách/tạo/đổi tên/xóa nhóm server; chi tiết: thành viên (thêm/bớt) và quyền của nhóm | `GET/POST /v1/admin/server-groups`, `GET/PUT/DELETE /v1/admin/server-groups/{id}`, `POST /v1/admin/server-groups/{id}/members`, `DELETE /v1/admin/server-groups/{id}/members/{server_id}`, `GET /v1/admin/grants` (lọc theo nhóm) |
 | `/grants` | Ma trận account x chủ thể (người dùng, nhóm, thiết bị) theo server; tab "Theo người dùng / nhóm / thiết bị" xem MỌI quyền đã cấp (bảng phẳng, phân trang phía CA) hoặc lọc theo loại/chủ thể; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`), `GET /v1/admin/devices` (chọn thiết bị) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
 | `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm; hộp xác nhận hiện quyền cấp riêng sẵn có), xác nhận/gỡ xác nhận phần cứng thủ công (xem dưới), thu hồi, xoá hẳn (xem dưới) | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST`/`DELETE /v1/admin/devices/{id}/attest`, `POST /v1/devices/{id}/revoke`, `DELETE /v1/admin/devices/{id}`, `GET /v1/admin/grants` (quyền của thiết bị), `GET /v1/admin/servers` (env) |
@@ -230,6 +231,18 @@ Ghi chú:
   token. Mặc định 24 giờ qua. Sự kiện node có `verified:false` được đánh dấu "chưa xác minh".
 - Xuất CSV: CA cắt ở 10.000 dòng; khi bị cắt portal cảnh báo và (nếu đọc được header `X-SSHTrust-Next-Cursor`)
   cho "Xuất tiếp phần sau".
+- Nhóm server và tag (API 0.10.0): `/server-groups` (danh sách, tạo kèm thành viên ban đầu, đổi tên/mô tả, xóa) và `/server-groups/:id` (thành viên, quyền của nhóm).
+  Xóa nhóm bắt gõ lại tên, nêu số grant bị xóa theo và việc thu hồi cert (`describeGroupDelete`); không cần đăng nhập lại. Bớt thành viên có hộp xác nhận nêu thu hồi.
+  Thêm thành viên (`AddMembersDialog`) là thao tác nguy hiểm (`reauth="group-members"`; danh sách đã chọn được giữ khi đăng nhập lại/thử lại), nêu số quyền
+  của nhóm sẽ có hiệu lực ngay và cảnh báo server prod. Tag của server: `ServerTagsCard` ở `/servers/:id` sửa cục bộ rồi "Lưu tag" (PUT thay TOÀN BỘ tập tag); hộp xác nhận
+  tách tag thêm (cần đăng nhập gần đây: chỉ khi có tag mới, `reauth="server-tags"`) và tag gỡ (thu hồi cert). Tag: `^[a-z0-9][a-z0-9-]{0,31}$`, tối đa 16, phân biệt hoa thường;
+  tag `prod` không làm server thành prod. Danh sách server hiện cột Tag/Nhóm và lọc theo tag (`?tag=`). Nhóm/tag là phần bổ sung: lỗi tải (CA cũ) không chặn danh sách server.
+- Grant theo mục tiêu (`src/lib/grantTarget.ts`): form "Thêm quyền" chọn mục tiêu Một server | Nhóm server | Tag (gửi đúng một trường `server_id`/`server_group_id`/`tag` cùng
+  `target_type`). Nhóm/tag: account nhập tự do (gợi ý từ account của thành viên), quyền phủ mọi server thuộc mục tiêu có account đó, tính động; cảnh báo riêng. Chủ thể "Mọi người
+  dùng" (`everyone`): cảnh báo nổi bật + bắt tick xác nhận (không áp dụng prod/root/`policy.sensitive`), chặn sớm account `root` và server prod khi mục tiêu là server (CA chặn lại ở 400).
+  Grant nhóm/tag có `server` và `principal` RỖNG: bảng quyền hiện account + badge loại mục tiêu + tên nhóm/tag (`GrantTarget`), hộp xóa dùng `principalScope` thay principal. Tab
+  "Theo chủ thể / mục tiêu" lọc thêm theo mục tiêu (`?target=server|server_group|tag&group=<id>&tag=`) và chủ thể `everyone` (`?type=everyone`).
+- `UserGrant.via` là chuỗi tự do (0.10.0 có hậu tố `@server-group:<tên>` / `@tag:<tag>`, vd. `role:ops@tag:web`); `parseVia`/`viaLabel` (`src/lib/grantSubject.ts`) đọc được cả giá trị lạ.
 
 ## Cấu trúc
 

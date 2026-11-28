@@ -45,7 +45,7 @@ export function formatMaxAge(seconds: number): string {
   return `${Math.ceil(s / 60)} phút`;
 }
 
-export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'device-attest' | 'device-delete' | 'host-allow-add' | 'host-allow-remove' | 'grant';
+export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'device-attest' | 'device-delete' | 'host-allow-add' | 'host-allow-remove' | 'grant' | 'group-members' | 'server-tags' | 'server-accounts';
 
 /** Lý do tiếng Việt vì sao thao tác cần xác thực lại. */
 const REASONS: Record<ReauthPurpose, string> = {
@@ -59,6 +59,9 @@ const REASONS: Record<ReauthPurpose, string> = {
   'host-allow-add': 'Thêm mẫu hostname mở rộng phạm vi hostname mà node của server được cấp host certificate (host certificate không thu hồi được)',
   'host-allow-remove': 'Gỡ mẫu hostname chặn node của các server khớp mẫu xin host certificate mới',
   grant: 'Cấp quyền thay đổi ai được đăng nhập SSH vào server',
+  'group-members': 'Thêm server vào nhóm cấp ngay cho server đó mọi quyền (grant) đang nhắm nhóm',
+  'server-accounts': 'Thêm account vào server cấp ngay quyền theo mọi grant nhóm server/tag đang phủ server này',
+  'server-tags': 'Thêm tag cấp ngay cho server mọi quyền (grant) đang nhắm tag đó',
 };
 
 export function reauthMessage(purpose: ReauthPurpose | undefined, maxAgeSeconds: number | undefined): string {

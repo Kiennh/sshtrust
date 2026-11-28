@@ -1,6 +1,6 @@
 import type { Server, ServerRequest } from '../api/types';
 
-// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 0.8.0: 14 mục, trong đó 11 và 12 có điều kiện). Thao tác nguy hiểm gửi token
+// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 0.10.0: 17 mục, trong đó 11, 12, 16 và 17 có điều kiện). Thao tác nguy hiểm gửi token
 // NÂNG QUYỀN (client `VITE_OIDC_ELEVATED_CLIENT_ID`, auth_time mới) khi đã cấu hình; mọi endpoint khác dùng token thường.
 //  1. POST   /v1/admin/servers                          khi provision_node_client=true   (có điều kiện)
 //  2. PUT    /v1/admin/servers/{id}                     khi node_client đổi              (có điều kiện)
@@ -16,6 +16,9 @@ import type { Server, ServerRequest } from '../api/types';
 // 12. PUT    /v1/admin/servers/{id}          hostname đổi, server có node_client, host_allow khác rỗng        (có điều kiện)
 // 13. POST   /v1/admin/host-allow            thêm mẫu hostname được cấp host certificate (0.8.0)
 // 14. DELETE /v1/admin/host-allow            gỡ mẫu (0.8.0; luôn cần đăng nhập gần đây, kể cả khi có client nâng quyền)
+// 15. POST   /v1/admin/server-groups/{id}/members   thêm server vào nhóm = cấp quyền theo grant của nhóm (0.10.0)
+// 16. PUT    /v1/admin/servers/{id}/tags     khi THÊM ít nhất một tag mới (0.10.0; chỉ gỡ tag thì không)  (có điều kiện)
+// 17. PUT    /v1/admin/servers/{id}          khi body có account MỚI so với hiện tại (0.10.0; bớt account thì không)  (có điều kiện)
 
 export type DangerRule = 'always' | 'conditional';
 
@@ -31,6 +34,8 @@ const RULES: { method: string; path: RegExp; rule: DangerRule }[] = [
   { method: 'DELETE', path: /^\/v1\/admin\/devices\/[^/]+$/, rule: 'always' },
   { method: 'POST', path: /^\/v1\/admin\/host-allow$/, rule: 'always' },
   { method: 'DELETE', path: /^\/v1\/admin\/host-allow$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/server-groups\/[^/]+\/members$/, rule: 'always' },
+  { method: 'PUT', path: /^\/v1\/admin\/servers\/[^/]+\/tags$/, rule: 'conditional' },
 ];
 
 /** null => không phải thao tác nguy hiểm. `conditional` phụ thuộc nội dung request (nơi gọi quyết định). */
@@ -49,6 +54,12 @@ export function needsElevatedToken(method: string, path: string, conditionalDang
   return r === 'always' || (r === 'conditional' && conditionalDanger);
 }
 
+/** Body PUT có account mới so với hiện tại (0.10.0: thêm account = cấp quyền tiềm năng cho grant nhóm/tag). Bớt account thì không. */
+export function accountsAdded(current: readonly string[] | undefined, next: readonly string[] | undefined): boolean {
+  if (!current || !next) return false;
+  return next.some((a) => !current.includes(a));
+}
+
 /** Chuẩn hóa hostname như CA để so sánh (chữ thường, bỏ khoảng trắng hai đầu và dấu '.' cuối). */
 function normHost(h: string | undefined): string {
   return (h ?? '').trim().toLowerCase().replace(/\.$/, '');
@@ -60,10 +71,11 @@ function normHost(h: string | undefined): string {
  * host certificate cho hostname mới.
  */
 export function serverUpdateIsDangerous(
-  current: Pick<Server, 'node_client' | 'env'> & Partial<Pick<Server, 'hostname'>>,
-  req: Pick<ServerRequest, 'node_client' | 'env'> & Partial<Pick<ServerRequest, 'hostname'>>,
+  current: Pick<Server, 'node_client' | 'env'> & Partial<Pick<Server, 'hostname' | 'accounts'>>,
+  req: Pick<ServerRequest, 'node_client' | 'env'> & Partial<Pick<ServerRequest, 'hostname' | 'accounts'>>,
   hostAllowActive = false,
 ): boolean {
+  if (accountsAdded(current.accounts, req.accounts)) return true;
   if ((req.node_client ?? '') !== current.node_client || req.env !== current.env) return true;
   return hostAllowActive && (req.node_client ?? '') !== '' && normHost(req.hostname) !== normHost(current.hostname);
 }

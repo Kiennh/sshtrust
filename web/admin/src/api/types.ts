@@ -1,8 +1,10 @@
-// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.8.x). Đổi hợp đồng API => sửa ở đây.
+// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.10.x). Đổi hợp đồng API => sửa ở đây.
 
 export type Env = 'dev' | 'staging' | 'prod';
 export type DeviceStatus = 'pending' | 'active' | 'revoked';
-export type SubjectType = 'user' | 'group' | 'role' | 'device';
+export type SubjectType = 'user' | 'group' | 'role' | 'device' | 'everyone';
+/** Mục tiêu của grant (0.10.0): đúng một server, mọi server trong nhóm, hoặc mọi server mang tag. */
+export type TargetType = 'server' | 'server_group' | 'tag';
 export type AuditResult = 'ok' | 'denied' | 'error';
 
 export interface ApiErrorBody {
@@ -88,8 +90,65 @@ export interface Server {
    * endpoint node chỉ nhận token có đúng sub đó.
    */
   node_client_pinned?: boolean;
+  /** 0.10.0; CA cũ không trả => coi là rỗng. Chỉ đổi qua PUT /v1/admin/servers/{id}/tags. */
+  tags?: string[];
+  /** 0.10.0; CA cũ không trả => coi là rỗng. id các nhóm server chứa server này. */
+  server_group_ids?: string[];
   created_at: string;
   updated_at: string;
+}
+
+/** Tham chiếu server gọn trong nhóm/tag (0.10.0). */
+export interface ServerRef {
+  id: string;
+  name: string;
+  env: Env;
+}
+
+/** POST/PUT /v1/admin/server-groups: `server_ids` chỉ POST (PUT gửi => 400). */
+export interface ServerGroupRequest {
+  name: string;
+  description?: string;
+  server_ids?: string[];
+}
+
+export interface ServerGroup {
+  id: string;
+  name: string;
+  description: string;
+  /** Thành viên, sắp theo tên. */
+  servers: ServerRef[];
+  /** Số grant nhắm nhóm này. */
+  grants: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ServerGroupMembersResponse {
+  group: ServerGroup;
+  /** id server vừa thêm (server đã là thành viên bị bỏ qua). */
+  added: string[];
+}
+
+export interface ServerGroupDeleteResponse {
+  deleted_grants: number;
+  revoked_certs: number;
+}
+
+export interface ServerTagsResponse {
+  server: Server;
+  added: string[];
+  removed: string[];
+  revoked_certs: number;
+}
+
+export interface TagSummary {
+  tag: string;
+  /** Server mang tag (rỗng nếu tag chỉ có trong grant). */
+  servers: ServerRef[];
+  /** Số grant nhắm tag. */
+  grants: number;
 }
 
 /** POST /v1/admin/servers 201: node_client_secret chỉ có khi provision_node_client=true, hiện MỘT lần. */
@@ -217,9 +276,15 @@ export interface RevocationResponse {
 }
 
 export interface GrantRequest {
-  server_id: string;
+  /** Mặc định `server` (CA cũ/client cũ). Đúng một trường mục tiêu theo loại; gửi thừa => 400. */
+  target_type?: TargetType;
+  /** Bắt buộc khi target_type=server (hoặc vắng). */
+  server_id?: string;
+  server_group_id?: string;
+  tag?: string;
   account: string;
   subject_type: SubjectType;
+  /** `everyone`: bỏ trống hoặc "everyone". */
   subject: string;
   expires_at?: string;
   reason?: string;
@@ -227,9 +292,20 @@ export interface GrantRequest {
 
 export interface Grant {
   id: string;
+  /** 0.10.0; CA cũ không trả => `server`. */
+  target_type?: TargetType;
+  /** Rỗng với grant nhóm/tag. */
   server_id: string;
+  /** Tên server; rỗng với grant nhóm/tag. */
   server: string;
+  /** Chỉ target_type=server_group. */
+  server_group_id?: string;
+  /** Chỉ target_type=server_group: tên nhóm hiện tại. */
+  server_group?: string;
+  /** Chỉ target_type=tag. */
+  tag?: string;
   account: string;
+  /** Rỗng với grant nhóm/tag (principal là <server>:<account> của từng server thuộc mục tiêu). */
   principal: string;
   subject_type: SubjectType;
   subject: string;
@@ -272,8 +348,12 @@ export interface UserGrant {
   env: string;
   account: string;
   principal: string;
-  /** `user`: cấp trực tiếp cho username; `role:<tên>`: qua realm role Keycloak; `device`: cấp cho một thiết bị của username (kèm `device_id`). */
-  via: 'user' | 'device' | `role:${string}`;
+  /**
+   * `user`: cấp trực tiếp cho username; `device`: cấp cho một thiết bị của username (kèm `device_id`); `role:<tên>`:
+   * qua realm role Keycloak. 0.10.0: có thể kèm hậu tố `@server-group:<tên nhóm>` hoặc `@tag:<tag>` (grant nhóm/tag),
+   * vd. `user@tag:web`. Là chuỗi tự do: đọc bằng `parseVia`.
+   */
+  via: string;
   /** Chỉ via=device: ID thiết bị được cấp. */
   device_id?: string;
   expires_at?: string;
@@ -343,6 +423,9 @@ export interface DeviceFilter {
 
 export interface GrantFilter {
   server_id?: string;
+  target_type?: TargetType | '';
+  server_group_id?: string;
+  tag?: string;
   subject_type?: SubjectType | '';
   subject?: string;
 }

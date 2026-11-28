@@ -18,6 +18,10 @@ export function GrantSubject({ view }: { view: SubjectView }) {
             <Badge kind={view.type === 'role' ? 'subject-role' : 'subject-group'} title={view.typeLabel}>
               {SUBJECT_TYPE_SHORT[view.type]}
             </Badge>
+          ) : view.type === 'everyone' ? (
+            <Badge kind="warn" title="Áp dụng cho mọi người dùng đã xác thực (trừ principal prod/root/nhạy cảm)">
+              mọi người
+            </Badge>
           ) : null}
           {view.typeLabel}
         </div>

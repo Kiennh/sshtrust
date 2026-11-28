@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteConsequence, deleteFollowUp, deviceStatusNote, SUBJECT_TYPE_SHORT, subjectHint, subjectText, subjectView, viaLabel } from './grantSubject';
+import { deleteConsequence, deleteFollowUp, deviceStatusNote, parseVia, SUBJECT_TYPE_SHORT, subjectHint, subjectText, subjectView, viaLabel } from './grantSubject';
 
 const id = '0123456789abcdef0123456789abcdef';
 
@@ -99,5 +99,29 @@ describe('viaLabel', () => {
     expect(viaLabel('user')).toBe('người dùng');
     expect(viaLabel('role:ssh-ops')).toBe('role ssh-ops');
     expect(viaLabel('group:x')).toBe('group:x');
+  });
+});
+
+describe('via có hậu tố nhóm server/tag (0.10.0)', () => {
+  it('parseVia tách chủ thể và mục tiêu', () => {
+    expect(parseVia('user')).toEqual({ subject: 'user' });
+    expect(parseVia('role:ops@tag:web')).toEqual({ subject: 'role:ops', target: { kind: 'tag', name: 'web' } });
+    expect(parseVia('user@server-group:web-prod')).toEqual({ subject: 'user', target: { kind: 'server_group', name: 'web-prod' } });
+    expect(parseVia('everyone@tag:ro')).toEqual({ subject: 'everyone', target: { kind: 'tag', name: 'ro' } });
+  });
+  it('viaLabel đọc được cả khi có hậu tố và với everyone', () => {
+    expect(viaLabel('role:ops@tag:web')).toBe('role ops · tag web');
+    expect(viaLabel('user@server-group:web-prod')).toBe('người dùng · nhóm server web-prod');
+    expect(viaLabel('device@tag:x')).toBe('thiết bị · tag x');
+    expect(viaLabel('everyone')).toBe('mọi người dùng');
+    expect(viaLabel('group:dev@tag:web')).toBe('group:dev · tag web');
+  });
+  it('grant everyone: nhãn riêng, kể cả khi subject rỗng; hậu quả thu hồi của mọi người dùng', () => {
+    const v = subjectView({ subject_type: 'everyone', subject: '' });
+    expect(v.type).toBe('everyone');
+    expect(v.primary).toBe('Mọi người dùng');
+    expect(v.link).toBeUndefined();
+    expect(subjectText({ subject_type: 'everyone', subject: 'everyone' })).toBe('mọi người dùng');
+    expect(deleteConsequence({ subject_type: 'everyone', subject: 'everyone' })).toContain('MỌI người dùng');
   });
 });

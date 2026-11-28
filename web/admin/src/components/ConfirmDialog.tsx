@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
+import { runWithReauthOnDemand } from '../lib/reauthFlow';
 import type { KeycloakAccess, ReauthPurpose } from '../lib/reauth';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { ShownErrorBox } from './ElevateAction';
@@ -11,6 +12,7 @@ export interface ConfirmOutcome {
   kind: 'ok' | 'warn';
   node: ReactNode;
 }
+type RunResult = ReactNode | ConfirmOutcome | void;
 const isOutcome = (x: unknown): x is ConfirmOutcome => typeof x === 'object' && x !== null && 'outcome' in x;
 
 interface Props {
@@ -22,7 +24,12 @@ interface Props {
   /** Bắt người dùng gõ lại chuỗi này (vd. tên server) mới cho xác nhận. */
   confirmText?: string;
   /** Thực hiện hành động; giá trị trả về (nếu có) hiển thị làm kết quả. */
-  run: () => Promise<ReactNode | ConfirmOutcome | void>;
+  run: (retry?: boolean) => Promise<RunResult>;
+  /**
+   * Thao tác UI tưởng không nguy hiểm nhưng CA vẫn có thể đòi đăng nhập lại (401 reauth_required): xử lý như thao tác
+   * nguy hiểm (đăng nhập lại/token nâng quyền, thử lại một lần) và gọi `run(true)` ở lần chạy lại (nơi gọi phải dùng token nâng quyền).
+   */
+  reauthOnDemand?: ReauthPurpose;
   /** Thao tác nguy hiểm: yêu cầu đăng nhập gần đây / token nâng quyền (kiểm tra trước + reauth_required của CA, thử lại một lần). */
   reauth?: ReauthPurpose;
   /** Thao tác gọi Keycloak qua CA: 403 keycloak_forbidden nêu rõ quyền cần có. */
@@ -35,8 +42,8 @@ interface Props {
   onClose: (done: boolean) => void;
 }
 
-export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, confirmDisabled, describeError, reauth, keycloak = 'clients', run, onClose }: Props) {
-  const dangerous = useDangerous(reauth);
+export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, confirmDisabled, describeError, reauth, reauthOnDemand, keycloak = 'clients', run, onClose }: Props) {
+  const dangerous = useDangerous(reauth ?? reauthOnDemand);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ShownError | undefined>();
   const [result, setResult] = useState<{ node: ReactNode; kind: 'ok' | 'warn' } | null>(null);
@@ -49,7 +56,11 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
     setBusy(true);
     try {
       // Thao tác nguy hiểm: token nâng quyền/đăng nhập lại + thử lại đúng một lần khi CA trả reauth_required.
-      const node = reauth ? await dangerous.run(run) : await run();
+      const node: RunResult | typeof CANCELLED = reauth
+        ? await dangerous.run(() => run())
+        : reauthOnDemand
+          ? await runWithReauthOnDemand<RunResult>(dangerous.run, (retry) => run(retry))
+          : await run();
       if (node === CANCELLED) return;
       setResult(isOutcome(node) ? { node: node.node, kind: node.kind } : { node: node ?? null, kind: 'ok' });
     } catch (e) {

@@ -9,13 +9,15 @@ export const DEFAULT_PAGE_SIZE = 25;
 
 /** Đọc `type` từ URL: 'user' | 'group' | 'role' | 'device', thiếu/sai = tất cả; có `subject` mà thiếu type = 'user' (link cũ). */
 export function parseTypeParam(type: string | null, subject: string | null): SubjectTypeChoice {
-  if (type === 'user' || type === 'group' || type === 'role' || type === 'device') return type;
+  if (type === 'user' || type === 'group' || type === 'role' || type === 'device' || type === 'everyone') return type;
   return subject ? 'user' : '';
 }
 
 /** Bộ lọc gửi `GET /v1/admin/grants`: không gửi subject_type/subject khi để trống. */
 export function subjectFilter(type: SubjectTypeChoice, subject: string): GrantFilter {
   if (!type) return {};
+  // everyone không có chủ thể cụ thể để lọc.
+  if (type === 'everyone') return { subject_type: type };
   return subject ? { subject_type: type, subject } : { subject_type: type };
 }
 
@@ -24,18 +26,22 @@ export function subjectParams(type: SubjectTypeChoice, subject: string): Record<
   return {
     view: 'subject',
     ...(type ? { type } : {}),
-    ...(type && subject ? { subject } : {}),
+    ...(type && type !== 'everyone' && subject ? { subject } : {}),
   };
 }
 
 /** Chuẩn hóa chủ thể người dùng nhập: bỏ khoảng trắng; ID thiết bị (hex) đưa về chữ thường. */
 export function normalizeSubject(type: SubjectTypeChoice, raw: string): string {
   const s = raw.trim();
+  if (type === 'everyone') return '';
   return type === 'device' ? s.toLowerCase() : s;
 }
 
 /** Nhãn đích gọn của một grant: `{account}:{server}` (vd. `ubuntu-dev:sshd-1`). Lưu ý ngược với principal `server:account`. */
-export function formatTarget(g: Pick<Grant, 'account' | 'server'>): string {
+export function formatTarget(g: Pick<Grant, 'account' | 'server'> & Partial<Pick<Grant, 'target_type' | 'server_group' | 'server_group_id' | 'tag'>>): string {
+  // Grant nhóm/tag (0.10.0) có `server` rỗng: nhãn theo mục tiêu thay vì "account:".
+  if (g.target_type === 'server_group') return `${g.account}@nhóm:${g.server_group || g.server_group_id || ''}`;
+  if (g.target_type === 'tag') return `${g.account}@tag:${g.tag ?? ''}`;
   return `${g.account}:${g.server}`;
 }
 
@@ -84,6 +90,6 @@ export function pagerPrev(s: PagerState): PagerState {
 }
 
 /** Khóa bộ lọc để so sánh: đổi bất kỳ phần nào => quay về trang đầu. */
-export function pagerKey(type: SubjectTypeChoice, subject: string, pageSize: number): string {
-  return JSON.stringify([type, subject, pageSize]);
+export function pagerKey(type: SubjectTypeChoice, subject: string, pageSize: number, target = ''): string {
+  return JSON.stringify(target ? [type, subject, pageSize, target] : [type, subject, pageSize]);
 }

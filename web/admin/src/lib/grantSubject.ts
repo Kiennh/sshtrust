@@ -7,6 +7,7 @@ export const SUBJECT_TYPE_SHORT: Record<SubjectType, string> = {
   group: 'Nhóm',
   role: 'Role',
   device: 'Thiết bị',
+  everyone: 'Mọi người dùng',
 };
 
 export const SUBJECT_TYPE_LABELS: Record<SubjectType, string> = {
@@ -14,6 +15,7 @@ export const SUBJECT_TYPE_LABELS: Record<SubjectType, string> = {
   group: 'nhóm (group Keycloak)',
   role: 'role (realm role Keycloak)',
   device: 'thiết bị',
+  everyone: 'mọi người dùng đã xác thực',
 };
 
 /** Chú thích dưới ô nhập chủ thể của form thêm quyền (chỉ group/role cần giải thích). */
@@ -49,6 +51,10 @@ export function subjectView(g: SubjectFields): SubjectView {
   if (g.subject_type === 'group' || g.subject_type === 'role') {
     return { type: g.subject_type, typeLabel, primary: g.subject };
   }
+  // `everyone`: CA lưu và trả "everyone" nhưng vẫn chịu được subject rỗng (bản ghi/CA khác).
+  if (g.subject_type === 'everyone') {
+    return { type: 'everyone', typeLabel, primary: SUBJECT_TYPE_SHORT.everyone };
+  }
   return {
     type: 'device',
     typeLabel,
@@ -67,6 +73,7 @@ export function subjectText(g: SubjectFields): string {
 }
 
 export function viewText(v: SubjectView): string {
+  if (v.type === 'everyone') return 'mọi người dùng';
   if (v.type !== 'device') return `${SUBJECT_TYPE_SHORT[v.type].toLowerCase()} ${v.primary}`;
   return `thiết bị ${v.primary}${v.owner ? ` (chủ ${v.owner})` : ''}`;
 }
@@ -94,6 +101,8 @@ export function deleteConsequence(g: Pick<Grant, 'subject_type' | 'subject' | 'd
       const name = g.device_name?.trim() ? `${g.device_name.trim()} ` : '';
       return `Chỉ cert còn hạn của thiết bị này (${name}ID ${g.subject}) mang principal này bị thu hồi (đưa vào KRL); cert của các thiết bị khác, kể cả cùng chủ, không bị ảnh hưởng.`;
     }
+    case 'everyone':
+      return 'Cert còn hạn mang principal này của MỌI người dùng (CA không biết cert đến từ grant nào) bị thu hồi (đưa vào KRL).';
     case 'role':
       return 'Cert còn hạn mang principal này của MỌI người dùng cấp từ quyền theo role (realm role Keycloak) bị thu hồi (đưa vào KRL).';
     default:
@@ -103,13 +112,41 @@ export function deleteConsequence(g: Pick<Grant, 'subject_type' | 'subject' | 'd
 
 /** Câu thứ hai của hộp xóa: ai không còn principal này khi xin cert mới. */
 export function deleteFollowUp(type: SubjectType): string {
+  if (type === 'everyone') return 'Người dùng xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal, vd. cấp cho tên, nhóm hoặc role).';
   return type === 'device'
     ? 'Thiết bị này xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal, vd. cấp cho chủ, nhóm hoặc role).'
     : 'Người dùng xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal).';
 }
 
-/** Nhãn cột "Nguồn" ở trang người dùng (`UserGrant.via`). */
+/** `via` tách thành chủ thể và (0.10.0) mục tiêu nhóm/tag: `role:ops@tag:web` => { subject: 'role:ops', target: { kind: 'tag', name: 'web' } }. */
+export interface ParsedVia {
+  subject: string;
+  target?: { kind: 'server_group' | 'tag'; name: string };
+}
+
+const VIA_SUFFIXES = [
+  ['@server-group:', 'server_group'],
+  ['@tag:', 'tag'],
+] as const;
+
+export function parseVia(via: string): ParsedVia {
+  // Hậu tố nằm sau chủ thể (chủ thể không chứa '@': username có thể có '@' nhưng via chỉ ghi loại, không ghi username).
+  for (const [marker, kind] of VIA_SUFFIXES) {
+    const i = via.indexOf(marker);
+    if (i >= 0) return { subject: via.slice(0, i), target: { kind, name: via.slice(i + marker.length) } };
+  }
+  return { subject: via };
+}
+
+function subjectViaLabel(subject: string): string {
+  if (subject.startsWith('role:')) return `role ${subject.slice('role:'.length)}`;
+  return subject === 'device' ? 'thiết bị' : subject === 'user' ? 'người dùng' : subject === 'everyone' ? 'mọi người dùng' : subject;
+}
+
+/** Nhãn cột "Nguồn" ở trang người dùng (`UserGrant.via`), kể cả hậu tố nhóm server/tag (0.10.0). */
 export function viaLabel(via: string): string {
-  if (via.startsWith('role:')) return `role ${via.slice('role:'.length)}`;
-  return via === 'device' ? 'thiết bị' : via === 'user' ? 'người dùng' : via;
+  const { subject, target } = parseVia(via);
+  const base = subjectViaLabel(subject);
+  if (!target) return base;
+  return `${base} · ${target.kind === 'tag' ? 'tag' : 'nhóm server'} ${target.name}`;
 }

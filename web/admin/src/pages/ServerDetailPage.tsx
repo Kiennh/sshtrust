@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { CANCELLED, useDangerous } from '../lib/useDangerous';
+import { accountsAdded } from '../lib/dangerous';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
@@ -6,11 +8,14 @@ import { ConfirmDialog, RevokedCerts, type ConfirmOutcome } from '../components/
 import { InstallCard } from '../components/InstallCard';
 import { NodePinnedBadge } from '../components/NodePinnedBadge';
 import { SecretField } from '../components/SecretField';
+import { GrantSubject } from '../components/GrantSubject';
 import { ServerForm } from '../components/ServerForm';
+import { ServerTagsCard } from '../components/ServerTagsCard';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
 import { canRotateNodeSecret, describeCancelledSessions } from '../lib/nodeSecret';
 import { describeClientRemoval } from '../lib/provision';
 import { fmtTime } from '../lib/format';
+import { subjectView } from '../lib/grantSubject';
 import { useAsync } from '../lib/useAsync';
 import { serverToRequest, validateAccount } from '../lib/validate';
 import { errorMessage } from '../api/client';
@@ -51,6 +56,7 @@ export function ServerDetailPage() {
   const [accountErr, setAccountErr] = useState<string | undefined>();
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
+  const addDanger = useDangerous('server-accounts');
 
   const s = srv.data;
 
@@ -63,7 +69,10 @@ export function ServerDetailPage() {
     if (msg) return;
     setAdding(true);
     try {
-      await api.updateServer(s.id, serverToRequest(s, { accounts: [...s.accounts, a] }));
+      // Thêm account mới là thao tác nguy hiểm (0.10.0): token nâng quyền/đăng nhập gần đây, form giữ nguyên.
+      const req = serverToRequest(s, { accounts: [...s.accounts, a] });
+      const r = await addDanger.run(() => api.updateServer(s.id, req, { dangerous: accountsAdded(s.accounts, req.accounts) }));
+      if (r === CANCELLED) return;
       setNewAccount('');
       setNotice(undefined);
       srv.reload();
@@ -140,6 +149,7 @@ export function ServerDetailPage() {
       </div>
 
       <InstallCard server={s} onEdit={() => setEditing(true)} />
+      {addDanger.dialog}
 
       <h2 className="h3 mt-4 mb-3">Account đăng nhập</h2>
       <div className="card mb-3">
@@ -178,6 +188,8 @@ export function ServerDetailPage() {
         </div>
       </div>
 
+      <ServerTagsCard server={s} onChanged={srv.reload} />
+
       <h2 className="h3 mt-4 mb-3">Quyền trên server này</h2>
       <ErrorBox message={grants.error} onRetry={grants.reload} />
       {grants.data && (
@@ -198,13 +210,7 @@ export function ServerDetailPage() {
                     <code>{g.account}</code>
                   </td>
                   <td>
-                    {g.subject_type === 'user' ? (
-                      <Link to={`/users/${encodeURIComponent(g.subject)}`}>{g.subject}</Link>
-                    ) : (
-                      <>
-                        {g.subject_type === 'role' ? 'role' : 'nhóm'} {g.subject}
-                      </>
-                    )}
+                    <GrantSubject view={subjectView(g)} />
                   </td>
                   <td>{g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}</td>
                   <td>{g.reason}</td>
@@ -212,9 +218,12 @@ export function ServerDetailPage() {
               ))}
             </tbody>
           </table>
-          {grants.data.length === 0 && <Empty>Chưa có quyền nào.</Empty>}
+          {grants.data.length === 0 && <Empty>Chưa có quyền nào nhắm đúng server này.</Empty>}
         </TableWrap>
       )}
+      <p className="text-secondary small">
+        Chỉ gồm quyền nhắm đúng server này; quyền qua nhóm server hoặc tag phủ server xem ở <Link to="/grants?view=subject">trang Quyền</Link> (lọc theo mục tiêu).
+      </p>
 
       {editing && (
         <ServerForm
@@ -233,8 +242,9 @@ export function ServerDetailPage() {
           title={`Bớt account ${removing}`}
           danger
           confirmLabel="Bớt account"
-          run={async () => {
-            const r = await api.updateServer(s.id, serverToRequest(s, { accounts: s.accounts.filter((x) => x !== removing) }));
+          reauthOnDemand="server-accounts"
+          run={async (retry) => {
+            const r = await api.updateServer(s.id, serverToRequest(s, { accounts: s.accounts.filter((x) => x !== removing) }), { dangerous: retry === true });
             return <RevokedCerts n={r.revoked_certs} prefix={`Đã bớt account ${r.removed_accounts.join(', ') || removing}.`} />;
           }}
           onClose={(done) => {

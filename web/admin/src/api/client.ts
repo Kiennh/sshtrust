@@ -26,6 +26,12 @@ import type {
   NodeClientSecretResponse,
   RevocationResponse,
   Server,
+  ServerGroup,
+  ServerGroupDeleteResponse,
+  ServerGroupMembersResponse,
+  ServerGroupRequest,
+  ServerTagsResponse,
+  TagSummary,
   ServerCreateResponse,
   ServerDeleteResponse,
   ServerRequest,
@@ -303,6 +309,30 @@ export function createApi(opts: ClientOptions) {
       json<HostAllowEntry>('POST', '/v1/admin/host-allow', { pattern } satisfies HostAllowRequest),
     /** Thao tác nguy hiểm. Chỉ NGĂN CẤP MỚI: không đổi server, không thu hồi host certificate đã cấp. */
     removeHostAllow: (pattern: string) => json<HostAllowDeleteResponse>('DELETE', hostAllowRemovePath(pattern)),
+
+    // nhóm server và tag (0.10.0)
+    listServerGroups: () => json<ServerGroup[]>('GET', '/v1/admin/server-groups'),
+    getServerGroup: (id: string) => json<ServerGroup>('GET', `/v1/admin/server-groups/${enc(id)}`),
+    /** Không cần đăng nhập lại (nhóm mới chưa có grant). `server_ids` = thành viên ban đầu. */
+    createServerGroup: (req: ServerGroupRequest) => json<ServerGroup>('POST', '/v1/admin/server-groups', req),
+    /** Chỉ name/description (gửi server_ids => 400). Không đổi quyền, không thu hồi. */
+    updateServerGroup: (id: string, req: Pick<ServerGroupRequest, 'name' | 'description'>) =>
+      json<ServerGroup>('PUT', `/v1/admin/server-groups/${enc(id)}`, req),
+    /** Xóa nhóm + mọi grant nhắm nhóm + thu hồi cert liên quan (một transaction). Không cần đăng nhập lại. */
+    deleteServerGroup: (id: string) => json<ServerGroupDeleteResponse>('DELETE', `/v1/admin/server-groups/${enc(id)}`),
+    /** Cấp quyền theo mọi grant của nhóm: thao tác nguy hiểm (luôn cần đăng nhập gần đây). */
+    addServerGroupMembers: (id: string, serverIds: string[]) =>
+      json<ServerGroupMembersResponse>('POST', `/v1/admin/server-groups/${enc(id)}/members`, { server_ids: serverIds }),
+    /** Bỏ server khỏi nhóm + thu hồi cert liên quan. Không cần đăng nhập lại. */
+    removeServerGroupMember: (id: string, serverId: string) =>
+      json<RevocationResponse>('DELETE', `/v1/admin/server-groups/${enc(id)}/members/${enc(serverId)}`),
+    /**
+     * Đặt TOÀN BỘ tag của server (thay thế). THÊM ít nhất một tag là thao tác nguy hiểm (`dangerous`, xem
+     * `tagsAdded`): token nâng quyền / 401 reauth_required; chỉ gỡ tag thì không cần.
+     */
+    setServerTags: (id: string, tags: string[], opts: { dangerous?: boolean } = {}) =>
+      json<ServerTagsResponse>('PUT', `/v1/admin/servers/${enc(id)}/tags`, { tags }, undefined, opts.dangerous === true),
+    listTags: () => json<TagSummary[]>('GET', '/v1/admin/tags'),
 
     // grants
     listGrants: (f: GrantFilter = {}) =>
