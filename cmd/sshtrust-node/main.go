@@ -45,7 +45,7 @@ func main() {
 		"Keycloak token endpoint for the node's service account, https://.../realms/<realm>/protocol/openid-connect/token (env SSHTRUST_TOKEN_URL)")
 	clientID := flag.String("client-id", os.Getenv("SSHTRUST_CLIENT_ID"), "Keycloak client ID of this node, e.g. sshtrust-node-db1-prod (env SSHTRUST_CLIENT_ID)")
 	secretFile := flag.String("client-secret-file", os.Getenv("SSHTRUST_CLIENT_SECRET_FILE"),
-		"file holding the client secret (env SSHTRUST_CLIENT_SECRET_FILE); alternatively env SSHTRUST_CLIENT_SECRET. There is deliberately no flag for the secret itself")
+		"file holding the client secret (env SSHTRUST_CLIENT_SECRET_FILE), mode 0600, RECOMMENDED. Alternatively env SSHTRUST_CLIENT_SECRET, which is weaker: the node unsets it at startup, but the kernel keeps the initial environment readable by root via /proc/<pid>/environ. There is deliberately no flag for the secret itself")
 	principalsDir := flag.String("principals-dir", "", "directory for AuthorizedPrincipalsFile files (default <dir>/principals); synced only when the client credentials are configured")
 	server := flag.String("server", os.Getenv("SSHTRUST_SERVER"), "name of the server this host is (env SSHTRUST_SERVER). Principals of different servers are never merged: if the CA lists several servers for this client this flag is required (the CA normally binds a client to one server); a name the CA does not list is an error and leaves the files untouched")
 	ship := flag.Bool("ship-logins", envBool("SSHTRUST_SHIP_LOGINS"), "send sshd login events to the CA (env SSHTRUST_SHIP_LOGINS=1); needs the client credentials and sshd LogLevel VERBOSE")
@@ -126,6 +126,7 @@ func main() {
 				log.Warn("client secret file is readable by group/others; chmod 0600", "path", *secretFile, "mode", fi.Mode().Perm().String())
 			}
 		case secret != "":
+			log.Warn(envSecretWarning())
 			secretFn = node.SecretFromValue(secret)
 		}
 		if *tokenURL == "" || *clientID == "" || secretFn == nil {
@@ -284,6 +285,13 @@ func runShipper(ctx context.Context, log *slog.Logger, ca *node.CAClient, url, s
 			}
 		}
 	}
+}
+
+// envSecretWarning is logged when the client secret comes from
+// SSHTRUST_CLIENT_SECRET. os.Unsetenv only clears the process's own view; the
+// initial environment stays in /proc/<pid>/environ for the process lifetime.
+func envSecretWarning() string {
+	return "client secret taken from env SSHTRUST_CLIENT_SECRET: os.Unsetenv does not remove it from /proc/<pid>/environ (readable by root); prefer -client-secret-file with mode 0600"
 }
 
 func envDefault(k, def string) string {
