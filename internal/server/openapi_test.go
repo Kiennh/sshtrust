@@ -173,7 +173,7 @@ func TestOpenAPIDocumentsHostAllowAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 0.8.0 introduced the contract; later versions keep it.
-	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" && v != "0.10.0" {
+	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" && v != "0.10.0" && v != "0.11.0" {
 		t.Errorf("version %s", v)
 	}
 	sc := doc.Components.Schemas

@@ -45,6 +45,13 @@ type CA struct {
 		// auth_time. Required with admin_api, optional without it; must
 		// differ from AdminPortalClient and keycloak.audience.
 		AdminElevatedClient string `yaml:"admin_elevated_client"`
+		// ClientID: clientId of the public (PKCE) OIDC client used by the
+		// CLI and the macOS app to log in. Not a secret: served unauthenticated
+		// at GET /v1/client-config so clients only need the CA URL. Default
+		// DefaultClientID; must differ from keycloak.audience,
+		// admin_portal_client and admin_elevated_client (a CLI token must
+		// never be accepted as an admin token).
+		ClientID string `yaml:"client_id"`
 	} `yaml:"keycloak"`
 
 	Database struct {
@@ -108,11 +115,23 @@ type CA struct {
 	// X-Forwarded-For): behind a proxy that hides client IPs all clients
 	// share one budget, so limit at the proxy/LB instead.
 	RateLimits struct {
-		// InstallPerMinute: GET /install.sh, /i/{token} and /dl/SHA256SUMS (default 120).
+		// InstallPerMinute: GET /install.sh, /i/{token} and /dl/SHA256SUMS
+		// (default 120).
 		InstallPerMinute int `yaml:"install_per_minute"`
+		// ClientConfigPerMinute: GET /v1/client-config, its own budget
+		// separate from InstallPerMinute (default 120).
+		ClientConfigPerMinute int `yaml:"client_config_per_minute"`
 		// NodeBinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (default 10).
 		NodeBinaryPerMinute int `yaml:"node_binary_per_minute"`
 	} `yaml:"rate_limits"`
+
+	// ExposeHostPattern: whether GET /v1/client-config (public, no token)
+	// serves host_pattern, the list of every hostname/IP/glob the CA may
+	// issue host certificates for (host_allow ∪ policy.hosts). Default true
+	// (nil). false = the field is omitted and clients must be given the
+	// known_hosts pattern some other way, at the price of the zero-config
+	// first run. Turn it off when the host inventory itself is sensitive.
+	ExposeHostPattern *bool `yaml:"expose_host_pattern"`
 
 	// Seed: servers and grants created at startup if missing (dev only).
 	Seed Seed `yaml:"seed"`
@@ -169,6 +188,9 @@ func Load(path string) (*CA, error) {
 	if c.Signer.Type == "" {
 		c.Signer.Type = "local"
 	}
+	if c.Keycloak.ClientID == "" {
+		c.Keycloak.ClientID = DefaultClientID
+	}
 	c.Policy.Defaults()
 	if c.AdminReauthMaxAge == 0 {
 		c.AdminReauthMaxAge = DefaultAdminReauthMaxAge
@@ -204,6 +226,7 @@ func (c *CA) expandEnv() error {
 		{"keycloak.audience", &c.Keycloak.Audience},
 		{"keycloak.admin_portal_client", &c.Keycloak.AdminPortalClient},
 		{"keycloak.admin_elevated_client", &c.Keycloak.AdminElevatedClient},
+		{"keycloak.client_id", &c.Keycloak.ClientID},
 		{"database.dsn", &c.Database.DSN},
 		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
 		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
@@ -250,6 +273,9 @@ func (c *CA) Warnings() []string {
 			w = append(w, "rate_limits: đã tắt giới hạn tần suất của /install.sh hoặc /dl/* — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
 		}
 	}
+	if c.RateLimits.ClientConfigPerMinute < 0 {
+		w = append(w, "rate_limits.client_config_per_minute: đã tắt giới hạn tần suất của /v1/client-config (công khai) — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
+	}
 	return w
 }
 
@@ -284,6 +310,47 @@ func rejectRemovedKeys(b []byte) error {
 
 // adminClientRe: Keycloak clientId shape (same as node clients).
 var adminClientRe = regexp.MustCompile(keycloakadmin.ClientIDPattern)
+
+// DefaultClientID is keycloak.client_id when left empty: the public OIDC
+// client of the CLI / macOS app.
+const DefaultClientID = "sshtrust-client"
+
+// EffectiveClientID is keycloak.client_id, or DefaultClientID when empty
+// (Load fills it in; this also covers a CA built without Load).
+func (c *CA) EffectiveClientID() string {
+	if c.Keycloak.ClientID == "" {
+		return DefaultClientID
+	}
+	return c.Keycloak.ClientID
+}
+
+// HostPatternExposed reports whether /v1/client-config may serve host_pattern
+// (expose_host_pattern, default true).
+func (c *CA) HostPatternExposed() bool {
+	return c.ExposeHostPattern == nil || *c.ExposeHostPattern
+}
+
+// validateClientID checks keycloak.client_id (empty = DefaultClientID): a
+// Keycloak clientId, distinct from the CA audience and from both admin
+// clients, so that a token of the CLI/app client can never pass the admin
+// azp check or be mistaken for the audience.
+func (c *CA) validateClientID() error {
+	k := c.Keycloak
+	id := c.EffectiveClientID()
+	if !adminClientRe.MatchString(id) {
+		return fmt.Errorf("keycloak.client_id %q không hợp lệ: cần khớp %s", id, adminClientRe)
+	}
+	for _, f := range []struct{ name, v string }{
+		{"keycloak.audience", k.Audience},
+		{"keycloak.admin_portal_client", k.AdminPortalClient},
+		{"keycloak.admin_elevated_client", k.AdminElevatedClient},
+	} {
+		if f.v != "" && f.v == id {
+			return fmt.Errorf("keycloak.client_id (%s) không được trùng %s: client đăng nhập của CLI/app là client công khai, token của nó không bao giờ được coi là token admin hay audience của CA", id, f.name)
+		}
+	}
+	return nil
+}
 
 func (c *CA) validateAdminAPI() error {
 	k := c.Keycloak
@@ -402,6 +469,9 @@ func (c *CA) Validate() error {
 	if err := c.validateAdminAPI(); err != nil {
 		return err
 	}
+	if err := c.validateClientID(); err != nil {
+		return err
+	}
 	if d := c.AdminReauthMaxAge; d < MinAdminReauthMaxAge || d > MaxAdminReauthMaxAge {
 		return fmt.Errorf("admin_reauth_max_age phải trong khoảng %s..%s (mặc định %s), nhận %s",
 			MinAdminReauthMaxAge, MaxAdminReauthMaxAge, DefaultAdminReauthMaxAge, d)
@@ -426,6 +496,7 @@ func (c *CA) Validate() error {
 		v    int
 	}{
 		{"rate_limits.install_per_minute", c.RateLimits.InstallPerMinute},
+		{"rate_limits.client_config_per_minute", c.RateLimits.ClientConfigPerMinute},
 		{"rate_limits.node_binary_per_minute", c.RateLimits.NodeBinaryPerMinute},
 	} {
 		if l.v > MaxRateLimitPerMinute {

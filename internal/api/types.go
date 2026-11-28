@@ -381,6 +381,21 @@ type HostAllowEntry struct {
 	AffectedIfRemoved []HostAllowServer `json:"affected_if_removed"`
 }
 
+// ClientConfigResponse is GET /v1/client-config (API 0.11.0): public,
+// unauthenticated, no secrets. It lets a client configured with only the CA
+// URL find the OIDC login parameters and the known_hosts pattern.
+type ClientConfigResponse struct {
+	// Issuer: keycloak.issuer of the CA (OIDC discovery base for login).
+	Issuer string `json:"issuer"`
+	// ClientID: keycloak.client_id, the public PKCE client of the CLI/app.
+	ClientID string `json:"client_id"`
+	// HostPattern: the effective policy.host_allow patterns (config, then
+	// admin, see HostAllowResponse) joined with ",", for the
+	// `@cert-authority <pattern>` line of known_hosts. Omitted when the
+	// effective list is empty (never "*"): the client then decides.
+	HostPattern string `json:"host_pattern,omitempty"`
+}
+
 // HostAllowResponse is GET /v1/admin/host-allow: config patterns first (in
 // config order), then admin patterns sorted by pattern.
 type HostAllowResponse struct {

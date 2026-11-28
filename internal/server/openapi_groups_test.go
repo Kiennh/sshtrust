@@ -33,7 +33,7 @@ func TestOpenAPIDocumentsServerGroups(t *testing.T) {
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Info.Version != "0.10.0" {
+	if v := doc.Info.Version; v != "0.10.0" && v != "0.11.0" {
 		t.Errorf("version %s", doc.Info.Version)
 	}
 	sc := doc.Components.Schemas

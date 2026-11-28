@@ -28,6 +28,10 @@ keycloak:
   admin_portal_client: "sshtrust-admin"
   # admin_api: true
   # admin_elevated_client: "sshtrust-admin-elevated"
+  # client_id: client OIDC công khai (PKCE, không secret) của CLI/app macOS, mặc định "sshtrust-client". CA trả
+  # issuer + client_id + host_pattern (host_allow hiệu lực) công khai ở GET /v1/client-config, nên người dùng chỉ cần
+  # nhập ca_url. Phải khác audience, admin_portal_client và admin_elevated_client.
+  client_id: "sshtrust-client"
 
 database:
   dsn: "${SSHTRUST_DB_DSN}"
@@ -68,8 +72,14 @@ cors_origins: []
 # Khóa theo địa chỉ TCP (không tin X-Forwarded-For): sau proxy/tunnel không giữ IP thật thì mọi
 # client dùng chung một ngân sách — khi đó đặt giới hạn ở Cloudflare/LB.
 # rate_limits:
-#   install_per_minute: 120      # /install.sh, /i/<token> và /dl/SHA256SUMS
+#   install_per_minute: 120      # /install.sh, /i/<token>, /dl/SHA256SUMS
+#   client_config_per_minute: 120  # /v1/client-config (ngân sách riêng, không chung với install)
 #   node_binary_per_minute: 10   # /dl/sshtrust-node-linux-{amd64,arm64}
+# GET /v1/client-config là công khai (không token) và, mặc định, trả host_pattern = MỌI hostname/IP/glob mà CA có
+# thể cấp host cert (host_allow hiệu lực ∪ hostnames của policy.hosts; tên chính xác và IP đều lộ ra) để client chỉ cần
+# ca_url. Danh sách này được cache ≤ 5 giây (đổi host-allow qua admin API hiệu lực ngay ở bản CA nhận lệnh; các bản
+# khác trễ tối đa 5 giây). Quá 1024 ký tự thì CA bỏ trường (log WARN). Inventory máy chủ nhạy cảm thì tắt:
+# expose_host_pattern: false   # mặc định true; false = bỏ host_pattern, client phải tự đặt SSHTRUST_HOST_PATTERN
 # Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
 
 audit:

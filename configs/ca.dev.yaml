@@ -7,6 +7,11 @@ keycloak:
   # ADMIN_API=true (xem .env.example). keycloak.provisioner / keycloak.directory không còn được hỗ trợ.
   issuer: "http://keycloak:8080/realms/evg-dev"   # prod: realm công ty (xem configs/ca.prod.example.yaml)
   audience: "sshtrust-ca"
+  # Client OIDC công khai (PKCE) của CLI/app macOS; trả công khai ở GET /v1/client-config để client chỉ cần nhập
+  # ca_url. Mặc định "sshtrust-client"; phải khác audience và các client admin.
+  client_id: "sshtrust-client"
+# GET /v1/client-config công khai, trả cả host_pattern (host_allow ∪ policy.hosts, kể cả tên/IP chính xác).
+# Muốn bỏ host_pattern: expose_host_pattern: false (mặc định true). Giới hạn riêng: rate_limits.client_config_per_minute.
 
 database:
   dsn: "postgres://sshtrust:sshtrust@postgres:5432/sshtrust?sslmode=disable"

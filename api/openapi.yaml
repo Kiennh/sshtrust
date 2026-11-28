@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.10.0
+  version: 0.11.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -142,6 +142,11 @@ info:
     (và, khi host_allow bật, không có node_client), sửa server giữ nguyên node_client và env (và hostname, nếu server có node_client
     và host_allow bật)) không cần đăng nhập lại. Xóa server cần đăng nhập lại là có chủ đích; việc
     thu hồi cert khi xóa không phụ thuộc quyền Keycloak.
+
+    **Cấu hình client tự động (0.11.0, `GET /v1/client-config`).** Client (CLI, app macOS) chỉ cần nhập URL của CA;
+    issuer OIDC, client_id (khóa cấu hình `keycloak.client_id`, mặc định `sshtrust-client`) và mẫu host cho
+    `@cert-authority` trong known_hosts được đọc từ endpoint công khai này trước khi đăng nhập. Không chứa bí mật;
+    `host_pattern` chỉ lấy từ host_allow HIỆU LỰC, không bao giờ liệt kê hostname chính xác của server.
 
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
     (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal / client nâng quyền cấp (luôn kiểm tra). Token service account (client_credentials, `preferred_username =
@@ -513,6 +518,37 @@ components:
           description: >
             Server có node_client khớp mẫu này mà KHÔNG khớp mẫu hiệu lực nào khác: nếu gỡ mẫu, node của chúng không xin
             được host certificate MỚI (cert đã cấp vẫn hợp lệ tới hết hạn; server không bị đổi). Luôn rỗng với source=config.
+    ClientConfigResponse:
+      type: object
+      description: >
+        Tham số đăng nhập công khai cho client chỉ biết URL của CA (0.11.0). Không có bí mật nào: issuer và client_id
+        của client OIDC công khai (PKCE, không secret) vốn lộ ra ở mọi lần chuyển hướng đăng nhập.
+      required: [issuer, client_id]
+      properties:
+        issuer:
+          type: string
+          description: keycloak.issuer của CA (gốc OIDC discovery, vd https://sso.evgcorp.net/realms/corp).
+        client_id:
+          type: string
+          description: >
+            keycloak.client_id — client OIDC công khai (PKCE) của CLI/app macOS; mặc định "sshtrust-client". Luôn khác
+            keycloak.audience, admin_portal_client và admin_elevated_client, nên token của nó không bao giờ dùng được ở
+            /v1/admin/*.
+        host_pattern:
+          type: string
+          description: >
+            Mọi tên mà CA có thể cấp host certificate: host_allow HIỆU LỰC (mẫu trong cấu hình CA theo thứ tự cấu hình, rồi
+            mẫu admin thêm qua /v1/admin/host-allow xếp theo mẫu) rồi hostnames của policy.hosts (theo thứ tự cấu hình, chữ
+            thường); bỏ trùng không phân biệt hoa thường; nối bằng ",", để ghi vào dòng
+            `@cert-authority <host_pattern> <host CA>` của known_hosts. Có thể chứa hostname/IP CHÍNH XÁC (xem mô tả
+            endpoint về đánh đổi lộ inventory). Mẫu chỉ gồm chữ, số, '.', '-', ':' và glob '*', '?' (mẫu khác bị bỏ, log
+            WARN). Lưu ý: trong known_hosts, '*' của OpenSSH khớp qua cả dấu '.', rộng hơn luật của CA (vẫn an toàn vì host
+            certificate chỉ mang đúng hostname được cấp). KHÔNG có trường này khi: danh sách rỗng (không bao giờ trả "*"),
+            expose_host_pattern: false, hoặc danh sách dài hơn 1024 ký tự (client từ chối quá giới hạn; CA bỏ cả trường chứ
+            không cắt bớt để không phát một phạm vi trông đầy đủ mà thiếu máy, và log WARN — hãy gộp bằng mẫu rộng hơn). Khi
+            thiếu, client tự quyết định (vd hỏi người dùng). Không chứa hostname của server trong registry mà host_allow không
+            phủ.
+          example: "*.prod.evg.internal,*.dev.evg.internal"
     HostAllowResponse:
       type: object
       required: [patterns, admin_patterns, max_admin_patterns]
@@ -1002,8 +1038,9 @@ components:
       description: >
         Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, POST /v1/devices 20/giờ, /v1/hosts/sign 10/phút,
         /v1/admin/directory/users 60/phút, POST+DELETE /v1/admin/host-allow chung 30/phút) hoặc theo IP
-        (IPv6: theo /64; /install.sh, /i/{token} và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
-        bằng rate_limits.install_per_minute và rate_limits.node_binary_per_minute). Giới hạn đếm
+        (IPv6: theo /64; /install.sh, /i/{token} và /dl/SHA256SUMS chung 120/phút, /v1/client-config 120/phút ngân sách riêng,
+        /dl/sshtrust-node-linux-* 10/phút; cấu hình bằng rate_limits.install_per_minute, rate_limits.client_config_per_minute
+        và rate_limits.node_binary_per_minute). Giới hạn đếm
         trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
         IP lấy từ kết nối TCP, không tin X-Forwarded-For: sau proxy TLS/tunnel không giữ IP thật, mọi client
         dùng chung một ngân sách (một client ẩn danh có thể làm người khác nhận 429) — khi đó hãy giới hạn ở
@@ -1017,6 +1054,25 @@ paths:
     get:
       summary: User CA public key (TrustedUserCAKeys)
       responses: { "200": { description: authorized_keys line, content: { text/plain: {} } } }
+  /v1/client-config:
+    get:
+      summary: Cấu hình đăng nhập cho client (issuer, client_id, host_pattern) — công khai
+      description: >
+        Công khai, KHÔNG cần token (client gọi trước khi đăng nhập; header Authorization, nếu có, bị bỏ qua). Không chứa bí
+        mật: issuer = keycloak.issuer, client_id = keycloak.client_id (client công khai PKCE). host_pattern thì KHÔNG vô
+        hại về inventory: nó liệt kê mọi hostname/IP/glob mà CA có thể cấp host certificate (host_allow HIỆU LỰC ∪ hostnames
+        của policy.hosts), và cả hai nơi đều nhận tên chính xác lẫn IP — ai gọi được URL này đều biết tên/IP chính xác của
+        các máy đó. Đó là đánh đổi để client chỉ cần ca_url; đặt expose_host_pattern: false trong cấu hình CA để bỏ trường
+        này. Hostname của server trong registry mà host_allow không phủ không bao giờ được trả. host_pattern được cache
+        tối đa 5 giây trong mỗi bản CA: đổi host-allow qua /v1/admin/host-allow hiệu lực ngay ở bản CA nhận lệnh, ở bản CA
+        khác (hoặc đổi trực tiếp trong DB) trễ tối đa 5 giây. Header Cache-Control no-store, X-Content-Type-Options
+        nosniff. Giới hạn tần suất theo IP, ngân sách RIÊNG của endpoint này (mặc định 120/phút, cấu hình
+        rate_limits.client_config_per_minute; không dùng chung với /install.sh). Lỗi đọc DB ⇒ 500 (không lộ chi tiết).
+      responses:
+        "200": { description: Cấu hình client, content: { application/json: { schema: { $ref: "#/components/schemas/ClientConfigResponse" } } } }
+        "404": { description: CA không được cấu hình issuer/client_id (chỉ xảy ra khi nhúng server không qua cmd/sshtrust-ca) }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { description: Lỗi nội bộ (đọc host_allow từ DB thất bại), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /install.sh:
     get:
       summary: Script cài sshtrust-node (curl -fsSL https://<ca>/install.sh | sudo bash)

@@ -86,10 +86,21 @@ type Server struct {
 	// to a recent auth_time. Empty = auth_time only (allowed only while
 	// keycloak.admin_api is off; config.Validate requires it otherwise).
 	AdminElevatedClient string
-	Log                 *slog.Logger
-	Now                 func() time.Time
+	// OIDCIssuer (keycloak.issuer) and ClientID (keycloak.client_id, the
+	// public PKCE client of the CLI/app): served unauthenticated at
+	// GET /v1/client-config (clientconfig.go). Not secrets.
+	OIDCIssuer string
+	ClientID   string
+	// HideHostPattern omits host_pattern from GET /v1/client-config
+	// (expose_host_pattern: false).
+	HideHostPattern bool
+	Log             *slog.Logger
+	Now             func() time.Time
 
 	lim *limiters
+	// hostPatterns caches the host_pattern of /v1/client-config for a few
+	// seconds (see clientconfig.go).
+	hostPatterns hostPatternCache
 }
 
 func (s *Server) defaults() {
@@ -142,6 +153,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/ca/user.pub", s.userCA)
+	// Public, unauthenticated: login parameters for a client that only knows
+	// the CA URL (no secrets; see clientconfig.go).
+	mux.HandleFunc("GET /v1/client-config", s.clientConfig)
 	mux.HandleFunc("GET /v1/krl", s.krl)
 	// Public, unauthenticated: node bootstrap (no secrets; see NodeInstall).
 	mux.HandleFunc("GET /install.sh", s.installScript)
@@ -1018,7 +1032,13 @@ func clientIP(r *http.Request) string {
 }
 
 func (s *Server) internal(w http.ResponseWriter, err error) {
-	s.Log.Error("internal error", "err", err)
+	if errors.Is(err, ca.ErrVaultTokenRejected) {
+		// VaultIssuer already logs this at ERROR, at most once per minute;
+		// one more ERROR per request would defeat that limit (review V1).
+		s.Log.Debug("internal error", "err", err)
+	} else {
+		s.Log.Error("internal error", "err", err)
+	}
 	writeErr(w, http.StatusInternalServerError, "internal error")
 }
 

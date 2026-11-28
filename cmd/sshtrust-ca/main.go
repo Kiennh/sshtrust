@@ -83,9 +83,13 @@ func main() {
 		AdminGroup: cfg.AdminGroup, AutoApprove: cfg.AutoApprove, CORSOrigins: cfg.CORSOrigins, Log: log,
 		AuditRetention: cfg.AuditRetention(), AdminReauthMaxAge: cfg.AdminReauthMaxAge,
 		AdminPortalClient: cfg.Keycloak.AdminPortalClient, AdminElevatedClient: cfg.Keycloak.AdminElevatedClient,
+		// Served at GET /v1/client-config (public, no secrets).
+		OIDCIssuer: cfg.Keycloak.Issuer, ClientID: cfg.EffectiveClientID(),
+		HideHostPattern: !cfg.HostPatternExposed(),
 		Limits: server.Limits{
-			InstallPerMinute: cfg.RateLimits.InstallPerMinute,
-			BinaryPerMinute:  cfg.RateLimits.NodeBinaryPerMinute,
+			InstallPerMinute:      cfg.RateLimits.InstallPerMinute,
+			ClientConfigPerMinute: cfg.RateLimits.ClientConfigPerMinute,
+			BinaryPerMinute:       cfg.RateLimits.NodeBinaryPerMinute,
 		},
 	}
 	// Returned in SignResponse.host_ca so clients can pin @cert-authority.

@@ -249,6 +249,7 @@ func (s *Server) adminAddHostAllow(w http.ResponseWriter, r *http.Request) {
 			ev = &a
 			return &a, nil
 		})
+	s.hostPatterns.invalidate() // /v1/client-config follows the change at once (this replica)
 	switch {
 	case errors.Is(err, registry.ErrExists):
 		s.hostAllowDeny(w, r, act, pattern, http.StatusConflict, api.ErrCodeHostAllowExists,
@@ -345,6 +346,7 @@ func (s *Server) adminRemoveHostAllow(w http.ResponseWriter, r *http.Request) {
 			ev = &a
 			return &a, nil
 		})
+	s.hostPatterns.invalidate() // /v1/client-config follows the change at once (this replica)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		// Removed concurrently by another administrator.

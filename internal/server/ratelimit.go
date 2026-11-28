@@ -47,8 +47,12 @@ type Limits struct {
 	// proxy/LB (e.g. Cloudflare rate limiting rules) and keep these as a
 	// backstop, or disable them (negative).
 	//
-	// InstallPerMinute: GET /install.sh and /dl/SHA256SUMS (small text).
+	// InstallPerMinute: GET /install.sh, /i/{token} and /dl/SHA256SUMS
+	// (small responses).
 	InstallPerMinute int
+	// ClientConfigPerMinute: GET /v1/client-config. Its own budget, so that
+	// clients polling it cannot starve /install.sh (or the reverse).
+	ClientConfigPerMinute int
 	// BinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (several MB
 	// each); far lower so one IP cannot drain bandwidth.
 	BinaryPerMinute int
@@ -66,6 +70,7 @@ const (
 	defaultNodeFailedPerMinute = 120
 	defaultNodeFailedPerHour   = 2000
 	defaultInstallPerMinute    = 120
+	defaultClientConfigPerMin  = 120
 	defaultBinaryPerMinute     = 10
 
 	// defaultMaxKeys caps the buckets held by one limiter. Authenticated
@@ -97,6 +102,7 @@ func (l *Limits) applyDefaults() {
 	set(&l.NodeFailedPerMinute, defaultNodeFailedPerMinute)
 	set(&l.NodeFailedPerHour, defaultNodeFailedPerHour)
 	set(&l.InstallPerMinute, defaultInstallPerMinute)
+	set(&l.ClientConfigPerMinute, defaultClientConfigPerMin)
 	set(&l.BinaryPerMinute, defaultBinaryPerMinute)
 }
 
@@ -221,9 +227,10 @@ type limiters struct {
 	directory *windowLimiter
 	// hostAllow: POST/DELETE /v1/admin/host-allow, keyed by admin sub.
 	hostAllow *windowLimiter
-	// install: /install.sh + /dl/SHA256SUMS; binary: /dl/sshtrust-node-*.
+	// install: /install.sh, /i/{token}, /dl/SHA256SUMS; binary:
+	// /dl/sshtrust-node-*; clientConfig: /v1/client-config (own budget).
 	// Keyed by ipKey, capped at publicMaxKeys.
-	install, binary *windowLimiter
+	install, binary, clientConfig *windowLimiter
 	// node event budgets: [0] ssh.login, [1] ssh.login_failed
 	nodeMinute, nodeHour [2]*windowLimiter
 }
@@ -250,16 +257,17 @@ func (l *limiters) node(failed bool) nodeBudget {
 
 func newLimiters(l Limits) *limiters {
 	return &limiters{
-		sign:       newWindowLimiter(l.SignPerMinute, time.Minute),
-		enroll:     newWindowLimiter(l.EnrollPerHour, time.Hour),
-		hostSign:   newWindowLimiter(l.HostSignPerMinute, time.Minute),
-		denyAudit:  newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
-		directory:  newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),
-		hostAllow:  newWindowLimiter(l.HostAllowWritePerMinute, time.Minute),
-		install:    newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
-		binary:     newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
-		nodeMinute: [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
-		nodeHour:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
+		sign:         newWindowLimiter(l.SignPerMinute, time.Minute),
+		enroll:       newWindowLimiter(l.EnrollPerHour, time.Hour),
+		hostSign:     newWindowLimiter(l.HostSignPerMinute, time.Minute),
+		denyAudit:    newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
+		directory:    newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),
+		hostAllow:    newWindowLimiter(l.HostAllowWritePerMinute, time.Minute),
+		install:      newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
+		binary:       newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
+		clientConfig: newWindowLimiterCap(l.ClientConfigPerMinute, time.Minute, publicMaxKeys),
+		nodeMinute:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
+		nodeHour:     [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}
 }
 
