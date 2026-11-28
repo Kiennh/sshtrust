@@ -21,11 +21,13 @@ type MemoryStore struct {
 	installs []*InstallSession
 	// deleted: tombstones of deleted devices (memory_delete.go).
 	deleted map[string]DeletedDevice
+	// hostAllow: admin-managed host_allow patterns (memory_hostallow.go).
+	hostAllow map[string]HostAllowEntry
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{devices: map[string]*Device{}, servers: map[string]*Server{}, grants: map[string]*Grant{},
-		deleted: map[string]DeletedDevice{}}
+		deleted: map[string]DeletedDevice{}, hostAllow: map[string]HostAllowEntry{}}
 }
 
 // deviceIDTakenLocked reports why id cannot be used for a new device (nil
@@ -445,7 +447,8 @@ func (m *MemoryStore) DeleteServer(_ context.Context, id string, now time.Time) 
 func (m *MemoryStore) CreateGrant(_ context.Context, g *Grant) error {
 	// Mirror the Postgres CHECK constraints so tests catch bad values.
 	if !ValidSubjectType(g.SubjectType) || g.Subject == "" ||
-		(g.SubjectType == SubjectDevice && !grantIDRe.MatchString(g.Subject)) {
+		(g.SubjectType == SubjectDevice && !grantIDRe.MatchString(g.Subject)) ||
+		(g.SubjectType == SubjectRole && (!ValidRoleName(g.Subject) || ReservedRole(g.Subject))) {
 		return ErrInvalidGrant
 	}
 	m.mu.Lock()
@@ -539,11 +542,11 @@ func (m *MemoryStore) RevokeSerial(_ context.Context, serial uint64) error {
 
 // AccessForRecheck: every MemoryStore method holds m.mu, so the re-check is
 // already serialised with mutations.
-func (m *MemoryStore) AccessForRecheck(ctx context.Context, username string, roles []string, deviceID string, now time.Time, _ []string) ([]Access, error) {
-	return m.AccessFor(ctx, username, roles, deviceID, now)
+func (m *MemoryStore) AccessForRecheck(ctx context.Context, subj AccessSubjects, now time.Time, _ []string) ([]Access, error) {
+	return m.AccessFor(ctx, subj, now)
 }
 
-func (m *MemoryStore) AccessFor(_ context.Context, username string, roles []string, deviceID string, now time.Time) ([]Access, error) {
+func (m *MemoryStore) AccessFor(_ context.Context, subj AccessSubjects, now time.Time) ([]Access, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var gs []*Grant
@@ -551,9 +554,10 @@ func (m *MemoryStore) AccessFor(_ context.Context, username string, roles []stri
 		if !g.ActiveAt(now) {
 			continue
 		}
-		if (g.SubjectType == SubjectUser && username != "" && g.Subject == username) ||
-			(g.SubjectType == SubjectGroup && slices.Contains(roles, g.Subject)) ||
-			(g.SubjectType == SubjectDevice && deviceID != "" && g.Subject == deviceID) {
+		if (g.SubjectType == SubjectUser && subj.Username != "" && g.Subject == subj.Username) ||
+			(g.SubjectType == SubjectGroup && slices.Contains(subj.Groups, g.Subject)) ||
+			(g.SubjectType == SubjectRole && slices.Contains(subj.Roles, g.Subject)) ||
+			(g.SubjectType == SubjectDevice && subj.DeviceID != "" && g.Subject == subj.DeviceID) {
 			gs = append(gs, g)
 		}
 	}

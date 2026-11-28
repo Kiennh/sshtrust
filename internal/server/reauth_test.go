@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -77,9 +78,9 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 }
 
 type state struct {
-	servers, grants, sessions, kcReq, kcClients, rotations int
-	nodeClient, env, hostname, pendingStatus, attestation  string
-	deletableExists                                        bool
+	servers, grants, sessions, kcReq, kcClients, rotations, hostAllow int
+	nodeClient, env, hostname, pendingStatus, attestation             string
+	deletableExists                                                   bool
 }
 
 func (f *reauthFixture) state(t *testing.T) state {
@@ -98,6 +99,8 @@ func (f *reauthFixture) state(t *testing.T) state {
 	}
 	_, err := f.store.GetDevice(context.Background(), f.deletable)
 	st.deletableExists = err == nil
+	ha, _ := f.store.ListHostAllow(context.Background())
+	st.hostAllow = len(ha)
 	return st
 }
 
@@ -124,6 +127,8 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 		{opApproveDevice, "POST", "/v1/admin/devices/" + f.pending + "/approve", nil, http.StatusNoContent},
 		{opAttestDevice, "POST", "/v1/admin/devices/" + f.attestable + "/attest", api.AttestRequest{Note: "đã xem trực tiếp máy"}, http.StatusOK},
 		{opDeleteDevice, "DELETE", "/v1/admin/devices/" + f.deletable, nil, http.StatusNoContent},
+		{opAddHostAllow, "POST", "/v1/admin/host-allow", api.HostAllowRequest{Pattern: "*.new.evg.internal"}, http.StatusCreated},
+		{opRemoveHostAllow, "DELETE", "/v1/admin/host-allow?pattern=" + url.QueryEscape("*.lab.evg.internal"), nil, http.StatusOK},
 		{opChangeServerEnv, "PUT", "/v1/admin/servers/" + f.prov.ID, env, http.StatusOK},
 		{opChangeServerHostname, "PUT", "/v1/admin/servers/" + f.prov.ID, host, http.StatusOK},
 		{opChangeNodeClient, "PUT", "/v1/admin/servers/" + f.prov.ID, upd, http.StatusOK},
@@ -131,10 +136,21 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 	}
 }
 
+// seedRemovableHostAllow stores the admin host_allow pattern that
+// dangerous() removes (opRemoveHostAllow).
+func (f *reauthFixture) seedRemovableHostAllow(t *testing.T) {
+	t.Helper()
+	if err := f.store.AddHostAllow(context.Background(), &registry.HostAllowEntry{Pattern: "*.lab.evg.internal",
+		CreatedBy: "s-admin", CreatedAt: f.now}, 0, testHostAllowAudit); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Every dangerous operation is refused with a stale, future or missing
 // auth_time, before any database write or Keycloak call.
 func TestReauthRequiredForEveryDangerousOp(t *testing.T) {
 	f := newReauthFixture(t)
+	f.seedRemovableHostAllow(t)
 	covered := map[reauthOp]bool{}
 	for _, d := range f.dangerous() {
 		covered[d.op] = true
@@ -224,7 +240,7 @@ func TestReauthNotRequiredForOtherOps(t *testing.T) {
 			NodeClient: f.prov.NodeClient, Description: "sửa mô tả " + tok}
 		f.mustDo(t, http.StatusOK, "PUT", "/v1/admin/servers/"+f.prov.ID, tok, desc)
 		for _, p := range []string{"/v1/admin/servers", "/v1/admin/grants", "/v1/admin/features", "/v1/admin/devices",
-			"/v1/admin/directory/users?q=kien"} {
+			"/v1/admin/directory/users?q=kien", "/v1/admin/host-allow"} {
 			f.mustDo(t, http.StatusOK, "GET", p, tok, nil)
 		}
 		f.mustDo(t, http.StatusNoContent, "POST", "/v1/admin/users/u9/revoke", tok, nil)
@@ -379,6 +395,7 @@ func TestAdminTokenForwardedToKeycloak(t *testing.T) {
 // elevated token with a recent login.
 func TestElevatedAdminClient(t *testing.T) {
 	f := newReauthFixture(t)
+	f.seedRemovableHostAllow(t)
 	f.srv.AdminPortalClient, f.srv.AdminElevatedClient = "sshtrust-admin", "sshtrust-admin-elevated"
 	f.h = f.srv.Handler()
 	toks := f.srv.Tokens.(fakeTokens)
@@ -396,7 +413,7 @@ func TestElevatedAdminClient(t *testing.T) {
 	// M3: a token of another client (the CLI) is refused on every admin
 	// endpoint, with a clear message, before any work.
 	before := f.state(t)
-	for _, p := range []string{"/v1/admin/servers", "/v1/admin/features", "/v1/admin/directory/users?q=kien"} {
+	for _, p := range []string{"/v1/admin/servers", "/v1/admin/features", "/v1/admin/directory/users?q=kien", "/v1/admin/host-allow"} {
 		rec := f.mustDo(t, http.StatusForbidden, "GET", p, "admin-cli", nil)
 		if !strings.Contains(rec.Body.String(), "admin portal") {
 			t.Errorf("%s: %s", p, rec.Body)
@@ -519,6 +536,7 @@ func TestInstallSessionPeriodicCleanup(t *testing.T) {
 // carry it.
 func TestPortalTokenWithManageClientsRefused(t *testing.T) {
 	f := newReauthFixture(t)
+	f.seedRemovableHostAllow(t)
 	f.srv.AdminPortalClient, f.srv.AdminElevatedClient = "sshtrust-admin", "sshtrust-admin-elevated"
 	f.h = f.srv.Handler()
 	toks := f.srv.Tokens.(fakeTokens)

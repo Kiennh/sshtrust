@@ -71,6 +71,10 @@ audit:
   retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
 
 policy:
+  # Grant (qua /v1/admin/grants) có subject_type user | group | role | device.
+  # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles,
+  # client của người dùng cần client scope "roles" và scope mapping role đó khi fullScopeAllowed=false).
+  # Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
   group_prefix: "/ssh/"
   default_ttl: 8h
   sensitive: ["root", "prod-*"]
@@ -105,7 +109,13 @@ policy:
   # hostname được phép; mỗi server tạo trong admin portal có node_client riêng, và node của
   # server đó xin được host certificate cho ĐÚNG MỘT tên: hostname của server (không thêm tên
   # khác). Thêm/sửa/xóa server, đổi hostname hay node_client có hiệu lực ngay với việc CẤP MỚI,
-  # KHÔNG cần sửa file này hay khởi động lại CA. Chỉ đổi host_allow mới cần khởi động lại CA.
+  # KHÔNG cần sửa file này hay khởi động lại CA.
+  # host_allow ở đây là SÀN CỐ ĐỊNH (nguồn "config", admin portal không gỡ được; đổi thì sửa file này rồi khởi
+  # động lại CA). Từ 0.8.0 admin thêm/gỡ mẫu BỔ SUNG ở mục host_allow của admin portal (/v1/admin/host-allow,
+  # tối đa 200 mẫu, cùng quy tắc kiểm tra như dưới đây, cần đăng nhập lại/token nâng quyền, có audit
+  # host_allow.add/host_allow.remove): có hiệu lực ngay trên mọi bản CA, KHÔNG cần khởi động lại. Danh sách hiệu
+  # lực = mẫu ở đây ∪ mẫu admin. Gỡ mẫu chỉ ngăn cấp mới (cert đã cấp vẫn hợp lệ tới hết host_ttl). Mẫu admin
+  # thêm mở rộng phạm vi hostname mà node được cấp cert: giữ sàn ở đây hẹp và rà audit host_allow.add.
   # Cert ĐÃ cấp vẫn hợp lệ tới hết host_ttl (xem trên); lần ra bằng audit host_cert.issue
   # (serial, server, node_client, hostnames, host_key).
   #   - Một node bị chiếm (root đọc được client secret) chỉ xin được cert cho hostname của
@@ -126,7 +136,7 @@ policy:
   #     vượt dấu '.', cần ít nhất 2 nhãn cố định); CA ghi WARN với glob chỉ 2 nhãn cố định.
   #     Thu hẹp tối đa: proof-of-possession KHÔNG chứng minh node sở hữu hostname, host_allow
   #     là giới hạn cuối cùng nếu hostname của server bị đặt sai.
-  # Rỗng = tắt mô hình này (chỉ còn hosts tĩnh bên dưới).
+  # Rỗng (và không có mẫu admin nào) = tắt mô hình này (chỉ còn hosts tĩnh bên dưới).
   host_allow: ["*.prod.evg.internal"]
   #
   # hosts: mục tĩnh theo từng client (mô hình cũ, vẫn hoạt động song song; yêu cầu thỏa một
@@ -145,7 +155,7 @@ policy:
   #           Khi đặt, token phải có đúng sub này; thiếu thì CA ghi log WARN.
   # hostnames = hostname/IP chính xác; glob '*' không vượt qua dấu '.', cần ít
   #           nhất 2 nhãn cố định.
-  # host_allow và hosts cùng rỗng = không node nào được cấp host certificate.
+  # host_allow hiệu lực (file này ∪ mẫu admin) và hosts cùng rỗng = không node nào được cấp host certificate.
   #
   # Cấu hình client node trong Keycloak: Client authentication = On,
   # Service accounts roles = On, TẮT Standard flow và Direct access grants

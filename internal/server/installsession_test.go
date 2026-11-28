@@ -329,14 +329,21 @@ func TestInstallSessionDisabled(t *testing.T) {
 
 // A current secret that cannot be embedded is refused at creation: no
 // session is stored, nothing leaks, the secret is not changed.
-func TestInstallSessionUnsafeSecret502(t *testing.T) {
-	for name, bad := range map[string]string{
-		"at":     "abcdefgh@@SERVER@@ijkl",
-		"quote":  `abcdefghij"klmnopq`,
-		"dollar": "abcdefghij$(reboot)x",
-		"short":  "abc123",
-		"space":  "abcdefghij klmnopq",
+// 409 (not 502): retrying cannot help, the admin must rotate the secret.
+func TestInstallSessionUnsafeSecret409(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bad  string
+		want int
+	}{
+		"at":     {"abcdefgh@@SERVER@@ijkl", http.StatusConflict},
+		"quote":  {`abcdefghij"klmnopq`, http.StatusConflict},
+		"dollar": {"abcdefghij$(reboot)x", http.StatusConflict},
+		"short":  {"abc123", http.StatusConflict},
+		// keycloakadmin already rejects a non-printable/space secret as an
+		// invalid Keycloak response: read-failure branch, still 502.
+		"space": {"abcdefghij klmnopq", http.StatusBadGateway},
 	} {
+		bad := tc.bad
 		t.Run(name, func(t *testing.T) {
 			f := newSessFixture(t)
 			sv := f.provisioned(t, "db1")
@@ -345,9 +352,10 @@ func TestInstallSessionUnsafeSecret502(t *testing.T) {
 					c.Secret = bad
 				}
 			})
-			rec := f.mustDo(t, http.StatusBadGateway, "POST", sessPath(sv.ID), "admin", nil)
+			rec := f.mustDo(t, tc.want, "POST", sessPath(sv.ID), "admin", nil)
 			if strings.Contains(rec.Body.String(), bad) || strings.Contains(rec.Body.String(), "install_url") ||
-				!strings.Contains(rec.Body.String(), "phiên cài chưa được tạo") || f.kc.RotateCalls != 0 {
+				!strings.Contains(rec.Body.String(), "phiên cài chưa được tạo") || f.kc.RotateCalls != 0 ||
+				(tc.want == http.StatusConflict && !strings.Contains(rec.Body.String(), "rotate-secret")) {
 				t.Fatalf("body %s", rec.Body)
 			}
 			if n := len(f.store.InstallSessions()); n != 0 {

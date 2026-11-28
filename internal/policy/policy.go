@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -135,6 +136,24 @@ func (c *Config) Validate() error {
 type Decision struct {
 	Principals []string
 	TTL        time.Duration
+	// Sources explains Principals for the audit trail, one entry per
+	// principal in the same order. Not part of the authorisation decision.
+	Sources []PrincipalSource
+}
+
+// PrincipalSource is where one certificate principal comes from.
+type PrincipalSource struct {
+	Principal string
+	// Via is the winning source: a ServerAccess.Via for grant principals,
+	// "legacy:group:<group>" or "legacy:claim" (ssh_principals) for legacy
+	// principals.
+	Via string
+	// Subjects are every source that matched, deduplicated and sorted:
+	// "user", "device", "group:<group>", "role:<realm role>" (groups under
+	// GroupPrefix and filtered realm roles only), or "legacy:claim".
+	Subjects []string
+	// GrantIDs of the grants giving this principal, sorted (none for legacy).
+	GrantIDs []string
 }
 
 var (
@@ -157,6 +176,7 @@ type candidate struct {
 	sensitive bool
 	hwOnly    bool       // refused to software-key devices
 	expiresAt *time.Time // grant expiry; nil = none
+	src       PrincipalSource
 }
 
 // DecideAccess applies the policy. Allowed principals are the legacy
@@ -185,12 +205,15 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	d = c.effectiveDevice(d)
 
 	var cands []candidate
+	groups := c.Roles(id)
 	for _, p := range c.principalsFor(id) {
-		cands = append(cands, candidate{principal: p, sensitive: matches(p, c.Sensitive), hwOnly: matches(p, c.SoftwareKeyDenied)})
+		cands = append(cands, candidate{principal: p, sensitive: matches(p, c.Sensitive), hwOnly: matches(p, c.SoftwareKeyDenied),
+			src: legacySource(p, groups, id.SSHPrincipals)})
 	}
 	// d is id's active device here (checked above).
 	for _, a := range c.ServerAccessOn(id, d, grants, now) {
-		cands = append(cands, candidate{principal: a.Principal, sensitive: a.Sensitive, hwOnly: a.HardwareKeyRequired, expiresAt: a.ExpiresAt})
+		cands = append(cands, candidate{principal: a.Principal, sensitive: a.Sensitive, hwOnly: a.HardwareKeyRequired, expiresAt: a.ExpiresAt,
+			src: PrincipalSource{Principal: a.Principal, Via: a.Via, Subjects: slices.Clone(a.Subjects), GrantIDs: slices.Clone(a.GrantIDs)}})
 	}
 
 	software := !HardwareBacked(d)
@@ -214,9 +237,11 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 
 	ttl := c.DefaultTTL
 	principals := make([]string, 0, len(granted))
+	sources := make([]PrincipalSource, 0, len(granted))
 	sensitive := false
 	for _, cd := range granted {
 		principals = append(principals, cd.principal)
+		sources = append(sources, cd.src)
 		sensitive = sensitive || cd.sensitive
 		if cd.expiresAt != nil {
 			ttl = minDur(ttl, cd.expiresAt.Sub(now))
@@ -236,7 +261,24 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	if ttl <= 0 {
 		return nil, ErrNoPrincipals
 	}
-	return &Decision{Principals: principals, TTL: ttl}, nil
+	return &Decision{Principals: principals, TTL: ttl, Sources: sources}, nil
+}
+
+// legacySource explains legacy principal p: a group under GroupPrefix wins
+// over the ssh_principals claim when both give it.
+func legacySource(p string, groups, claim []string) PrincipalSource {
+	src := PrincipalSource{Principal: p}
+	if slices.Contains(groups, p) {
+		src.Via = "legacy:group:" + p
+		src.Subjects = append(src.Subjects, "group:"+p)
+	}
+	if slices.Contains(claim, p) {
+		if src.Via == "" {
+			src.Via = "legacy:claim"
+		}
+		src.Subjects = append(src.Subjects, "legacy:claim")
+	}
+	return src
 }
 
 // principalsFor returns legacy principals: groups directly under GroupPrefix

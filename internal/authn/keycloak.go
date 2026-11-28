@@ -2,8 +2,11 @@
 package authn
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,6 +36,21 @@ type Identity struct {
 	// ResourceAccess: Keycloak client roles in the token
 	// (resource_access.<client>.roles), e.g. realm-management/manage-clients.
 	ResourceAccess map[string]ClientRoles `json:"resource_access,omitempty"`
+	// RealmAccess: Keycloak realm roles in the token (realm_access.roles;
+	// "User Realm Role" mapper). Effective roles, composites expanded. Used
+	// for role grants (policy.Config.GrantRoles filters them). Not decoded
+	// with the other claims: Verify parses it separately (parseRealmRoles)
+	// so a malformed realm_access never rejects the whole token.
+	RealmAccess ClientRoles `json:"-"`
+}
+
+// RealmRoles returns the realm roles of the token (realm_access.roles), as
+// sent by Keycloak, unfiltered.
+func (id *Identity) RealmRoles() []string {
+	if id == nil {
+		return nil
+	}
+	return id.RealmAccess.Roles
 }
 
 // ClientRoles is one entry of resource_access.
@@ -51,7 +69,18 @@ func (id *Identity) HasClientRole(client, role string) bool {
 
 // Verifier validates bearer tokens issued by the company Keycloak realm.
 type Verifier struct {
-	v *oidc.IDTokenVerifier
+	v   *oidc.IDTokenVerifier
+	log *slog.Logger
+}
+
+// SetLogger sets the logger for token warnings (default slog.Default()).
+func (v *Verifier) SetLogger(l *slog.Logger) { v.log = l }
+
+func (v *Verifier) logger() *slog.Logger {
+	if v.log != nil {
+		return v.log
+	}
+	return slog.Default()
 }
 
 // NewVerifier discovers the realm (issuer = https://sso.evg.../realms/<realm>)
@@ -77,7 +106,53 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 	if id.Subject == "" || id.PreferredUsername == "" {
 		return nil, errors.New("token missing sub or preferred_username")
 	}
+	var ra struct {
+		RealmAccess json.RawMessage `json:"realm_access"`
+	}
+	// Cannot fail on a payload the decode above accepted; on error ra stays
+	// empty = no realm roles.
+	_ = tok.Claims(&ra)
+	roles, problem := parseRealmRoles(ra.RealmAccess)
+	if problem != "" {
+		v.logger().Warn("token realm_access malformed; treating as no realm roles",
+			"sub", id.Subject, "azp", id.AuthorizedParty, "problem", problem)
+	}
+	id.RealmAccess.Roles = roles
 	return &id, nil
+}
+
+// parseRealmRoles decodes the realm_access claim. Absent or null
+// realm_access, or absent/null roles = no roles, no problem. Anything else
+// that is not {"roles": [<string>...]} returns no roles and a short problem
+// description (for the log; never token content). Fail closed: one
+// non-string element drops the whole list, since a token that malformed
+// gives no basis to trust any part of it.
+func parseRealmRoles(raw json.RawMessage) ([]string, string) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, ""
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, "realm_access is not an object"
+	}
+	rr, ok := obj["roles"]
+	if !ok || bytes.Equal(bytes.TrimSpace(rr), []byte("null")) {
+		return nil, ""
+	}
+	var elems []json.RawMessage
+	if err := json.Unmarshal(rr, &elems); err != nil {
+		return nil, "realm_access.roles is not an array"
+	}
+	roles := make([]string, 0, len(elems))
+	for _, e := range elems {
+		var r string
+		// null unmarshals into a string without error: reject it explicitly.
+		if bytes.Equal(bytes.TrimSpace(e), []byte("null")) || json.Unmarshal(e, &r) != nil {
+			return nil, "realm_access.roles has a non-string element"
+		}
+		roles = append(roles, r)
+	}
+	return roles, ""
 }
 
 // BearerToken extracts the token from an Authorization header.

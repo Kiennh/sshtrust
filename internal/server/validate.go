@@ -23,8 +23,9 @@ var (
 	nodeClientRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	// Keycloak lowercases usernames; e-mail style usernames are common.
 	usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._@+-]{0,127}$`)
-	// Role = Keycloak group name directly under policy.group_prefix.
-	roleRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	// Group grant subject = Keycloak group name directly under
+	// policy.group_prefix.
+	groupRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
 const (
@@ -131,15 +132,22 @@ func validateGrantRequest(req *api.GrantRequest, now time.Time) error {
 			return bad("subject (username) không hợp lệ: cần khớp %s", usernameRe)
 		}
 	case api.SubjectGroup:
-		if !roleRe.MatchString(req.Subject) {
-			return bad("subject (role) không hợp lệ: chỉ ghi tên nhóm ngay dưới group_prefix, cần khớp %s", roleRe)
+		if !groupRe.MatchString(req.Subject) {
+			return bad("subject (group) không hợp lệ: chỉ ghi tên nhóm ngay dưới group_prefix, cần khớp %s", groupRe)
+		}
+	case api.SubjectRole:
+		if !registry.ValidRoleName(req.Subject) {
+			return bad("subject (role) không hợp lệ: ghi tên realm role Keycloak (không có tiền tố, không dấu ':' hay '/'), cần khớp %s", registry.RoleNamePattern)
+		}
+		if registry.ReservedRole(req.Subject) {
+			return bad("subject (role) %q không được cấp quyền: Keycloak gán role này cho mọi người dùng (offline_access, uma_authorization, default-roles-*), cấp cho nó tương đương cấp cho cả realm", req.Subject)
 		}
 	case api.SubjectDevice:
 		if !idRe.MatchString(req.Subject) {
 			return bad("subject (ID thiết bị) không hợp lệ: cần đúng 32 ký tự hex thường")
 		}
 	default:
-		return bad("subject_type phải là user | group | device")
+		return bad("subject_type phải là user | group | role | device")
 	}
 	if req.ExpiresAt != nil {
 		if !req.ExpiresAt.After(now) {

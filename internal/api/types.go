@@ -155,6 +155,11 @@ const (
 const (
 	SubjectUser  = "user"
 	SubjectGroup = "group"
+	// SubjectRole: Subject = Keycloak realm role name (access token claim
+	// realm_access.roles), no ':' (reserved for "<client>:<role>"). Same
+	// rules as group grants; roles Keycloak gives every user
+	// (offline_access, uma_authorization, default-roles-*) are refused.
+	SubjectRole = "role"
 	// SubjectDevice: Subject = device ID (DeviceResponse.ID). The principal
 	// goes only into certificates signed for that very device (proof of
 	// possession of its key) while it is active and owned by the caller;
@@ -180,9 +185,10 @@ type MyAccount struct {
 	Account   string `json:"account"`
 	Principal string `json:"principal"` // "<server>:<account>"
 	// Via is the grant source: "user" (granted to the caller by username),
-	// "device" (granted to the device given as ?device_id=), or
-	// "group:<role>". With several grants, "user" wins, then "device", then
-	// the first role in lexical order.
+	// "device" (granted to the device given as ?device_id=), "group:<group>"
+	// or "role:<realm role>". With several grants, "user" wins, then
+	// "device", then the first "group:…" in lexical order, then the first
+	// "role:…".
 	Via string `json:"via"`
 	// ExpiresAt is the latest expiry over all matching grants; absent = no expiry.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -283,12 +289,80 @@ type FeaturesResponse struct {
 	// attestations count). false: POST answers 403 and admin attestations
 	// are ignored by policy; DELETE still works.
 	AdminAttestation bool `json:"admin_attestation"`
-	// HostAllow: policy.host_allow, the hostname patterns within which the
-	// node of a server (node_client) may obtain a host certificate for that
-	// server's hostname (POST /v1/hosts/sign). Empty = that path is off.
-	// While non-empty, POST/PUT /v1/admin/servers refuse (400) a server with
-	// a node_client whose hostname is outside it.
+	// HostAllow: the EFFECTIVE policy.host_allow (0.8.0: the CA config's
+	// patterns, then those added through /v1/admin/host-allow), the hostname
+	// patterns within which the node of a server (node_client) may obtain a
+	// host certificate for that server's hostname (POST /v1/hosts/sign).
+	// Empty = that path is off. While non-empty, POST/PUT /v1/admin/servers
+	// refuse (400) a server with a node_client whose hostname is outside it.
 	HostAllow []string `json:"host_allow"`
+}
+
+// ---- admin: host_allow (0.8.0) ----
+
+// HostAllowMaxAdminPatterns caps the patterns administrators may add through
+// POST /v1/admin/host-allow (the CA config's patterns do not count).
+const HostAllowMaxAdminPatterns = 200
+
+// Sources of a host_allow pattern (HostAllowEntry.Source).
+const (
+	HostAllowSourceConfig = "config" // policy.host_allow of the CA config: read-only here
+	HostAllowSourceAdmin  = "admin"  // added through POST /v1/admin/host-allow
+)
+
+// HostAllowRequest is the body of POST /v1/admin/host-allow. The CA
+// lowercases the pattern and strips spaces and a trailing dot.
+type HostAllowRequest struct {
+	Pattern string `json:"pattern"`
+}
+
+// HostAllowServer is a server with a node_client, as listed by the
+// host_allow endpoints.
+type HostAllowServer struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Hostname string `json:"hostname"`
+}
+
+// HostAllowEntry is one pattern of the effective host_allow list.
+type HostAllowEntry struct {
+	Pattern string `json:"pattern"`
+	Source  string `json:"source"` // HostAllowSource*
+	// CreatedBy / CreatedByUsername / CreatedAt: source admin only (Keycloak
+	// sub and preferred_username of the administrator who added it).
+	CreatedBy         string     `json:"created_by,omitempty"`
+	CreatedByUsername string     `json:"created_by_username,omitempty"`
+	CreatedAt         *time.Time `json:"created_at,omitempty"`
+	// Warning: permitted but broad pattern (a glob with fewer than three
+	// literal labels); Vietnamese, for display.
+	Warning string `json:"warning,omitempty"`
+	// Servers: number of servers with a node_client whose hostname matches
+	// this pattern.
+	Servers int `json:"servers"`
+	// AffectedIfRemoved: those servers that match no other pattern of the
+	// effective list, i.e. whose node could no longer obtain NEW host
+	// certificates if this pattern were removed (always empty for source
+	// config, which cannot be removed here).
+	AffectedIfRemoved []HostAllowServer `json:"affected_if_removed"`
+}
+
+// HostAllowResponse is GET /v1/admin/host-allow: config patterns first (in
+// config order), then admin patterns sorted by pattern.
+type HostAllowResponse struct {
+	Patterns []HostAllowEntry `json:"patterns"`
+	// AdminPatterns / MaxAdminPatterns: admin patterns stored and the cap
+	// (HostAllowMaxAdminPatterns).
+	AdminPatterns    int `json:"admin_patterns"`
+	MaxAdminPatterns int `json:"max_admin_patterns"`
+}
+
+// HostAllowDeleteResponse is the 200 body of DELETE /v1/admin/host-allow.
+// AffectedServers: servers with a node_client whose hostname no longer
+// matches the effective list: their nodes cannot obtain NEW host
+// certificates; certificates already issued stay valid until they expire.
+type HostAllowDeleteResponse struct {
+	Pattern         string            `json:"pattern"`
+	AffectedServers []HostAllowServer `json:"affected_servers"`
 }
 
 // NodeClientSecretResponse is the 200 body of
@@ -357,8 +431,8 @@ type ServerUpdateResponse struct {
 type GrantRequest struct {
 	ServerID    string     `json:"server_id"`
 	Account     string     `json:"account"`
-	SubjectType string     `json:"subject_type"` // "user" | "group" | "device"
-	Subject     string     `json:"subject"`      // preferred_username, role (group under policy.group_prefix), or device ID
+	SubjectType string     `json:"subject_type"` // "user" | "group" | "role" | "device"
+	Subject     string     `json:"subject"`      // preferred_username, group name (under policy.group_prefix), realm role, or device ID
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Reason      string     `json:"reason,omitempty"`
 }
@@ -425,9 +499,10 @@ type UserSummary struct {
 
 // UserAccessResponse is GET /v1/admin/users/{username}/access. Grants lists
 // grants to the username itself and grants to devices enrolled under that
-// username (via "device"): group membership lives in Keycloak and is
-// unknown to the CA until the user presents a token. LiveCerts shows what
-// the user can actually use right now (including group-derived principals).
+// username (via "device"): group and realm role membership lives in
+// Keycloak and is unknown to the CA until the user presents a token.
+// LiveCerts shows what the user can actually use right now (including
+// group- and role-derived principals).
 type UserAccessResponse struct {
 	Username  string       `json:"username"`
 	Subs      []string     `json:"subs"`
@@ -527,6 +602,13 @@ const (
 	// (POST /v1/admin/servers/{id}/node-client/rotate-secret). Never carries
 	// the secret.
 	ActionNodeClientRotateSecret = "node_client.rotate_secret"
+	// ActionHostAllowAdd / ActionHostAllowRemove: an administrator added or
+	// removed a host_allow pattern (/v1/admin/host-allow, 0.8.0; target_type
+	// host_allow, target_id = pattern). Successful events are stored in the
+	// change's own transaction; denials are recorded too (result denied,
+	// detail.reason).
+	ActionHostAllowAdd    = "host_allow.add"
+	ActionHostAllowRemove = "host_allow.remove"
 )
 
 // Audit limits.
@@ -634,7 +716,11 @@ const (
 	// POST /v1/admin/servers/{id}/node-client/rotate-secret;
 	// POST /v1/admin/devices/{id}/approve; PUT /v1/admin/servers/{id}
 	// changing env; POST /v1/admin/devices/{id}/attest;
-	// DELETE /v1/admin/devices/{id}. With keycloak.admin_elevated_client set they also need
+	// DELETE /v1/admin/devices/{id}; POST and DELETE /v1/admin/host-allow;
+	// and, while the effective host_allow is non-empty, POST
+	// /v1/admin/servers attaching an existing node_client and PUT
+	// /v1/admin/servers/{id} moving the hostname of a server with a node.
+	// With keycloak.admin_elevated_client set they also need
 	// a token of that client (Elevated = true when that is what is missing).
 	ErrCodeReauthRequired = "reauth_required"
 	// ErrCodeAuthTimeMissing (HTTP 403): the admin's token has no auth_time
@@ -685,6 +771,16 @@ const (
 	// device an administrator deleted; the key is retired for good and the
 	// owner must enroll with a new key.
 	ErrCodeDeviceDeleted = "device_deleted"
+	// Refusals of /v1/admin/host-allow (0.8.0); nothing changed.
+	// ErrCodeHostAllowExists (HTTP 409): POST of a pattern already in the
+	// effective list (added by an administrator, or in the CA config).
+	ErrCodeHostAllowExists = "host_allow_exists"
+	// ErrCodeHostAllowLimit (HTTP 409): POST while HostAllowMaxAdminPatterns
+	// admin patterns exist.
+	ErrCodeHostAllowLimit = "host_allow_limit"
+	// ErrCodeConfigManaged (HTTP 409): DELETE of a pattern of the CA config
+	// (policy.host_allow in YAML); only the config file can remove it.
+	ErrCodeConfigManaged = "config_managed"
 )
 
 // MaxClockSkew bounds how old a proof timestamp may be.

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.7.0
+  version: 0.9.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -11,14 +11,24 @@ info:
     `<server.name>:<account>` (tên server `^[a-z0-9][a-z0-9.-]{0,62}$`, account `^[a-z_][a-z0-9_-]{0,31}$`,
     nên dấu `:` không mơ hồ). Chứng chỉ của user = principal cũ từ nhóm Keycloak `<group_prefix><role>`
     (giữ tương thích; tên chứa `:` bị bỏ) ∪ `<server>:<account>` của mọi grant còn hiệu lực khớp
-    **chính xác** username (`subject_type=user`) hoặc role (`subject_type=group`), hoặc (0.4.0) ID của **chính thiết bị
+    **chính xác** username (`subject_type=user`), tên nhóm (`subject_type=group`), (0.9.0) realm role Keycloak
+    (`subject_type=role`, xem bên dưới), hoặc (0.4.0) ID của **chính thiết bị
     đang xin cert** (`subject_type=device`, xem bên dưới). sshtrust-node ghi
     `<server>:<account>` vào AuthorizedPrincipalsFile của `<account>` (lấy từ `GET /v1/node/principals`).
+
+    **Grant role (0.9.0, docs/keys.md mục 7).** `subject_type=role`, `subject` = tên realm role Keycloak
+    (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, không dấu `:` — để dành cho client role `<client>:<role>` sau này). Grant
+    khớp khi access token mang đúng role đó trong claim `realm_access.roles` (client của người dùng cần client scope
+    `roles`; client `fullScopeAllowed=false` chỉ đưa vào token các role đã scope-mapping). Cùng luật với grant group:
+    nhạy cảm ⇒ step-up MFA và TTL ngắn, prod/`software_key_denied` không cấp cho khóa phần mềm, TTL không vượt
+    expires_at; realm role KHÔNG bao giờ thành principal cũ. Role Keycloak gán cho mọi người dùng bị từ chối (400, không
+    phân biệt hoa thường): `offline_access`, `uma_authorization`, `default-roles-*`; CA cũng bỏ qua chúng trong token.
+    Không tra Keycloak khi tạo. Client role (`resource_access`) chưa dùng để cấp quyền SSH.
 
     **Grant thiết bị (0.4.0).** `subject_type=device`, `subject` = ID thiết bị (`DeviceResponse.id`, 32 ký tự hex thường).
     Principal của grant này chỉ vào chứng chỉ khi `POST /v1/ssh/sign` được gọi cho đúng thiết bị đó (device_id đã chứng
     minh bằng proof-of-possession khóa thiết bị), thiết bị thuộc chính người gọi (owner_sub = sub của token) và đang
-    `active`; KHÔNG cấp cho thiết bị khác của cùng người dùng. Cộng (hợp) với grant user/group như cũ. Quy tắc nhạy cảm
+    `active`; KHÔNG cấp cho thiết bị khác của cùng người dùng. Cộng (hợp) với grant user/group/role như cũ. Quy tắc nhạy cảm
     (prod/root ⇒ step-up MFA và TTL ngắn; prod không cấp cho khóa phần mềm) và giới hạn TTL theo expires_at giữ nguyên.
     Tạo grant thiết bị: thiết bị phải tồn tại (400 `code: device_not_found`) và chưa bị thu hồi (409
     `code: device_revoked`); thiết bị `pending` được phép (có hiệu lực sau khi duyệt). Không tra Keycloak. Thiết bị bị
@@ -50,7 +60,7 @@ info:
 
     **Thu hồi.** Xóa grant / xóa server / bớt account khỏi server ⇒ CA đưa serial của mọi cert còn hạn
     mang principal bị ảnh hưởng vào KRL (`GET /v1/krl`); grant user chỉ ảnh hưởng cert của user đó,
-    grant device chỉ ảnh hưởng cert cấp cho thiết bị đó, grant group ảnh hưởng mọi user. User xin cert mới sẽ có ít principal hơn.
+    grant device chỉ ảnh hưởng cert cấp cho thiết bị đó, grant group và grant role ảnh hưởng mọi user. User xin cert mới sẽ có ít principal hơn.
 
     **Lỗi.** Mọi lỗi trả `{"error": "<thông điệp>"}` (kèm `code` máy đọc được khi có, xem schema Error);
     thông điệp của endpoint mới bằng tiếng Việt.
@@ -83,14 +93,23 @@ info:
     Token thường của portal (chỉ view-users) dùng cho mọi thao tác KHÔNG nguy hiểm, kể cả tra cứu thư mục người dùng;
     quyền `manage-clients` chỉ nằm trong token ngắn hạn của client nâng quyền, lấy qua đăng nhập lại.
 
-    **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0, 0.6.0, 0.7.0).** Các thao tác sau cần claim `auth_time` của token
+    **host_allow do admin quản trị (0.8.0, `/v1/admin/host-allow`).** Danh sách host_allow HIỆU LỰC = mẫu
+    `policy.host_allow` trong file cấu hình CA (nguồn `config`, chỉ đọc, là sàn cố định — admin portal không gỡ được)
+    HỢP mẫu admin thêm qua API (nguồn `admin`, lưu trong DB). CA đọc danh sách này ở MỖI request (ký host cert,
+    tạo/sửa server, features), nên thêm/gỡ mẫu có hiệu lực ngay trên mọi bản CA, không cần khởi động lại. Hiệu lực rỗng
+    ⇒ nhánh registry tắt (fail-closed). Gỡ mẫu CHỈ NGĂN CẤP MỚI: không đổi server nào, host certificate đã cấp vẫn hợp
+    lệ tới hết hạn (host cert không thu hồi được). `features.host_allow` trả danh sách hiệu lực. Thêm và gỡ mẫu là thao
+    tác nguy hiểm (đăng nhập lại) và được ghi audit trong cùng giao dịch với thay đổi.
+
+    **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0, 0.6.0, 0.7.0, 0.8.0).** Các thao tác sau cần claim `auth_time` của token
     admin không cũ hơn `admin_reauth_max_age` (features.reauth_max_age_seconds, mặc định 300 giây) và, khi đặt
     `admin_elevated_client`, token phải có `azp` = client nâng quyền; kiểm tra TRƯỚC mọi thay đổi và mọi lời gọi Keycloak:
     (1) POST /v1/admin/servers với provision_node_client=true; (2) PUT /v1/admin/servers/{id} khi node_client đổi;
     (3) PUT /v1/admin/servers/{id} khi env đổi; (4) DELETE /v1/admin/servers/{id};
     (5) POST /v1/admin/servers/{id}/install-sessions; (6) POST /v1/admin/servers/{id}/node-client/rotate-secret;
     (7) POST /v1/admin/grants; (8) POST /v1/admin/devices/{id}/approve; (9) POST /v1/admin/devices/{id}/attest;
-    (10) DELETE /v1/admin/devices/{id}; khi `policy.host_allow` bật (features.host_allow khác rỗng, 0.7.0):
+    (10) DELETE /v1/admin/devices/{id}; (13) POST /v1/admin/host-allow; (14) DELETE /v1/admin/host-allow (0.8.0);
+    khi host_allow HIỆU LỰC khác rỗng (features.host_allow khác rỗng, 0.7.0; từ 0.8.0 gồm cả mẫu admin thêm):
     (11) POST /v1/admin/servers có node_client mà KHÔNG provision (gắn client có sẵn); (12) PUT /v1/admin/servers/{id}
     khi hostname đổi và server có node_client — vì khi đó node_client xin được host certificate cho hostname của server.
     Sai client (token portal thường), quá hạn, hoặc auth_time ở tương lai quá 30 giây ⇒ 401 `code: reauth_required`,
@@ -134,7 +153,7 @@ components:
           type: string
           enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked,
                  admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested, not_admin_attested,
-                 self_delete, device_deleted]
+                 self_delete, device_deleted, host_allow_exists, host_allow_limit, config_managed]
           description: >
             Lý do máy đọc được (chỉ có ở một số lỗi). reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
             auth_time_missing (403): token admin không có claim auth_time — sửa cấu hình Keycloak (client scope "basic").
@@ -148,7 +167,9 @@ components:
             software_key (409, thiết bị khai key_protection software), platform_attested (409, đã có attestation thật),
             not_admin_attested (409, DELETE khi không có xác nhận thủ công). Xoá thiết bị (0.6.0): self_delete (403,
             DELETE /v1/admin/devices/{id} trên thiết bị của chính admin), device_deleted (409, POST /v1/devices bằng khóa
-            của thiết bị đã bị admin xoá — khóa bị loại vĩnh viễn, phải tạo khóa mới).
+            của thiết bị đã bị admin xoá — khóa bị loại vĩnh viễn, phải tạo khóa mới). host_allow (0.8.0):
+            host_allow_exists (409, POST /v1/admin/host-allow với mẫu đã có — do admin thêm hoặc trong cấu hình CA),
+            host_allow_limit (409, đã đủ 200 mẫu admin), config_managed (409, DELETE mẫu thuộc cấu hình CA).
         max_age_seconds: { type: integer, description: "Chỉ với code=reauth_required: tuổi tối đa của lần đăng nhập (admin_reauth_max_age)" }
         elevated: { type: boolean, description: "Chỉ với code=reauth_required: true ⇒ phải đăng nhập lại bằng client nâng quyền (keycloak.admin_elevated_client); token portal thường không dùng được" }
     EnrollRequest:
@@ -280,8 +301,8 @@ components:
           maxLength: 253
           description: >
             Tên DNS hoặc IP để ssh tới; CA chuẩn hóa chữ thường, bỏ dấu '.' cuối; không nhận wildcard.
-            Khi policy.host_allow bật (features.host_allow khác rỗng) và server có node_client: hostname phải khớp
-            một mẫu của host_allow, nếu không ⇒ 400 (kiểm khi tạo, và khi sửa hostname hoặc node_client). Node của
+            Khi host_allow hiệu lực khác rỗng (features.host_allow khác rỗng: cấu hình ∪ mẫu admin) và server có
+            node_client: hostname phải khớp một mẫu của host_allow, nếu không ⇒ 400 (kiểm khi tạo, và khi sửa hostname hoặc node_client). Node của
             server xin host certificate cho ĐÚNG hostname này (POST /v1/hosts/sign); đổi hostname chỉ chặn CẤP MỚI cho
             tên cũ — cert đã cấp vẫn hợp lệ tới hết hạn (host cert không thu hồi được). Không được trùng hostname với
             server khác khi một trong hai có node_client ⇒ 409.
@@ -407,11 +428,83 @@ components:
           type: array
           items: { type: string }
           description: >-
-            (0.7.0; CA cũ không trả ⇒ coi là rỗng) policy.host_allow: mẫu hostname (glob theo nhãn, '*' không vượt dấu
-            '.') dùng chung cho mọi server. Khác rỗng ⇒ node của server (node_client) xin được host certificate cho đúng
+            (0.7.0; CA cũ không trả ⇒ coi là rỗng) host_allow HIỆU LỰC (0.8.0: mẫu policy.host_allow của cấu hình CA,
+            rồi mẫu admin thêm qua /v1/admin/host-allow; chi tiết nguồn ở GET /v1/admin/host-allow): mẫu hostname (glob
+            theo nhãn, '*' không vượt dấu '.') dùng chung cho mọi server. Khác rỗng ⇒ node của server (node_client) xin được host certificate cho đúng
             hostname của server nếu khớp một mẫu; tạo/sửa server có node_client với hostname ngoài các mẫu ⇒ 400; gắn
             node_client có sẵn và đổi hostname của server có node_client là thao tác nguy hiểm. Rỗng ⇒ tắt (chỉ còn
             policy.hosts tĩnh).
+    HostAllowRequest:
+      type: object
+      additionalProperties: false
+      required: [pattern]
+      properties:
+        pattern:
+          type: string
+          maxLength: 253
+          description: >
+            Mẫu hostname: tên DNS/IP chính xác (một nhãn như "ads3" cũng được: cấp đúng tên đó), hoặc glob theo nhãn
+            ('*' và '?' không vượt dấu '.'; KHÔNG có lớp ký tự [..] hay '\') có ÍT NHẤT 2 nhãn cố định (vd "*.prod.evg.internal"; "*",
+            "*.internal", "*.*.internal", "db[12].prod.evg.internal" ⇒ 400). Cùng quy tắc với policy.host_allow trong cấu hình; glob chỉ gồm
+            chữ thường, số, '-', '.', '*', '?' (không '[', ']', '\', '!', '^', khoảng trắng). CA bỏ khoảng trắng hai
+            đầu, đổi chữ thường, bỏ dấu '.' cuối, IP về dạng chuẩn; mẫu lưu và trả về là dạng đã chuẩn hóa.
+      example: { pattern: "*.prod.evg.internal" }
+    HostAllowServer:
+      type: object
+      required: [id, name, hostname]
+      description: Server có node_client (chỉ node của server có node_client mới xin host certificate qua registry).
+      properties:
+        id: { type: string }
+        name: { type: string }
+        hostname: { type: string }
+    HostAllowEntry:
+      type: object
+      required: [pattern, source, servers, affected_if_removed]
+      properties:
+        pattern: { type: string, description: "Dạng chuẩn hóa (chữ thường, không dấu '.' cuối)" }
+        source:
+          type: string
+          enum: [config, admin]
+          description: >
+            config = policy.host_allow trong file cấu hình CA: chỉ đọc (DELETE ⇒ 409 config_managed; sửa file cấu hình
+            rồi khởi động lại CA). admin = thêm qua POST /v1/admin/host-allow, gỡ được bằng DELETE.
+        created_by: { type: string, description: "Chỉ source=admin: sub Keycloak của admin đã thêm" }
+        created_by_username: { type: string, description: "Chỉ source=admin: preferred_username của admin đã thêm (để hiển thị)" }
+        created_at: { type: string, format: date-time, description: "Chỉ source=admin" }
+        warning:
+          type: string
+          description: >
+            Có khi mẫu được phép nhưng rộng (glob có ít hơn 3 nhãn cố định, vd "*.evg.internal"): node của mọi server có
+            hostname trong vùng đều xin được host certificate (mỗi node chỉ cho đúng hostname của server mình). Tiếng Việt,
+            để hiển thị.
+        servers: { type: integer, description: "Số server có node_client mà hostname khớp mẫu này" }
+        affected_if_removed:
+          type: array
+          items: { $ref: "#/components/schemas/HostAllowServer" }
+          description: >
+            Server có node_client khớp mẫu này mà KHÔNG khớp mẫu hiệu lực nào khác: nếu gỡ mẫu, node của chúng không xin
+            được host certificate MỚI (cert đã cấp vẫn hợp lệ tới hết hạn; server không bị đổi). Luôn rỗng với source=config.
+    HostAllowResponse:
+      type: object
+      required: [patterns, admin_patterns, max_admin_patterns]
+      properties:
+        patterns:
+          type: array
+          items: { $ref: "#/components/schemas/HostAllowEntry" }
+          description: "Mẫu cấu hình trước (theo thứ tự trong file), rồi mẫu admin sắp theo pattern. Một mẫu có thể xuất hiện ở cả hai nguồn (cấu hình được thêm sau); khi đó gỡ bản admin không ảnh hưởng server nào."
+        admin_patterns: { type: integer, description: "Số mẫu admin đang lưu" }
+        max_admin_patterns: { type: integer, description: "Tối đa mẫu admin (200); mẫu cấu hình không tính" }
+    HostAllowDeleteResponse:
+      type: object
+      required: [pattern, affected_servers]
+      properties:
+        pattern: { type: string, description: Mẫu đã gỡ (dạng chuẩn hóa) }
+        affected_servers:
+          type: array
+          items: { $ref: "#/components/schemas/HostAllowServer" }
+          description: >
+            Server có node_client mà hostname không còn khớp mẫu hiệu lực nào (ảnh chụp ngay trước khi gỡ): node của chúng
+            không xin được host certificate MỚI. Server không bị sửa; cert đã cấp vẫn hợp lệ tới hết hạn.
     DirectoryUser:
       type: object
       required: [username]
@@ -474,14 +567,16 @@ components:
       properties:
         server_id: { type: string, pattern: "^[0-9a-f]{32}$" }
         account: { type: string, pattern: "^[a-z_][a-z0-9_-]{0,31}$", description: "Phải thuộc accounts của server (400 nếu không)" }
-        subject_type: { type: string, enum: [user, group, device] }
+        subject_type: { type: string, enum: [user, group, role, device] }
         subject:
           type: string
           description: >
             user: preferred_username, `^[a-z0-9][a-z0-9._@+-]{0,127}$`; khi bật keycloak.admin_api
             (features.user_directory) username còn phải có thật và đang bật trên Keycloak.
-            group: tên role = tên nhóm Keycloak ngay dưới policy.group_prefix (vd. "dev-team" cho /ssh/dev-team),
+            group: tên nhóm Keycloak ngay dưới policy.group_prefix (vd. "dev-team" cho /ssh/dev-team),
             `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
+            role (0.9.0): tên realm role Keycloak (claim realm_access.roles), `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`;
+            offline_access, uma_authorization, default-roles-* (không phân biệt hoa thường) ⇒ 400.
             device: ID thiết bị `^[0-9a-f]{32}$`; thiết bị phải tồn tại (400 device_not_found) và chưa bị thu hồi
             (409 device_revoked); pending được phép. So khớp chính xác, không glob.
         expires_at: { type: string, format: date-time, description: "Tùy chọn; phải ở tương lai, tối đa 10 năm; CA làm tròn xuống giây" }
@@ -496,14 +591,14 @@ components:
         server: { type: string, description: tên server }
         account: { type: string }
         principal: { type: string, example: "sshd-1:ubuntu-dev" }
-        subject_type: { type: string, enum: [user, group, device] }
-        subject: { type: string, description: "username, role, hoặc ID thiết bị (subject_type=device)" }
+        subject_type: { type: string, enum: [user, group, role, device] }
+        subject: { type: string, description: "username, tên nhóm (group), tên realm role (role), hoặc ID thiết bị (subject_type=device)" }
         expires_at: { type: string, format: date-time }
         expired: { type: boolean }
         reason: { type: string }
         created_by: { type: string, description: "username admin, hoặc 'seed'" }
         created_at: { type: string, format: date-time }
-        device_owner: { type: string, description: "Chỉ grant device: username chủ thiết bị (preferred_username lúc đăng ký). Vắng với user/group hoặc khi không còn bản ghi thiết bị" }
+        device_owner: { type: string, description: "Chỉ grant device: username chủ thiết bị (preferred_username lúc đăng ký). Vắng với user/group/role hoặc khi không còn bản ghi thiết bị" }
         device_name: { type: string, description: "Chỉ grant device: tên thiết bị do client đặt lúc đăng ký" }
         device_status: { type: string, enum: [pending, active, revoked], description: "Chỉ grant device: trạng thái hiện tại của thiết bị (chỉ active mới được cấp cert)" }
     MyServer:
@@ -523,7 +618,7 @@ components:
       properties:
         account: { type: string }
         principal: { type: string, example: "sshd-1:ubuntu-dev" }
-        via: { type: string, description: "'user', 'device' (grant cho thiết bị truyền ở ?device_id=) hoặc 'group:<role>'; nhiều grant thì 'user' ưu tiên, rồi 'device', sau đó role nhỏ nhất theo thứ tự từ điển", example: "group:dev-team" }
+        via: { type: string, description: "'user', 'device' (grant cho thiết bị truyền ở ?device_id=), 'group:<nhóm>' hoặc (0.9.0) 'role:<realm role>'; nhiều grant thì 'user' ưu tiên, rồi 'device', sau đó 'group:…' nhỏ nhất theo thứ tự từ điển, rồi 'role:…'", example: "group:dev-team" }
         expires_at: { type: string, format: date-time, description: "Hạn muộn nhất trong các grant khớp; vắng mặt = không hết hạn" }
         sensitive: { type: boolean, description: "Cần step-up MFA (acr) và TTL ngắn" }
         hardware_key_required: { type: boolean, description: "Không cấp cho thiết bị khóa phần mềm (server prod)" }
@@ -560,8 +655,9 @@ components:
       required: [username, subs, grants, live_certs]
       description: >
         grants gồm grant cấp trực tiếp cho username (via=user) và grant cho các thiết bị đăng ký dưới username đó
-        (via=device, kèm device_id; chỉ có hiệu lực trên đúng thiết bị đó) — thành viên nhóm nằm ở Keycloak, CA không biết
-        trước khi user trình token. live_certs phản ánh quyền thực tế đang dùng, kể cả từ nhóm.
+        (via=device, kèm device_id; chỉ có hiệu lực trên đúng thiết bị đó) — thành viên nhóm và realm role nằm ở Keycloak,
+        CA không biết trước khi user trình token, nên grant group/role không có ở đây. live_certs phản ánh quyền thực tế
+        đang dùng, kể cả từ nhóm và role.
       properties:
         username: { type: string }
         subs: { type: array, items: { type: string } }
@@ -620,11 +716,11 @@ components:
           enum: [device.enroll, device.approve, device.revoke, cert.issue, cert.deny, host_cert.issue, host_cert.deny,
                  server.create, server.update, server.delete, grant.create, grant.delete, user.revoke, ssh.login, ssh.login_failed,
                  install_session.create, install_session.consume, node_client.rotate_secret, device.attest, device.unattest,
-                 device.attest_revoked_policy, device.delete]
+                 device.attest_revoked_policy, device.delete, host_allow.add, host_allow.remove]
         result: { type: string, enum: [ok, denied, error] }
         actor_sub: { type: string, description: "Người/service account thực hiện; với node event là service account của node" }
         actor_username: { type: string }
-        target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login] }
+        target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login, host_allow] }
         target_id: { type: string, description: "id thiết bị/server/grant, serial cert, sub user" }
         user: { type: string, description: "Username bị ảnh hưởng. Node event: chỉ điền khi verified (giá trị node khai nằm ở detail.claimed_user)" }
         user_sub: { type: string, description: "Sub bị ảnh hưởng, chỉ khi CA chắc chắn (node event: chỉ khi verified)" }
@@ -669,9 +765,15 @@ components:
             khi ≤ 20). Sự kiện device.delete thành công được ghi trong CÙNG giao dịch xoá: không ghi được thì không xoá
             (500, không có gì thay đổi; một sự kiện result=error được ghi theo kiểu best-effort). Bị từ chối (result denied): reason
             (admin authorization failed, device not found, own device). device.enroll bị từ chối với reason
-            "device key retired (device deleted)" khi enroll lại khóa đã bị xoá.
+            "device key retired (device deleted)" khi enroll lại khóa đã bị xoá. host_allow.add / host_allow.remove (0.8.0,
+            target_type host_allow, target_id = mẫu, actor = quản trị viên): pattern, source (admin); add: matching_servers
+            (số server có node_client khớp), broad (mẫu rộng, có warning); remove: created_by, created_by_username,
+            matching_servers, affected_servers (số server không còn khớp mẫu nào), affected_server_names (tối đa 20). Sự kiện
+            thành công được ghi trong CÙNG giao dịch với thay đổi (ghi lỗi ⇒ 500, không đổi gì; thêm một sự kiện
+            result=error best-effort). Bị từ chối (result denied): reason (admin authorization failed, invalid body, invalid
+            pattern kèm pattern_bytes, pattern in config, pattern exists, limit reached, invalid query, pattern not found).
             Không bao giờ chứa token phiên hay client secret. Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
-            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll/attest/unattest/delete denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
+            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll/attest/unattest/delete denied, host_allow.* denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
             Sự kiện tạo bởi seed có source "seed".
     AuditPage:
       type: object
@@ -760,7 +862,7 @@ components:
     TooManyRequests:
       description: >
         Vượt giới hạn tần suất theo sub (mặc định /v1/ssh/sign 30/phút, POST /v1/devices 20/giờ, /v1/hosts/sign 10/phút,
-        /v1/admin/directory/users 60/phút) hoặc theo IP
+        /v1/admin/directory/users 60/phút, POST+DELETE /v1/admin/host-allow chung 30/phút) hoặc theo IP
         (IPv6: theo /64; /install.sh, /i/{token} và /dl/SHA256SUMS chung 120/phút, /dl/sshtrust-node-linux-* 10/phút; cấu hình
         bằng rate_limits.install_per_minute và rate_limits.node_binary_per_minute). Giới hạn đếm
         trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
@@ -894,9 +996,10 @@ paths:
       summary: Ký host certificate (Host CA, TTL policy.host_ttl, mặc định 30 ngày) cho sshtrust-node
       description: >
         Hai nguồn quyền, mỗi nguồn tự kiểm đủ điều kiện; yêu cầu phải thỏa TRỌN VẸN một nguồn (không ghép tên từ hai
-        nguồn). (1) Registry (0.7.0, khi policy.host_allow khác rỗng): server có node_client = azp của token; mọi
+        nguồn). (1) Registry (0.7.0, khi host_allow hiệu lực khác rỗng — 0.8.0: cấu hình ∪ mẫu admin, đọc mỗi request):
+        server có node_client = azp của token; mọi
         hostname trong yêu cầu phải ĐÚNG bằng hostname của server đó (sau chuẩn hóa; cert chỉ mang tên đó), hostname
-        phải khớp policy.host_allow, không trùng hostname của server khác có node_client khác và không nằm trong mẫu
+        phải khớp host_allow hiệu lực, không trùng hostname của server khác có node_client khác và không nằm trong mẫu
         policy.hosts của client khác, nếu server có node_client_pinned thì sub của token phải khớp, và nếu policy.hosts
         ghim subject cho client này thì sub cũng phải khớp subject đó. CA đọc registry mỗi request: thêm/sửa/xóa server,
         đổi hostname hay node_client có hiệu lực ngay với việc CẤP MỚI, không cần khởi động lại CA. (2) policy.hosts tĩnh
@@ -914,8 +1017,9 @@ paths:
         "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/HostSignResponse" } } } }
         "400": { description: JSON hoặc host_public_key không hợp lệ / không phải ecdsa-sha2-nistp256, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { description: thiếu hoặc sai token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp sub đã ghim, node không gắn server nào và không có trong policy.hosts, hostname khác hostname của server / ngoài phạm vi policy.hosts, hostname của server ngoài policy.host_allow hoặc trùng server có node khác, policy.host_allow chưa cấu hình, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp sub đã ghim, node không gắn server nào và không có trong policy.hosts, hostname khác hostname của server / ngoài phạm vi policy.hosts, hostname của server ngoài host_allow hiệu lực hoặc trùng server có node khác, host_allow hiệu lực rỗng, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { description: "Lỗi nội bộ, kể cả không đọc được mẫu host_allow của admin (fail-closed: không cấp)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/devices/{id}/approve:
     post:
       summary: Approve a pending device (admin group)
@@ -1298,7 +1402,7 @@ paths:
       security: [{ keycloak: [] }]
       parameters:
         - { name: server_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
-        - { name: subject_type, in: query, schema: { type: string, enum: [user, group, device] } }
+        - { name: subject_type, in: query, schema: { type: string, enum: [user, group, role, device] } }
         - { name: subject, in: query, schema: { type: string, maxLength: 128 }, description: "Khớp chính xác (với device: ID thiết bị)" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 }, description: "Bật phân trang; vắng ⇒ trả đủ. Ngoài 1..500 hoặc không phải số nguyên ⇒ 400" }
         - { name: cursor, in: query, schema: { type: string }, description: "Giá trị X-Next-Cursor của trang trước; chỉ dùng kèm limit (không có limit ⇒ 400)" }
@@ -1319,7 +1423,7 @@ paths:
         thay đổi và trước khi tra Keycloak). subject_type=user và keycloak.admin_api bật (features.user_directory): CA tra
         Keycloak username chính xác bằng token của admin; không có hoặc bị vô hiệu hóa ⇒ 400; admin thiếu view-users ⇒
         403 keycloak_forbidden; Keycloak lỗi ⇒ 502 và KHÔNG tạo grant (fail-closed). Tắt ⇒ chỉ kiểm tra định dạng
-        username. Grant group không tra Keycloak. subject_type=device: không tra Keycloak; thiết bị phải tồn tại
+        username. Grant group và grant role không tra Keycloak (role bị cấm cấp ⇒ 400). subject_type=device: không tra Keycloak; thiết bị phải tồn tại
         (400 code device_not_found) và chưa bị thu hồi (409 code device_revoked), pending được phép.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/GrantRequest" } } } }
@@ -1334,7 +1438,7 @@ paths:
   /v1/admin/grants/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     delete:
-      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant device ⇒ chỉ cert cấp cho thiết bị đó; grant group ⇒ của mọi user)
+      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant device ⇒ chỉ cert cấp cho thiết bị đó; grant group/role ⇒ của mọi user)
       security: [{ keycloak: [] }]
       responses:
         "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
@@ -1356,6 +1460,59 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/admin/host-allow:
+    get:
+      summary: Danh sách host_allow hiệu lực (cấu hình ∪ admin) kèm nguồn, cảnh báo và server bị ảnh hưởng (0.8.0)
+      description: >
+        Chỉ đọc, không cần đăng nhập lại. Mỗi mục: pattern, source (config | admin), người/thời điểm thêm (admin), warning
+        cho mẫu rộng, servers (số server có node_client khớp), affected_if_removed (server sẽ không còn khớp mẫu nào nếu
+        gỡ mẫu này — để portal cảnh báo trước khi gỡ).
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/HostAllowResponse" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+    post:
+      summary: Thêm một mẫu host_allow (nguồn admin), có hiệu lực ngay (0.8.0)
+      description: >
+        Cùng quy tắc kiểm tra với policy.host_allow trong cấu hình (xem HostAllowRequest.pattern). Mở rộng phạm vi hostname mà
+        node của server (node_client) được cấp host certificate: thao tác nguy hiểm — luôn cần đăng nhập gần đây (và token
+        client nâng quyền nếu cấu hình), kiểm tra trước khi đọc body. Mẫu đã có (admin, hoặc trong cấu hình) ⇒ 409
+        host_allow_exists (KHÔNG idempotent; hai admin thêm cùng lúc: đúng một 201, còn lại 409). Đã đủ 200 mẫu admin ⇒ 409
+        host_allow_limit. Giới hạn 30 lần ghi/phút mỗi admin (chung với DELETE). Có hiệu lực ngay với ký host cert và
+        tạo/sửa server, mọi bản CA. Audit host_allow.add ghi trong cùng giao dịch (ghi lỗi ⇒ 500, không thêm); mọi lần từ
+        chối (kể cả không phải admin) cũng được ghi.
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/HostAllowRequest" } } } }
+      responses:
+        "201": { description: "Đã thêm (affected_if_removed tính với danh sách sau khi thêm)", content: { application/json: { schema: { $ref: "#/components/schemas/HostAllowEntry" } } } }
+        "400": { description: "JSON sai/trường lạ, hoặc mẫu không hợp lệ/quá rộng (ít hơn 2 nhãn cố định) — thông điệp tiếng Việt nêu lý do", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "409": { description: "code=host_allow_exists | host_allow_limit. Chưa có gì bị thay đổi.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    delete:
+      summary: Gỡ một mẫu host_allow nguồn admin (0.8.0) — CHỈ NGĂN CẤP MỚI
+      description: >
+        Mẫu truyền ở query `pattern` (URL-encode, vd `?pattern=%2A.prod.evg.internal`; đúng một tham số, không tham số
+        khác ⇒ 400); CA chuẩn hóa như khi thêm. Mẫu nguồn config ⇒ 409 config_managed (chỉ sửa được bằng file cấu hình);
+        mẫu không có ⇒ 404 (kể cả khi admin khác vừa gỡ). Gỡ mẫu KHÔNG sửa hay xóa server nào và KHÔNG thu hồi host
+        certificate đã cấp (vẫn hợp lệ tới hết hạn, policy.host_ttl): chỉ từ lần ký kế tiếp, node của server không còn
+        khớp mẫu nào bị từ chối (403); tạo/sửa server có node_client với hostname đó ⇒ 400. Phản hồi liệt kê các server đó
+        (affected_servers). Thao tác nguy hiểm: luôn cần đăng nhập gần đây (và token client nâng quyền nếu cấu hình).
+        Giới hạn 30 lần ghi/phút mỗi admin (chung với POST). Audit host_allow.remove ghi trong cùng giao dịch; mọi lần từ
+        chối cũng được ghi.
+      security: [{ keycloak: [] }]
+      parameters:
+        - { name: pattern, in: query, required: true, schema: { type: string, maxLength: 506 }, description: "Mẫu cần gỡ (như trong GET)" }
+      responses:
+        "200": { description: "Đã gỡ", content: { application/json: { schema: { $ref: "#/components/schemas/HostAllowDeleteResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "code=config_managed: mẫu thuộc policy.host_allow của cấu hình CA. Chưa có gì bị thay đổi.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/admin/audit:
     get:
       summary: Tra cứu audit (mới → cũ), JSON hoặc CSV

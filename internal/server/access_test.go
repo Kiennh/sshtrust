@@ -267,7 +267,7 @@ func TestAdminGrantValidation(t *testing.T) {
 		"server id":        {ServerID: "x", Account: "deploy", SubjectType: "user", Subject: "kien"},
 		"account regex":    {ServerID: sv.ID, Account: "Deploy", SubjectType: "user", Subject: "kien"},
 		"account missing":  {ServerID: sv.ID, Account: "root", SubjectType: "user", Subject: "kien"},
-		"subject type":     {ServerID: sv.ID, Account: "deploy", SubjectType: "role", Subject: "kien"},
+		"subject type":     {ServerID: sv.ID, Account: "deploy", SubjectType: "team", Subject: "kien"},
 		"user glob":        {ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "kie*"},
 		"user upper":       {ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "Kien"},
 		"group path":       {ServerID: sv.ID, Account: "deploy", SubjectType: "group", Subject: "/ssh/dev-team"},

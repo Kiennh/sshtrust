@@ -20,10 +20,13 @@ type ServerAccess struct {
 	Server    registry.Server
 	Account   string
 	Principal string // api.ServerPrincipal(Server.Name, Account)
-	// Via: "user", "device" (granted to the requesting device), or
-	// "group:<role>"; "user" wins, then "device", then the lexically first
-	// role.
+	// Via: "user", "device" (granted to the requesting device),
+	// "group:<group>" or "role:<realm role>"; "user" wins, then "device",
+	// then the lexically first "group:…", then "role:…".
 	Via string
+	// Subjects: every matched source of those grants ("user", "device",
+	// "group:…", "role:…"), deduplicated and sorted (audit).
+	Subjects []string
 	// GrantIDs of every grant giving this access, sorted.
 	GrantIDs []string
 	// ExpiresAt is the latest expiry of those grants; nil = no expiry.
@@ -34,9 +37,10 @@ type ServerAccess struct {
 	HardwareKeyRequired bool
 }
 
-// Roles returns the role names of id: its Keycloak groups directly under
+// Roles returns the group names of id: its Keycloak groups directly under
 // GroupPrefix (e.g. "/ssh/dev-team" -> "dev-team"). Group grants match these
-// names exactly.
+// names exactly, and they are also legacy principals. Realm roles are not
+// here (see GrantRoles).
 func (c *Config) Roles(id *authn.Identity) []string {
 	set := map[string]bool{}
 	for _, g := range id.Groups {
@@ -50,6 +54,35 @@ func (c *Config) Roles(id *authn.Identity) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// GrantRoles returns the realm roles of id that role grants may match:
+// realm_access.roles that are well-formed (registry.ValidRoleName) and not
+// given to every user by Keycloak (registry.ReservedRole), deduplicated and
+// sorted. Realm roles are never legacy principals.
+func (c *Config) GrantRoles(id *authn.Identity) []string {
+	set := map[string]bool{}
+	for _, r := range id.RealmRoles() {
+		if registry.ValidRoleName(r) && !registry.ReservedRole(r) {
+			set[r] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for r := range set {
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// AccessSubjects returns the grant subjects of id for the store lookup
+// (registry.AccessStore.AccessFor). deviceID "" = no device grants; callers
+// pass a device only after checking it belongs to id (and, to sign, after
+// the proof of possession).
+func (c *Config) AccessSubjects(id *authn.Identity, deviceID string) registry.AccessSubjects {
+	return registry.AccessSubjects{
+		Username: id.PreferredUsername, Groups: c.Roles(id), Roles: c.GrantRoles(id), DeviceID: deviceID,
+	}
 }
 
 // ServerSensitive reports whether the principal of (server, account) needs
@@ -67,7 +100,7 @@ func (c *Config) ServerHardwareKeyRequired(s *registry.Server, account string) b
 	return s.Env == registry.EnvProd || matches(api.ServerPrincipal(s.Name, account), c.SoftwareKeyDenied)
 }
 
-// ServerAccess evaluates the user and group grants for id at now, without
+// ServerAccess evaluates the user, group and role grants for id at now, without
 // any device: device grants never match (see ServerAccessOn).
 func (c *Config) ServerAccess(id *authn.Identity, grants []registry.Access, now time.Time) []ServerAccess {
 	return c.ServerAccessOn(id, nil, grants, now)
@@ -83,13 +116,14 @@ func deviceGrantsApply(id *authn.Identity, d *registry.Device) bool {
 
 // ServerAccessOn evaluates grants for id at now, on device d (nil = no
 // device). Grants are re-checked here even though the store pre-filters
-// them: subject must match exactly (username, role, or d.ID, no globbing),
+// them: subject must match exactly (username, group, realm role, or d.ID,
+// no globbing),
 // the grant must not be expired, and the account must still exist on the
 // server. A device grant matches only d itself, only when d belongs to id
 // and is active; never another device of the same owner. Result is sorted
 // by server name, then account.
 func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants []registry.Access, now time.Time) []ServerAccess {
-	roles := c.Roles(id)
+	groups, roles := c.Roles(id), c.GrantRoles(id)
 	onDevice := deviceGrantsApply(id, d)
 	byPrincipal := map[string]*ServerAccess{}
 	for i := range grants {
@@ -100,8 +134,10 @@ func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants [
 			via = "user"
 		case g.SubjectType == registry.SubjectDevice && onDevice && g.Subject == d.ID:
 			via = "device"
-		case g.SubjectType == registry.SubjectGroup && slices.Contains(roles, g.Subject):
+		case g.SubjectType == registry.SubjectGroup && slices.Contains(groups, g.Subject):
 			via = "group:" + g.Subject
+		case g.SubjectType == registry.SubjectRole && slices.Contains(roles, g.Subject):
+			via = "role:" + g.Subject
 		default:
 			continue
 		}
@@ -125,10 +161,14 @@ func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants [
 			a.ExpiresAt = laterExpiry(a.ExpiresAt, g.ExpiresAt)
 		}
 		a.GrantIDs = append(a.GrantIDs, g.ID)
+		if !slices.Contains(a.Subjects, via) {
+			a.Subjects = append(a.Subjects, via)
+		}
 	}
 	out := make([]ServerAccess, 0, len(byPrincipal))
 	for _, a := range byPrincipal {
 		sort.Strings(a.GrantIDs)
+		sort.Strings(a.Subjects)
 		out = append(out, *a)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -141,7 +181,8 @@ func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants [
 }
 
 // viaRank orders grant sources: "user" first, then "device" (lexically
-// before "group:"), then roles lexically.
+// before "group:"), then groups lexically, then roles ("role:" after
+// "group:").
 func viaRank(v string) string {
 	if v == "user" {
 		return ""

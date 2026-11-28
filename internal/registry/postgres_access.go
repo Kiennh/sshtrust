@@ -368,11 +368,11 @@ func (p *PostgresStore) DeleteGrant(ctx context.Context, id string, now time.Tim
 	}
 	return g, server, n, nil
 }
-func (p *PostgresStore) AccessFor(ctx context.Context, username string, roles []string, deviceID string, now time.Time) ([]Access, error) {
-	return accessFor(ctx, p.db, username, roles, deviceID, now)
+func (p *PostgresStore) AccessFor(ctx context.Context, subj AccessSubjects, now time.Time) ([]Access, error) {
+	return accessFor(ctx, p.db, subj, now)
 }
 
-func (p *PostgresStore) AccessForRecheck(ctx context.Context, username string, roles []string, deviceID string, now time.Time, lockServers []string) ([]Access, error) {
+func (p *PostgresStore) AccessForRecheck(ctx context.Context, subj AccessSubjects, now time.Time, lockServers []string) ([]Access, error) {
 	var out []Access
 	ids := slices.Clone(lockServers)
 	slices.Sort(ids) // fixed order: no lock-order deadlocks between re-checks
@@ -384,7 +384,7 @@ func (p *PostgresStore) AccessForRecheck(ctx context.Context, username string, r
 			}
 		}
 		var err error
-		out, err = accessFor(ctx, tx, username, roles, deviceID, now)
+		out, err = accessFor(ctx, tx, subj, now)
 		return err
 	})
 	return out, err
@@ -394,7 +394,11 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-func accessFor(ctx context.Context, q querier, username string, roles []string, deviceID string, now time.Time) ([]Access, error) {
+func accessFor(ctx context.Context, q querier, subj AccessSubjects, now time.Time) ([]Access, error) {
+	groups, roles := subj.Groups, subj.Roles
+	if groups == nil {
+		groups = []string{}
+	}
 	if roles == nil {
 		roles = []string{}
 	}
@@ -402,9 +406,10 @@ func accessFor(ctx context.Context, q querier, username string, roles []string, 
 		FROM grants g JOIN servers s ON s.id = g.server_id
 		WHERE ((g.subject_type = 'user' AND $1 <> '' AND g.subject = $1)
 		    OR (g.subject_type = 'group' AND g.subject = ANY($2))
+		    OR (g.subject_type = 'role' AND g.subject = ANY($5))
 		    OR (g.subject_type = 'device' AND $4 <> '' AND g.subject = $4))
 		  AND (g.expires_at IS NULL OR g.expires_at > $3)
-		ORDER BY g.created_at, g.id`, username, roles, now, deviceID)
+		ORDER BY g.created_at, g.id`, subj.Username, groups, now, subj.DeviceID, roles)
 	if err != nil {
 		return nil, err
 	}

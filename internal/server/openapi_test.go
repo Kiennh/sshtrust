@@ -104,6 +104,7 @@ func TestOpenAPIDocumentsReauthContract(t *testing.T) {
 		{"/v1/admin/servers/{id}/install-sessions", "post"}, {"/v1/admin/grants", "post"},
 		{"/v1/admin/servers/{id}/node-client/rotate-secret", "post"},
 		{"/v1/admin/devices/{id}/approve", "post"},
+		{"/v1/admin/host-allow", "post"}, {"/v1/admin/host-allow", "delete"},
 	} {
 		var o struct {
 			Responses map[string]struct {
@@ -146,5 +147,78 @@ func TestOpenAPIDocumentsHostAllow(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "server_registry | policy_hosts") {
 		t.Error("hosts/sign audit sources not documented")
+	}
+}
+
+// The 0.8.0 admin host_allow contract (schemas, error codes, audit actions)
+// matches internal/api.
+func TestOpenAPIDocumentsHostAllowAdmin(t *testing.T) {
+	b, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Info       struct{ Version string } `yaml:"info"`
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string `yaml:"required"`
+				Properties map[string]struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	// 0.8.0 introduced the contract; later versions keep it.
+	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" {
+		t.Errorf("version %s", v)
+	}
+	sc := doc.Components.Schemas
+	codes := sc["Error"].Properties["code"].Enum
+	for _, c := range []string{api.ErrCodeHostAllowExists, api.ErrCodeHostAllowLimit, api.ErrCodeConfigManaged} {
+		if !slices.Contains(codes, c) {
+			t.Errorf("Error.code lacks %s", c)
+		}
+	}
+	actions := sc["AuditEvent"].Properties["action"].Enum
+	for _, a := range []string{api.ActionHostAllowAdd, api.ActionHostAllowRemove} {
+		if !slices.Contains(actions, a) {
+			t.Errorf("AuditEvent.action lacks %s", a)
+		}
+	}
+	if !slices.Contains(sc["AuditEvent"].Properties["target_type"].Enum, "host_allow") {
+		t.Error("AuditEvent.target_type lacks host_allow")
+	}
+	if src := sc["HostAllowEntry"].Properties["source"].Enum; !slices.Equal(src, []string{api.HostAllowSourceConfig, api.HostAllowSourceAdmin}) {
+		t.Errorf("HostAllowEntry.source %v", src)
+	}
+	for schema, fields := range map[string][]string{
+		"HostAllowRequest":        {"pattern"},
+		"HostAllowEntry":          {"pattern", "source", "servers", "affected_if_removed"},
+		"HostAllowResponse":       {"patterns", "admin_patterns", "max_admin_patterns"},
+		"HostAllowDeleteResponse": {"pattern", "affected_servers"},
+		"HostAllowServer":         {"id", "name", "hostname"},
+	} {
+		for _, f := range fields {
+			if !slices.Contains(sc[schema].Required, f) {
+				t.Errorf("%s.%s not required", schema, f)
+			}
+		}
+	}
+	for _, f := range []string{"created_by", "created_by_username", "created_at", "warning"} {
+		if _, ok := sc["HostAllowEntry"].Properties[f]; !ok {
+			t.Errorf("HostAllowEntry.%s missing", f)
+		}
+	}
+	for _, m := range []string{"get", "post", "delete"} {
+		if _, ok := doc.Paths["/v1/admin/host-allow"][m]; !ok {
+			t.Errorf("%s /v1/admin/host-allow missing", m)
+		}
+	}
+	if !strings.Contains(string(b), "CHỈ NGĂN CẤP MỚI") {
+		t.Error("removal semantics (only stops new issuance) not documented")
 	}
 }

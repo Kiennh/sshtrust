@@ -41,20 +41,20 @@ func TestStoreDeviceGrants(t *testing.T) {
 					t.Fatalf("invalid grant %+v accepted: %v", bad, err)
 				}
 			}
-			if acc, _ := s.AccessFor(ctx, "kien", nil, devA, t0); len(acc) != 1 || acc[0].Grant.ID != gd.ID {
+			if acc, _ := s.AccessFor(ctx, AccessSubjects{Username: "kien", DeviceID: devA}, t0); len(acc) != 1 || acc[0].Grant.ID != gd.ID {
 				t.Fatalf("device A: %+v", acc)
 			}
-			if acc, _ := s.AccessFor(ctx, "kien", nil, devB, t0); len(acc) != 0 {
+			if acc, _ := s.AccessFor(ctx, AccessSubjects{Username: "kien", DeviceID: devB}, t0); len(acc) != 0 {
 				t.Fatalf("device B got A's grant: %+v", acc)
 			}
-			if acc, _ := s.AccessFor(ctx, "kien", nil, "", t0); len(acc) != 0 {
+			if acc, _ := s.AccessFor(ctx, AccessSubjects{Username: "kien"}, t0); len(acc) != 0 {
 				t.Fatalf("no device got a device grant: %+v", acc)
 			}
 			// A user named like the device does not match a device grant.
-			if acc, _ := s.AccessFor(ctx, devA, nil, "", t0); len(acc) != 0 {
+			if acc, _ := s.AccessFor(ctx, AccessSubjects{Username: devA}, t0); len(acc) != 0 {
 				t.Fatalf("username = device ID matched: %+v", acc)
 			}
-			if acc, _ := s.AccessForRecheck(ctx, "kien", []string{"ops"}, devA, t0, []string{sv.ID}); len(acc) != 2 {
+			if acc, _ := s.AccessForRecheck(ctx, AccessSubjects{Username: "kien", Groups: []string{"ops"}, DeviceID: devA}, t0, []string{sv.ID}); len(acc) != 2 {
 				t.Fatalf("recheck: %+v", acc)
 			}
 

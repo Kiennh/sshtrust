@@ -40,10 +40,17 @@ import (
 //	                                                                 and policy.host_allow is on       (adminCreateServer)
 //	opChangeServerHostname PUT    /v1/admin/servers/{id}             when hostname changes, the server has a
 //	                                                                 node_client and policy.host_allow is on (adminUpdateServer)
+//	opAddHostAllow         POST   /v1/admin/host-allow               always                            (route, s.fresh)
+//	opRemoveHostAllow      DELETE /v1/admin/host-allow               always                            (route, s.fresh)
 //
-// The last two exist because, with policy.host_allow, a server's node_client
-// may obtain host certificates for the server's hostname (policy.DecideHostWith):
-// binding a client to a hostname decides who can impersonate that host.
+// "policy.host_allow is on" means the EFFECTIVE list (config ∪ admin
+// patterns, hostallow.go) is non-empty. opAttachNodeClient and
+// opChangeServerHostname exist because, with host_allow, a server's
+// node_client may obtain host certificates for the server's hostname
+// (policy.DecideHostIn): binding a client to a hostname decides who can
+// impersonate that host. Adding a host_allow pattern widens the hostnames
+// nodes may be certified for; removing one stops new certificates for
+// servers that match no other pattern: both are dangerous.
 // DELETE server is on the list on purpose (it can cut every user off a
 // server and deletes its node client): a stale session must not be enough.
 // The certificate revocation it performs never depends on Keycloak
@@ -74,6 +81,8 @@ const (
 	opDeleteDevice           reauthOp = "device.delete"
 	opAttachNodeClient       reauthOp = "server.create.node_client"
 	opChangeServerHostname   reauthOp = "server.update.hostname"
+	opAddHostAllow           reauthOp = "host_allow.add"
+	opRemoveHostAllow        reauthOp = "host_allow.remove"
 )
 
 // AdminReauthOps lists every operation that requires a recent login, for
@@ -81,7 +90,7 @@ const (
 var AdminReauthOps = []reauthOp{
 	opProvisionNodeClient, opChangeNodeClient, opDeleteServer, opCreateInstallSession, opCreateGrant,
 	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice, opDeleteDevice,
-	opAttachNodeClient, opChangeServerHostname,
+	opAttachNodeClient, opChangeServerHostname, opAddHostAllow, opRemoveHostAllow,
 }
 
 const (

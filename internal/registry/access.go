@@ -49,7 +49,10 @@ type SubjectType string
 
 const (
 	SubjectUser  SubjectType = "user"  // Subject = Keycloak preferred_username
-	SubjectGroup SubjectType = "group" // Subject = role, i.e. group name under policy.group_prefix
+	SubjectGroup SubjectType = "group" // Subject = group name directly under policy.group_prefix
+	// SubjectRole: Subject = Keycloak realm role name (claim
+	// realm_access.roles); see ValidRoleName and ReservedRole.
+	SubjectRole SubjectType = "role"
 	// SubjectDevice: Subject = device ID (Device.ID). The principal goes only
 	// into certificates requested from that very device (proven by the
 	// proof-of-possession of /v1/ssh/sign), never to other devices of the
@@ -61,10 +64,41 @@ const (
 // the CHECK constraint on grants.subject_type).
 func ValidSubjectType(t SubjectType) bool {
 	switch t {
-	case SubjectUser, SubjectGroup, SubjectDevice:
+	case SubjectUser, SubjectGroup, SubjectRole, SubjectDevice:
 		return true
 	}
 	return false
+}
+
+// RoleNamePattern is the format of a grantable realm role name: at most 128
+// characters, no space, '/' or ':' (':' stays free for "<client>:<role>"
+// client roles).
+const RoleNamePattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
+
+var roleNameRe = regexp.MustCompile(RoleNamePattern)
+
+// ValidRoleName reports whether name is a well-formed realm role name for a
+// role grant (mirrored by the grants_role_subject_check constraint).
+func ValidRoleName(name string) bool { return roleNameRe.MatchString(name) }
+
+// ReservedRole reports whether name is a realm role Keycloak gives every user
+// (offline_access, uma_authorization, default-roles-<realm>), compared
+// case-insensitively. A grant to such a role would grant the whole realm, so
+// role grants to them are refused and never match (mirrored by
+// grants_role_subject_check).
+func ReservedRole(name string) bool {
+	n := strings.ToLower(name)
+	return n == "offline_access" || n == "uma_authorization" || strings.HasPrefix(n, "default-roles-")
+}
+
+// AccessSubjects are the grant subjects of one caller, derived from a
+// verified token (policy.Config.AccessSubjects) and, for DeviceID, a proof
+// of possession.
+type AccessSubjects struct {
+	Username string   // type user; "" = none
+	Groups   []string // type group: group names under policy.group_prefix
+	Roles    []string // type role: grantable realm roles
+	DeviceID string   // type device; "" = no device grants
 }
 
 // Grant lets Subject log into Account on ServerID. Unique per
@@ -215,20 +249,21 @@ type AccessStore interface {
 	// DeleteGrant deletes the grant and atomically revokes live certs
 	// carrying its principal: only the subject's certs for a user grant,
 	// only certs issued to that device for a device grant, everyone's for a
-	// group grant (membership lives in Keycloak). Returns the grant, its
+	// group or role grant (membership lives in Keycloak). Returns the grant, its
 	// server name ("" if the server is gone) and the count.
 	DeleteGrant(ctx context.Context, id string, now time.Time) (g *Grant, server string, revoked int64, err error)
 	// AccessFor returns grants not expired at now whose subject is exactly
-	// username (type user), one of roles (type group) or deviceID (type
-	// device; deviceID "" = no device grants), with their servers. The
-	// caller must have proven possession of deviceID's key.
-	AccessFor(ctx context.Context, username string, roles []string, deviceID string, now time.Time) ([]Access, error)
+	// subj.Username (type user), one of subj.Groups (type group), one of
+	// subj.Roles (type role) or subj.DeviceID (type device; "" = no device
+	// grants), with their servers. The caller must have proven possession
+	// of DeviceID's key.
+	AccessFor(ctx context.Context, subj AccessSubjects, now time.Time) ([]Access, error)
 	// AccessForRecheck is AccessFor serialised against DeleteGrant,
 	// UpdateServer and DeleteServer of lockServers (PostgreSQL: shared
 	// per-server advisory lock in the same transaction; Memory: the store
 	// mutex). /v1/ssh/sign calls it after RecordCert so that a concurrent
 	// mutation either is visible here or revokes the recorded cert.
-	AccessForRecheck(ctx context.Context, username string, roles []string, deviceID string, now time.Time, lockServers []string) ([]Access, error)
+	AccessForRecheck(ctx context.Context, subj AccessSubjects, now time.Time, lockServers []string) ([]Access, error)
 }
 
 // NewID returns a random 128-bit identifier as 32 lowercase hex chars.
@@ -257,8 +292,8 @@ func revokeAccounts(removed, planned []string) []string {
 
 // revokeScope returns the (username, deviceID) restriction of the
 // revocation triggered by deleting g: user grants touch only that user's
-// certs, device grants only certs issued to that device, group grants
-// everyone's.
+// certs, device grants only certs issued to that device, group and role
+// grants everyone's.
 func revokeScope(g *Grant) (username, deviceID string) {
 	switch g.SubjectType {
 	case SubjectUser:

@@ -177,8 +177,8 @@ func TestSeedRequiresEnabledAndIsAudited(t *testing.T) {
 // after a concurrent PUT turned the server into prod.
 type envChangedDuringSign struct{ *registry.MemoryStore }
 
-func (s envChangedDuringSign) AccessForRecheck(ctx context.Context, u string, roles []string, deviceID string, now time.Time, lock []string) ([]registry.Access, error) {
-	acc, err := s.MemoryStore.AccessFor(ctx, u, roles, deviceID, now)
+func (s envChangedDuringSign) AccessForRecheck(ctx context.Context, subj registry.AccessSubjects, now time.Time, lock []string) ([]registry.Access, error) {
+	acc, err := s.MemoryStore.AccessFor(ctx, subj, now)
 	for i := range acc {
 		acc[i].Server.Env = registry.EnvProd
 	}

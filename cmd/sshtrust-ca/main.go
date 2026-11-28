@@ -38,6 +38,7 @@ func main() {
 	if err != nil {
 		fatal(log, "keycloak discovery", err)
 	}
+	tokens.SetLogger(log)
 
 	var issuer ca.Issuer
 	switch cfg.Signer.Type {

@@ -42,6 +42,9 @@ func adminRoutes(serverID, grantID, deviceID string) []struct{ method, path stri
 		{"DELETE", "/v1/admin/grants/" + grantID},
 		{"GET", "/v1/admin/audit"},
 		{"GET", "/v1/admin/certs"},
+		{"GET", "/v1/admin/host-allow"},
+		{"POST", "/v1/admin/host-allow"},
+		{"DELETE", "/v1/admin/host-allow?pattern=ads3"},
 	}
 }
 

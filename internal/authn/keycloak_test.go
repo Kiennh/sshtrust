@@ -214,6 +214,37 @@ func TestVerifyParsesClientIDClaims(t *testing.T) {
 	}
 }
 
+func TestVerifyParsesRealmRoles(t *testing.T) {
+	srv := idpServer(t, "")
+	v := newVerifier(t, srv)
+	key := mustKey(t, trustedKeyOnce)
+	tok := signRS256(t, key, "k1", with(validClaims(srv.URL), map[string]any{
+		"realm_access":    map[string]any{"roles": []string{"ssh-ops", "offline_access"}},
+		"resource_access": map[string]any{"sshtrust-cli": map[string]any{"roles": []string{"x"}}},
+	}))
+	id, err := v.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if strings.Join(id.RealmRoles(), ",") != "ssh-ops,offline_access" {
+		t.Fatalf("realm_access.roles not parsed: %+v", id.RealmAccess)
+	}
+	// Client roles never show up as realm roles.
+	if strings.Contains(strings.Join(id.RealmRoles(), ","), "x") {
+		t.Fatal("client role leaked into realm roles")
+	}
+
+	// Token without realm_access: no roles.
+	id, err = v.Verify(context.Background(), signRS256(t, key, "k1", validClaims(srv.URL)))
+	if err != nil || len(id.RealmRoles()) != 0 {
+		t.Fatalf("got %v %v", id, err)
+	}
+	var nilID *authn.Identity
+	if nilID.RealmRoles() != nil {
+		t.Fatal("nil identity has roles")
+	}
+}
+
 func TestVerifyAcceptsAudienceArrayContainingClient(t *testing.T) {
 	// Keycloak thường trả aud là mảng (vd. ["account", "sshtrust-ca"]).
 	srv := idpServer(t, "")

@@ -17,7 +17,8 @@ import (
 )
 
 // grantEvent builds the audit event of a grant mutation. For user grants the
-// affected user is the subject; group grants record the role in detail;
+// affected user is the subject; group and role grants record the group or
+// realm role in detail (subject_type, subject);
 // device grants record the device (and its owner when d, the device
 // record, is known).
 func grantEvent(action string, g *registry.Grant, server string, d *registry.Device, detail map[string]any) registry.AuditEvent {
@@ -107,7 +108,7 @@ func (s *Server) accessOf(ctx context.Context, id *authn.Identity, d *registry.D
 	if d != nil {
 		deviceID = d.ID
 	}
-	grants, err := s.Store.AccessFor(ctx, id.PreferredUsername, s.Policy.Roles(id), deviceID, now)
+	grants, err := s.Store.AccessFor(ctx, s.Policy.AccessSubjects(id, deviceID), now)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +158,12 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	if err := s.checkHostAllow(sv); err != nil {
+	allow, _, err := s.effectiveHostAllow(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if err := checkHostAllow(sv, allow); err != nil {
 		badRequest(w, err)
 		return
 	}
@@ -173,7 +179,7 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	// Attaching an existing client lets it obtain host certificates for
 	// this hostname (policy.host_allow): dangerous too.
-	if !req.ProvisionNodeClient && sv.NodeClient != "" && s.Policy.HostAllowEnabled() &&
+	if !req.ProvisionNodeClient && sv.NodeClient != "" && len(allow) > 0 &&
 		!s.requireRecentLogin(w, r, opAttachNodeClient) {
 		return
 	}
@@ -266,10 +272,16 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "không được đổi name của server (name nằm trong principal); hãy xóa và tạo lại")
 		return
 	}
-	// The hostname of a server with a node must stay within policy.host_allow
+	// Effective host_allow (config ∪ admin patterns), read now.
+	allow, _, err := s.effectiveHostAllow(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	// The hostname of a server with a node must stay within host_allow
 	// (checked before any re-login prompt; unrelated edits are not re-checked).
 	if upd.Hostname != cur.Hostname || upd.NodeClient != cur.NodeClient {
-		if err := s.checkHostAllow(upd); err != nil {
+		if err := checkHostAllow(upd, allow); err != nil {
 			badRequest(w, err)
 			return
 		}
@@ -289,7 +301,7 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	// Host certificates follow the hostname of a server with a node while
 	// policy.host_allow is on: moving it is dangerous.
-	if upd.Hostname != cur.Hostname && upd.NodeClient != "" && s.Policy.HostAllowEnabled() &&
+	if upd.Hostname != cur.Hostname && upd.NodeClient != "" && len(allow) > 0 &&
 		!s.requireRecentLogin(w, r, opChangeServerHostname) {
 		return
 	}
@@ -370,16 +382,17 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkHostAllow refuses (400) a server with a node_client whose hostname is
-// outside policy.host_allow while it is configured: its node could never
-// obtain a host certificate. Servers without a node are not restricted.
-func (s *Server) checkHostAllow(sv *registry.Server) error {
+// outside the effective host_allow allow while it is non-empty: its node
+// could never obtain a host certificate. Servers without a node are not
+// restricted.
+func checkHostAllow(sv *registry.Server, allow []string) error {
 	if sv.NodeClient == "" {
 		return nil
 	}
-	if err := s.Policy.CheckServerHostname(sv.Hostname); err != nil {
+	if err := policy.CheckServerHostnameIn(sv.Hostname, allow); err != nil {
 		return bad("hostname %s nằm ngoài policy.host_allow của CA (%s) nên node của server này không xin được host certificate; "+
-			"dùng hostname trong phạm vi đó, bỏ node_client, hoặc nhờ quản trị CA thêm hostname vào policy.host_allow",
-			sv.Hostname, strings.Join(s.Policy.HostAllow, ", "))
+			"dùng hostname trong phạm vi đó, bỏ node_client, hoặc thêm mẫu khớp hostname ở mục host_allow của admin portal",
+			sv.Hostname, hostAllowList(allow))
 	}
 	return nil
 }
@@ -493,7 +506,7 @@ func (s *Server) adminListGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.SubjectType != "" && !registry.ValidSubjectType(f.SubjectType) {
-		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group | device")
+		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group | role | device")
 		return
 	}
 	if len(f.Subject) > 128 || !validText(f.Subject, 128) {
@@ -608,7 +621,8 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 	// User grants only to users that exist and are enabled in Keycloak (when
 	// keycloak.admin_api is on; looked up with the admin's own token). Device
 	// grants only to enrolled, non-revoked devices (no Keycloak lookup).
-	// Group grants and seed grants are unchanged.
+	// Group and role grants (membership lives in Keycloak) and seed grants
+	// are not looked up.
 	var dev *registry.Device
 	switch req.SubjectType {
 	case api.SubjectUser:

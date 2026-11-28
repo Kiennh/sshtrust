@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -193,6 +194,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/admin/grants", s.auth(s.admin(s.adminListGrants)))
 	mux.Handle("POST /v1/admin/grants", s.auth(s.admin(s.fresh(opCreateGrant, s.adminCreateGrant))))
 	mux.Handle("DELETE /v1/admin/grants/{id}", s.auth(s.admin(s.adminDeleteGrant)))
+	// Admin-managed policy.host_allow (hostallow.go): writes are dangerous,
+	// refusals by the admin chain are audited like attest.
+	mux.Handle("GET /v1/admin/host-allow", s.auth(s.admin(s.adminListHostAllow)))
+	mux.Handle("POST /v1/admin/host-allow", s.auth(s.auditedAdminTarget(api.ActionHostAllowAdd, "host_allow",
+		s.admin(s.fresh(opAddHostAllow, s.reached(s.adminAddHostAllow))))))
+	mux.Handle("DELETE /v1/admin/host-allow", s.auth(s.auditedAdminTarget(api.ActionHostAllowRemove, "host_allow",
+		s.admin(s.fresh(opRemoveHostAllow, s.reached(s.adminRemoveHostAllow))))))
 	mux.Handle("GET /v1/admin/audit", s.auth(s.admin(s.adminAudit)))
 	mux.Handle("GET /v1/admin/certs", s.auth(s.admin(s.adminCerts)))
 	return s.cors(mux)
@@ -698,7 +706,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.Now()
 	// Device grants count only for d.ID, whose key just proved possession.
-	grants, err := s.Store.AccessFor(r.Context(), id.PreferredUsername, s.Policy.Roles(id), d.ID, now)
+	grants, err := s.Store.AccessFor(r.Context(), s.Policy.AccessSubjects(id, d.ID), now)
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -756,13 +764,15 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	// Fail-closed: the certificate is returned only once its audit event is
 	// stored. If that fails, revoke it too (belt and braces: it never left
 	// the CA).
+	issueDetail := certSourceDetail(dec)
+	maps.Copy(issueDetail, map[string]any{"key_id": keyID, "principals": dec.Principals, "ttl": dec.TTL.String(),
+		"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": s.Policy.EffectiveAttested(d),
+		"attestation_method": attestationMethod(d), "key_is_device_key": keyIsDevice,
+		"hardware_backed": s.Policy.HardwareBackedCert(d, sshPub), "acr": id.ACR})
 	if err := s.audit(r, registry.AuditEvent{Action: api.ActionCertIssue, TargetType: "cert",
 		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
 		User: id.PreferredUsername, UserSub: id.Subject, DeviceID: d.ID,
-		Detail: map[string]any{"key_id": keyID, "principals": dec.Principals, "ttl": dec.TTL.String(),
-			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": s.Policy.EffectiveAttested(d),
-			"attestation_method": attestationMethod(d), "key_is_device_key": keyIsDevice,
-			"hardware_backed": s.Policy.HardwareBackedCert(d, sshPub), "acr": id.ACR}}); err != nil {
+		Detail: issueDetail}); err != nil {
 		if rerr := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
 			s.Log.Error("revoke unaudited cert failed", "serial", cert.Serial, "err", rerr)
 		}
@@ -786,11 +796,12 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 // checks must all pass: a Keycloak service-account token (s.auth + policy:
 // username/client_id consistent with azp, and the pinned sub when one is
 // recorded), proof of possession of the host private key, and an
-// authorisation for every requested hostname (policy.DecideHostWith): either
+// authorisation for every requested hostname (policy.DecideHostIn): either
 // the node's own server in the registry (node_client = azp; exactly that
-// server's hostname, within policy.host_allow) or a static policy.hosts rule.
-// The registry is read on every request, so adding, editing or deleting a
-// server takes effect without restarting the CA.
+// server's hostname, within the effective host_allow: config ∪ admin
+// patterns) or a static policy.hosts rule. The registry and the admin
+// host_allow patterns are read on every request, so adding, editing or
+// deleting a server or a pattern takes effect without restarting the CA.
 //
 // Proof of possession does not prove hostname ownership: the hostname scope
 // of each node client is the only barrier against a compromised node minting
@@ -846,7 +857,13 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	dec, err := s.Policy.DecideHostWith(id, req.Hostnames, svs)
+	// Fail closed: without the admin patterns no decision is made.
+	allow, _, err := s.effectiveHostAllow(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	dec, err := s.Policy.DecideHostIn(id, req.Hostnames, svs, allow)
 	if err != nil {
 		detail := map[string]any{"hostnames": req.Hostnames, "host_key": ssh.FingerprintSHA256(hostPub)}
 		var he *policy.HostError
@@ -916,7 +933,7 @@ func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, device
 			lock = append(lock, g.Server.ID)
 		}
 	}
-	fresh, err := s.Store.AccessForRecheck(ctx, id.PreferredUsername, s.Policy.Roles(id), deviceID, at, lock)
+	fresh, err := s.Store.AccessForRecheck(ctx, s.Policy.AccessSubjects(id, deviceID), at, lock)
 	if err != nil {
 		return "", err
 	}

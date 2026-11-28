@@ -120,14 +120,14 @@ func TestStoreServersAndGrants(t *testing.T) {
 			if err := s.CreateGrant(ctx, &bad); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("grant on missing account: %v", err)
 			}
-			acc, err := s.AccessFor(ctx, "kien", []string{"dev-team"}, "", t0)
+			acc, err := s.AccessFor(ctx, AccessSubjects{Username: "kien", Groups: []string{"dev-team"}}, t0)
 			if err != nil || len(acc) != 2 || acc[0].Server.Name != "sshd-1" || !slices.Equal(acc[0].Server.Accounts, sv.Accounts) {
 				t.Fatalf("access: %+v %v", acc, err)
 			}
-			if acc, _ := s.AccessFor(ctx, "kien", []string{"dev-team"}, "", exp); len(acc) != 1 {
+			if acc, _ := s.AccessFor(ctx, AccessSubjects{Username: "kien", Groups: []string{"dev-team"}}, exp); len(acc) != 1 {
 				t.Fatalf("expired grant returned: %+v", acc)
 			}
-			if acc, _ := s.AccessFor(ctx, "", []string{"Dev-Team", "dev-tea"}, "", t0); len(acc) != 0 {
+			if acc, _ := s.AccessFor(ctx, AccessSubjects{Groups: []string{"Dev-Team", "dev-tea"}}, t0); len(acc) != 0 {
 				t.Fatalf("non-exact match: %+v", acc)
 			}
 
@@ -519,7 +519,7 @@ func TestRecheckWaitsForServerMutation(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		acc, err := s.AccessForRecheck(ctx, "kien", nil, "", t0, []string{sv.ID})
+		acc, err := s.AccessForRecheck(ctx, AccessSubjects{Username: "kien"}, t0, []string{sv.ID})
 		done <- result{acc, err}
 	}()
 	select {
@@ -542,7 +542,7 @@ func TestRecheckWaitsForServerMutation(t *testing.T) {
 	tx2, _ := s.db.Begin(ctx)
 	defer tx2.Rollback(ctx)
 	_ = lockServerTx(ctx, tx2, hexID(999), false)
-	if _, err := s.AccessForRecheck(ctx, "kien", nil, "", t0, []string{sv.ID}); err != nil {
+	if _, err := s.AccessForRecheck(ctx, AccessSubjects{Username: "kien"}, t0, []string{sv.ID}); err != nil {
 		t.Fatal(err)
 	}
 }

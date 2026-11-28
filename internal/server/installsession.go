@@ -289,7 +289,9 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		// Never embeddable: fail now rather than at GET /i/{token}.
 		ev.Detail["reason"] = "unsafe secret value"
 		s.auditMutationError(r, ev, errors.New("node client secret not script-safe"))
-		writeErr(w, http.StatusBadGateway, "client secret hiện tại trên Keycloak không nhúng an toàn được vào script; hãy xoay secret (node-client/rotate-secret) rồi tạo phiên lại — phiên cài chưa được tạo")
+		// 409, not 502: this is a configuration state that only an admin
+		// action (rotating the secret) clears; retrying never helps.
+		writeErr(w, http.StatusConflict, "client secret hiện tại trên Keycloak không nhúng an toàn được vào script; thử lại không giúp được, hãy xoay secret (node-client/rotate-secret) rồi tạo phiên lại — phiên cài chưa được tạo")
 		return
 	}
 	sess.SecretCiphertext, err = sealInstallSecret(tok, sess, secret)

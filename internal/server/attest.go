@@ -61,6 +61,12 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 // audited: it is the normal re-authentication flow. next must end with
 // s.reached(handler).
 func (s *Server) auditedAdmin(action string, next http.HandlerFunc) http.HandlerFunc {
+	return s.auditedAdminTarget(action, "device", next)
+}
+
+// auditedAdminTarget is auditedAdmin for events of targetType: the {id}
+// path value is recorded as device ID only for "device" targets.
+func (s *Server) auditedAdminTarget(action, targetType string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		flag := &reachedFlag{}
 		sw := &statusWriter{ResponseWriter: w}
@@ -73,12 +79,12 @@ func (s *Server) auditedAdmin(action string, next http.HandlerFunc) http.Handler
 		if id != nil {
 			key = id.Subject
 		}
-		devID := r.PathValue("id")
-		if !deviceIDRe.MatchString(devID) {
-			devID = ""
+		e := registry.AuditEvent{Action: action, Result: registry.ResultDenied, TargetType: targetType,
+			Detail: map[string]any{"reason": "admin authorization failed"}}
+		if devID := r.PathValue("id"); targetType == "device" && deviceIDRe.MatchString(devID) {
+			e.TargetID, e.DeviceID = devID, devID
 		}
-		s.auditDenial(r, key, registry.AuditEvent{Action: action, Result: registry.ResultDenied, TargetType: "device",
-			TargetID: devID, DeviceID: devID, Detail: map[string]any{"reason": "admin authorization failed"}})
+		s.auditDenial(r, key, e)
 	}
 }
 

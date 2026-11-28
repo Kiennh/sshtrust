@@ -165,7 +165,18 @@ func (c *Config) DecideHost(id *authn.Identity, requested []string) (*HostDecisi
 //
 // servers is read on every request, so adding a server, changing its
 // hostname or node_client, or deleting it takes effect immediately.
+//
+// DecideHostWith uses only the static policy.host_allow (c.HostAllow); the CA
+// calls DecideHostIn with the effective list (EffectiveHostAllow: static ∪
+// patterns added through the admin API).
 func (c *Config) DecideHostWith(id *authn.Identity, requested []string, servers []*registry.Server) (*HostDecision, error) {
+	return c.DecideHostIn(id, requested, servers, c.HostAllow)
+}
+
+// DecideHostIn is DecideHostWith with allow as the effective host_allow list
+// (read by the caller on every request; never stored in c, which is shared
+// between goroutines). Empty allow = the registry path is off (fail closed).
+func (c *Config) DecideHostIn(id *authn.Identity, requested []string, servers []*registry.Server, allow []string) (*HostDecision, error) {
 	if !IsServiceAccount(id) {
 		return nil, ErrNotNodeIdentity
 	}
@@ -199,7 +210,7 @@ func (c *Config) DecideHostWith(id *authn.Identity, requested []string, servers 
 			return nil, err
 		}
 	}
-	d, err := c.decideServer(id, requested, sv, servers)
+	d, err := c.decideServer(id, requested, sv, servers, allow)
 	if err == nil {
 		return d, nil
 	}
@@ -242,7 +253,7 @@ func (c *Config) decideStatic(id *authn.Identity, requested []string) (*HostDeci
 }
 
 // decideServer applies the registry path for sv, the server of id's client.
-func (c *Config) decideServer(id *authn.Identity, requested []string, sv *registry.Server, servers []*registry.Server) (*HostDecision, error) {
+func (c *Config) decideServer(id *authn.Identity, requested []string, sv *registry.Server, servers []*registry.Server, allow []string) (*HostDecision, error) {
 	// A subject pinned by policy.hosts for this client binds the registry
 	// path too (validateHosts makes all rules of a client agree on it): the
 	// static pin must not be bypassable through an unpinned server row.
@@ -251,7 +262,7 @@ func (c *Config) decideServer(id *authn.Identity, requested []string, sv *regist
 	fail := func(err error) error {
 		return &HostError{Source: SourceServerRegistry, Server: sv.Name, SubjectPinned: pinned, Err: err}
 	}
-	if len(c.HostAllow) == 0 {
+	if len(allow) == 0 {
 		return nil, fail(ErrHostAllowOff)
 	}
 	if !NodeOwnsServer(id, sv) || (staticSub != "" && staticSub != id.Subject) {
@@ -261,7 +272,7 @@ func (c *Config) decideServer(id *authn.Identity, requested []string, sv *regist
 	if err != nil {
 		return nil, fail(ErrServerHostname)
 	}
-	if !matchHost(host, c.HostAllow) {
+	if !matchHost(host, allow) {
 		return nil, fail(fmt.Errorf("%w: %s", ErrServerHostNotAllowed, host))
 	}
 	for _, o := range servers {
@@ -362,22 +373,28 @@ func (c *Config) hostTTL() time.Duration {
 	return c.HostTTL
 }
 
-// HostAllowEnabled reports whether nodes bound to registry servers may obtain
-// host certificates (policy.host_allow non-empty).
+// HostAllowEnabled reports whether the static policy.host_allow is
+// non-empty. The CA decides on the effective list instead (len(allow) > 0).
 func (c *Config) HostAllowEnabled() bool { return len(c.HostAllow) > 0 }
 
-// CheckServerHostname tells the admin API whether a server's (normalised)
-// hostname is within policy.host_allow. nil when host_allow is empty (the
-// registry path is off: nothing to check).
+// CheckServerHostname is CheckServerHostnameIn on the static policy.host_allow
+// (config validation, tests).
 func (c *Config) CheckServerHostname(hostname string) error {
-	if !c.HostAllowEnabled() {
+	return CheckServerHostnameIn(hostname, c.HostAllow)
+}
+
+// CheckServerHostnameIn tells the admin API whether a server's (normalised)
+// hostname is within the effective host_allow list allow. nil when allow is
+// empty (the registry path is off: nothing to check).
+func CheckServerHostnameIn(hostname string, allow []string) error {
+	if len(allow) == 0 {
 		return nil
 	}
 	n, err := NormalizeHostname(hostname)
 	if err != nil {
 		return ErrServerHostname
 	}
-	if !matchHost(n, c.HostAllow) {
+	if !matchHost(n, allow) {
 		return fmt.Errorf("%w: %s", ErrServerHostNotAllowed, n)
 	}
 	return nil
@@ -408,10 +425,16 @@ func NormalizeHostname(h string) (string, error) {
 }
 
 // matchHost matches label by label: '.' is mapped to '/' so path.Match's '*'
-// cannot span labels.
+// and '?' cannot span labels. Patterns with a character class or an escape
+// ('[', ']', '\') never match (fail closed): validateHostPattern refuses
+// them, because a class such as "[.0]" would become "[/0]" and match a label
+// boundary, defeating the literal-label rule (security review M1).
 func matchHost(host string, patterns []string) bool {
 	h := strings.ReplaceAll(host, ".", "/")
 	for _, p := range patterns {
+		if strings.ContainsAny(p, hostForbiddenGlob) {
+			continue
+		}
 		if ok, _ := path.Match(strings.ReplaceAll(strings.ToLower(p), ".", "/"), h); ok {
 			return true
 		}
@@ -466,7 +489,14 @@ func validateHostAllowPattern(p string) error {
 	return validateHostPattern(p)
 }
 
+// hostForbiddenGlob: glob syntax refused in host patterns (character
+// classes and escapes); only '*' and '?' are allowed, and neither crosses a
+// '.' in matchHost.
+const hostForbiddenGlob = `[]\`
+
 // literalLabels counts the labels of pattern p without glob characters.
+// Consistent with matchHost because patterns contain no character class or
+// escape: a label without '*'/'?' matches exactly itself.
 func literalLabels(p string) int {
 	n := 0
 	for _, label := range strings.Split(p, ".") {
@@ -480,9 +510,27 @@ func literalLabels(p string) int {
 // validateHostPattern rejects malformed globs and patterns so broad that they
 // would let one node impersonate arbitrary servers ("*", "*.*", "*.internal"):
 // at least two labels must be literal.
+//
+// Only '*' and '?' are glob characters: character classes and escapes
+// ('[', ']', '\') are refused (security review M1: "[.0]" spans labels in
+// matchHost). Every label must be non-empty and made of letters, digits, '-',
+// '*' and '?'.
 func validateHostPattern(p string) error {
 	if p == "" || strings.Contains(p, "/") {
 		return errors.New("pattern không hợp lệ")
+	}
+	if strings.ContainsAny(p, hostForbiddenGlob) {
+		return errors.New("pattern không được chứa '[', ']' hay '\\': chỉ dùng glob '*' và '?' (không vượt dấu '.')")
+	}
+	for _, label := range strings.Split(p, ".") {
+		if label == "" {
+			return errors.New("pattern không hợp lệ: có nhãn rỗng (hai dấu '.' liền nhau hoặc '.' ở đầu/cuối)")
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '*' || r == '?') {
+				return fmt.Errorf("pattern chứa ký tự không hợp lệ %q: chỉ dùng chữ, số, '-', '.', '*' và '?'", r)
+			}
+		}
 	}
 	if _, err := path.Match(strings.ReplaceAll(p, ".", "/"), ""); err != nil {
 		return errors.New("pattern không hợp lệ")
@@ -512,10 +560,8 @@ func (c *Config) HostWarnings() []string {
 		}
 	}
 	for i, p := range c.HostAllow {
-		if strings.ContainsAny(p, `*?[]\`) && literalLabels(p) < 3 {
-			out = append(out, fmt.Sprintf(
-				"policy.host_allow[%d] %q khá rộng — node của mọi server có hostname trong vùng này đều xin được host certificate (mỗi node chỉ cho đúng hostname của server mình); admin đặt hostname server là tác nhân được tin. Nên thu hẹp, ví dụ *.prod.evg.internal",
-				i, p))
+		if w := HostAllowPatternWarning(p); w != "" {
+			out = append(out, fmt.Sprintf("policy.host_allow[%d] %q %s", i, p, w))
 		}
 	}
 	return out

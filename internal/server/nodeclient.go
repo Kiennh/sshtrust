@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
-	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -45,7 +43,12 @@ type NodeClientManager interface {
 // keycloakOpTimeout bounds the Keycloak calls of one admin request.
 const keycloakOpTimeout = 30 * time.Second
 
-func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
+	allow, _, err := s.effectiveHostAllow(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, api.FeaturesResponse{
 		NodeClientProvisioning: s.NodeClients != nil,
 		PublicURL:              s.NodeInstall.PublicURL,
@@ -53,15 +56,8 @@ func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
 		UserDirectory:          s.Directory != nil,
 		ReauthMaxAgeSeconds:    int(s.reauthMaxAge() / time.Second),
 		AdminAttestation:       s.Policy != nil && s.Policy.AdminAttestation,
-		HostAllow:              hostAllow(s.Policy),
+		HostAllow:              allow, // effective (config ∪ admin), never nil
 	})
-}
-
-func hostAllow(p *policy.Config) []string {
-	if p == nil || len(p.HostAllow) == 0 {
-		return []string{}
-	}
-	return slices.Clone(p.HostAllow)
 }
 
 // checkProvisionRequest validates provision_node_client on create.

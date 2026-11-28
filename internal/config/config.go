@@ -142,7 +142,7 @@ type SeedServer struct {
 type SeedGrant struct {
 	Server      string `yaml:"server"` // server name
 	Account     string `yaml:"account"`
-	SubjectType string `yaml:"subject_type"` // user | group
+	SubjectType string `yaml:"subject_type"` // user | group | role (device: admin portal only)
 	Subject     string `yaml:"subject"`
 	Reason      string `yaml:"reason"`
 }

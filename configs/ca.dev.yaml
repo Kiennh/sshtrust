@@ -67,6 +67,10 @@ policy:
   # server hay đổi hostname không làm cert cũ mất hiệu lực trước host_ttl; production nên đặt host_ttl ngắn. Mẫu: tên chính xác (được phép một nhãn, vd "ads3", "localhost") hoặc glob
   # theo nhãn ('*' không vượt dấu '.', cần ít nhất 2 nhãn cố định). Rỗng = tắt cách này (chỉ còn hosts bên dưới).
   # Admin portal từ chối (400) server có node_client mà hostname nằm ngoài các mẫu này.
+  # host_allow trong YAML là SÀN CỐ ĐỊNH (nguồn "config": admin portal thấy nhưng không gỡ được; đổi thì sửa file này
+  # và khởi động lại CA). Admin thêm/gỡ mẫu BỔ SUNG ở mục host_allow của admin portal (API 0.8.0, /v1/admin/host-allow;
+  # cần đăng nhập lại, có audit): có hiệu lực ngay, KHÔNG cần khởi động lại. Danh sách hiệu lực = mẫu ở đây ∪ mẫu admin;
+  # cả hai rỗng = tắt cách này. Gỡ mẫu chỉ ngăn cấp mới, cert đã cấp vẫn hợp lệ tới hết host_ttl.
   host_allow: ["*.dev.evg.internal", "localhost"]
   # hosts: mục tĩnh theo từng client (cách cũ, vẫn dùng được song song với host_allow).
   # Node xác thực bằng service account Keycloak (client credentials).
@@ -98,6 +102,11 @@ seed:
   grants:
     - server: sshd-1
       account: ubuntu-dev
-      subject_type: group     # user = preferred_username; group = tên nhóm ngay dưới group_prefix
+      # subject_type: user | group | role (device chỉ cấp qua admin portal)
+      #   user  = preferred_username
+      #   group = tên nhóm ngay dưới group_prefix (vd. dev-team cho /ssh/dev-team)
+      #   role  = tên realm role Keycloak (claim realm_access.roles; client cần scope "roles").
+      #           Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
+      subject_type: group
       subject: dev-team
       reason: "seed dev"

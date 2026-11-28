@@ -28,6 +28,9 @@ type Limits struct {
 	// Enough for type-ahead search; bounds how fast a (stolen) admin token
 	// can page through the Keycloak user list and the load on Keycloak.
 	DirectorySearchPerMinute int
+	// HostAllowWritePerMinute: POST and DELETE /v1/admin/host-allow per
+	// admin sub (together). Generous for manual use; bounds scripted churn.
+	HostAllowWritePerMinute int
 	// Node event budgets per node client, by kind, so that failed logins
 	// (attacker-driven: anyone can present a cert from a foreign CA) can
 	// never use up the budget of successful logins. Events over budget are
@@ -57,6 +60,7 @@ const (
 	defaultHostSignPerMinute   = 10
 	defaultDenyAuditPerMinute  = 20
 	defaultDirectoryPerMinute  = 60
+	defaultHostAllowPerMinute  = 30
 	defaultNodeEventsPerMinute = 600
 	defaultNodeEventsPerHour   = 20000
 	defaultNodeFailedPerMinute = 120
@@ -87,6 +91,7 @@ func (l *Limits) applyDefaults() {
 	set(&l.HostSignPerMinute, defaultHostSignPerMinute)
 	set(&l.DenyAuditPerMinute, defaultDenyAuditPerMinute)
 	set(&l.DirectorySearchPerMinute, defaultDirectoryPerMinute)
+	set(&l.HostAllowWritePerMinute, defaultHostAllowPerMinute)
 	set(&l.NodeEventsPerMinute, defaultNodeEventsPerMinute)
 	set(&l.NodeEventsPerHour, defaultNodeEventsPerHour)
 	set(&l.NodeFailedPerMinute, defaultNodeFailedPerMinute)
@@ -214,6 +219,8 @@ type limiters struct {
 	enroll *windowLimiter
 	// directory: GET /v1/admin/directory/users, keyed by admin sub.
 	directory *windowLimiter
+	// hostAllow: POST/DELETE /v1/admin/host-allow, keyed by admin sub.
+	hostAllow *windowLimiter
 	// install: /install.sh + /dl/SHA256SUMS; binary: /dl/sshtrust-node-*.
 	// Keyed by ipKey, capped at publicMaxKeys.
 	install, binary *windowLimiter
@@ -248,6 +255,7 @@ func newLimiters(l Limits) *limiters {
 		hostSign:   newWindowLimiter(l.HostSignPerMinute, time.Minute),
 		denyAudit:  newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
 		directory:  newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),
+		hostAllow:  newWindowLimiter(l.HostAllowWritePerMinute, time.Minute),
 		install:    newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
 		binary:     newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
 		nodeMinute: [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
