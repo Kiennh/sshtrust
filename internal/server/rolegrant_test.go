@@ -65,7 +65,7 @@ func TestAdminRoleGrantValidation(t *testing.T) {
 	}
 	rec = do(t, f.h, "POST", "/v1/admin/grants", "admin",
 		api.GrantRequest{ServerID: sv.ID, Account: "deploy", SubjectType: "realm-role", Subject: "x"})
-	if e := decode[api.ErrorResponse](t, rec); rec.Code != http.StatusBadRequest || e.Error != "subject_type phải là user | group | role | device" {
+	if e := decode[api.ErrorResponse](t, rec); rec.Code != http.StatusBadRequest || e.Error != "subject_type phải là user | group | role | device | everyone" {
 		t.Errorf("subject_type: %d %q", rec.Code, e.Error)
 	}
 	// Role grants are dangerous admin operations like every grant: no reauth, no grant.

@@ -12,7 +12,7 @@ import (
 )
 
 // Every subject_type enum of openapi.yaml lists exactly the types the CA
-// accepts (0.9.0: role).
+// accepts (0.9.0: role; 0.10.0: everyone).
 func TestOpenAPISubjectTypes(t *testing.T) {
 	b, err := os.ReadFile("../../api/openapi.yaml")
 	if err != nil {
@@ -43,7 +43,7 @@ func TestOpenAPISubjectTypes(t *testing.T) {
 	if err := n.Decode(&get); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{api.SubjectUser, api.SubjectGroup, api.SubjectRole, api.SubjectDevice}
+	want := []string{api.SubjectUser, api.SubjectGroup, api.SubjectRole, api.SubjectDevice, api.SubjectEveryone}
 	for _, s := range want {
 		if !registry.ValidSubjectType(registry.SubjectType(s)) {
 			t.Errorf("registry refuses %q", s)

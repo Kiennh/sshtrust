@@ -42,6 +42,9 @@ import (
 //	                                                                 node_client and policy.host_allow is on (adminUpdateServer)
 //	opAddHostAllow         POST   /v1/admin/host-allow               always                            (route, s.fresh)
 //	opRemoveHostAllow      DELETE /v1/admin/host-allow               always                            (route, s.fresh)
+//	opAddServerGroupMembers POST  /v1/admin/server-groups/{id}/members  always                         (route, s.fresh)
+//	opAddServerTags        PUT    /v1/admin/servers/{id}/tags        when a tag is added               (adminSetServerTags)
+//	opAddServerAccounts    PUT    /v1/admin/servers/{id}             when an account is added          (adminUpdateServer)
 //
 // "policy.host_allow is on" means the EFFECTIVE list (config ∪ admin
 // patterns, hostallow.go) is non-empty. opAttachNodeClient and
@@ -58,6 +61,12 @@ import (
 // it too: besides revoking, it destroys the device record and retires its
 // key for good (devicedelete.go); plain revocation (POST
 // /v1/devices/{id}/revoke) stays available without a re-login.
+//
+// Adding servers to a server group, or tags to a server, gives the server
+// every grant of that group/tag (possibly to every user): it is granting,
+// hence on the list. So is adding a login account to a server: group, tag
+// and everyone grants may already name that account. Removing members/tags, deleting or renaming a group,
+// and creating one (a new group has no grants) are not.
 //
 // Everything else (reads, user directory search, device revoke, user
 // revoke, withdrawing an admin attestation (DELETE .../attest), grant
@@ -83,6 +92,9 @@ const (
 	opChangeServerHostname   reauthOp = "server.update.hostname"
 	opAddHostAllow           reauthOp = "host_allow.add"
 	opRemoveHostAllow        reauthOp = "host_allow.remove"
+	opAddServerGroupMembers  reauthOp = "server_group.add_members"
+	opAddServerTags          reauthOp = "server.tags.add"
+	opAddServerAccounts      reauthOp = "server.update.accounts_add"
 )
 
 // AdminReauthOps lists every operation that requires a recent login, for
@@ -91,6 +103,7 @@ var AdminReauthOps = []reauthOp{
 	opProvisionNodeClient, opChangeNodeClient, opDeleteServer, opCreateInstallSession, opCreateGrant,
 	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice, opDeleteDevice,
 	opAttachNodeClient, opChangeServerHostname, opAddHostAllow, opRemoveHostAllow,
+	opAddServerGroupMembers, opAddServerTags, opAddServerAccounts,
 }
 
 const (

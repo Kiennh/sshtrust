@@ -18,7 +18,10 @@ const maxAuditSourceItems = 32
 //   - grant_ids: every grant behind a principal, deduplicated and sorted;
 //   - matched_groups / matched_roles: groups under group_prefix and filtered
 //     realm roles that actually contributed a principal (not every group or
-//     role of the token).
+//     role of the token);
+//   - matched_server_groups / matched_server_group_ids / matched_tags
+//     (0.10.0): server groups (names and IDs: a name can be reused after a
+//     rename) and tags targeted by the grants behind the principals.
 //
 // Each is capped at maxAuditSourceItems; "<key>_truncated": true marks a cut.
 // Only names already known to admins (grant IDs, server principals, group
@@ -26,6 +29,7 @@ const maxAuditSourceItems = 32
 func certSourceDetail(dec *policy.Decision) map[string]any {
 	via := map[string]string{}
 	grantSet, groupSet, roleSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	serverGroupSet, serverGroupIDSet, tagSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, s := range dec.Sources {
 		via[s.Principal] = s.Via
 		for _, g := range s.GrantIDs {
@@ -36,6 +40,16 @@ func certSourceDetail(dec *policy.Decision) map[string]any {
 				groupSet[g] = true
 			} else if r, ok := strings.CutPrefix(sub, "role:"); ok {
 				roleSet[r] = true
+			}
+		}
+		for _, id := range s.ServerGroupIDs {
+			serverGroupIDSet[id] = true
+		}
+		for _, t := range s.Targets {
+			if g, ok := strings.CutPrefix(t, "server-group:"); ok {
+				serverGroupSet[g] = true
+			} else if tg, ok := strings.CutPrefix(t, "tag:"); ok {
+				tagSet[tg] = true
 			}
 		}
 	}
@@ -53,7 +67,8 @@ func certSourceDetail(dec *policy.Decision) map[string]any {
 		out["via_truncated"] = true
 	}
 	out["via"] = via
-	for key, set := range map[string]map[string]bool{"grant_ids": grantSet, "matched_groups": groupSet, "matched_roles": roleSet} {
+	for key, set := range map[string]map[string]bool{"grant_ids": grantSet, "matched_groups": groupSet, "matched_roles": roleSet,
+		"matched_server_groups": serverGroupSet, "matched_server_group_ids": serverGroupIDSet, "matched_tags": tagSet} {
 		list := slices.Sorted(maps.Keys(set))
 		if len(list) > maxAuditSourceItems {
 			list = list[:maxAuditSourceItems]

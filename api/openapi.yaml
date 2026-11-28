@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -24,6 +24,20 @@ info:
     expires_at; realm role KHÔNG bao giờ thành principal cũ. Role Keycloak gán cho mọi người dùng bị từ chối (400, không
     phân biệt hoa thường): `offline_access`, `uma_authorization`, `default-roles-*`; CA cũng bỏ qua chúng trong token.
     Không tra Keycloak khi tạo. Client role (`resource_access`) chưa dùng để cấp quyền SSH.
+
+    **Nhóm server, tag và grant cho mọi người dùng (0.10.0, docs/access.md).** Grant có *mục tiêu*
+    (`target_type`): `server` (mặc định, như trước, `server_id`), `server_group` (`server_group_id`: mọi server là thành
+    viên của nhóm) hoặc `tag` (`tag`: mọi server mang tag đó). Grant nhóm/tag cho `<server>:<account>` của MỌI server
+    thuộc mục tiêu MÀ có account đó, tính ĐỘNG lúc xin cert (không nhân bản thành grant từng server): thêm server vào nhóm
+    hoặc gắn tag ⇒ có quyền ngay; bỏ khỏi nhóm/gỡ tag ⇒ mất quyền và cert còn hạn bị thu hồi trong cùng giao dịch. Hợp
+    (union) với grant trực tiếp; mọi luật cũ giữ nguyên (nhạy cảm ⇒ step-up MFA và TTL ngắn, prod không cấp cho khóa phần
+    mềm, TTL không vượt expires_at). Tên nhóm `^[a-z0-9][a-z0-9.-]{0,62}$` (duy nhất, đổi tên được — quyền gắn theo id);
+    tag `^[a-z0-9][a-z0-9-]{0,31}$`, tối đa 16 tag mỗi server, so khớp chính xác (không glob).
+    Chủ thể mới `subject_type=everyone` (subject bỏ trống hoặc "everyone"): MỌI người dùng đã xác thực (token người, không
+    phải service account). KHÔNG BAO GIỜ áp dụng cho principal nhạy cảm: server `env=prod`, account `root`, principal khớp
+    `policy.sensitive` — tạo grant như vậy ⇒ 400 (mục tiêu server: kiểm cả env/pattern; mục tiêu nhóm/tag: account root ⇒
+    400, còn server prod/nhạy cảm trong nhóm/tag bị policy BỎ QUA lúc cấp cert, kể cả server được thêm hoặc đổi sang prod
+    sau này). Seed không tạo được grant everyone.
 
     **Grant thiết bị (0.4.0).** `subject_type=device`, `subject` = ID thiết bị (`DeviceResponse.id`, 32 ký tự hex thường).
     Principal của grant này chỉ vào chứng chỉ khi `POST /v1/ssh/sign` được gọi cho đúng thiết bị đó (device_id đã chứng
@@ -58,9 +72,11 @@ info:
     Trong phản hồi, `Device.attested` là giá trị HIỆU LỰC lúc trả lời (platform, hoặc admin khi cờ đang bật); client cũ
     chỉ đọc `attested` vẫn đúng nghĩa "CA đang coi là đã attested", client mới đọc thêm `attestation_method`.
 
-    **Thu hồi.** Xóa grant / xóa server / bớt account khỏi server ⇒ CA đưa serial của mọi cert còn hạn
-    mang principal bị ảnh hưởng vào KRL (`GET /v1/krl`); grant user chỉ ảnh hưởng cert của user đó,
-    grant device chỉ ảnh hưởng cert cấp cho thiết bị đó, grant group và grant role ảnh hưởng mọi user. User xin cert mới sẽ có ít principal hơn.
+    **Thu hồi.** Xóa grant / xóa server / bớt account khỏi server / (0.10.0) bỏ server khỏi nhóm / gỡ tag khỏi server /
+    xóa nhóm server ⇒ CA đưa serial của mọi cert còn hạn mang principal bị ảnh hưởng vào KRL (`GET /v1/krl`) trong cùng
+    giao dịch; grant user chỉ ảnh hưởng cert của user đó, grant device chỉ ảnh hưởng cert cấp cho thiết bị đó, grant
+    group, role và everyone ảnh hưởng mọi user. Với grant nhóm/tag, principal bị ảnh hưởng là `<server>:<account>` của
+    các server rời khỏi mục tiêu (hoặc mọi server của mục tiêu khi xóa grant/nhóm). User xin cert mới sẽ có ít principal hơn.
 
     **Lỗi.** Mọi lỗi trả `{"error": "<thông điệp>"}` (kèm `code` máy đọc được khi có, xem schema Error);
     thông điệp của endpoint mới bằng tiếng Việt.
@@ -109,6 +125,10 @@ info:
     (5) POST /v1/admin/servers/{id}/install-sessions; (6) POST /v1/admin/servers/{id}/node-client/rotate-secret;
     (7) POST /v1/admin/grants; (8) POST /v1/admin/devices/{id}/approve; (9) POST /v1/admin/devices/{id}/attest;
     (10) DELETE /v1/admin/devices/{id}; (13) POST /v1/admin/host-allow; (14) DELETE /v1/admin/host-allow (0.8.0);
+    (15) POST /v1/admin/server-groups/{id}/members (0.10.0); (16) PUT /v1/admin/servers/{id}/tags khi THÊM ít nhất một tag
+    (0.10.0; chỉ gỡ tag thì không cần); (17) PUT /v1/admin/servers/{id} khi THÊM account mới (0.10.0; bớt account
+    thì không cần) — thêm server vào nhóm, gắn tag hay thêm account là cấp quyền vì grant nhóm/tag/everyone có thể đã
+    nhắm sẵn account đó;
     khi host_allow HIỆU LỰC khác rỗng (features.host_allow khác rỗng, 0.7.0; từ 0.8.0 gồm cả mẫu admin thêm):
     (11) POST /v1/admin/servers có node_client mà KHÔNG provision (gắn client có sẵn); (12) PUT /v1/admin/servers/{id}
     khi hostname đổi và server có node_client — vì khi đó node_client xin được host certificate cho hostname của server.
@@ -117,7 +137,8 @@ info:
     `WWW-Authenticate: Bearer error="insufficient_user_authentication", error_description="...", max_age="<giây>"`
     (RFC 9470; được expose qua CORS): portal đăng nhập lại với `max_age`/`prompt=login` rồi gửi lại. Token (đúng client)
     không có `auth_time` ⇒ 403 `code: auth_time_missing` (cấu hình Keycloak, đăng nhập lại không giúp được).
-    Thao tác khác (đọc, tìm người dùng, thu hồi thiết bị, thu hồi user, gỡ xác nhận phần cứng thủ công, xóa grant, tạo server không provision
+    Thao tác khác (đọc, tìm người dùng, thu hồi thiết bị, thu hồi user, gỡ xác nhận phần cứng thủ công, xóa grant, tạo/đổi
+    tên/xóa nhóm server, bỏ server khỏi nhóm, chỉ gỡ tag, tạo server không provision
     (và, khi host_allow bật, không có node_client), sửa server giữ nguyên node_client và env (và hostname, nếu server có node_client
     và host_allow bật)) không cần đăng nhập lại. Xóa server cần đăng nhập lại là có chủ đích; việc
     thu hồi cert khi xóa không phụ thuộc quyền Keycloak.
@@ -363,6 +384,14 @@ components:
             policy.hosts ghim subject cho client đó). Client do CA tạo mà chưa được ghim (server trước 0.7.0, hoặc đổi
             node_client rồi đổi lại) được ghim khi xoay secret (rotate-secret; audit node_client.rotate_secret ghi
             pinned=true hoặc pin_error, lỗi ghim không chặn việc xoay).
+        tags:
+          type: array
+          items: { type: string }
+          description: "(0.10.0; CA cũ không trả ⇒ coi là rỗng) Tag của server, đã sắp xếp. Chỉ đổi qua PUT /v1/admin/servers/{id}/tags (PUT server không đổi tag)"
+        server_group_ids:
+          type: array
+          items: { type: string }
+          description: "(0.10.0; CA cũ không trả ⇒ coi là rỗng) id các nhóm server chứa server này, đã sắp xếp (tên: GET /v1/admin/server-groups)"
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     ServerCreateResponse:
@@ -563,11 +592,22 @@ components:
     GrantRequest:
       type: object
       additionalProperties: false
-      required: [server_id, account, subject_type, subject]
+      required: [account, subject_type]
+      description: >
+        Đúng một mục tiêu theo target_type: server ⇒ server_id; server_group ⇒ server_group_id; tag ⇒ tag (gửi kèm trường
+        của mục tiêu khác ⇒ 400). Client cũ chỉ gửi server_id vẫn chạy (target_type mặc định server).
       properties:
-        server_id: { type: string, pattern: "^[0-9a-f]{32}$" }
-        account: { type: string, pattern: "^[a-z_][a-z0-9_-]{0,31}$", description: "Phải thuộc accounts của server (400 nếu không)" }
-        subject_type: { type: string, enum: [user, group, role, device] }
+        target_type: { type: string, enum: [server, server_group, tag], default: server, description: "(0.10.0)" }
+        server_id: { type: string, pattern: "^[0-9a-f]{32}$", description: "Bắt buộc khi target_type=server" }
+        server_group_id: { type: string, pattern: "^[0-9a-f]{32}$", description: "(0.10.0) Bắt buộc khi target_type=server_group; nhóm không có ⇒ 404" }
+        tag: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$", description: "(0.10.0) Bắt buộc khi target_type=tag; tag chưa gắn cho server nào vẫn được (có hiệu lực khi gắn)" }
+        account:
+          type: string
+          pattern: "^[a-z_][a-z0-9_-]{0,31}$"
+          description: >
+            target_type=server: phải thuộc accounts của server (400 nếu không). Nhóm/tag: không bắt buộc có sẵn trên server nào;
+            chỉ server thuộc mục tiêu CÓ account này mới được cấp.
+        subject_type: { type: string, enum: [user, group, role, device, everyone] }
         subject:
           type: string
           description: >
@@ -578,21 +618,27 @@ components:
             role (0.9.0): tên realm role Keycloak (claim realm_access.roles), `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`;
             offline_access, uma_authorization, default-roles-* (không phân biệt hoa thường) ⇒ 400.
             device: ID thiết bị `^[0-9a-f]{32}$`; thiết bị phải tồn tại (400 device_not_found) và chưa bị thu hồi
-            (409 device_revoked); pending được phép. So khớp chính xác, không glob.
+            (409 device_revoked); pending được phép. everyone (0.10.0): bỏ trống hoặc "everyone" (CA lưu và trả
+            "everyone"); account root ⇒ 400; target_type=server với server prod hoặc principal khớp policy.sensitive ⇒ 400.
+            So khớp chính xác, không glob.
         expires_at: { type: string, format: date-time, description: "Tùy chọn; phải ở tương lai, tối đa 10 năm; CA làm tròn xuống giây" }
         reason: { type: string, maxLength: 500 }
       example: { server_id: 0123456789abcdef0123456789abcdef, account: ubuntu-dev, subject_type: group, subject: dev-team, reason: "onboarding" }
     Grant:
       type: object
-      required: [id, server_id, server, account, principal, subject_type, subject, expired, reason, created_by, created_at]
+      required: [id, target_type, server_id, server, account, principal, subject_type, subject, expired, reason, created_by, created_at]
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
-        server_id: { type: string }
-        server: { type: string, description: tên server }
+        target_type: { type: string, enum: [server, server_group, tag], description: "(0.10.0; CA cũ không trả ⇒ server)" }
+        server_id: { type: string, description: "Rỗng với grant nhóm/tag" }
+        server: { type: string, description: "tên server; rỗng với grant nhóm/tag" }
+        server_group_id: { type: string, description: "(0.10.0) Chỉ target_type=server_group" }
+        server_group: { type: string, description: "(0.10.0) Chỉ target_type=server_group: tên nhóm hiện tại" }
+        tag: { type: string, description: "(0.10.0) Chỉ target_type=tag" }
         account: { type: string }
-        principal: { type: string, example: "sshd-1:ubuntu-dev" }
-        subject_type: { type: string, enum: [user, group, role, device] }
-        subject: { type: string, description: "username, tên nhóm (group), tên realm role (role), hoặc ID thiết bị (subject_type=device)" }
+        principal: { type: string, example: "sshd-1:ubuntu-dev", description: "Rỗng với grant nhóm/tag (principal là <server>:<account> của từng server thuộc mục tiêu có account đó)" }
+        subject_type: { type: string, enum: [user, group, role, device, everyone] }
+        subject: { type: string, description: "username, tên nhóm (group), tên realm role (role), ID thiết bị (subject_type=device), hoặc \"everyone\"" }
         expires_at: { type: string, format: date-time }
         expired: { type: boolean }
         reason: { type: string }
@@ -618,7 +664,14 @@ components:
       properties:
         account: { type: string }
         principal: { type: string, example: "sshd-1:ubuntu-dev" }
-        via: { type: string, description: "'user', 'device' (grant cho thiết bị truyền ở ?device_id=), 'group:<nhóm>' hoặc (0.9.0) 'role:<realm role>'; nhiều grant thì 'user' ưu tiên, rồi 'device', sau đó 'group:…' nhỏ nhất theo thứ tự từ điển, rồi 'role:…'", example: "group:dev-team" }
+        via:
+          type: string
+          example: "group:dev-team"
+          description: >
+            Chủ thể của grant thắng: 'user', 'device' (grant cho thiết bị truyền ở ?device_id=), 'group:<nhóm>', (0.9.0)
+            'role:<realm role>', (0.10.0) 'everyone'; với grant nhắm nhóm server/tag thì thêm hậu tố '@server-group:<tên nhóm>'
+            hoặc '@tag:<tag>' (vd 'role:ops@tag:web'). Nhiều grant: theo chủ thể 'user' > 'device' > 'group:…' > 'role:…' >
+            'everyone', rồi grant trực tiếp server > nhóm server > tag, rồi thứ tự từ điển.
         expires_at: { type: string, format: date-time, description: "Hạn muộn nhất trong các grant khớp; vắng mặt = không hết hạn" }
         sensitive: { type: boolean, description: "Cần step-up MFA (acr) và TTL ngắn" }
         hardware_key_required: { type: boolean, description: "Không cấp cho thiết bị khóa phần mềm (server prod)" }
@@ -656,8 +709,9 @@ components:
       description: >
         grants gồm grant cấp trực tiếp cho username (via=user) và grant cho các thiết bị đăng ký dưới username đó
         (via=device, kèm device_id; chỉ có hiệu lực trên đúng thiết bị đó) — thành viên nhóm và realm role nằm ở Keycloak,
-        CA không biết trước khi user trình token, nên grant group/role không có ở đây. live_certs phản ánh quyền thực tế
-        đang dùng, kể cả từ nhóm và role.
+        CA không biết trước khi user trình token, nên grant group/role/everyone không có ở đây. (0.10.0) Grant user/device
+        nhắm nhóm server/tag được trải thành một dòng cho mỗi server hiện thuộc mục tiêu có account đó, via thêm hậu tố
+        '@server-group:<tên>' / '@tag:<tag>'. live_certs phản ánh quyền thực tế đang dùng, kể cả từ nhóm và role.
       properties:
         username: { type: string }
         subs: { type: array, items: { type: string } }
@@ -675,7 +729,7 @@ components:
               env: { type: string }
               account: { type: string }
               principal: { type: string }
-              via: { type: string, enum: [user, device] }
+              via: { type: string, description: "user hoặc device, (0.10.0) kèm hậu tố @server-group:<tên> / @tag:<tag> với grant nhóm/tag", example: "user@tag:web" }
               device_id: { type: string, description: "Chỉ via=device: ID thiết bị được cấp" }
               expires_at: { type: string, format: date-time }
               expired: { type: boolean }
@@ -703,6 +757,81 @@ components:
       properties:
         certs: { type: array, items: { $ref: "#/components/schemas/CertRecord" } }
         next_cursor: { type: string, description: "Vắng mặt ở trang cuối" }
+    # ---------- server groups & tags (0.10.0) ----------
+    ServerRef:
+      type: object
+      required: [id, name, env]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        env: { type: string, enum: [dev, staging, prod] }
+    ServerGroupRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{0,62}$", description: "Duy nhất (trùng ⇒ 409). Đổi tên không đổi quyền (grant/thành viên gắn theo id)" }
+        description: { type: string, maxLength: 1000 }
+        server_ids:
+          type: array
+          maxItems: 500
+          items: { type: string, pattern: "^[0-9a-f]{32}$" }
+          description: "Chỉ POST: thành viên ban đầu (nhóm mới chưa có grant nên không cấp gì; server không có ⇒ 400). PUT gửi trường này ⇒ 400"
+    ServerGroup:
+      type: object
+      required: [id, name, description, servers, grants, created_by, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        servers: { type: array, items: { $ref: "#/components/schemas/ServerRef" }, description: "Thành viên, sắp theo tên" }
+        grants: { type: integer, format: int64, description: "Số grant nhắm nhóm này (GET /v1/admin/grants?target_type=server_group&server_group_id=…)" }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ServerGroupMembersRequest:
+      type: object
+      additionalProperties: false
+      required: [server_ids]
+      properties:
+        server_ids: { type: array, minItems: 1, maxItems: 500, items: { type: string, pattern: "^[0-9a-f]{32}$" } }
+    ServerGroupMembersResponse:
+      type: object
+      required: [group, added]
+      properties:
+        group: { $ref: "#/components/schemas/ServerGroup" }
+        added: { type: array, items: { type: string }, description: "id server vừa thêm (server đã là thành viên bị bỏ qua)" }
+    ServerGroupDeleteResponse:
+      type: object
+      required: [deleted_grants, revoked_certs]
+      properties:
+        deleted_grants: { type: integer, description: "Số grant nhắm nhóm bị xóa theo" }
+        revoked_certs: { type: integer, format: int64, description: "Số cert vừa đưa vào KRL" }
+    ServerTagsRequest:
+      type: object
+      additionalProperties: false
+      required: [tags]
+      properties:
+        tags:
+          type: array
+          maxItems: 16
+          items: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }
+          description: "TOÀN BỘ tag mới của server (thay thế; trùng lặp bị gộp; [] = gỡ hết). Tối đa 16 tag khác nhau"
+    ServerTagsResponse:
+      type: object
+      required: [server, added, removed, revoked_certs]
+      properties:
+        server: { $ref: "#/components/schemas/Server" }
+        added: { type: array, items: { type: string } }
+        removed: { type: array, items: { type: string } }
+        revoked_certs: { type: integer, format: int64, description: "Số cert vừa đưa vào KRL (do gỡ tag)" }
+    TagSummary:
+      type: object
+      required: [tag, servers, grants]
+      properties:
+        tag: { type: string }
+        servers: { type: array, items: { $ref: "#/components/schemas/ServerRef" }, description: "Server mang tag, sắp theo tên (rỗng nếu tag chỉ có trong grant)" }
+        grants: { type: integer, format: int64, description: "Số grant nhắm tag" }
     # ---------- audit ----------
     AuditEvent:
       type: object
@@ -716,11 +845,13 @@ components:
           enum: [device.enroll, device.approve, device.revoke, cert.issue, cert.deny, host_cert.issue, host_cert.deny,
                  server.create, server.update, server.delete, grant.create, grant.delete, user.revoke, ssh.login, ssh.login_failed,
                  install_session.create, install_session.consume, node_client.rotate_secret, device.attest, device.unattest,
-                 device.attest_revoked_policy, device.delete, host_allow.add, host_allow.remove]
+                 device.attest_revoked_policy, device.delete, host_allow.add, host_allow.remove,
+                 server_group.create, server_group.update, server_group.delete, server_group.add_members,
+                 server_group.remove_member, server.tags]
         result: { type: string, enum: [ok, denied, error] }
         actor_sub: { type: string, description: "Người/service account thực hiện; với node event là service account của node" }
         actor_username: { type: string }
-        target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login, host_allow] }
+        target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login, host_allow, server_group] }
         target_id: { type: string, description: "id thiết bị/server/grant, serial cert, sub user" }
         user: { type: string, description: "Username bị ảnh hưởng. Node event: chỉ điền khi verified (giá trị node khai nằm ở detail.claimed_user)" }
         user_sub: { type: string, description: "Sub bị ảnh hưởng, chỉ khi CA chắc chắn (node event: chỉ khi verified)" }
@@ -772,6 +903,14 @@ components:
             thành công được ghi trong CÙNG giao dịch với thay đổi (ghi lỗi ⇒ 500, không đổi gì; thêm một sự kiện
             result=error best-effort). Bị từ chối (result denied): reason (admin authorization failed, invalid body, invalid
             pattern kèm pattern_bytes, pattern in config, pattern exists, limit reached, invalid query, pattern not found).
+            (0.10.0) grant.*: target_type, kèm server_group_id/server_group hoặc tag với grant nhóm/tag (khi đó server rỗng);
+            grant.delete: revoked_principals (+_count, tối đa 20). cert.issue: matched_server_groups (tên),
+            matched_server_group_ids, matched_tags. server_group.* (target_type server_group, target_id = id nhóm):
+            create: name, description, servers (+servers_count); update: name, description, before; delete: name, servers,
+            revoked_certs, revoked_principals (+_count, tối đa 20), deleted_grants (+deleted_grant_ids khi ≤ 20);
+            add_members: name, added_ids, added_servers, grants (số grant của nhóm); remove_member (server = tên server):
+            server_id, name, revoked_certs, revoked_principals. server.tags (target_type server): before, tags, added,
+            removed, revoked_certs, revoked_principals.
             Không bao giờ chứa token phiên hay client secret. Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
             Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll/attest/unattest/delete denied, host_allow.* denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
             Sự kiện tạo bởi seed có source "seed".
@@ -1116,7 +1255,8 @@ paths:
     get:
       summary: Server mà người gọi được vào (theo grant còn hiệu lực), kèm account được dùng
       description: >
-        Cùng logic với /v1/ssh/sign (khớp chính xác username/role, bỏ grant hết hạn). Sắp xếp theo tên server, rồi account.
+        Cùng logic với /v1/ssh/sign (khớp chính xác username/role, bỏ grant hết hạn; 0.10.0: gồm grant nhắm nhóm server/tag
+        chứa server và grant everyone, via cho biết nguồn). Sắp xếp theo tên server, rồi account.
         Không có grant ⇒ []. Grant thiết bị chỉ được liệt kê khi truyền device_id (0.4.0): thiết bị của chính người gọi,
         đang active; chỉ để hiển thị — /v1/ssh/sign mới quyết định (cần proof của thiết bị). Client cũ không truyền
         device_id vẫn chạy như trước (không thấy grant thiết bị).
@@ -1311,7 +1451,9 @@ paths:
         (401 reauth_required / 403 auth_time_missing, trước khi ghi DB). Đổi env (mọi chiều) cũng là thao tác nguy hiểm.
         Khi policy.host_allow bật: đổi hostname của server có node_client là thao tác nguy hiểm, và khi hostname hoặc
         node_client đổi thì hostname phải khớp host_allow (400). Giữ nguyên node_client, env (và hostname) thì không cần
-        đăng nhập lại.
+        đăng nhập lại. (0.10.0) Thêm account mới (có trong body mà server chưa có) cũng là thao tác nguy hiểm: grant nhắm
+        nhóm/tag/everyone có thể đã trỏ tới account đó nên thêm account là cấp quyền ngay (401 reauth_required trước khi ghi);
+        chỉ bớt account thì không cần.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerRequest" } } } }
       responses:
@@ -1401,8 +1543,11 @@ paths:
         cuối (created_at mới hơn); grant bị xóa không làm trang sau lặp hay sót phần tử khác.
       security: [{ keycloak: [] }]
       parameters:
-        - { name: server_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
-        - { name: subject_type, in: query, schema: { type: string, enum: [user, group, role, device] } }
+        - { name: server_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" }, description: "Chỉ grant nhắm đúng server này (không gồm grant nhóm/tag phủ server)" }
+        - { name: target_type, in: query, schema: { type: string, enum: [server, server_group, tag] }, description: "(0.10.0)" }
+        - { name: server_group_id, in: query, schema: { type: string, pattern: "^[0-9a-f]{32}$" }, description: "(0.10.0) Grant nhắm nhóm này" }
+        - { name: tag, in: query, schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }, description: "(0.10.0) Grant nhắm tag này" }
+        - { name: subject_type, in: query, schema: { type: string, enum: [user, group, role, device, everyone] } }
         - { name: subject, in: query, schema: { type: string, maxLength: 128 }, description: "Khớp chính xác (với device: ID thiết bị)" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 }, description: "Bật phân trang; vắng ⇒ trả đủ. Ngoài 1..500 hoặc không phải số nguyên ⇒ 400" }
         - { name: cursor, in: query, schema: { type: string }, description: "Giá trị X-Next-Cursor của trang trước; chỉ dùng kèm limit (không có limit ⇒ 400)" }
@@ -1425,6 +1570,8 @@ paths:
         403 keycloak_forbidden; Keycloak lỗi ⇒ 502 và KHÔNG tạo grant (fail-closed). Tắt ⇒ chỉ kiểm tra định dạng
         username. Grant group và grant role không tra Keycloak (role bị cấm cấp ⇒ 400). subject_type=device: không tra Keycloak; thiết bị phải tồn tại
         (400 code device_not_found) và chưa bị thu hồi (409 code device_revoked), pending được phép.
+        (0.10.0) target_type=server_group/tag: grant phủ mọi server thuộc nhóm/mang tag có account (tính lúc xin cert);
+        subject_type=everyone: xem GrantRequest.subject (400 với principal nhạy cảm).
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/GrantRequest" } } } }
       responses:
@@ -1432,19 +1579,128 @@ paths:
         "400": { description: "Đầu vào không hợp lệ, account không thuộc server, (thư mục người dùng bật) username không có / bị vô hiệu hóa trên Keycloak, hoặc thiết bị không có (code device_not_found)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/ReauthRequired" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
-        "404": { description: "Không có server (hoặc server/account vừa bị xóa)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "409": { description: "Đã có grant cùng (server, account, subject_type, subject) (không có code), hoặc thiết bị đã bị thu hồi (code device_revoked)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "Không có server / nhóm server (hoặc server/account/nhóm vừa bị xóa)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Đã có grant cùng (mục tiêu, account, subject_type, subject) (không có code), hoặc thiết bị đã bị thu hồi (code device_revoked)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "Thư mục người dùng bật nhưng không kiểm tra được Keycloak (hoặc Keycloak không chấp nhận token admin); grant chưa được tạo", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/grants/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     delete:
-      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant device ⇒ chỉ cert cấp cho thiết bị đó; grant group/role ⇒ của mọi user)
+      summary: Xóa grant và thu hồi cert còn hạn mang principal đó trong cùng một transaction (grant user ⇒ chỉ cert của user đó; grant device ⇒ chỉ cert cấp cho thiết bị đó; grant group/role/everyone ⇒ của mọi user; grant nhóm/tag ⇒ principal của mọi server đang thuộc mục tiêu)
       security: [{ keycloak: [] }]
       responses:
         "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/server-groups:
+    get:
+      summary: Danh sách nhóm server (0.10.0), sắp theo tên, kèm thành viên và số grant
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ServerGroup" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      summary: Tạo nhóm server (0.10.0), tùy chọn kèm thành viên ban đầu
+      description: Không cần đăng nhập lại (nhóm mới chưa có grant). Audit server_group.create.
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroupRequest" } } } }
+      responses:
+        "201": { description: created, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroup" } } } }
+        "400": { description: "Đầu vào không hợp lệ hoặc server_ids có server không tồn tại (không tạo gì)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "Trùng tên nhóm", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /v1/admin/server-groups/{id}:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    get:
+      summary: Chi tiết nhóm server (0.10.0)
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroup" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      summary: Đổi tên/mô tả nhóm server (0.10.0)
+      description: >
+        Chỉ name và description (server_ids ⇒ 400; thêm/bớt thành viên qua /members). Quyền gắn theo id nhóm nên đổi tên
+        không thu hồi gì; via/audit về sau hiện tên mới. Không cần đăng nhập lại. Audit server_group.update.
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroupRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroup" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Trùng tên nhóm", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      summary: Xóa nhóm server, mọi grant nhắm nhóm, và thu hồi cert liên quan (cùng một transaction, 0.10.0)
+      description: >
+        Thu hồi cert còn hạn mang `<thành viên>:<account>` của từng grant nhắm nhóm (phạm vi theo chủ thể như xóa grant).
+        Không cần đăng nhập lại (chỉ thu hồi). Audit server_group.delete.
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: deleted, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroupDeleteResponse" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/server-groups/{id}/members:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    post:
+      summary: Thêm server vào nhóm (0.10.0) — cấp quyền theo mọi grant của nhóm
+      description: >
+        Server đã là thành viên bị bỏ qua (xem added). Server không có ⇒ 400, không thêm server nào. Thao tác nguy hiểm: luôn
+        cần đăng nhập gần đây (401 reauth_required / 403 auth_time_missing, trước khi ghi). Có hiệu lực ngay ở lần xin cert
+        kế tiếp. Audit server_group.add_members.
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroupMembersRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ServerGroupMembersResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/server-groups/{id}/members/{server_id}:
+    parameters:
+      - { $ref: "#/components/parameters/PathID" }
+      - { name: server_id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+    delete:
+      summary: Bỏ server khỏi nhóm và thu hồi cert liên quan (cùng một transaction, 0.10.0)
+      description: >
+        Thu hồi cert còn hạn mang `<server>:<account>` của mọi grant nhắm nhóm (phạm vi theo chủ thể như xóa grant). Nhóm
+        không có hoặc server không thuộc nhóm ⇒ 404. Không cần đăng nhập lại. Audit server_group.remove_member.
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: removed, content: { application/json: { schema: { $ref: "#/components/schemas/RevocationResponse" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/servers/{id}/tags:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    put:
+      summary: Đặt toàn bộ tag của server (0.10.0)
+      description: >
+        Thay tập tag. Tag bị gỡ ⇒ thu hồi (cùng transaction) cert còn hạn mang `<server>:<account>` của mọi grant nhắm tag
+        đó. THÊM ít nhất một tag là cấp quyền ⇒ thao tác nguy hiểm, cần đăng nhập gần đây (kiểm tra trước khi ghi); chỉ gỡ
+        tag thì không cần. Audit server.tags.
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerTagsRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ServerTagsResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/tags:
+    get:
+      summary: Tag đang dùng (trên server hoặc trong grant), sắp theo tag (0.10.0)
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/TagSummary" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/admin/certs:
     get:
       summary: Cert người dùng đã cấp, mới → cũ

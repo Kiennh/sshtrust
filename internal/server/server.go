@@ -194,6 +194,18 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/admin/grants", s.auth(s.admin(s.adminListGrants)))
 	mux.Handle("POST /v1/admin/grants", s.auth(s.admin(s.fresh(opCreateGrant, s.adminCreateGrant))))
 	mux.Handle("DELETE /v1/admin/grants/{id}", s.auth(s.admin(s.adminDeleteGrant)))
+	// Server groups and tags (0.10.0, servergroups.go). Adding members or
+	// tags grants access: recent login (members: route; tags: handler, only
+	// when a tag is added).
+	mux.Handle("GET /v1/admin/server-groups", s.auth(s.admin(s.adminListServerGroups)))
+	mux.Handle("POST /v1/admin/server-groups", s.auth(s.admin(s.adminCreateServerGroup)))
+	mux.Handle("GET /v1/admin/server-groups/{id}", s.auth(s.admin(s.adminGetServerGroup)))
+	mux.Handle("PUT /v1/admin/server-groups/{id}", s.auth(s.admin(s.adminUpdateServerGroup)))
+	mux.Handle("DELETE /v1/admin/server-groups/{id}", s.auth(s.admin(s.adminDeleteServerGroup)))
+	mux.Handle("POST /v1/admin/server-groups/{id}/members", s.auth(s.admin(s.fresh(opAddServerGroupMembers, s.adminAddServerGroupMembers))))
+	mux.Handle("DELETE /v1/admin/server-groups/{id}/members/{server_id}", s.auth(s.admin(s.adminRemoveServerGroupMember)))
+	mux.Handle("PUT /v1/admin/servers/{id}/tags", s.auth(s.admin(s.adminSetServerTags)))
+	mux.Handle("GET /v1/admin/tags", s.auth(s.admin(s.adminListTags)))
 	// Admin-managed policy.host_allow (hostallow.go): writes are dangerous,
 	// refusals by the admin chain are audited like attest.
 	mux.Handle("GET /v1/admin/host-allow", s.auth(s.admin(s.adminListHostAllow)))

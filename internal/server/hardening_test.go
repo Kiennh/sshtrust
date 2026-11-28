@@ -132,6 +132,10 @@ func (failingDelete) DeleteGrant(context.Context, string, time.Time) (*registry.
 	return nil, "", 0, errors.New("tx aborted")
 }
 
+func (failingDelete) DeleteGrantDetail(context.Context, string, time.Time) (*registry.GrantDeletion, error) {
+	return nil, errors.New("tx aborted")
+}
+
 func TestFailedRevocationIsAudited(t *testing.T) {
 	f := newAccessFixture(t)
 	sv := f.createServer(t, sshd1)

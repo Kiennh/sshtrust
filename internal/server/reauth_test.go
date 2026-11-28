@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ type reauthFixture struct {
 	pending    string                   // a pending device of kien
 	attestable string                   // an active tpm device of kien (admin attestation)
 	deletable  string                   // an active device of kien (hard delete)
+	group      string                   // an empty server group
 }
 
 func newReauthFixture(t *testing.T) *reauthFixture {
@@ -74,13 +76,17 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 	if err := f.store.CreateDevice(context.Background(), x); err != nil {
 		t.Fatal(err)
 	}
-	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID, deletable: x.ID}
+	g := &registry.ServerGroup{ID: registry.NewID(), Name: "web", CreatedAt: f.now, UpdatedAt: f.now}
+	if err := f.store.CreateServerGroup(context.Background(), g); err != nil {
+		t.Fatal(err)
+	}
+	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID, deletable: x.ID, group: g.ID}
 }
 
 type state struct {
-	servers, grants, sessions, kcReq, kcClients, rotations, hostAllow int
-	nodeClient, env, hostname, pendingStatus, attestation             string
-	deletableExists                                                   bool
+	servers, grants, sessions, kcReq, kcClients, rotations, hostAllow, members int
+	nodeClient, env, hostname, pendingStatus, attestation, tags, accounts      string
+	deletableExists                                                            bool
 }
 
 func (f *reauthFixture) state(t *testing.T) state {
@@ -90,6 +96,11 @@ func (f *reauthFixture) state(t *testing.T) state {
 		kcReq: f.kc.Requests(), kcClients: len(f.kc.Clients), rotations: f.kc.RotateCalls}
 	if sv, err := f.store.GetServer(context.Background(), f.prov.ID); err == nil {
 		st.nodeClient, st.env, st.hostname = sv.NodeClient, string(sv.Env), sv.Hostname
+		st.tags = strings.Join(sv.Tags, ",")
+		st.accounts = strings.Join(sv.Accounts, ",")
+	}
+	if g, err := f.store.GetServerGroup(context.Background(), f.group); err == nil {
+		st.members = len(g.ServerIDs)
 	}
 	if d, err := f.store.GetDevice(context.Background(), f.pending); err == nil {
 		st.pendingStatus = string(d.Status)
@@ -115,6 +126,7 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 	upd := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "dev", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1-new"}
 	env := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "staging", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1"}
 	host := api.ServerRequest{Name: "db1", Hostname: "db1b.evg.internal", Env: "staging", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1"}
+	addAcc := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "dev", Accounts: append(slices.Clone(f.prov.Accounts), "extra"), NodeClient: "sshtrust-node-db1"}
 	attach := api.ServerRequest{Name: "att1", Hostname: "att1.evg.internal", Env: "dev", Accounts: []string{"deploy"}, NodeClient: "sshtrust-node-att1"}
 	return []dangerousReq{
 		// Order matters for the success pass: PUT then DELETE come last.
@@ -129,6 +141,9 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 		{opDeleteDevice, "DELETE", "/v1/admin/devices/" + f.deletable, nil, http.StatusNoContent},
 		{opAddHostAllow, "POST", "/v1/admin/host-allow", api.HostAllowRequest{Pattern: "*.new.evg.internal"}, http.StatusCreated},
 		{opRemoveHostAllow, "DELETE", "/v1/admin/host-allow?pattern=" + url.QueryEscape("*.lab.evg.internal"), nil, http.StatusOK},
+		{opAddServerGroupMembers, "POST", "/v1/admin/server-groups/" + f.group + "/members", api.ServerGroupMembersRequest{ServerIDs: []string{f.prov.ID}}, http.StatusOK},
+		{opAddServerTags, "PUT", "/v1/admin/servers/" + f.prov.ID + "/tags", api.ServerTagsRequest{Tags: []string{"web"}}, http.StatusOK},
+		{opAddServerAccounts, "PUT", "/v1/admin/servers/" + f.prov.ID, addAcc, http.StatusOK},
 		{opChangeServerEnv, "PUT", "/v1/admin/servers/" + f.prov.ID, env, http.StatusOK},
 		{opChangeServerHostname, "PUT", "/v1/admin/servers/" + f.prov.ID, host, http.StatusOK},
 		{opChangeNodeClient, "PUT", "/v1/admin/servers/" + f.prov.ID, upd, http.StatusOK},

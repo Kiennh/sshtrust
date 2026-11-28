@@ -165,6 +165,33 @@ const (
 	// possession of its key) while it is active and owned by the caller;
 	// never to the owner's other devices.
 	SubjectDevice = "device"
+	// SubjectEveryone (0.10.0): every authenticated user; Subject must be
+	// empty or "everyone" (stored and returned as "everyone"). Never applies
+	// to sensitive principals: prod servers, the root account, and
+	// policy.sensitive patterns are refused (400) at creation and ignored
+	// when certificates are issued.
+	SubjectEveryone = "everyone"
+)
+
+// Grant target types (0.10.0). A grant targets one server (default), every
+// member of a server group, or every server carrying a tag; group and tag
+// grants are evaluated when a certificate is requested.
+const (
+	TargetServer      = "server"
+	TargetServerGroup = "server_group"
+	TargetTag         = "tag"
+)
+
+// Server groups and tags (0.10.0).
+var (
+	ServerGroupNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
+	TagRe             = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+)
+
+const (
+	MaxTagsPerServer = 16
+	// MaxServerIDsPerRequest caps server_ids of server group requests.
+	MaxServerIDsPerRequest = 500
 )
 
 // ---- user: GET /v1/servers ----
@@ -184,11 +211,14 @@ type MyServer struct {
 type MyAccount struct {
 	Account   string `json:"account"`
 	Principal string `json:"principal"` // "<server>:<account>"
-	// Via is the grant source: "user" (granted to the caller by username),
-	// "device" (granted to the device given as ?device_id=), "group:<group>"
-	// or "role:<realm role>". With several grants, "user" wins, then
-	// "device", then the first "group:…" in lexical order, then the first
-	// "role:…".
+	// Via is the grant source: its subject — "user" (granted to the caller
+	// by username), "device" (granted to the device given as ?device_id=),
+	// "group:<group>", "role:<realm role>" or (0.10.0) "everyone" — then,
+	// for a grant targeting a server group or tag instead of this server,
+	// "@server-group:<name>" or "@tag:<tag>" (e.g. "group:dev@tag:web").
+	// With several grants: subject order "user", "device", "group:…",
+	// "role:…", "everyone"; then the server itself before server groups
+	// before tags; then lexical order.
 	Via string `json:"via"`
 	// ExpiresAt is the latest expiry over all matching grants; absent = no expiry.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -232,9 +262,14 @@ type ServerResponse struct {
 	// NodeClientPinned: the CA recorded the sub of node_client's service
 	// account (it created the client itself), so node endpoints accept only
 	// tokens with that sub. false for clients attached by hand.
-	NodeClientPinned bool      `json:"node_client_pinned"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	NodeClientPinned bool `json:"node_client_pinned"`
+	// Tags (0.10.0): the server's tags, sorted (set with
+	// PUT /v1/admin/servers/{id}/tags). ServerGroupIDs: IDs of the server
+	// groups it belongs to, sorted.
+	Tags           []string  `json:"tags"`
+	ServerGroupIDs []string  `json:"server_group_ids"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // ServerCreateResponse is the body of POST /v1/admin/servers (201): the
@@ -408,9 +443,80 @@ type InstallSessionResponse struct {
 }
 
 // RevocationResponse is returned by mutations that may revoke certificates
-// (DELETE grant).
+// (DELETE grant, DELETE server group member).
 type RevocationResponse struct {
 	RevokedCerts int64 `json:"revoked_certs"`
+}
+
+// ---- admin: server groups and tags (0.10.0) ----
+
+// ServerRef identifies a server in group and tag listings.
+type ServerRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Env  string `json:"env"`
+}
+
+// ServerGroupRequest is the body of POST /v1/admin/server-groups and
+// PUT /v1/admin/server-groups/{id}. ServerIDs: POST only (initial members;
+// PUT rejects it — use the members endpoints).
+type ServerGroupRequest struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	ServerIDs   []string `json:"server_ids,omitempty"`
+}
+
+type ServerGroupResponse struct {
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Servers     []ServerRef `json:"servers"` // members, sorted by name
+	Grants      int64       `json:"grants"`  // grants targeting the group
+	CreatedBy   string      `json:"created_by"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+// ServerGroupMembersRequest is the body of
+// POST /v1/admin/server-groups/{id}/members.
+type ServerGroupMembersRequest struct {
+	ServerIDs []string `json:"server_ids"`
+}
+
+// ServerGroupMembersResponse is the 200 body of
+// POST /v1/admin/server-groups/{id}/members: the group after the change and
+// the server IDs actually added (already-members are skipped).
+type ServerGroupMembersResponse struct {
+	Group ServerGroupResponse `json:"group"`
+	Added []string            `json:"added"`
+}
+
+// ServerGroupDeleteResponse is the 200 body of
+// DELETE /v1/admin/server-groups/{id}.
+type ServerGroupDeleteResponse struct {
+	DeletedGrants int   `json:"deleted_grants"`
+	RevokedCerts  int64 `json:"revoked_certs"`
+}
+
+// ServerTagsRequest is the body of PUT /v1/admin/servers/{id}/tags: the
+// complete new tag set (each TagRe, at most MaxTagsPerServer, duplicates
+// ignored; [] removes every tag).
+type ServerTagsRequest struct {
+	Tags []string `json:"tags"`
+}
+
+type ServerTagsResponse struct {
+	Server       ServerResponse `json:"server"`
+	Added        []string       `json:"added"`
+	Removed      []string       `json:"removed"`
+	RevokedCerts int64          `json:"revoked_certs"`
+}
+
+// TagSummary is one tag in use, as listed by GET /v1/admin/tags.
+type TagSummary struct {
+	Tag     string      `json:"tag"`
+	Servers []ServerRef `json:"servers"` // sorted by name
+	Grants  int64       `json:"grants"`  // grants targeting the tag
 }
 
 // ServerUpdateResponse is the body of PUT /v1/admin/servers/{id}. When the
@@ -429,18 +535,33 @@ type ServerUpdateResponse struct {
 // ---- admin: grants ----
 
 type GrantRequest struct {
-	ServerID    string     `json:"server_id"`
-	Account     string     `json:"account"`
-	SubjectType string     `json:"subject_type"` // "user" | "group" | "role" | "device"
-	Subject     string     `json:"subject"`      // preferred_username, group name (under policy.group_prefix), realm role, or device ID
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	Reason      string     `json:"reason,omitempty"`
+	// TargetType (0.10.0): "server" (default when empty) | "server_group" |
+	// "tag". Exactly the matching field below is set: ServerID,
+	// ServerGroupID or Tag.
+	TargetType    string     `json:"target_type,omitempty"`
+	ServerID      string     `json:"server_id,omitempty"`
+	ServerGroupID string     `json:"server_group_id,omitempty"`
+	Tag           string     `json:"tag,omitempty"`
+	Account       string     `json:"account"`
+	SubjectType   string     `json:"subject_type"` // "user" | "group" | "role" | "device" | "everyone"
+	Subject       string     `json:"subject"`      // preferred_username, group name (under policy.group_prefix), realm role, device ID, or ""/"everyone"
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	Reason        string     `json:"reason,omitempty"`
 }
 
 type GrantResponse struct {
-	ID          string     `json:"id"`
-	ServerID    string     `json:"server_id"`
-	Server      string     `json:"server"` // server name
+	ID string `json:"id"`
+	// TargetType (0.10.0): "server" | "server_group" | "tag". ServerID,
+	// Server and Principal are empty for group/tag grants (the principal is
+	// "<server>:<account>" of each covered server that has the account).
+	TargetType string `json:"target_type"`
+	ServerID   string `json:"server_id"`
+	Server     string `json:"server"` // server name
+	// ServerGroupID / ServerGroup (name): target_type server_group only.
+	ServerGroupID string `json:"server_group_id,omitempty"`
+	ServerGroup   string `json:"server_group,omitempty"`
+	// Tag: target_type tag only.
+	Tag         string     `json:"tag,omitempty"`
 	Account     string     `json:"account"`
 	Principal   string     `json:"principal"`
 	SubjectType string     `json:"subject_type"`
@@ -519,7 +640,7 @@ type UserGrant struct {
 	Env                 string     `json:"env"`
 	Account             string     `json:"account"`
 	Principal           string     `json:"principal"`
-	Via                 string     `json:"via"`                 // "user", or "device" (grant to DeviceID, a device of this user)
+	Via                 string     `json:"via"`                 // "user" or "device" (grant to DeviceID), plus "@server-group:<name>" / "@tag:<tag>" for group/tag grants
 	DeviceID            string     `json:"device_id,omitempty"` // device grants only
 	ExpiresAt           *time.Time `json:"expires_at,omitempty"`
 	Expired             bool       `json:"expired"`
@@ -609,6 +730,14 @@ const (
 	// detail.reason).
 	ActionHostAllowAdd    = "host_allow.add"
 	ActionHostAllowRemove = "host_allow.remove"
+	// Server groups and tags (0.10.0): target_type "server_group" (target_id
+	// = group ID) or "server" (ActionServerTags, target_id = server ID).
+	ActionServerGroupCreate       = "server_group.create"
+	ActionServerGroupUpdate       = "server_group.update"
+	ActionServerGroupDelete       = "server_group.delete"
+	ActionServerGroupAddMembers   = "server_group.add_members"
+	ActionServerGroupRemoveMember = "server_group.remove_member"
+	ActionServerTags              = "server.tags"
 )
 
 // Audit limits.

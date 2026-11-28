@@ -118,10 +118,33 @@ func serverFromRequest(req *api.ServerRequest) (*registry.Server, error) {
 	}, nil
 }
 
-// validateGrantRequest checks everything that does not need the store.
+// validateGrantRequest checks everything that does not need the store. It
+// normalises the subject of an everyone grant to "everyone".
 func validateGrantRequest(req *api.GrantRequest, now time.Time) error {
-	if !idRe.MatchString(req.ServerID) {
-		return bad("server_id không hợp lệ")
+	switch req.TargetType {
+	case "", api.TargetServer:
+		if !idRe.MatchString(req.ServerID) {
+			return bad("server_id không hợp lệ")
+		}
+		if req.ServerGroupID != "" || req.Tag != "" {
+			return bad("target_type=server chỉ nhận server_id (không kèm server_group_id hay tag)")
+		}
+	case api.TargetServerGroup:
+		if !idRe.MatchString(req.ServerGroupID) {
+			return bad("server_group_id không hợp lệ")
+		}
+		if req.ServerID != "" || req.Tag != "" {
+			return bad("target_type=server_group chỉ nhận server_group_id (không kèm server_id hay tag)")
+		}
+	case api.TargetTag:
+		if !api.TagRe.MatchString(req.Tag) {
+			return bad("tag không hợp lệ: cần khớp %s", api.TagRe)
+		}
+		if req.ServerID != "" || req.ServerGroupID != "" {
+			return bad("target_type=tag chỉ nhận tag (không kèm server_id hay server_group_id)")
+		}
+	default:
+		return bad("target_type phải là server | server_group | tag")
 	}
 	if !api.AccountRe.MatchString(req.Account) {
 		return bad("account không hợp lệ: cần khớp %s", api.AccountRe)
@@ -146,8 +169,18 @@ func validateGrantRequest(req *api.GrantRequest, now time.Time) error {
 		if !idRe.MatchString(req.Subject) {
 			return bad("subject (ID thiết bị) không hợp lệ: cần đúng 32 ký tự hex thường")
 		}
+	case api.SubjectEveryone:
+		if req.Subject != "" && req.Subject != api.SubjectEveryone {
+			return bad("subject_type=everyone: bỏ trống subject (hoặc ghi \"everyone\")")
+		}
+		req.Subject = api.SubjectEveryone
+		// Prod servers and policy.sensitive patterns need the server (checked
+		// by the handler); root is refused for every target.
+		if req.Account == policy.RootAccount {
+			return bad("không cấp quyền account root cho mọi người dùng (everyone): principal root luôn nhạy cảm")
+		}
 	default:
-		return bad("subject_type phải là user | group | role | device")
+		return bad("subject_type phải là user | group | role | device | everyone")
 	}
 	if req.ExpiresAt != nil {
 		if !req.ExpiresAt.After(now) {

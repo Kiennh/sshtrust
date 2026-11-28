@@ -17,12 +17,21 @@ import (
 )
 
 // grantEvent builds the audit event of a grant mutation. For user grants the
-// affected user is the subject; group and role grants record the group or
-// realm role in detail (subject_type, subject);
+// affected user is the subject; group, role and everyone grants record the
+// group or realm role in detail (subject_type, subject);
 // device grants record the device (and its owner when d, the device
-// record, is known).
+// record, is known). The target is in detail.target_type, plus
+// server_group_id/server_group or tag for group and tag grants (server is
+// then empty).
 func grantEvent(action string, g *registry.Grant, server string, d *registry.Device, detail map[string]any) registry.AuditEvent {
 	detail["subject_type"], detail["subject"] = g.SubjectType, g.Subject
+	detail["target_type"] = g.Target()
+	switch g.Target() {
+	case registry.TargetServerGroup:
+		detail["server_group_id"], detail["server_group"] = g.GroupID, g.GroupName
+	case registry.TargetTag:
+		detail["tag"] = g.Tag
+	}
 	e := registry.AuditEvent{Action: action, TargetType: "grant", TargetID: g.ID, Server: server, Account: g.Account, Detail: detail}
 	switch g.SubjectType {
 	case registry.SubjectUser:
@@ -122,11 +131,18 @@ func toServerResponse(sv *registry.Server) api.ServerResponse {
 	if acc == nil {
 		acc = []string{}
 	}
+	tags, groups := sv.Tags, sv.GroupIDs
+	if tags == nil {
+		tags = []string{}
+	}
+	if groups == nil {
+		groups = []string{}
+	}
 	return api.ServerResponse{
 		ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Port: sv.Port, Env: string(sv.Env),
 		Description: sv.Description, Accounts: acc, NodeClient: sv.NodeClient,
-		NodeClientPinned: sv.NodeClientSub != "",
-		CreatedAt:        sv.CreatedAt, UpdatedAt: sv.UpdatedAt,
+		NodeClientPinned: sv.NodeClientSub != "", Tags: tags, ServerGroupIDs: groups,
+		CreatedAt: sv.CreatedAt, UpdatedAt: sv.UpdatedAt,
 	}
 }
 
@@ -299,6 +315,17 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	if upd.Env != cur.Env && !s.requireRecentLogin(w, r, opChangeServerEnv) {
 		return
 	}
+	// Adding a login account can grant access at once: group, tag and
+	// everyone grants may name an account the server does not have yet
+	// (security review M2).
+	for _, a := range upd.Accounts {
+		if !cur.HasAccount(a) {
+			if !s.requireRecentLogin(w, r, opAddServerAccounts) {
+				return
+			}
+			break
+		}
+	}
 	// Host certificates follow the hostname of a server with a node while
 	// policy.host_allow is on: moving it is dangerous.
 	if upd.Hostname != cur.Hostname && upd.NodeClient != "" && len(allow) > 0 &&
@@ -306,6 +333,8 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upd.ID, upd.CreatedAt, upd.UpdatedAt = cur.ID, cur.CreatedAt, s.Now()
+	// For the response only (the store keeps them): tags and memberships.
+	upd.Tags, upd.GroupIDs = cur.Tags, cur.GroupIDs
 	// For the response only: the store keeps the pin while node_client is
 	// unchanged and clears it otherwise, whatever upd says.
 	if upd.NodeClient == cur.NodeClient {
@@ -444,10 +473,14 @@ func (s *Server) auditMutationError(r *http.Request, e registry.AuditEvent, err 
 
 func toGrantResponse(g *registry.Grant, serverName string, d *registry.Device, now time.Time) api.GrantResponse {
 	out := api.GrantResponse{
-		ID: g.ID, ServerID: g.ServerID, Server: serverName, Account: g.Account,
-		Principal: api.ServerPrincipal(serverName, g.Account), SubjectType: string(g.SubjectType),
-		Subject: g.Subject, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now), Reason: g.Reason,
+		ID: g.ID, TargetType: string(g.Target()), ServerID: g.ServerID, Server: serverName, Account: g.Account,
+		ServerGroupID: g.GroupID, ServerGroup: g.GroupName, Tag: g.Tag,
+		SubjectType: string(g.SubjectType),
+		Subject:     g.Subject, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now), Reason: g.Reason,
 		CreatedBy: g.CreatedBy, CreatedAt: g.CreatedAt,
+	}
+	if g.Target() == registry.TargetServer {
+		out.Principal = api.ServerPrincipal(serverName, g.Account)
 	}
 	if g.SubjectType == registry.SubjectDevice && d != nil {
 		out.DeviceOwner, out.DeviceName, out.DeviceStatus = d.OwnerUsername, d.Name, string(d.Status)
@@ -500,13 +533,26 @@ func parseGrantPage(q url.Values) (limit int, after *registry.GrantCursor, err e
 
 func (s *Server) adminListGrants(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := registry.GrantFilter{ServerID: q.Get("server_id"), SubjectType: registry.SubjectType(q.Get("subject_type")), Subject: q.Get("subject")}
+	f := registry.GrantFilter{ServerID: q.Get("server_id"), SubjectType: registry.SubjectType(q.Get("subject_type")), Subject: q.Get("subject"),
+		TargetType: registry.TargetType(q.Get("target_type")), GroupID: q.Get("server_group_id"), Tag: q.Get("tag")}
 	if f.ServerID != "" && !idRe.MatchString(f.ServerID) {
 		writeErr(w, http.StatusBadRequest, "server_id không hợp lệ")
 		return
 	}
+	if f.GroupID != "" && !idRe.MatchString(f.GroupID) {
+		writeErr(w, http.StatusBadRequest, "server_group_id không hợp lệ")
+		return
+	}
+	if f.Tag != "" && !api.TagRe.MatchString(f.Tag) {
+		writeErr(w, http.StatusBadRequest, "tag không hợp lệ")
+		return
+	}
+	if f.TargetType != "" && !registry.ValidTargetType(f.TargetType) {
+		writeErr(w, http.StatusBadRequest, "target_type phải là server | server_group | tag")
+		return
+	}
 	if f.SubjectType != "" && !registry.ValidSubjectType(f.SubjectType) {
-		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group | role | device")
+		writeErr(w, http.StatusBadRequest, "subject_type phải là user | group | role | device | everyone")
 		return
 	}
 	if len(f.Subject) > 128 || !validText(f.Subject, 128) {
@@ -606,17 +652,42 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	sv, err := s.Store.GetServer(r.Context(), req.ServerID)
-	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
-		return
-	} else if err != nil {
-		s.internal(w, err)
-		return
+	target := registry.TargetType(req.TargetType)
+	if target == "" {
+		target = registry.TargetServer
 	}
-	if !sv.HasAccount(req.Account) {
-		writeErr(w, http.StatusBadRequest, "account "+req.Account+" không có trên server "+sv.Name)
-		return
+	var sv *registry.Server
+	var grp *registry.ServerGroup
+	var err error
+	switch target {
+	case registry.TargetServer:
+		sv, err = s.Store.GetServer(r.Context(), req.ServerID)
+		if errors.Is(err, registry.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "không tìm thấy server")
+			return
+		} else if err != nil {
+			s.internal(w, err)
+			return
+		}
+		if !sv.HasAccount(req.Account) {
+			writeErr(w, http.StatusBadRequest, "account "+req.Account+" không có trên server "+sv.Name)
+			return
+		}
+		// Defence in depth: policy ignores such a grant anyway.
+		if req.SubjectType == api.SubjectEveryone && s.Policy.EveryoneAllowed(sv, req.Account) != nil {
+			writeErr(w, http.StatusBadRequest, "không cấp quyền cho mọi người dùng (everyone) trên principal nhạy cảm "+
+				api.ServerPrincipal(sv.Name, req.Account)+" (server prod, account root, hoặc khớp policy.sensitive)")
+			return
+		}
+	case registry.TargetServerGroup:
+		grp, err = s.Store.GetServerGroup(r.Context(), req.ServerGroupID)
+		if errors.Is(err, registry.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+			return
+		} else if err != nil {
+			s.internal(w, err)
+			return
+		}
 	}
 	// User grants only to users that exist and are enabled in Keycloak (when
 	// keycloak.admin_api is on; looked up with the admin's own token). Device
@@ -636,9 +707,18 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g := &registry.Grant{
-		ID: registry.NewID(), ServerID: sv.ID, Account: req.Account,
+		ID: registry.NewID(), TargetType: target, Account: req.Account,
 		SubjectType: registry.SubjectType(req.SubjectType), Subject: req.Subject,
 		ExpiresAt: req.ExpiresAt, Reason: req.Reason, CreatedBy: actor.PreferredUsername, CreatedAt: now,
+	}
+	serverName := ""
+	switch target {
+	case registry.TargetServer:
+		g.ServerID, serverName = sv.ID, sv.Name
+	case registry.TargetServerGroup:
+		g.GroupID, g.GroupName = grp.ID, grp.Name
+	case registry.TargetTag:
+		g.Tag = req.Tag
 	}
 	if g.ExpiresAt != nil {
 		t := g.ExpiresAt.UTC().Truncate(time.Second)
@@ -649,14 +729,14 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, registry.ErrExists):
 			writeErr(w, http.StatusConflict, "grant này đã tồn tại")
 		case errors.Is(err, registry.ErrNotFound):
-			writeErr(w, http.StatusNotFound, "server hoặc account vừa bị xóa")
+			writeErr(w, http.StatusNotFound, "server, account hoặc nhóm server vừa bị xóa")
 		default:
 			s.internal(w, err)
 		}
 		return
 	}
-	_ = s.audit(r, grantEvent(api.ActionGrantCreate, g, sv.Name, dev, map[string]any{"expires_at": g.ExpiresAt, "reason": g.Reason}))
-	writeJSON(w, http.StatusCreated, toGrantResponse(g, sv.Name, dev, now))
+	_ = s.audit(r, grantEvent(api.ActionGrantCreate, g, serverName, dev, map[string]any{"expires_at": g.ExpiresAt, "reason": g.Reason}))
+	writeJSON(w, http.StatusCreated, toGrantResponse(g, serverName, dev, now))
 }
 
 func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
@@ -665,7 +745,7 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Deletion and revocation commit together (see AccessStore.DeleteGrant).
-	g, serverName, n, err := s.Store.DeleteGrant(context.WithoutCancel(r.Context()), id, s.Now())
+	del, err := s.Store.DeleteGrantDetail(context.WithoutCancel(r.Context()), id, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "không tìm thấy grant")
 		return
@@ -674,6 +754,7 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	g, serverName, n := del.Grant, del.Server, del.RevokedCerts
 	// Owner of a device grant's device, for the audit record only
 	// (best-effort: the deletion already committed).
 	var dev *registry.Device
@@ -682,7 +763,9 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 			dev = d
 		}
 	}
-	_ = s.audit(r, grantEvent(api.ActionGrantDelete, g, serverName, dev, map[string]any{"server_id": g.ServerID, "revoked_certs": n}))
+	detail := map[string]any{"server_id": g.ServerID, "revoked_certs": n}
+	auditList(detail, "revoked_principals", del.RevokedPrincipals)
+	_ = s.audit(r, grantEvent(api.ActionGrantDelete, g, serverName, dev, detail))
 	writeJSON(w, http.StatusOK, api.RevocationResponse{RevokedCerts: n})
 }
 
@@ -802,25 +885,40 @@ func (s *Server) adminUserAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		gs = append(gs, dgs...)
 	}
+	svs, err := s.Store.ListServers(ctx)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
 	for _, g := range gs {
 		via, deviceID := "user", ""
 		if g.SubjectType == registry.SubjectDevice {
 			via, deviceID = "device", g.Subject
 		}
-		sv, err := s.Store.GetServer(ctx, g.ServerID)
-		if errors.Is(err, registry.ErrNotFound) {
-			continue
-		} else if err != nil {
-			s.internal(w, err)
-			return
+		// One row per covered server that has the account (a group/tag grant
+		// covers whatever its target holds right now).
+		switch g.Target() {
+		case registry.TargetServerGroup:
+			name := g.GroupName
+			if name == "" {
+				name = g.GroupID
+			}
+			via += "@server-group:" + name
+		case registry.TargetTag:
+			via += "@tag:" + g.Tag
 		}
-		out.Grants = append(out.Grants, api.UserGrant{
-			GrantID: g.ID, ServerID: sv.ID, Server: sv.Name, Hostname: sv.Hostname, Port: sv.Port,
-			Env: string(sv.Env), Account: g.Account, Principal: api.ServerPrincipal(sv.Name, g.Account),
-			Via: via, DeviceID: deviceID, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now),
-			Sensitive:           s.Policy.ServerSensitive(sv, g.Account),
-			HardwareKeyRequired: s.Policy.ServerHardwareKeyRequired(sv, g.Account),
-		})
+		for _, sv := range svs {
+			if !g.Covers(sv) || !sv.HasAccount(g.Account) {
+				continue
+			}
+			out.Grants = append(out.Grants, api.UserGrant{
+				GrantID: g.ID, ServerID: sv.ID, Server: sv.Name, Hostname: sv.Hostname, Port: sv.Port,
+				Env: string(sv.Env), Account: g.Account, Principal: api.ServerPrincipal(sv.Name, g.Account),
+				Via: via, DeviceID: deviceID, ExpiresAt: g.ExpiresAt, Expired: !g.ActiveAt(now),
+				Sensitive:           s.Policy.ServerSensitive(sv, g.Account),
+				HardwareKeyRequired: s.Policy.ServerHardwareKeyRequired(sv, g.Account),
+			})
+		}
 	}
 	for _, sub := range out.Subs {
 		cs, err := s.Store.LiveCertsForOwner(ctx, sub, now)

@@ -75,6 +75,10 @@ func (s *Server) ApplySeed(ctx context.Context, seed config.Seed) error {
 			// Device IDs only exist after enrollment; grant them in the portal.
 			return fmt.Errorf("seed.grants[%d]: seed không hỗ trợ subject_type=device; cấp quyền thiết bị qua admin portal", i)
 		}
+		if req.SubjectType == api.SubjectEveryone {
+			// Granting the whole realm stays an explicit admin action.
+			return fmt.Errorf("seed.grants[%d]: seed không hỗ trợ subject_type=everyone; cấp quyền cho mọi người dùng qua admin portal", i)
+		}
 		if !sv.HasAccount(sg.Account) {
 			return fmt.Errorf("seed.grants[%d]: account %q không có trên server %q", i, sg.Account, sg.Server)
 		}
