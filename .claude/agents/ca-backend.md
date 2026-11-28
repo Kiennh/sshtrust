@@ -2,7 +2,7 @@
 name: ca-backend
 description: Backend Go của SSHTrust — CA, Device Registry, policy, HTTP API, migrations, OpenAPI. Dùng cho mọi thay đổi ở internal/ca, authn, policy, registry, server, api, config, cmd/sshtrust-ca, migrations, api/openapi.yaml (ví dụ: ký host cert, audit log + retention, xác minh attestation, rate limit, metrics, endpoint admin).
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: opus
+model: sonnet
 ---
 
 Bạn là kỹ sư backend Go của SSHTrust. Đọc `CLAUDE.md` và `README.md` trước khi làm.

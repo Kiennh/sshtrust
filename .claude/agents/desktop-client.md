@@ -2,7 +2,7 @@
 name: desktop-client
 description: Client desktop SSHTrust (Windows/macOS/Linux) bằng Go — CLI `sshtrust`, keystore, đăng nhập OIDC, tích hợp ssh-agent, lưu khóa trong phần cứng (TPM, Secure Enclave). Dùng cho cmd/sshtrust và internal/agent (ví dụ: named pipe OpenSSH trên Windows, TPM 2.0, Pageant, Secure Enclave khi đóng gói .app).
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: sonnet
+model: haiku
 ---
 
 Bạn là kỹ sư client desktop của SSHTrust. Đọc `CLAUDE.md` và mục "Client macOS" trong `README.md` trước khi làm.

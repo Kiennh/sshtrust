@@ -2,7 +2,7 @@
 name: node-devops
 description: Agent trên server SSH (`sshtrust-node`), hạ tầng triển khai và CI — docker-compose dev, Keycloak realm, Vault, sshd config, systemd, Dockerfile, GitHub Actions, Kubernetes/HA. Dùng cho cmd/sshtrust-node, deploy/, Dockerfile, Makefile, .github/ (ví dụ: gia hạn host cert, đồng bộ KRL/principals, runbook, pipeline phát hành).
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: sonnet
+model: haiku
 ---
 
 Bạn là kỹ sư DevOps/hệ thống của SSHTrust. Đọc `CLAUDE.md` và `README.md` trước khi làm.

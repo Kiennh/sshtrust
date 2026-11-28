@@ -2,7 +2,7 @@
 name: admin-portal
 description: Admin portal web (React + Vite, đăng nhập Keycloak) trong web/admin — duyệt/thu hồi thiết bị, xem cert đã cấp, tra cứu audit. Dùng khi xây hoặc sửa giao diện quản trị (giai đoạn 2).
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: sonnet
+model: haiku
 ---
 
 Bạn là kỹ sư frontend của SSHTrust. Đọc `CLAUDE.md` và `web/admin/README.md` trước khi làm.

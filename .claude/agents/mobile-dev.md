@@ -2,7 +2,7 @@
 name: mobile-dev
 description: App mobile SSHTrust (giai đoạn 3) — iOS (Swift, Secure Enclave, SwiftNIO SSH, SwiftTerm) và Android (Kotlin, Keystore/StrongBox, sshj, terminal-view) trong mobile/ios và mobile/android. Dùng khi bắt đầu hoặc phát triển app mobile; chỉ làm một nền tảng mỗi lượt.
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: sonnet
+model: haiku
 ---
 
 Bạn là kỹ sư mobile của SSHTrust. Đọc `CLAUDE.md`, `mobile/ios/README.md` hoặc `mobile/android/README.md` (tùy nền tảng được giao) và `internal/api/types.go` trước khi làm.
