@@ -42,7 +42,10 @@ database:
   dsn: "${SSHTRUST_DB_DSN}"
 
 signer:
-  type: vault
+  type: vault          # local | vault; giá trị khác bị từ chối lúc khởi động
+  # user_mount và host_mount phải là HAI mount (hai khóa CA) khác nhau. Role Vault không được đặt
+  # default_critical_options/default_extensions khác CA: CA kiểm chứng chỉ Vault trả về và từ chối cert lệch
+  # (docs/keys.md mục 8).
   vault:
     # Vault trong compose (service `vault`, deploy/vault/README.md): HTTP nội bộ, cổng chỉ ra loopback của host.
     # Vault ngoài compose: dùng HTTPS với chứng chỉ CA công khai, vd "https://vault.evgcorp.net:8200".
@@ -54,7 +57,7 @@ signer:
   # token: env SSHTRUST_VAULT_TOKEN (periodic, policy sshtrust-ca; CA tự gia hạn bằng renew-self, xem deploy/vault/README.md mục 6)
 
 admin_group: "/sshtrust/admins"
-auto_approve: false
+auto_approve: false   # true = thiết bị active ngay, KHÔNG có admin duyệt; chỉ dev (CA ghi cảnh báo khi bật)
 # Thao tác admin nguy hiểm (tạo server kèm provision_node_client, đổi node_client hoặc env, xóa server, tạo phiên
 # cài một lần, xoay secret node, tạo grant, duyệt thiết bị) yêu cầu admin vừa đăng nhập (claim auth_time) trong
 # khoảng này; quá hạn ⇒ 401 reauth_required, portal bắt đăng nhập lại. Mặc định 5m, hợp lệ 1m..1h.
@@ -80,6 +83,7 @@ cors_origins: []
 #   install_per_minute: 120      # /install.sh, /i/<token>, /dl/SHA256SUMS
 #   client_config_per_minute: 120  # /v1/client-config (ngân sách riêng, không chung với install)
 #   node_binary_per_minute: 10   # /dl/sshtrust-node-linux-{amd64,arm64}
+#   krl_per_minute: 120          # /v1/krl và /v1/krl/host (chung ngân sách; KRL còn được cache 5 giây mỗi bản CA)
 # GET /v1/client-config là công khai (không token) và, mặc định, trả host_pattern = MỌI hostname/IP/glob mà CA có
 # thể cấp host cert (host_allow hiệu lực ∪ hostnames của policy.hosts; tên chính xác và IP đều lộ ra) để client chỉ cần
 # ca_url. Danh sách này được cache ≤ 5 giây (đổi host-allow qua admin API hiệu lực ngay ở bản CA nhận lệnh; các bản
@@ -93,10 +97,14 @@ audit:
 
 policy:
   # Grant (qua /v1/admin/grants) có subject_type user | group | role | device.
-  # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles,
-  # client của người dùng cần client scope "roles" và scope mapping role đó khi fullScopeAllowed=false).
+  # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles). Client của người
+  # dùng dùng MỘT client scope riêng chỉ có mapper "User Realm Role" (KHÔNG dùng client scope "roles" có sẵn,
+  # KHÔNG bật fullScopeAllowed) và khai role trong Scope mapping (docs/keys.md mục 7).
+  # Principal cũ (nhóm dưới group_prefix, claim ssh_principals) chỉ nhận tên ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$;
+  # principal "root" luôn nhạy cảm và chỉ cho khóa phần cứng (docs/keys.md mục 3.3).
   # Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
   group_prefix: "/ssh/"
+  # default_ttl, sensitive_ttl, software_key_ttl: trong khoảng 1m..24h (ngoài khoảng đó CA không khởi động).
   default_ttl: 8h
   sensitive: ["root", "prod-*"]
   sensitive_ttl: 1h
@@ -120,9 +128,12 @@ policy:
   admin_attestation: false
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
-  # Host certificate KHÔNG thu hồi được (KRL chỉ dành cho User CA): cert đã cấp hợp lệ tới hết host_ttl
-  # dù server bị xóa, đổi hostname/node_client hay node bị chiếm. Cách duy nhất cắt sớm là đổi khóa Host CA
-  # (mọi client phải tin khóa mới). Vì vậy dùng TTL ngắn: 7 ngày (node tự gia hạn khi còn < 1/3 thời hạn).
+  # Host certificate thu hồi được từ API 0.13.0 (docs/keys.md mục 9): xóa server, đổi hostname/node_client,
+  # xoay secret client node đưa cert còn hạn vào KRL của Host CA (GET /v1/krl/host); client phải dùng KRL đó
+  # (RevokedHostKeys, chưa cài ở client) thì mới có hiệu lực. Cert chưa thu hồi hợp lệ tới hết host_ttl.
+  # Với client chưa dùng KRL host, cert đã cấp vẫn hợp lệ tới hết host_ttl dù server bị xóa, đổi hostname/node_client
+  # hay node bị chiếm; cắt tuyệt đối sớm hơn chỉ còn đổi khóa Host CA (mọi client phải tin khóa mới).
+  # Vì vậy vẫn dùng TTL ngắn: 7 ngày (node tự gia hạn khi còn < 1/3 thời hạn).
   host_ttl: 168h                  # 7 ngày; mặc định 720h (30 ngày), tối đa 2160h (90 ngày)
   # Node xác thực bằng service account Keycloak (grant client_credentials).
   #

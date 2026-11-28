@@ -5,7 +5,7 @@ Tài liệu gốc về khóa trong SSHTrust. Các README khác chỉ trỏ về 
 ## 1. Quyết định đã chốt
 
 - **Một thuật toán duy nhất: ECDSA P-256** (`ecdsa-sha2-nistp256`) cho khóa thiết bị, khóa người dùng, khóa host và chứng chỉ. Lý do: Secure Enclave không hỗ trợ Ed25519, nên chọn mẫu số chung của mọi nền tảng.
-  **Khoảng trống hiện tại:** CA mới kiểm loại khóa ở khóa host (`POST /v1/hosts/sign` từ chối khóa không phải P-256). Khóa thiết bị (`POST /v1/devices`) chỉ được kiểm là khóa SSH hợp lệ và chữ ký proof, chưa bị ép là P-256; cần thêm kiểm tra ở `internal/server` (kèm test) nếu muốn quyết định này được CA bảo đảm.
+  CA bảo đảm quyết định này ở mọi đường vào: khóa thiết bị (`POST /v1/devices`), khóa người dùng (`POST /v1/ssh/sign`) và khóa host (`POST /v1/hosts/sign`) đều bị từ chối nếu không phải đúng một khóa `ecdsa-sha2-nistp256` thuần (không nhận certificate hay loại khác; `parseP256Key` trong `internal/server/keys.go`, `policy.CheckKeyType`).
 - **Hai khóa mỗi thiết bị:**
   - *Khóa thiết bị* (`device_public_key`): định danh lâu dài, ký proof-of-possession (`EnrollMessage`, `SignMessage` trong `internal/api/types.go`). CA đăng ký khóa này và admin duyệt thiết bị theo nó.
   - *Khóa người dùng* (khóa được chứng nhận): CA ký thành chứng chỉ SSH ngắn hạn. Với khóa phần cứng, khóa này nằm trong chip và không đưa ra ngoài.
@@ -102,6 +102,18 @@ Thu hồi (`POST /v1/devices/{id}/revoke`, chủ thiết bị hoặc admin; CLI 
 - **Audit giữ nguyên:** mọi sự kiện cũ của thiết bị còn nguyên; thêm `device.delete` (admin, chủ thiết bị, tên, vân tay, `previous_status`, `previously_revoked`, `revoked_certs`, `deleted_grants`), kể cả khi bị từ chối. Gọi lại sau khi đã xoá ⇒ 404.
 - **Triển khai:** áp migration `0011` trước rồi mới chạy CA mới. CA cũ vẫn chạy được trên schema mới nhưng không kiểm bia mộ, nên chỉ xoá thiết bị khi mọi bản CA đã lên bản mới (nếu không, bản cũ có thể nhận enroll lại khóa vừa xoá; thiết bị đó vẫn `pending`, cần duyệt).
 
+### 3.3. Principal cũ (legacy) và quy tắc tên
+
+Principal cũ là tên nhóm Keycloak ngay dưới `policy.group_prefix` và claim tùy chọn `ssh_principals`. Chúng **không** đi qua grant, nên tên phải chặt, nếu không một nhóm/claim đặt tên lạ sẽ lách luật `sensitive`/`software_key_denied` (so khớp glob nguyên chuỗi) rồi bị Vault tách ra nhiều principal (CA nối danh sách bằng dấu `,`; tên `dev,prod-web` thành `dev` + `prod-web`, tên `dev,root` thành `dev` + `root`).
+
+- **Chỉ nhận** tên khớp `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (`policy.ValidLegacyPrincipal`). Tên khác (chứa `,`, `:`, khoảng trắng, glob `*?[`, ký tự điều khiển, rỗng, quá 64 ký tự) bị bỏ qua, không lỗi: người dùng chỉ không nhận principal đó. Áp cho cả nhóm lẫn `ssh_principals`.
+- **Chiều sâu:** `IssueUser`/`IssueHost` của cả hai bộ ký (local, Vault) từ chối principal/hostname rỗng, chứa `,`, khoảng trắng hay ký tự điều khiển, kể cả khi policy sai.
+- **`root` luôn nhạy cảm và chỉ cho khóa phần cứng**, kể cả principal cũ `root` (nhóm `/ssh/root` hay claim): cần step-up MFA, TTL `sensitive_ttl`, bị loại với khóa phần mềm, không phụ thuộc `policy.sensitive`/`software_key_denied` có liệt kê `root` hay không (như account `root` của server trong grant).
+
+### 3.4. Extension của chứng chỉ người dùng
+
+Mặc định chứng chỉ có `permit-pty`, `permit-agent-forwarding`, `permit-port-forwarding`. Chứng chỉ có **bất kỳ principal nhạy cảm** (prod, `root`, `policy.sensitive`) **không** có `permit-agent-forwarding` (agent chuyển tiếp sang server prod cho phép kẻ có root ở đó ký thay người dùng); `permit-port-forwarding` được giữ vì các luồng làm việc hợp lệ (tunnel DB) và đã bị chặn bằng grant/prod. Muốn tắt cả port-forwarding trên prod thì đặt `AllowTcpForwarding no` ở sshd của node. `Decision.Sensitive` mang cờ này từ policy sang server.
+
 ## 4. Khi nào dùng khóa phần mềm
 
 - **dev / staging:** tiện cho phát triển; TTL ngắn, không vào prod.
@@ -136,6 +148,9 @@ Muốn mở prod cần, theo thứ tự:
 | Cấu hình | `policy.software_key_ttl`, `software_key_denied`, `require_attestation`, `admin_attestation` trong `configs/ca.*.yaml` |
 | Keystore client | Go: `internal/agent/keystore.go`; Apple: `apple/` (`KeyStore.swift`, `SoftwareKeychainKeyStore.swift`, `SecureEnclaveKeyStore.swift`) |
 | Hợp đồng API | `api/openapi.yaml` (`key_protection`, `attestation`, `hardware_key_required`) |
+| Tên principal cũ, extension chứng chỉ (mục 3.3, 3.4) | `internal/policy/policy.go` (`principalsFor`, `ValidLegacyPrincipal`), `internal/ca/ca.go` (`UserExtensions`, `checkNames`) |
+| Xác minh chứng chỉ Vault trả về (mục 8) | `internal/ca/vault.go` (`verifyCert`) |
+| KRL User CA và Host CA, thu hồi host cert (mục 9) | `internal/server/krl.go`, `internal/registry` (`RevokeHostCerts`, `RevokedHostSerials`) |
 | Grant theo role Keycloak (mục 7) | `internal/policy/access.go` (`GrantRoles`, `AccessSubjects`), `internal/registry/access.go` (`ValidRoleName`, `ReservedRole`), `internal/authn/keycloak.go` (`parseRealmRoles`), migration `0014` |
 
 ## 7. Grant theo role Keycloak (`subject_type=role`)
@@ -161,3 +176,33 @@ Bên cạnh `user`, `group` và `device`, grant có thể cấp cho một **real
 - **Thu hồi:** xóa grant role thu hồi mọi chứng chỉ còn hạn mang principal đó của **mọi** người dùng (như grant group, vì CA không biết ai giữ role). Gỡ role khỏi người dùng trên Keycloak chỉ chặn cấp mới; chứng chỉ đã cấp còn hiệu lực tới hết hạn (TTL ngắn) như với group.
 - **Hiển thị:** `GET /v1/servers` trả `via: "role:<tên>"`; thứ tự ưu tiên `user`, `device`, `group:*`, `role:*`. `GET /v1/admin/users/{username}/access` không liệt kê grant role (CA chỉ biết role khi người dùng xuất trình token), như group. Lọc `GET /v1/admin/grants?subject_type=role[&subject=<tên>]`. Audit `grant.create`/`grant.delete` ghi `subject_type=role`, `subject=<tên>` như group. Seed cấu hình nhận `subject_type: role`.
 - **Triển khai:** áp migration `0014` trước rồi mới chạy CA mới. CA cũ đọc được bảng nhưng không khớp grant role (không cấp thêm quyền).
+
+## 8. Xác minh chứng chỉ do Vault trả về
+
+CA không tin Vault bằng mù quáng: sau mỗi lần ký, `VaultIssuer` (`verifyCert`) kiểm chứng chỉ trả về rồi mới giao đi; sai một điều kiện là lỗi (500, log ERROR) và **không** trả chứng chỉ nào:
+
+- khóa công khai trong chứng chỉ đúng khóa đã yêu cầu; `CertType` đúng (user/host);
+- chứng chỉ người dùng: `KeyId` đúng `<preferred_username>@<device-id>` đã gửi (host cert: Vault tự đặt `KeyId`, không ghim);
+- `ValidPrincipals` đúng **tập** principal/hostname đã yêu cầu (không thừa, không thiếu; thứ tự và trùng lặp không quan trọng);
+- khóa ký (`SignatureKey`) đúng khóa CA đã nạp lúc khởi động (User CA cho cert người dùng, Host CA cho cert host) và chữ ký hợp lệ;
+- `ValidBefore` không quá `now + TTL yêu cầu + 2 phút` (Vault role có `max_ttl`/`ttl` khác không làm cert sống lâu hơn policy), và chưa hết hạn; `ValidAfter` không ở tương lai quá 2 phút;
+- critical options và extensions **đúng bằng** những gì CA đã gửi (cert người dùng: `source-address` nếu có, extensions của mục 3.4). Vì vậy role Vault **không** được đặt `default_critical_options`/`default_extensions` khác với CA: giá trị mặc định của role sẽ làm cert bị từ chối. Cert host không mang critical option hay extension nào.
+
+Cấu hình bị từ chối lúc khởi động (`config.Validate`): `signer.type` khác `local`|`vault` (không còn rơi về `local`), `signer.vault.user_mount` = `host_mount`, `signer.local.user_ca_key` = `host_ca_key`. `VaultIssuer.Init` và `NewLocalIssuer` cũng từ chối khi hai khóa CA lấy về là **cùng một khóa**: một khóa không được vừa là User CA vừa là Host CA (tách hai khóa để lộ hoặc xoay khóa này không kéo theo khóa kia, và để `@cert-authority` của client không tin nhầm).
+
+## 9. Thu hồi chứng chỉ host, KRL của Host CA
+
+Chứng chỉ host (`host_certs`) có cờ `revoked` từ migration `0002`; từ API 0.13.0 CA đặt cờ này và phát KRL của **Host CA**.
+
+- **Khi nào thu hồi** (cùng giao dịch với thay đổi server, mọi cert host còn hạn có `hostnames` chứa hostname **cũ** của server, hoặc do `node_client` **cũ** của server xin; so khớp hostname không phân biệt hoa thường): xóa server (`DELETE /v1/admin/servers/{id}`); đổi `hostname`; đổi hoặc bỏ `node_client`. Xoay secret của client node (`POST .../node-client/rotate-secret`) thu hồi cert host do client đó xin, vì secret cũ có thể đã lộ (kẻ giữ secret xin được cert cho khóa của hắn); thu hồi này chạy sau khi Keycloak đã xoay, lỗi thì audit `revoke_host_certs_failed` và log ERROR nhưng secret mới vẫn được trả. Số cert thu hồi nằm trong `revoked_host_certs` của phản hồi và audit.
+- **Hệ quả vận hành:** cert host của chính server còn dùng cũng bị thu hồi; node xin cert mới ở lần gia hạn kế tiếp (hoặc khi khởi động lại). Trong lúc đó client dùng KRL host sẽ từ chối host.
+- **Phục vụ:** `GET /v1/krl` (User CA, như trước) và `GET /v1/krl/host` (Host CA; 404 nếu CA không có Host CA). Công khai, không token (KRL không chứa bí mật). Cả hai: KRL dựng bằng `ssh-keygen -k` được **cache 5 giây** trong bộ nhớ mỗi bản CA (một lần dựng phục vụ mọi request trong khoảng đó, lỗi không cache) và **giới hạn tần suất theo IP** (`rate_limits.krl_per_minute`, mặc định 120, 429 kèm `Retry-After`, chung cho cả hai đường dẫn; khóa theo địa chỉ TCP như `/install.sh`). Thu hồi vì vậy có hiệu lực trên KRL muộn tối đa 5 giây ở mỗi bản.
+- **`krl_version`:** như KRL User CA, `krl_version` = thời điểm dựng (unix giây), tăng đơn điệu; bên nhận chấp nhận version **bằng**, từ chối **nhỏ hơn** bản đã cài.
+- **Hợp đồng cho client (chưa cài, giao `desktop-client`/mobile sau):** CLI/app tải `GET <ca_url>/v1/krl/host` định kỳ (đề xuất mỗi 5–15 phút và khi chạy `sshtrust ssh`), kiểm `krl_version` không lùi, ghi file KRL cạnh `known_hosts`, và đặt `RevokedHostKeys <file>` cho `ssh` (OpenSSH nhận KRL; mục `serial` trong KRL khớp theo khóa CA của KRL nên áp cho cert ký bởi Host CA). Tải lỗi thì giữ KRL cũ và báo cảnh báo, không bỏ qua im lặng; quá hạn dài (đề xuất > 24 giờ) thì cảnh báo mạnh. Cho tới khi client cài việc này, thu hồi host cert chỉ có hiệu lực với bên nào tự dùng KRL host (KRL host ở đây là cơ chế, không phải thay cho `host_ttl` ngắn).
+- **Khoảng hở còn lại:** `POST /v1/hosts/sign` chạy song song với thao tác xóa/đổi server có thể ghi cert mới ngay sau khi thu hồi (không có bước kiểm lại như `/v1/ssh/sign`); cert đó sống tới hết `host_ttl`. Giảm thiểu: `host_ttl` ngắn, và lặp lại thao tác thu hồi (đổi lại hostname) nếu nghi ngờ.
+
+## 10. Rủi ro đã biết, chưa sửa
+
+- **Proof enroll không gắn `sub`** (L5): `EnrollMessage` chỉ ký thời gian và khóa thiết bị, không ký `sub` của người đăng ký. Ai có chữ ký proof còn hạn (cửa sổ ngắn, và khóa thiết bị riêng không lộ) có thể dùng token của chính mình để đăng ký khóa đó; thiết bị vẫn `pending` cần admin duyệt và proof gắn với khóa, nên rủi ro thấp. Sửa đúng cách là đổi định dạng sang `sshtrust-enroll-v2` (thêm `sub`) kèm test vector mobile và kế hoạch tương thích client cũ; **chưa làm** (đổi PoP phải tăng hậu tố, xem `internal/api/types.go`).
+- **Claim `typ`:** CA chỉ nhận access token Keycloak (`typ` = `Bearer`, kể cả token service account); ID token (`typ` = `ID`), refresh/offline token bị từ chối dù có `aud` đúng. Token thiếu `typ` cũng bị từ chối (fail closed).
+- **Giới hạn TTL cấu hình:** `policy.default_ttl`, `sensitive_ttl`, `software_key_ttl` phải trong `1m..24h` (`config.Validate`); ngoài khoảng đó CA không khởi động. `auto_approve: true` ghi cảnh báo mỗi lần khởi động (chỉ dev).
