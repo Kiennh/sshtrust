@@ -57,7 +57,7 @@ func NewSyncer(c *http.Client, log *slog.Logger, caURL, userCAPath, krlPath stri
 		Targets: []Target{
 			{Name: "user-ca", URL: base + "/v1/ca/user.pub", Path: userCAPath, Mode: 0o644, Validate: ValidateUserCA},
 			{Name: "krl", URL: base + "/v1/krl", Path: krlPath, Mode: 0o644, Validate: ValidateKRL,
-				Gate: KRLGuard{StatePath: krlPath + ".state"}.Gate},
+				Gate: KRLGuard{StatePath: krlPath + ".state", Log: log}.Gate},
 		},
 	}
 }

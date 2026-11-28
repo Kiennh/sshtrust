@@ -350,7 +350,7 @@ func TestKRLGuard(t *testing.T) {
 	must("legacy v0 again, different content", krlWith(0, 0, true)) // old CA, version never set
 	must("v100 empty KRL, newer", krlWith(100, 1000, false))
 	must("v100 identical = no-op", krlWith(100, 1000, false))
-	reject("v100 different content", krlWith(100, 1000, true))
+	must("v100 different content: equal version is accepted (CA contract)", krlWith(100, 1000, true))
 	reject("v99 rollback", krlWith(99, 2000, true))
 	reject("v0 after seeing >0", krlWith(0, 0, false))
 	reject("not a KRL", []byte("junk"))

@@ -6,8 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"time"
 )
+
+// krlMaxFutureSkew bounds how far ahead of the node's own clock a stored
+// krl_version may be. krl_version is the CA's wall clock (unix seconds), so a
+// CA whose clock jumped forward would otherwise pin the anchor years ahead and
+// refuse every legitimate KRL until then. See krlState clamping in Gate.
+const krlMaxFutureSkew = 5 * time.Minute
 
 // krlState is what the node remembers about the last KRL it applied. It is
 // the anti-rollback anchor: a replayed old KRL (which would silently
@@ -24,15 +32,40 @@ type krlState struct {
 // Rules, with saved = the stored state and new = the downloaded KRL:
 //   - no saved state (first run / upgrade): accept anything valid;
 //   - new.version < saved.version: reject (rollback);
-//   - new.version == saved.version: identical content is a no-op, different
-//     content is rejected — except version 0, which legacy CAs emit for every
-//     KRL, so it cannot be told apart and is accepted while saved.version is 0;
-//   - new.version > saved.version: accept. An empty KRL is fine if newer.
+//   - identical bytes (same SHA256): no-op;
+//   - new.version == saved.version with different content: accept and apply.
+//     The CA may issue several KRLs in the same second and the node must
+//     accept an equal version (see ca internal/ca/krl.go);
+//   - new.version > saved.version: accept.
 //
-// generated_date is recorded for diagnostics but not enforced: it is wall
-// clock time on the CA and a skewed clock must not wedge revocation.
+// The stored version is clamped to now+krlMaxFutureSkew. A KRL whose
+// krl_version lies further in the future is still applied (its content is
+// the CA's current revocation list), but the anchor only moves to the clamp,
+// so a CA clock skew cannot wedge revocation beyond that window. Until the
+// node's clock reaches the clamp, KRLs generated before it are refused as
+// rollbacks; this is logged and ends by itself.
+//
+// generated_date is recorded for diagnostics but not enforced.
 type KRLGuard struct {
 	StatePath string
+	// Log receives a warning when a future krl_version is clamped. Nil discards.
+	Log *slog.Logger
+	// Now is the node's clock; nil means time.Now. Injected by tests.
+	Now func() time.Time
+}
+
+func (g KRLGuard) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+func (g KRLGuard) log() *slog.Logger {
+	if g.Log != nil {
+		return g.Log
+	}
+	return slog.New(slog.DiscardHandler)
 }
 
 // Gate is a Target.Gate: it decides whether b may replace the current KRL and
@@ -44,7 +77,7 @@ func (g KRLGuard) Gate(b []byte) (func() error, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(b)
-	next := krlState{Version: h.Version, GeneratedDate: h.GeneratedDate, SHA256: hex.EncodeToString(sum[:])}
+	sha := hex.EncodeToString(sum[:])
 
 	saved, have, err := g.load()
 	if err != nil {
@@ -54,15 +87,30 @@ func (g KRLGuard) Gate(b []byte) (func() error, error) {
 	}
 	if have {
 		switch {
-		case next.Version < saved.Version:
-			return nil, fmt.Errorf("KRL rollback: krl_version %d < applied %d", next.Version, saved.Version)
-		case next.Version == saved.Version && next.Version != 0 && next.SHA256 != saved.SHA256:
-			return nil, fmt.Errorf("KRL conflict: krl_version %d already applied with different content", next.Version)
-		case next == saved:
-			return func() error { return nil }, nil // same KRL again: nothing to persist
+		case h.Version < saved.Version:
+			return nil, fmt.Errorf("KRL rollback: krl_version %d < applied %d", h.Version, saved.Version)
+		case sha == saved.SHA256:
+			return func() error { return nil }, nil // same bytes again: nothing to persist
 		}
 	}
-	return func() error { return g.save(next) }, nil
+
+	now := g.now()
+	stored := h.Version
+	clamped := false
+	if limit := now.Add(krlMaxFutureSkew).Unix(); limit > 0 && h.Version > uint64(limit) {
+		stored, clamped = uint64(limit), true
+	}
+	next := krlState{Version: stored, GeneratedDate: h.GeneratedDate, SHA256: sha}
+	return func() error {
+		if err := g.save(next); err != nil {
+			return err
+		}
+		if clamped {
+			g.log().Warn("KRL krl_version is in the future; anchor clamped to now+5m (CA clock skew?)",
+				"krl_version", h.Version, "stored_version", stored, "node_time", now.UTC().Format(time.RFC3339))
+		}
+		return nil
+	}, nil
 }
 
 func (g KRLGuard) load() (st krlState, have bool, err error) {
