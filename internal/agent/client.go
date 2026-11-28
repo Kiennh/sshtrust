@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -166,9 +167,22 @@ func InstallCert(keyPath string, raw any, cert *ssh.Certificate) (agentLoaded bo
 var dialAgentFn = dialAgent
 
 // WriteKnownHosts stores the host CA so clients trust host certificates.
+//
+// Both values end up in one line "@cert-authority <pattern> <key>": a pattern
+// or key with a newline or control character could add lines of its own (e.g.
+// trust another key for every host), so such values are refused.
 func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 	if hostCA == "" {
 		return "", nil
+	}
+	hostCA = strings.TrimSpace(hostCA)
+	if err := ValidateHostPattern(hostPattern); err != nil {
+		return "", err
+	}
+	for i := 0; i < len(hostCA); i++ {
+		if c := hostCA[i]; c < ' ' || c == 0x7f {
+			return "", errors.New("khóa host CA chứa xuống dòng hoặc ký tự điều khiển")
+		}
 	}
 	path := filepath.Join(dir, "known_hosts")
 	line := fmt.Sprintf("@cert-authority %s %s\n", hostPattern, hostCA)

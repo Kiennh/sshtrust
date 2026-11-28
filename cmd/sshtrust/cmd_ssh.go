@@ -256,7 +256,7 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string) 
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
 		return fmt.Errorf("không lưu được chứng chỉ: %w", err)
 	}
-	_, _ = agent.WriteKnownHosts(a.dir, a.cfg.HostPattern, resp.HostCA) // best effort: host verification file
+	_, _ = agent.WriteKnownHosts(a.dir, a.hostPattern(), resp.HostCA) // best effort: host verification file
 	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", principal, resp.ValidUntil.Local().Format("15:04:05 02/01"))
 	return nil
 }

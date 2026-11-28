@@ -29,6 +29,17 @@ type Login struct {
 	Out      func(format string, a ...any)
 	// OpenURL opens the login page; defaults to the OS browser.
 	OpenURL func(url string)
+
+	// Provenance of the effective values (zero value: set by the user). They
+	// only matter for tokens whose binding is incomplete, see checkBinding.
+	//
+	// IssuerFromCA: the issuer was published by the CA, not set by the user, so
+	// a token stored by an older version (no recorded issuer) is not sent to it.
+	IssuerFromCA bool
+	// ClientIDFallback: ClientID is the built-in default because neither the
+	// user nor the CA (unreachable, too old) provided one: it is not compared
+	// with, nor recorded over, the client_id the token was issued to.
+	ClientIDFallback bool
 }
 
 func (l *Login) store() TokenStore {
@@ -39,6 +50,10 @@ func (l *Login) store() TokenStore {
 }
 
 func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, error) {
+	return l.oauthFor(ctx, redirect, l.ClientID)
+}
+
+func (l *Login) oauthFor(ctx context.Context, redirect, clientID string) (*oauth2.Config, error) {
 	p, err := oidc.NewProvider(ctx, l.Issuer)
 	if err != nil {
 		return nil, err
@@ -51,7 +66,7 @@ func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, err
 	// real error (e.g. not_allowed for offline_access) into a bogus
 	// invalid_code.
 	ep.AuthStyle = oauth2.AuthStyleInParams
-	return &oauth2.Config{ClientID: l.ClientID, Endpoint: ep, RedirectURL: redirect, Scopes: scopes}, nil
+	return &oauth2.Config{ClientID: clientID, Endpoint: ep, RedirectURL: redirect, Scopes: scopes}, nil
 }
 
 // offlineHint is appended to login errors that look like Keycloak refusing the
@@ -161,6 +176,10 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 }
 
 // Token returns a valid access token, refreshing from the cache when possible.
+//
+// The stored token is only ever presented to the issuer and client it was
+// obtained from (see checkBinding): after the effective issuer changed it is
+// deleted and a new login is required, nothing is sent to the new issuer.
 func (l *Login) Token(ctx context.Context) (string, error) {
 	tok, err := l.store().Load()
 	if err != nil {
@@ -169,7 +188,11 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("đọc token đã lưu: %w", err)
 	}
-	cfg, err := l.oauth(ctx, "")
+	if berr := l.checkBinding(tok); berr != nil {
+		return "", l.bindingFailure(berr)
+	}
+	boundIssuer, boundClient := bindingOf(tok)
+	cfg, err := l.oauthFor(ctx, "", l.clientFor(tok))
 	if err != nil {
 		return "", err
 	}
@@ -182,17 +205,103 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if idTokenOf(fresh) == "" {
 		fresh = withIDToken(fresh, idTokenOf(tok))
 	}
+	if boundIssuer != "" {
+		// A refresh response does not carry the binding: keep the token's own.
+		fresh = withBinding(fresh, boundIssuer, boundClient)
+	}
 	if fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken || idTokenOf(fresh) != idTokenOf(tok) {
 		if err := l.Save(fresh); err != nil {
 			// Still usable for this invocation; the next one will refresh again.
 			l.Out("cảnh báo: không lưu được token mới: %v\n", err)
 		}
+	} else if boundIssuer == "" {
+		// First successful use of a token stored by an older version with the
+		// issuer the user configured: record it so that a later change of the
+		// issuer is detected. Best effort.
+		_ = l.Save(tok)
 	}
 	return fresh.AccessToken, nil
 }
 
-// Save caches the token in the configured store (Keychain on macOS).
-func (l *Login) Save(t *oauth2.Token) error { return l.store().Save(t) }
+// Save caches the token in the configured store (Keychain on macOS), recorded
+// as obtained from the current issuer and client_id.
+func (l *Login) Save(t *oauth2.Token) error {
+	client := l.ClientID
+	if l.ClientIDFallback {
+		// ClientID is only a guess: keep what the token says it was issued to.
+		if _, c := bindingOf(t); c != "" {
+			client = c
+		}
+	}
+	return l.store().Save(withBinding(t, l.Issuer, client))
+}
+
+// errBinding explains why a stored token must not be presented to the
+// effective issuer. changed: the token belongs to another issuer/client (it is
+// useless here and is deleted); otherwise the token has no recorded issuer and
+// the effective one cannot be confirmed.
+type errBinding struct {
+	changed        bool
+	field          string // "issuer" or "client_id"
+	oldVal, newVal string
+}
+
+func (e *errBinding) Error() string {
+	if e.changed {
+		return fmt.Sprintf("%s đổi từ %s sang %s, chạy lại `sshtrust login`", e.field, clip(e.oldVal), clip(e.newVal))
+	}
+	return fmt.Sprintf("token đã lưu (phiên bản cũ) chưa ghi nhận issuer và issuer hiện tại (%s) do CA công bố nên chưa được xác nhận; "+
+		"chạy lại `sshtrust login` (hoặc đặt issuer trong config.json nếu đúng là issuer đã cấp token)", clip(e.newVal))
+}
+
+// checkBinding decides whether tok may be sent to the effective issuer and
+// client. A token records the issuer and client_id it came from; if either
+// differs from the current one it was issued by someone else, and sending its
+// refresh token or id_token_hint there would hand a credential to a third
+// party (a CA that starts publishing another issuer, a changed ca_url, a
+// compromised discovery answer). A token without a record (stored by an older
+// version) is accepted only when the user configured the issuer explicitly.
+func (l *Login) checkBinding(tok *oauth2.Token) *errBinding {
+	bi, bc := bindingOf(tok)
+	switch {
+	case bi == "":
+		if l.IssuerFromCA {
+			return &errBinding{newVal: l.Issuer}
+		}
+	case bi != l.Issuer:
+		return &errBinding{changed: true, field: "issuer", oldVal: bi, newVal: l.Issuer}
+	}
+	if bc != "" && !l.ClientIDFallback && bc != l.ClientID {
+		return &errBinding{changed: true, field: "client_id", oldVal: bc, newVal: l.ClientID}
+	}
+	return nil
+}
+
+// clientFor is the client_id to present for tok: the effective one, except
+// when that is only a fallback guess and the token says which client it is for.
+func (l *Login) clientFor(tok *oauth2.Token) string {
+	if l.ClientIDFallback {
+		if _, c := bindingOf(tok); c != "" {
+			return c
+		}
+	}
+	return l.ClientID
+}
+
+// bindingFailure turns a failed check into the error of Token(): a token of
+// another issuer/client is deleted locally; an unconfirmed one is kept (the
+// user may still fix the configuration) but not used.
+func (l *Login) bindingFailure(e *errBinding) error {
+	msg := e.Error()
+	if e.changed {
+		if err := l.store().Delete(); err != nil {
+			msg += fmt.Sprintf(" (không xóa được token cục bộ: %v)", err)
+		} else {
+			msg += " (đã xóa token cục bộ, không gửi tới issuer mới)"
+		}
+	}
+	return &loginRequiredError{msg: msg, err: ErrLoginRequired}
+}
 
 // logoutTimeout bounds the whole server-side part of logout (discovery,
 // revocation); the browser step does not wait for anything.
@@ -209,7 +318,12 @@ func (l *Login) Logout(ctx context.Context, local bool) error {
 		// Any Load error (none stored, keychain locked) means we have nothing
 		// to present to Keycloak; Delete below still cleans up.
 		if tok, err := l.store().Load(); err == nil {
-			l.endRemoteSession(ctx, tok)
+			if berr := l.checkBinding(tok); berr != nil {
+				// Never present the old issuer's tokens to the new one.
+				l.Out("cảnh báo: %s; không gửi token tới issuer hiện tại, chỉ xóa token cục bộ\n", berr)
+			} else {
+				l.endRemoteSession(ctx, tok)
+			}
 		}
 	}
 	return l.store().Delete()
@@ -244,14 +358,14 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 	case meta.Revocation == "":
 		revokeErr = errors.New("Keycloak không công bố revocation_endpoint")
 	default:
-		revokeErr = l.revoke(ctx, meta.Revocation, tok.RefreshToken)
+		revokeErr = l.revoke(ctx, meta.Revocation, l.clientFor(tok), tok.RefreshToken)
 		revoked = revokeErr == nil
 	}
 	if revokeErr != nil {
 		l.Out("cảnh báo: không thu hồi được refresh token trên Keycloak (%v)\n", revokeErr)
 	}
 
-	target, err := endSessionURL(meta.EndSession, l.ClientID, idTokenOf(tok))
+	target, err := endSessionURL(meta.EndSession, l.clientFor(tok), idTokenOf(tok))
 	if err != nil {
 		l.Out("cảnh báo: "+ssoWarning, err)
 		return
@@ -295,13 +409,13 @@ func endSessionURL(endpoint, clientID, idToken string) (string, error) {
 }
 
 // revoke implements RFC 7009 for the public client (no secret).
-func (l *Login) revoke(ctx context.Context, endpoint, refreshToken string) error {
+func (l *Login) revoke(ctx context.Context, endpoint, clientID, refreshToken string) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("revocation_endpoint không hợp lệ: %q", endpoint)
 	}
 	form := url.Values{
-		"client_id":       {l.ClientID},
+		"client_id":       {clientID},
 		"token":           {refreshToken},
 		"token_type_hint": {"refresh_token"},
 	}

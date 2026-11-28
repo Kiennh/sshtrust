@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -28,6 +29,7 @@ type fakeOIDC struct {
 	denyOffline bool
 	denied      bool
 	tokenCalls  []url.Values
+	reqs        atomic.Int32 // every request of any kind
 
 	// Logout support: discovery advertises revocation_endpoint and
 	// end_session_endpoint unless noLogoutMeta; revokeStatus (default 200)
@@ -146,7 +148,10 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 			fail("unsupported_grant_type", "")
 		}
 	})
-	f.Server = httptest.NewServer(mux)
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.reqs.Add(1)
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(f.Close)
 	return f
 }

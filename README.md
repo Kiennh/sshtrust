@@ -37,9 +37,7 @@ cp .env.example .env          # điền KEYCLOAK_ISSUER, IOS_CLIENT_ID (xem bên
 make up                       # postgres, CA :8443, admin portal http://localhost:5174
 
 go build -o bin/sshtrust ./cmd/sshtrust
-set -a; . ./.env; set +a      # nạp KEYCLOAK_ISSUER
-export SSHTRUST_CA_URL=http://localhost:8443
-export SSHTRUST_ISSUER=$KEYCLOAK_ISSUER
+export SSHTRUST_CA_URL=http://localhost:8443   # chỉ cần ca_url: issuer, client_id, host_pattern tự lấy từ CA
 
 bin/sshtrust login            # tài khoản Keycloak của bạn
 bin/sshtrust enroll           # thiết bị ở trạng thái pending
@@ -150,12 +148,10 @@ sshtrust completion powershell | Out-String | Invoke-Expression   # PowerShell
    ```bash
    make up                       # sinh khóa CA dev, chạy postgres, CA :8443, admin portal :5174
    go build -o bin/sshtrust ./cmd/sshtrust
-   set -a; . ./.env; set +a
    export SSHTRUST_CA_URL=http://localhost:8443
-   export SSHTRUST_ISSUER=$KEYCLOAK_ISSUER
    ```
 
-   Có thể ghi hai biến trên vào `~/.sshtrust/config.json` (`ca_url`, `issuer`) thay cho `export`.
+   Chỉ `ca_url` là bắt buộc (có thể ghi vào `~/.sshtrust/config.json` thay cho `export`). Client gọi `GET <ca_url>/v1/client-config` (công khai) để lấy `issuer`, `client_id` (khóa `keycloak.client_id` của CA, mặc định `sshtrust-client`) và `host_pattern` (host_allow hiệu lực ∪ hostnames của `policy.hosts`; endpoint công khai nên lộ tên/IP chính xác của các máy đó, đặt `expose_host_pattern: false` trong ca.yaml để tắt, khi đó client dùng `*`), cache 12 giờ ở `~/.sshtrust/discovery.json`; `sshtrust login` luôn lấy mới. Chỉ dùng `https` (`http` chỉ cho localhost). Muốn ghi đè thì đặt tường minh `issuer`/`client_id`/`host_pattern` trong `config.json` hoặc `SSHTRUST_ISSUER`/`SSHTRUST_CLIENT_ID`/`SSHTRUST_HOST_PATTERN`; giá trị tường minh luôn thắng (và được kiểm tra hợp lệ). CA đời cũ chưa có endpoint này thì vẫn phải đặt `issuer`. Cache cũ chỉ được dùng khi CA lỗi mạng/5xx và trong tối đa 7 ngày. Token đăng nhập gắn với `issuer` + `client_id`: nếu issuer đổi, client xóa token cục bộ và yêu cầu `sshtrust login` lại, không gửi refresh/revoke tới issuer mới. Lưu ý: `config.json` do bản cũ ghi lúc enroll có thể đã chứa sẵn `client_id` và `host_pattern: "*"` (và app macOS vẫn ghi chúng khi lưu Cài đặt); chúng được coi là tường minh nên thắng giá trị CA — xóa hai khóa đó khỏi `config.json` để dùng discovery.
 
 3. Đăng nhập — trình duyệt mở trang Keycloak, dùng tài khoản Keycloak của bạn. Máy không có trình duyệt thì dùng `bin/sshtrust login --device`:
 
