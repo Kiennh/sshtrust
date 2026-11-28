@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -448,6 +449,117 @@ func TestVaultSignOtherErrorNotTokenRejected(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "vault rejected the CA token") {
 		t.Fatal("503 must not be reported as a rejected token")
+	}
+	assertNoToken(t, err.Error())
+	assertNoToken(t, buf.String())
+}
+
+func TestVaultUnauthorizedIsTokenRejected(t *testing.T) {
+	const denied = `{"errors":["permission denied"]}`
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		f := &tokenVault{
+			sign:   func() (int, string) { return status, denied },
+			lookup: func() (int, string) { return status, denied },
+			renew:  func(int) (int, string) { return status, denied },
+		}
+		v, _, buf := newTokenIssuer(t, f)
+		_, signErr := v.IssueUser(context.Background(), UserCertRequest{PublicKey: newSigner(t).PublicKey(),
+			KeyID: "alice@dev1", Principals: []string{"alice"}, TTL: time.Hour})
+		_, lookupErr := v.lookupSelf(context.Background())
+		_, renewErr := v.renewSelf(context.Background())
+		for name, err := range map[string]error{"sign": signErr, "lookup-self": lookupErr, "renew-self": renewErr} {
+			if !errors.Is(err, ErrVaultTokenRejected) || !strings.Contains(err.Error(), strconv.Itoa(status)) {
+				t.Fatalf("%d %s: err = %v, want ErrVaultTokenRejected", status, name, err)
+			}
+			assertNoToken(t, err.Error())
+		}
+		if buf.count(`"msg":"vault rejected the CA token`) != 1 {
+			t.Fatalf("%d: want one rejection ERROR: %s", status, buf)
+		}
+	}
+}
+
+func TestVaultTokenErrorsDoNotContainToken(t *testing.T) {
+	// lookup-self's data carries the token ("id"); neither decode nor
+	// status errors may echo it.
+	cases := map[string][2]any{
+		"type error":  {200, `{"data":{"id":"` + testVaultToken + `","ttl":"` + testVaultToken + `"}}`},
+		"bad json":    {200, `{"data":{"id":"` + testVaultToken + `",`},
+		"no data":     {200, `{"wrap_info":{"token":"` + testVaultToken + `"}}`},
+		"500":         {500, `{"errors":["internal error"],"data":{"id":"` + testVaultToken + `"}}`},
+		"403":         {403, `{"errors":["permission denied"]}`},
+		"auth string": {200, `{"auth":"` + testVaultToken + `"}`},
+	}
+	for name, c := range cases {
+		status, body := c[0].(int), c[1].(string)
+		f := &tokenVault{
+			lookup: func() (int, string) { return status, body },
+			renew:  func(int) (int, string) { return status, body },
+		}
+		v, _, _ := newTokenIssuer(t, f)
+		_, lerr := v.lookupSelf(context.Background())
+		_, rerr := v.renewSelf(context.Background())
+		if lerr == nil || rerr == nil {
+			t.Fatalf("%s: want errors, got lookup=%v renew=%v", name, lerr, rerr)
+		}
+		assertNoToken(t, lerr.Error())
+		assertNoToken(t, rerr.Error())
+	}
+}
+
+func TestVaultResponseBodyBounded(t *testing.T) {
+	// An endless 200 body: the CA reads at most 1 MiB and gives up instead
+	// of reading (and buffering) forever.
+	var sent atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		chunk := bytes.Repeat([]byte("a"), 64<<10)
+		for sent.Load() < 256<<20 {
+			n, err := w.Write(chunk)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	v := &VaultIssuer{Addr: srv.URL, Token: testVaultToken, UserMount: "ssh-user", UserRole: "sshtrust-user",
+		HTTP: srv.Client(), Log: slog.New(slog.DiscardHandler)}
+	done := make(chan error, 1)
+	go func() {
+		_, err := v.IssueUser(context.Background(), UserCertRequest{PublicKey: newSigner(t).PublicKey(),
+			KeyID: "alice@dev1", Principals: []string{"alice"}, TTL: time.Hour})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("want an error for a truncated body")
+		}
+		assertNoToken(t, err.Error())
+	case <-time.After(10 * time.Second):
+		t.Fatal("CA kept reading an endless response body")
+	}
+	if got := sent.Load(); got >= 256<<20 {
+		t.Fatalf("server wrote %d bytes: body not bounded", got)
+	}
+}
+
+func TestVaultSignRejectedConcurrentLogLimit(t *testing.T) {
+	f := &tokenVault{sign: func() (int, string) { return 403, `{"errors":["permission denied"]}` }}
+	v, _, buf := newTokenIssuer(t, f)
+	req := UserCertRequest{PublicKey: newSigner(t).PublicKey(), KeyID: "alice@dev1", Principals: []string{"alice"}, TTL: time.Hour}
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Go(func() {
+			if _, err := v.IssueUser(context.Background(), req); !errors.Is(err, ErrVaultTokenRejected) {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := buf.count(`"msg":"vault rejected the CA token`); n != 1 {
+		t.Fatalf("concurrent rejections logged %d times, want 1", n)
 	}
 }
 
