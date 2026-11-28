@@ -1,0 +1,21 @@
+# Một origin cho CA và admin portal. SSHTRUST_SITE là địa chỉ site của Caddy:
+#   - hostname công khai (vd trust.example.com): Caddy tự lấy và gia hạn chứng chỉ Let's Encrypt (cần cổng 80/443 ra internet);
+#   - ":80": chỉ HTTP, dùng khi TLS do Cloudflare Tunnel / LB phía trước đảm nhiệm.
+{$SSHTRUST_SITE} {
+	encode zstd gzip
+
+	# Đường dẫn của CA (khớp internal/server): mọi đường dẫn khác thuộc admin portal (SPA).
+	@ca path /v1/* /healthz /install.sh /i/* /dl/*
+	handle @ca {
+		reverse_proxy ca:8443
+	}
+	handle {
+		reverse_proxy admin:8080
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+}

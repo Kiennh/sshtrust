@@ -1,0 +1,23 @@
+# Caddy DEV (deploy/docker-compose.yml): cổng vào của CA và admin portal, chỉ HTTP, không TLS.
+#   http://localhost:5174  cùng origin: /v1, /healthz, /install.sh, /i, /dl -> CA; còn lại -> admin portal
+#                          (giữ nguyên redirect URI http://localhost:5174/* của client Keycloak dev)
+#   http://localhost:8443  chỉ CA (giữ URL cũ cho CLI sshtrust, app iOS, install.sh)
+# Bản production: deploy/prod/Caddyfile.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	@ca path /v1/* /healthz /install.sh /i/* /dl/*
+	handle @ca {
+		reverse_proxy ca:8443
+	}
+	handle {
+		reverse_proxy admin:8080
+	}
+}
+
+:8443 {
+	reverse_proxy ca:8443
+}

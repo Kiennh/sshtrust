@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-build prod-push
 
 all: test build
 
@@ -57,14 +57,14 @@ up: dev-keys real-config
 	@set -e; \
 	set -a; . $(abspath $(ENV_FILE)); set +a; \
 	if [ "$(TUNNEL)" = "quick" ]; then \
-	  $(COMPOSE) --profile tunnel-quick up -d --build postgres ca admin cloudflared-quick; \
+	  $(COMPOSE) --profile tunnel-quick up -d --build postgres ca admin caddy cloudflared-quick; \
 	  echo "URL quick tunnel (đổi mỗi lần chạy): $(COMPOSE) logs cloudflared-quick | grep trycloudflare"; \
 	elif [ -n "$$CLOUDFLARE_TUNNEL_TOKEN" ]; then \
-	  $(COMPOSE) --profile tunnel up -d --build postgres ca admin cloudflared; \
+	  $(COMPOSE) --profile tunnel up -d --build postgres ca admin caddy cloudflared; \
 	else \
-	  $(COMPOSE) up -d --build postgres ca admin; \
+	  $(COMPOSE) up -d --build postgres ca admin caddy; \
 	fi; \
-	echo "Admin portal: http://localhost:5174   CA: http://localhost:8443"; \
+	echo "Qua caddy - Admin portal + CA (cùng origin): http://localhost:5174   CA riêng: http://localhost:8443"; \
 	if [ -n "$${ADMIN_PUBLIC_URL:-}" ]; then echo "Admin portal (công khai): $$ADMIN_PUBLIC_URL"; fi
 
 # Deprecated: đã gộp vào `make up` (giữ tên cũ để không gãy thói quen/tài liệu cũ).
@@ -185,3 +185,28 @@ keycloak-down:
 # Thử Cloudflare Tunnel của CA (cần `make up`); xem deploy/test-tunnel.sh.
 test-tunnel:
 	bash deploy/test-tunnel.sh
+
+# Image PRODUCTION (deploy/docker-compose.prod.yml). Cần deploy/prod/.env (SSHTRUST_REGISTRY, KEYCLOAK_ISSUER, ADMIN_CA_URL...).
+#   make prod-build   # build sshtrust-ca và sshtrust-admin, tag $(VERSION) và latest
+#   make prod-push    # đẩy cả hai tag lên registry (cần `docker login` trước)
+# Build linux/amd64 (server prod); đổi bằng PLATFORM=linux/arm64.
+PROD_ENV ?= deploy/prod/.env
+PLATFORM ?= linux/amd64
+prod-build:
+	@set -e; test -f $(PROD_ENV) || { echo "Thiếu $(PROD_ENV)"; exit 1; }; set -a; . $(abspath $(PROD_ENV)); set +a; \
+	: "$${SSHTRUST_REGISTRY:?}" "$${KEYCLOAK_ISSUER:?}"; \
+	docker build --platform $(PLATFORM) --build-arg VERSION=$(VERSION) \
+	  -t $$SSHTRUST_REGISTRY/sshtrust-ca:$(VERSION) -t $$SSHTRUST_REGISTRY/sshtrust-ca:latest -f Dockerfile .; \
+	docker build --platform $(PLATFORM) \
+	  --build-arg VITE_OIDC_ISSUER=$$KEYCLOAK_ISSUER --build-arg VITE_CA_URL=$${ADMIN_CA_URL:-}\
+	  --build-arg VITE_OIDC_CLIENT_ID=$${ADMIN_CLIENT_ID:-sshtrust-admin} \
+	  --build-arg VITE_OIDC_ELEVATED_CLIENT_ID=$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated} \
+	  --build-arg VITE_ADMIN_GROUP=$${ADMIN_GROUP:-/sshtrust/admins} \
+	  -t $$SSHTRUST_REGISTRY/sshtrust-admin:$(VERSION) -t $$SSHTRUST_REGISTRY/sshtrust-admin:latest \
+	  -f deploy/admin/Dockerfile web/admin
+
+prod-push:
+	@set -e; set -a; . $(abspath $(PROD_ENV)); set +a; : "$${SSHTRUST_REGISTRY:?}"; \
+	for img in sshtrust-ca sshtrust-admin; do \
+	  docker push $$SSHTRUST_REGISTRY/$$img:$(VERSION); docker push $$SSHTRUST_REGISTRY/$$img:latest; \
+	done

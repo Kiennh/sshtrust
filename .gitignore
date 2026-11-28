@@ -8,3 +8,5 @@
 .vscode/
 .DS_Store
 /cmd/sshtrust/sshtrust
+/deploy/prod/.env
+/deploy/prod/ca.yaml

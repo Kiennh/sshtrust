@@ -1006,8 +1006,11 @@ s_hostcert_denied() {
   expect "success banner" has /tmp/out '✔ CÀI XONG: db1'
   expect "the CA was asked once" test "$(hits)" = 1
   expect "warns that the CA refused (403)" has /tmp/out 'CA TỪ CHỐI cấp host certificate'
-  expect "tells the admin to fix the server hostname / policy.host_allow (no policy.hosts entry required)" has /tmp/out 'policy.host_allow'
+  expect "tells the admin to fix the server hostname / allowed patterns (policy.host_allow; no policy.hosts entry required)" has /tmp/out 'policy.host_allow'
   expect "says no CA restart is needed for server edits" has /tmp/out 'không cần khởi động lại CA'
+  expect "points to the admin portal allowed-hostname section (no CA restart) and the YAML alternative" has /tmp/out 'thêm mẫu trong admin portal (mục hostname được phép), có hiệu lực ngay, không cần khởi động lại CA'
+  expect "says only YAML edits need a CA restart" has /tmp/out 'chỉ đổi YAML mới cần khởi động lại CA'
+  expect "no stale claim that host_allow changes need a CA restart" hasnt /tmp/out 'Chỉ khi đổi host_allow mới cần'
   expect "offers SSHTRUST_HOST_NAMES as the alternative" has /tmp/out 'SSHTRUST_HOST_NAMES=<hostname của server trong CA>'
   expect "still prints the policy.hosts template for an older CA, with the exact name" grep -q "hostnames: \[\"$HCN\"\]" /tmp/out
   expect "shows the CA's own reason" has /tmp/out 'nằm ngoài policy.host_allow của CA'
@@ -1018,7 +1021,8 @@ s_hostcert_denied() {
   expect "sshd -T has no HostCertificate" sh -c "! sshd -T | grep -qi '^hostcertificate'"
   expect "user CA still effective" sh -c "sshd -T | grep -qix 'trustedusercakeys /etc/ssh/sshtrust/user_ca.pub'"
   expect "summary says the host certificate is not on" has /tmp/out '! host certificate CHƯA bật'
-  expect "summary asks for a matching server hostname within policy.host_allow" has /tmp/out 'Host certificate: trong admin portal, hostname của server'
+  expect "summary asks for a matching server hostname within the allowed patterns" has /tmp/out 'Host certificate: trong admin portal, hostname của server'
+  expect "summary mentions the portal allowed-hostname section" has /tmp/out 'mục hostname được phép'
   expect "no host certificate renewal noise in the service check" hasnt /tmp/out '✘ LỖI'
 }
 s_hostcert_denied_ca_name() {

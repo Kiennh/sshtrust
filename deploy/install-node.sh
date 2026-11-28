@@ -22,7 +22,8 @@
 # Host certificate (SSHTRUST_HOST_CERT, default 1): the installer makes sure the server has an ECDSA P-256
 # host key, asks the CA for a host certificate once (node -once) and only then adds HostCertificate to
 # sshd; a CA that refuses (the server's hostname in the CA is not what this host asks for, or is outside
-# policy.host_allow; on an older CA no policy.hosts entry) leaves sshd exactly as without the feature.
+# the allowed-hostname patterns (admin portal "hostname được phép" or policy.host_allow in the CA YAML);
+# on an older CA no policy.hosts entry) leaves sshd exactly as without the feature.
 #
 # Full documentation: deploy/README-node.md ("Cài nhanh bằng một lệnh").
 set -euo pipefail
@@ -1060,7 +1061,7 @@ EOF
       HC_DETAIL="CA từ chối cấp host certificate (403)"
       warn "CA TỪ CHỐI cấp host certificate cho '$names' (HTTP 403). Cài đặt vẫn tiếp tục và sshd KHÔNG bị bật HostCertificate (đăng nhập bằng chứng chỉ người dùng vẫn bình thường), nhưng app iOS chỉ kết nối tới máy trình chứng chỉ host P-256 nên sẽ báo \"máy chủ không có chứng chỉ host P-256\" tới khi xử lý xong."
       close_line; grep 'host certificate renewal failed' "$WORK/hostcert.log" | tail -n 1 | sed 's/^/    | /' >&2 || true
-      printf '    CA chỉ cấp cho máy này ĐÚNG hostname của server trong registry của CA, nên kiểm tra theo thứ tự:\n      1. Trong admin portal, server của máy này (%s) có node_client = %s và hostname BẰNG tên máy này xin (%s) — tên dùng để ssh tới. Sửa hostname trong portal có hiệu lực ngay, không cần khởi động lại CA.\n      2. Hostname đó nằm trong policy.host_allow của CA (mẫu cấu hình MỘT LẦN cho mọi server, ví dụ host_allow: ["*.prod.evg.internal"]). Chỉ khi đổi host_allow mới cần khởi động lại CA (một lần).\n      3. Hoặc chạy lại installer với SSHTRUST_HOST_NAMES=<hostname của server trong CA> nếu tên máy này xin khác tên đó (chỉ một tên, không alias).\n    CA cũ (chưa có host_allow) dùng mục policy.hosts trong cấu hình CA, rồi khởi động lại CA:\n      policy:\n        hosts:\n          - client: %s\n            subject: "<sub của service account %s>"   # khuyến nghị\n            hostnames: ["%s"]\n    Xong chạy lại installer (cài lại an toàn).\n' "${SERVER:-<tên server>}" "$CLIENT_ID" "$names" "$CLIENT_ID" "$CLIENT_ID" "${names//,/\", \"}" >&2
+      printf '    CA chỉ cấp cho máy này ĐÚNG hostname của server trong registry của CA, nên kiểm tra theo thứ tự:\n      1. Trong admin portal, server của máy này (%s) có node_client = %s và hostname BẰNG tên máy này xin (%s) — tên dùng để ssh tới. Sửa hostname trong portal có hiệu lực ngay, không cần khởi động lại CA.\n      2. Hostname đó khớp một mẫu hostname được phép của CA (cấu hình MỘT LẦN cho mọi server, ví dụ *.prod.evg.internal): thêm mẫu trong admin portal (mục hostname được phép), có hiệu lực ngay, không cần khởi động lại CA; hoặc thêm vào policy.host_allow của YAML CA (chỉ đổi YAML mới cần khởi động lại CA).\n      3. Hoặc chạy lại installer với SSHTRUST_HOST_NAMES=<hostname của server trong CA> nếu tên máy này xin khác tên đó (chỉ một tên, không alias).\n    CA cũ (chưa có host_allow) dùng mục policy.hosts trong cấu hình CA, rồi khởi động lại CA:\n      policy:\n        hosts:\n          - client: %s\n            subject: "<sub của service account %s>"   # khuyến nghị\n            hostnames: ["%s"]\n    Xong chạy lại installer (cài lại an toàn).\n' "${SERVER:-<tên server>}" "$CLIENT_ID" "$names" "$CLIENT_ID" "$CLIENT_ID" "${names//,/\", \"}" >&2
     else
       HC_STATE=failed
       HC_DETAIL="không xin được host certificate"
@@ -1819,7 +1820,7 @@ MSG
     if [ -n "$SELINUX_NOTE" ]; then todo=$((todo + 1)); printf '  %s. Xử lý các AVC của SELinux đã nêu ở trên.\n' "$todo"; fi
     if [ "$HARDEN" = 1 ]; then todo=$((todo + 1)); printf '  %s. Đã bật cứng hóa (mật khẩu/authorized_keys bị tắt): thử đăng nhập bằng chứng chỉ ở phiên MỚI trước khi đóng phiên này.\n' "$todo"; fi
     case $HC_STATE in
-      denied) todo=$((todo + 1)); printf '  %s. Host certificate: trong admin portal, hostname của server (node_client %s) phải bằng tên xin được và nằm trong policy.host_allow của CA (hoặc đặt SSHTRUST_HOST_NAMES đúng hostname đó), rồi chạy lại installer.\n' "$todo" "$CLIENT_ID" ;;
+      denied) todo=$((todo + 1)); printf '  %s. Host certificate: trong admin portal, hostname của server (node_client %s) phải bằng tên xin được và khớp một mẫu hostname được phép (thêm ở admin portal, mục hostname được phép, hoặc trong policy.host_allow của YAML CA), hoặc đặt SSHTRUST_HOST_NAMES đúng hostname đó; rồi chạy lại installer.\n' "$todo" "$CLIENT_ID" ;;
       failed | nokey | foreign) todo=$((todo + 1)); printf '  %s. Host certificate: xử lý nguyên nhân nêu ở trên (%s) rồi chạy lại installer.\n' "$todo" "$HC_DETAIL" ;;
     esac
     todo=$((todo + 1))
@@ -1902,8 +1903,8 @@ Biến môi trường:
   SSHTRUST_NODE_SHA256          ghim sha256 của binary (lấy qua kênh khác)
   SSHTRUST_HARDEN               1 = tắt mật khẩu/authorized_keys (mặc định 0)
   SSHTRUST_HOST_CERT            1 (mặc định) cấp và tự gia hạn host certificate P-256 (app iOS cần); 0 để tắt.
-                                CA chỉ cấp cho hostname của server trong registry (nằm trong policy.host_allow của CA; CA cũ: mục
-                                policy.hosts); CA từ chối thì sshd KHÔNG bị bật HostCertificate
+                                CA chỉ cấp cho hostname của server trong registry (khớp mẫu hostname được phép: admin portal hoặc
+                                policy.host_allow của YAML CA; CA cũ: mục policy.hosts); CA từ chối thì sshd KHÔNG bị bật HostCertificate
   SSHTRUST_HOST_NAMES           tên host để chứng nhận, ngăn bằng dấu phẩy. Mặc định: hostname của server trong CA (node tự lấy
                                 từ CA), CA cũ không trả thì hostname máy. Đặt khi CA dùng tên khác; phải đúng bằng hostname của
                                 server trong CA
