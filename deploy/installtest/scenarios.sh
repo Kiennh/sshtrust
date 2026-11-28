@@ -19,7 +19,8 @@ setup() {
   mkdir -p /srv /dist /run/sshd /run/systemd/system
   cp /d/sshtrust-node-linux-* /d/SHA256SUMS /dist/
   : >/var/log/fake-systemctl.log
-  for n in ca1 ca2 ca3; do ssh-keygen -q -t ecdsa -b 256 -N '' -C "$n" -f /srv/$n; done
+  for n in ca1 ca2 ca3 host_ca; do ssh-keygen -q -t ecdsa -b 256 -N '' -C "$n" -f /srv/$n; done
+  HFP=$(ssh-keygen -l -E sha256 -f /srv/host_ca.pub | awk '{print $2}')
   cp /srv/ca1.pub /srv/user.pub
   FP1=$(ssh-keygen -l -E sha256 -f /srv/ca1.pub | awk '{print $2}')
   FP2=$(ssh-keygen -l -E sha256 -f /srv/ca2.pub | awk '{print $2}')
@@ -660,9 +661,12 @@ s_concise_output() {
   VERBOSE=0 install_env >/tmp/out 2>&1; local rc=$?
   expect "exit 0" test $rc = 0
   local i
-  for i in 1 3 4 5 6 7 8 9 10 11 12; do expect "step $i on one line" grep -qE "^\[$i/12\] .+ \.\.\. ok$" /tmp/out; done
-  # step 2 carries the (dev-only) http warning, which interrupts the line
-  expect "step 2 present" grep -qE '^\[2/12\] Đọc cấu hình \.\.\.' /tmp/out
+  for i in 1 3 4 5 6 7 8 10 11 12 13; do expect "step $i on one line" grep -qE "^\[$i/13\] .+ \.\.\. ok$" /tmp/out; done
+  # step 2 carries the (dev-only) http warning, which interrupts the line; step 9 (host certificate)
+  # carries the "host CA not pinned" warning because this run does not pin it
+  expect "step 2 present" grep -qE '^\[2/13\] Đọc cấu hình \.\.\.' /tmp/out
+  expect "host certificate step is listed" grep -qE '^\[9/13\] Cấp host certificate' /tmp/out
+  expect "host certificate step warns that the host CA is not pinned" has /tmp/out 'Host CA CHƯA ghim' 
   expect "no per-step detail by default" hasnt /tmp/out 'Linux/'
   expect "no 'cùng nguồn' note in default output" hasnt /tmp/out 'cùng nguồn'
   expect "result line" has /tmp/out '✔ CÀI XONG: db1 (sshtrust-node-db1)'
@@ -752,7 +756,7 @@ s_session_dry_run() {
     expect "$flag: summary names the cause and /install.sh" grep -qE '^✘ LỖI ở bước khởi động: Link /i/<token> chỉ dùng để cài thật.*/install\.sh.* — ' <(last_line /tmp/out)
     expect "$flag: says the link is used up, the Keycloak secret is unchanged and a new command is needed" grep -q 'Secret của node trên Keycloak KHÔNG đổi' /tmp/out
     expect "$flag: no secret in the output" bash -c '! grep -qF -f /root/.needle /tmp/out'
-    expect "$flag: no OS line / no step ran" hasnt /tmp/out '[1/12]'
+    expect "$flag: no OS line / no step ran" hasnt /tmp/out '[1/13]'
   done
   untouched
   # the generic script (no embedded secret) still does --dry-run
@@ -947,6 +951,239 @@ s_inline_migrate() {
   expect "Include inserted" has /etc/ssh/sshd_config 'Include /etc/ssh/sshd_config.d/*.conf'
   expect "drop-in written" test -e $DROPIN
   expect "effective config still right" sh -c "sshd -T | grep -qix 'trustedusercakeys /etc/ssh/sshtrust/user_ca.pub'"
+}
+
+# ---- host certificate (SSHTRUST_HOST_CERT, default on)
+HC=/etc/ssh/sshtrust/ssh_host_ecdsa_key-cert.pub
+HK=/etc/ssh/ssh_host_ecdsa_key
+HCN=db1.test.internal
+hits() { if [ -f /srv/hostsign_hits ]; then wc -l </srv/hostsign_hits | tr -d ' '; else echo 0; fi; }
+s_hostcert_ok() {
+  touch /srv/real_sshd
+  install_env SSHTRUST_HOST_NAMES=$HCN SSHTRUST_HOST_CA_FINGERPRINT="$HFP" >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "success banner" has /tmp/out '✔ CÀI XONG: db1'
+  expect "cert file 0644 root" test "$(stat -c '%a %u' $HC)" = "644 0"
+  ssh-keygen -L -f $HC >/tmp/cert.txt
+  expect "it is a host certificate" has /tmp/cert.txt 'host certificate'
+  expect "principal is exactly the requested name" grep -qE "^ +$HCN\$" /tmp/cert.txt
+  expect "signed by the host CA" has /tmp/cert.txt "$HFP"
+  expect "certifies the server's ECDSA host key" has /tmp/cert.txt "$(ssh-keygen -l -E sha256 -f $HK.pub | awk '{print $2}')"
+  expect "drop-in has HostCertificate" has $DROPIN "HostCertificate $HC"
+  expect "no HostKey line (sshd keeps its default host keys)" hasnt $DROPIN 'HostKey '
+  expect "sshd -T: HostCertificate effective" sh -c "sshd -T | grep -qix 'hostcertificate $HC'"
+  expect "sshd -T: the other host keys are still offered" sh -c "sshd -T | grep -qi 'hostkey /etc/ssh/ssh_host_ed25519_key' && sshd -T | grep -qi 'hostkey /etc/ssh/ssh_host_rsa_key'"
+  expect "service config enables the renewal" has $UNITCFG 'SSHTRUST_HOST_CERT=1'
+  expect "service config carries the names" has $UNITCFG "SSHTRUST_HOST_NAMES=$HCN"
+  expect "service config carries the host CA pin" has $UNITCFG "SSHTRUST_HOST_CA_FINGERPRINT=$HFP"
+  expect "one request to the CA, for the configured name" test "$(hits)" = 1 -a "$(cat /srv/hostsign_hits)" = "$HCN"
+  expect "the trial run did not depend on the host certificate" hasnt <(sed -n 1p /var/log/fake-systemd-run.log) 'SSHTRUST_HOST_CERT'
+  expect "the certificate run left sshd's reload to the installer" has <(sed -n 2p /var/log/fake-systemd-run.log) 'SSHTRUST_HOST_CERT_RELOAD_CMD=none'
+  expect "sshd reloaded exactly once (by the installer)" test "$(grep -c 'systemctl reload ssh' /var/log/fake-systemctl.log)" = 1
+  expect "summary line" has /tmp/out '✔ host certificate P-256 đã cấp và bật trong sshd'
+  expect "the installer's own live check saw the certificate" has /tmp/out 'sshd đang trình chứng chỉ host'
+  # End to end: a real sshd with the written configuration presents the certificate, and an ssh client
+  # that trusts only the host CA accepts it (it gets as far as user authentication).
+  /usr/sbin/sshd -D -o Port=2299 -o ListenAddress=127.0.0.1 &
+  local sp=$!
+  sleep 1
+  ssh -v -p 2299 -o HostKeyAlgorithms=ecdsa-sha2-nistp256-cert-v01@openssh.com -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null \
+    -o BatchMode=yes -o ConnectTimeout=5 nobody@127.0.0.1 true >/tmp/scan 2>&1
+  expect "a client that accepts only certificates sees the P-256 host certificate" has /tmp/scan 'Server host certificate: ecdsa-sha2-nistp256-cert-v01@openssh.com'
+  expect "the presented certificate is the one the CA signed (same serial)" has /tmp/scan 'serial 7'
+  printf '@cert-authority %s %s\n' "$HCN" "$(cut -d' ' -f1,2 /srv/host_ca.pub)" >/tmp/kh
+  ssh -p 2299 -o HostKeyAlias=$HCN -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=yes -o BatchMode=yes \
+    -o ConnectTimeout=5 -o PreferredAuthentications=publickey nobody@127.0.0.1 true >/tmp/ssh.out 2>&1
+  expect "client trusting only the host CA gets past host verification" has /tmp/ssh.out 'Permission denied'
+  expect "no host key verification failure" hasnt /tmp/ssh.out 'verification failed'
+  kill $sp 2>/dev/null
+  if [ -f /run/sshd.pid ]; then kill "$(cat /run/sshd.pid)" 2>/dev/null; fi
+}
+s_hostcert_denied() {
+  touch /srv/hostsign_deny
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "install still succeeds" test $rc = 0
+  expect "success banner" has /tmp/out '✔ CÀI XONG: db1'
+  expect "the CA was asked once" test "$(hits)" = 1
+  expect "warns that the CA refused (403)" has /tmp/out 'CA TỪ CHỐI cấp host certificate'
+  expect "tells the admin to add policy.hosts with the exact name" has /tmp/out 'policy.hosts'
+  expect "shows the client and the exact host name" grep -q "hostnames: \[\"$HCN\"\]" /tmp/out
+  expect "no certificate file" test ! -e $HC
+  expect "drop-in has NO HostCertificate" hasnt $DROPIN 'HostCertificate'
+  expect "service is not told to renew" hasnt $UNITCFG 'SSHTRUST_HOST_CERT'
+  expect "sshd -t passes" sshd -t
+  expect "sshd -T has no HostCertificate" sh -c "! sshd -T | grep -qi '^hostcertificate'"
+  expect "user CA still effective" sh -c "sshd -T | grep -qix 'trustedusercakeys /etc/ssh/sshtrust/user_ca.pub'"
+  expect "summary says the host certificate is not on" has /tmp/out '! host certificate CHƯA bật'
+  expect "summary asks for the policy.hosts entry" has /tmp/out 'Host certificate: admin CA thêm mục policy.hosts'
+  expect "no host certificate renewal noise in the service check" hasnt /tmp/out '✘ LỖI'
+}
+s_hostcert_ca_fail() {
+  touch /srv/hostsign_fail
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "install still succeeds" test $rc = 0
+  expect "says it could not get a certificate (not a 403)" has /tmp/out 'Không xin được host certificate từ CA (không phải lỗi 403)'
+  expect "no certificate, no HostCertificate" test ! -e $HC -a "$(grep -c HostCertificate $DROPIN)" = 0
+}
+s_hostcert_pin_mismatch() {
+  # A pin that is not the host CA's: the node refuses the certificate (nothing written), the install goes on without it.
+  install_env SSHTRUST_HOST_NAMES=$HCN SSHTRUST_HOST_CA_FINGERPRINT="$FP1" >/tmp/out 2>&1; local rc=$?
+  expect "install still succeeds" test $rc = 0
+  expect "the node reported the rejection" has /tmp/out 'not in the pinned host CA fingerprints'
+  expect "no certificate written" test ! -e $HC
+  expect "no HostCertificate in sshd" hasnt $DROPIN 'HostCertificate'
+}
+s_hostcert_creates_key() {
+  local ed; ed=$(sha256sum /etc/ssh/ssh_host_ed25519_key | awk '{print $1}')
+  rm -f $HK $HK.pub
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "the ECDSA host key was created" test -f $HK
+  expect "key is private (0600 root)" test "$(stat -c '%a %u' $HK)" = "600 0"
+  expect "key is ECDSA P-256" grep -qE '^256 .*\(ECDSA\)$' <(ssh-keygen -l -f $HK.pub)
+  expect "other host keys untouched" test "$(sha256sum /etc/ssh/ssh_host_ed25519_key | awk '{print $1}')" = "$ed"
+  expect "certificate issued for the new key" has <(ssh-keygen -L -f $HC) "$(ssh-keygen -l -E sha256 -f $HK.pub | awk '{print $2}')"
+}
+s_hostcert_wrong_key() {
+  rm -f $HK $HK.pub
+  ssh-keygen -q -t ecdsa -b 384 -N '' -f $HK
+  local before; before=$(sha256sum $HK | awk '{print $1}')
+  cp /etc/ssh/sshd_config /srv/sshd_config.cur
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "exit non-zero" test $rc != 0
+  expect "says the key is not P-256" has /tmp/out 'không phải ECDSA P-256'
+  expect "names the way out" has /tmp/out 'SSHTRUST_HOST_CERT=0'
+  expect "the host key is never overwritten" test "$(sha256sum $HK | awk '{print $1}')" = "$before"
+  expect "no request to the CA" test "$(hits)" = 0
+  untouched
+  # With the feature off the same machine installs fine, no step for it, no request, no directive.
+  VERBOSE=0 install_env SSHTRUST_HOST_CERT=0 >/tmp/out 2>&1; rc=$?
+  expect "SSHTRUST_HOST_CERT=0: exit 0" test $rc = 0
+  expect "SSHTRUST_HOST_CERT=0: 12 steps" has /tmp/out '[12/12]'
+  expect "SSHTRUST_HOST_CERT=0: no request" test "$(hits)" = 0
+  expect "SSHTRUST_HOST_CERT=0: no HostCertificate" hasnt $DROPIN 'HostCertificate'
+  expect "SSHTRUST_HOST_CERT=0: summary says off" has /tmp/out 'host certificate tắt (SSHTRUST_HOST_CERT=0)'
+  expect "SSHTRUST_HOST_CERT=0: the P-384 key is still untouched" test "$(sha256sum $HK | awk '{print $1}')" = "$before"
+}
+s_hostcert_explicit_hostkeys() {
+  # sshd lists host keys explicitly, without the ECDSA one: a HostKey line is added (union), none lost.
+  printf 'HostKey /etc/ssh/ssh_host_ed25519_key\nHostKey /etc/ssh/ssh_host_rsa_key\n' >>/etc/ssh/sshd_config
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "drop-in adds the ECDSA HostKey" has $DROPIN "HostKey $HK"
+  expect "drop-in has HostCertificate" has $DROPIN "HostCertificate $HC"
+  expect "all three keys are offered" sh -c "sshd -T | grep -ci '^hostkey ' | grep -qx 3"
+  local sum; sum=$(sha256sum $DROPIN | awk '{print $1}')
+  : >/var/log/fake-systemctl.log
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; rc=$?
+  expect "re-run exit 0" test $rc = 0
+  expect "re-run: same drop-in (our own HostKey line is not mistaken for the admin's)" test "$(sha256sum $DROPIN | awk '{print $1}')" = "$sum"
+  expect "re-run: no new CA request (certificate still fresh)" test "$(hits)" = 1
+  expect "re-run: sshd not reloaded" hasnt /var/log/fake-systemctl.log 'reload ssh'
+}
+s_hostcert_explicit_has_ecdsa() {
+  printf 'HostKey /etc/ssh/ssh_host_ed25519_key\nHostKey %s\n' $HK >>/etc/ssh/sshd_config
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "no extra HostKey line" hasnt $DROPIN 'HostKey '
+  expect "HostCertificate effective" sh -c "sshd -T | grep -qix 'hostcertificate $HC'"
+}
+s_hostcert_foreign() {
+  echo 'HostCertificate /etc/ssh/their-cert.pub' >>/etc/ssh/sshd_config
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "install succeeds" test $rc = 0
+  expect "warns about the existing HostCertificate" has /tmp/out 'sshd đã có HostCertificate khác'
+  expect "no request" test "$(hits)" = 0
+  expect "no HostCertificate of ours" hasnt $DROPIN 'HostCertificate'
+  expect "their HostCertificate is the effective one" sh -c "sshd -T | grep -qix 'hostcertificate /etc/ssh/their-cert.pub'"
+}
+s_hostcert_rerun() {
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1
+  local c1 d1; c1=$(sha256sum $HC | awk '{print $1}'); d1=$(sha256sum $DROPIN | awk '{print $1}')
+  : >/var/log/fake-systemctl.log
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "re-run exit 0" test $rc = 0
+  expect "certificate untouched (fresh, no new request)" test "$(sha256sum $HC | awk '{print $1}')" = "$c1" -a "$(hits)" = 1
+  expect "drop-in unchanged" test "$(sha256sum $DROPIN | awk '{print $1}')" = "$d1"
+  expect "sshd not reloaded when nothing changed" hasnt /var/log/fake-systemctl.log 'reload ssh'
+  # The CA now refuses, but the certificate on disk is still fresh: nothing is lost.
+  touch /srv/hostsign_deny
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; rc=$?
+  expect "re-run with a refusing CA: exit 0" test $rc = 0
+  expect "fresh certificate kept and still enabled" test -f $HC -a "$(grep -c HostCertificate $DROPIN)" = 1
+}
+s_hostcert_uninstall() {
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1
+  expect "installed with HostCertificate" has $DROPIN 'HostCertificate'
+  local k; k=$(sha256sum $HK | awk '{print $1}')
+  ARGS=--uninstall install_env >/tmp/out 2>&1; local rc=$?
+  expect "uninstall exit 0" test $rc = 0
+  expect "drop-in removed (and with it HostCertificate)" test ! -e $DROPIN
+  expect "sshd -T has no HostCertificate" sh -c "! sshd -T | grep -qi '^hostcertificate'"
+  expect "host key kept, unchanged" test "$(sha256sum $HK | awk '{print $1}')" = "$k"
+  expect "the certificate file is kept (in /etc/ssh/sshtrust)" test -f $HC
+  expect "says the host key is never removed" has /tmp/out 'KHÔNG bao giờ bị installer xóa'
+}
+s_hostcert_dry() {
+  rm -f $HK $HK.pub
+  cp /etc/ssh/sshd_config /srv/sshd_config.cur
+  ARGS=--dry-run install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "plans the host key" has /tmp/out 'bảo đảm có khóa host ECDSA P-256'
+  expect "plans the certificate request" has /tmp/out "xin chứng chỉ từ CA"
+  expect "plans HostCertificate in the drop-in" has /tmp/out "HostCertificate $HC"
+  expect "host key NOT created" test ! -e $HK
+  expect "no request" test "$(hits)" = 0
+  untouched
+}
+s_hostcert_bad_names() {
+  cp /etc/ssh/sshd_config /srv/sshd_config.cur
+  install_env 'SSHTRUST_HOST_NAMES=a b' >/tmp/out 2>&1; local rc=$?
+  expect "exit non-zero" test $rc != 0
+  expect "says why" has /tmp/out 'SSHTRUST_HOST_NAMES'
+  install_env 'SSHTRUST_HOST_NAMES=*.example.com' >/tmp/out 2>&1; rc=$?
+  expect "wildcard refused" test $rc != 0
+  install_env SSHTRUST_HOST_CA_FINGERPRINT=nonsense >/tmp/out 2>&1; rc=$?
+  expect "bad host CA fingerprint refused" test $rc != 0
+  untouched
+}
+s_hostcert_default_name_and_pin_warning() {
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "unpinned host CA is warned about" has /tmp/out 'Host CA CHƯA ghim'
+  expect "the CA was asked for the machine's hostname" test "$(cat /srv/hostsign_hits)" = "$(uname -n | tr 'A-Z' 'a-z')"
+  expect "service config does not invent host names" hasnt $UNITCFG 'SSHTRUST_HOST_NAMES'
+}
+s_hostcert_inline() {
+  no_include_sshd
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "inline block carries HostCertificate" has <(sed -n '/^# BEGIN sshtrust$/,/^# END sshtrust$/p' /etc/ssh/sshd_config) "HostCertificate $HC"
+  expect "sshd -T: HostCertificate effective" sh -c "sshd -T | grep -qix 'hostcertificate $HC'"
+  local sum; sum=$(sha256sum /etc/ssh/sshd_config | awk '{print $1}')
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1
+  expect "re-run: sshd_config unchanged (our block is not read as the admin's HostCertificate)" test "$(sha256sum /etc/ssh/sshd_config | awk '{print $1}')" = "$sum"
+  expect "re-run: no foreign-certificate warning" hasnt /tmp/out 'sshd đã có HostCertificate khác'
+}
+s_hostcert_sshd_t_fails() {
+  # sshd -t fails as soon as HostCertificate is in the config: the install must not fail for an optional
+  # feature. It rolls back, writes the config again without HostCertificate and takes SSHTRUST_HOST_CERT
+  # out of the service configuration (and restarts the node).
+  touch /srv/sshd_t_hostcert_fail
+  install_env SSHTRUST_HOST_NAMES=$HCN >/tmp/out 2>&1; local rc=$?
+  expect "install still succeeds" test $rc = 0
+  expect "success banner" has /tmp/out '✔ CÀI XONG: db1'
+  expect "says it went on without HostCertificate" has /tmp/out "'sshd -t' báo lỗi khi có HostCertificate"
+  expect "drop-in has no HostCertificate" hasnt $DROPIN 'HostCertificate'
+  expect "drop-in has no HostKey" hasnt $DROPIN 'HostKey'
+  expect "sshd -t passes now" sshd -t
+  expect "user CA still effective" sh -c "sshd -T | grep -qix 'trustedusercakeys /etc/ssh/sshtrust/user_ca.pub'"
+  expect "service config no longer asks for host certificates" hasnt $UNITCFG 'SSHTRUST_HOST_CERT'
+  expect "service config no longer carries the names" hasnt $UNITCFG 'SSHTRUST_HOST_NAMES'
+  expect "the other settings stay" has $UNITCFG 'SSHTRUST_SHIP_LOGINS=1'
+  expect "node restarted twice (install, then after dropping the variables)" test "$(grep -c 'restart sshtrust-node' /var/log/fake-systemctl.log)" = 2
+  expect "summary says the host certificate is not on" has /tmp/out '! host certificate CHƯA bật'
+  expect "sshd reloaded once" test "$(grep -c 'systemctl reload ssh' /var/log/fake-systemctl.log)" = 1
 }
 
 setup

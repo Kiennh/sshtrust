@@ -118,6 +118,12 @@ policy:
   # Service accounts roles = On, TẮT Standard flow và Direct access grants
   # (chỉ token client_credentials mang được azp của client này), audience
   # mapper → sshtrust-ca, nên bật mapper "Client ID" (claim client_id).
+  #
+  # Node cài bằng install-node.sh (SSHTRUST_HOST_CERT=1 mặc định) xin host certificate ngay lúc cài, nên mục
+  # dưới đây phải có TRƯỚC: client = client ID của lệnh cài; hostnames = SSHTRUST_HOST_NAMES, hoặc hostname máy
+  # (`uname -n`, thường là tên ngắn) nếu không đặt. Chưa có mục (hoặc sai tên) thì CA trả 403: installer vẫn cài
+  # xong nhưng KHÔNG bật HostCertificate (app iOS chưa kết nối được); thêm mục, khởi động lại CA rồi chạy lại
+  # installer. Chi tiết: deploy/README-node.md, mục "Host certificate".
   hosts:
     - client: sshtrust-node-db1-prod
       subject: "<sub-service-account-sshtrust-node-db1-prod>"

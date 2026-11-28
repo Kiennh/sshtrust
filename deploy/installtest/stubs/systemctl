@@ -3,11 +3,19 @@
 #   reload_fail    reload exits 1          inactive       every unit is inactive
 #   sshd_inactive  only ssh/sshd inactive  socket_active  <sshd unit>.socket is active
 #   systemd_version  contents replace the version line ("systemd 239 (239-58.el8)")
-#   unit_show      output of `systemctl show`
+#   unit_show      output of `systemctl show`   real_sshd  reload (re)starts the real sshd on port 22
 echo "systemctl $*" >>/var/log/fake-systemctl.log
 unit=${!#}
 case $1 in
-  reload) [ ! -e /srv/reload_fail ] || { echo "Job for ssh.service failed." >&2; exit 1; } ;;
+  reload)
+    [ ! -e /srv/reload_fail ] || { echo "Job for ssh.service failed." >&2; exit 1; }
+    # real_sshd: a reload really (re)starts the real sshd with the current config (port 22), so the
+    # installer's own "does sshd present the host certificate" check has something to talk to.
+    if [ -e /srv/real_sshd ]; then
+      [ ! -f /run/sshd.pid ] || kill "$(cat /run/sshd.pid 2>/dev/null)" 2>/dev/null || true
+      sleep 0.3
+      /usr/sbin/sshd
+    fi ;;
   show) [ ! -f /srv/unit_show ] || cat /srv/unit_show; exit 0 ;;
   --version)
     if [ -f /srv/systemd_version ]; then cat /srv/systemd_version; else echo "systemd 252 (252.22-1)"; fi

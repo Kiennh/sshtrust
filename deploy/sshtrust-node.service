@@ -27,6 +27,22 @@ Environment=SSHTRUST_CA_URL=https://sshtrust.evgcorp.net
 # Hệ thống không dùng journald: đọc file syslog.
 #Environment=SSHTRUST_AUTH_LOG=/var/log/auth.log
 
+# --- Host certificate P-256 cho sshd (app iOS cần; tùy chọn) ---
+# Node xin chứng chỉ ở POST /v1/hosts/sign bằng service account ở trên, xác minh rồi ghi
+# /etc/ssh/sshtrust/ssh_host_ecdsa_key-cert.pub và reload sshd; tự gia hạn khi còn dưới 1/3 đời. Cần mục
+# policy.hosts trong cấu hình CA (client + hostname chính xác + subject) và HostCertificate trong sshd_config
+# (deploy/sshd/sshtrust.conf). install-node.sh bật sẵn; chi tiết: deploy/README-node.md, mục "Host certificate".
+#Environment=SSHTRUST_HOST_CERT=1
+# Tên host cần chứng nhận, ngăn bằng dấu phẩy; mặc định os.Hostname() (thường tên ngắn). Phải khớp policy.hosts.
+#Environment=SSHTRUST_HOST_NAMES=db1.prod.evg.internal
+# Ghim host CA (ssh-keygen -l -f host_ca.pub); nhiều vân tay ngăn bằng dấu phẩy khi xoay khóa. Không đặt = chỉ cảnh báo.
+#Environment=SSHTRUST_HOST_CA_FINGERPRINT=SHA256:...
+# Mặc định: khóa /etc/ssh/ssh_host_ecdsa_key (chỉ ECDSA P-256); reload bằng "systemctl reload <SSHTRUST_JOURNAL_UNIT>"
+# sau "sshd -t". Đổi nếu cần ("none" = không reload / không kiểm tra).
+#Environment=SSHTRUST_HOST_KEY=/etc/ssh/ssh_host_ecdsa_key
+#Environment=SSHTRUST_HOST_CERT_RELOAD_CMD=systemctl reload ssh
+#Environment=SSHTRUST_HOST_CERT_CHECK_CMD=sshd -t
+
 # Thư mục riêng cho file do node quản lý (sshd_config trỏ vào đây: deploy/sshd/sshtrust.conf).
 # '+' = chạy ngoài sandbox, tạo thư mục trước khi dựng namespace ProtectSystem.
 ExecStartPre=+/usr/bin/install -d -m 0755 /etc/ssh/sshtrust
@@ -34,7 +50,8 @@ ExecStart=/usr/local/bin/sshtrust-node
 Restart=always
 RestartSec=5
 ProtectSystem=strict
-# Node chỉ ghi được vào thư mục này (user_ca.pub, revoked.krl, principals/, ship.state).
+# Node chỉ ghi được vào thư mục này (user_ca.pub, revoked.krl, principals/, ship.state, ssh_host_ecdsa_key-cert.pub).
+# Đọc khóa host /etc/ssh/ssh_host_ecdsa_key và chạy "sshd -t"/"systemctl reload" vẫn được dưới ProtectSystem=strict.
 ReadWritePaths=/etc/ssh/sshtrust
 NoNewPrivileges=true
 PrivateTmp=true

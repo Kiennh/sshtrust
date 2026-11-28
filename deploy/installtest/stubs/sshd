@@ -2,6 +2,13 @@
 # Test double for sshd. With /srv/no_include present it behaves like OpenSSH < 8.2 (Rocky 8's 8.0):
 # any Include line makes the config invalid ("Bad configuration option: Include"). Otherwise it is
 # the real sshd, so every 'sshd -t/-T' result in the scenarios comes from real OpenSSH.
+# With /srv/sshd_t_hostcert_fail, "sshd -t" (no -f) fails while any HostCertificate line is configured:
+# the branch where the host certificate directives themselves make sshd -t fail.
+if [ -e /srv/sshd_t_hostcert_fail ] && [ "${1:-}" = -t ] && [ "$#" = 1 ] &&
+  grep -rqi '^[[:space:]]*HostCertificate' /etc/ssh/sshd_config /etc/ssh/sshd_config.d 2>/dev/null; then
+  echo "/etc/ssh/sshd_config: line 1: simulated failure with HostCertificate" >&2
+  exit 255
+fi
 if [ -e /srv/no_include ]; then
   f=/etc/ssh/sshd_config
   prev=''

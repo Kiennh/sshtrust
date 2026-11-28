@@ -3,8 +3,12 @@
 Serves /dl/*, /v1/ca/user.pub, /v1/krl, /v1/node/principals and POST /token.
 FAKE_429=1 makes every /dl/* answer 429 (Retry-After: 7); /srv/dl_hits counts /dl/ requests.
 When /srv/expect_secret exists, POST /token only succeeds for exactly that client_secret (401
-otherwise): this proves which secret the node really used."""
-import json, os, sys
+otherwise): this proves which secret the node really used.
+POST /v1/hosts/sign signs the node's host key with /srv/host_ca (ssh-keygen -s), like the real CA
+(one certificate, principals = the requested hostnames, 30 days); /srv/hostsign_deny makes it answer
+403 (no policy.hosts entry), /srv/hostsign_fail 500. Every request is logged to /srv/hostsign_hits
+(one line: the hostnames). The proof is not checked here (internal/node tests do that)."""
+import json, os, subprocess, sys, tempfile
 from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -31,8 +35,33 @@ class H(BaseHTTPRequestHandler):
                 if got != want:
                     return self._send(401, json.dumps({'error': 'unauthorized_client'}).encode(), 'application/json')
             self._send(200, json.dumps({'access_token': 't', 'token_type': 'Bearer', 'expires_in': 300}).encode(), 'application/json')
+        elif self.path == '/v1/hosts/sign':
+            self._host_sign(body)
         else:
             self._send(200, b'{}', 'application/json')
+
+    def _host_sign(self, body):
+        try:
+            req = json.loads(body)
+            names = req['hostnames']
+            pub = req['host_public_key']
+        except Exception:
+            return self._send(400, b'{"error":"bad request"}', 'application/json')
+        with open('/srv/hostsign_hits', 'a') as f:
+            f.write(','.join(names) + '\n')
+        if os.path.exists('/srv/hostsign_deny'):
+            return self._send(403, json.dumps({'error': 'host not allowed'}).encode(), 'application/json')
+        if os.path.exists('/srv/hostsign_fail') or not os.path.exists('/srv/host_ca'):
+            return self._send(500, b'{"error":"internal"}', 'application/json')
+        with tempfile.TemporaryDirectory() as d:
+            pf = os.path.join(d, 'k.pub')
+            with open(pf, 'w') as f:
+                f.write(pub + '\n')
+            subprocess.run(['ssh-keygen', '-q', '-s', '/srv/host_ca', '-I', names[0], '-h', '-n', ','.join(names),
+                            '-V', '-5m:+720h', '-z', '7', pf], check=True)
+            cert = open(os.path.join(d, 'k-cert.pub')).read().strip()
+        self._send(200, json.dumps({'certificate': cert, 'serial': '7', 'hostnames': names,
+                                    'valid_until': '2099-01-01T00:00:00Z'}).encode(), 'application/json')
 
     def do_GET(self):
         p = self.path

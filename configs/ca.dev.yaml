@@ -67,6 +67,9 @@ policy:
   # node bị chiếm thì xin được host cert cho cả vùng (CA ghi log WARN lúc khởi
   # động). Production: mỗi node một client, hostname chính xác, có subject —
   # xem configs/ca.prod.example.yaml.
+  # Node cài bằng install-node.sh xin host certificate lúc cài: client phải là client ID của lệnh cài và tên host
+  # (SSHTRUST_HOST_NAMES, mặc định hostname máy) phải khớp mẫu bên dưới, nếu không CA trả 403 và installer cài
+  # xong nhưng không bật HostCertificate.
   hosts:
     - client: sshtrust-node-dev
       hostnames: ["*.dev.evg.internal"]

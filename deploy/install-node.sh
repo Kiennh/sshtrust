@@ -19,6 +19,10 @@
 # distributions run with a warning. Output: one line per step; details on failure or with
 # SSHTRUST_VERBOSE=1. The run ends with a result block (success or "LỖI ở bước ...", exit != 0).
 #
+# Host certificate (SSHTRUST_HOST_CERT, default 1): the installer makes sure the server has an ECDSA P-256
+# host key, asks the CA for a host certificate once (node -once) and only then adds HostCertificate to
+# sshd; a CA that refuses (policy.hosts missing) leaves sshd exactly as without the feature.
+#
 # Full documentation: deploy/README-node.md ("Cài nhanh bằng một lệnh").
 set -euo pipefail
 
@@ -95,6 +99,10 @@ main() {
   local UNIT_DROPIN=$UNIT_DIR/10-config.conf
   local SECRET_DIR=/etc/sshtrust
   local SECRET_DEFAULT=$SECRET_DIR/node-client-secret
+  # Host certificate: the P-256 host key sshd already uses (or that we create when absent) and the
+  # certificate the node writes next to the other node files (the node may only write there).
+  local HOST_KEY=/etc/ssh/ssh_host_ecdsa_key
+  local HOST_CERT_FILE=$ETC_SSHTRUST/ssh_host_ecdsa_key-cert.pub
 
   # ---- state -----------------------------------------------------------------------------
   local LAST_CHANGED=0 SSHD_UNIT='' SSHD_BIN='' SSHD_CHANGED=0 INLINE=0
@@ -104,12 +112,23 @@ main() {
   local SECRET_PATH='' SECRET_FROM_ENV=0 USER_CA_PINS='' ARCH='' SUMS_NOTE='' SHIP='' HARDEN='' INSECURE='' SERVER='' CLIENT_ID=''
   local CURL_BASE=() CURL_OPTS=() SERVICE_START='' BIN_SHA=''
   local MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE='' TRIAL_SECRET=''
+  # Host certificate state. HOST_CERT: requested (SSHTRUST_HOST_CERT). HOST_CERT_OK: a valid certificate
+  # exists (only then the node service is told to renew it and sshd gets HostCertificate).
+  # HC_STATE: off | pending | ok | denied | failed | foreign | nokey. HK_LINE: add a HostKey line (only
+  # when sshd lists explicit host keys without the ECDSA one: a HostKey line makes sshd stop loading
+  # its default keys). HC_RETRY: apply_sshd_config rolled back and wants a second pass without the
+  # host certificate directives.
+  local HOST_CERT=1 HOST_NAMES='' HOST_CA_PINS='' HOST_CERT_OK=0 HC_ENV=0 HC_DIRECTIVES=0 HK_LINE=0 HC_RETRY=0
+  local HC_STATE=off HC_FOREIGN='' HK_BEFORE='' HC_CHANGED=0 HC_DETAIL='' HC_LIVE='' HC_CREATED=0
+  local HOSTKEYS_TXT='' HOSTCERT_TXT=''
   [ -z "$SECRET" ] || SECRET_FROM_ENV=1
   # Session mode: the CA replaced the client-secret placeholder (script from /i/<token>).
   if [ -n "$SECRET_EMBED" ]; then
     case $SECRET_EMBED in @@*) ;; *) SESSION=1 ;; esac
   fi
   [ "$VERBOSE" = 1 ] || VERBOSE=0
+  # The host certificate step is the 13th; SSHTRUST_HOST_CERT=0 (checked properly in resolve_config) drops it.
+  if [ "${SSHTRUST_HOST_CERT:-1}" != 0 ]; then STEP_TOTAL=13; fi
   if [ "$UNINSTALL" = 1 ]; then STEP_TOTAL=1; fi
   RERUN_HINT='chạy lại đúng lệnh cài (cài lại an toàn)'
   if [ "$SESSION" = 1 ]; then RERUN_HINT='tạo lệnh cài MỚI trong admin portal (link /i/ chỉ dùng được một lần)'; fi
@@ -374,9 +393,10 @@ main() {
     fi
     cat <<EOF
 
-✔ ĐÃ GỠ sshtrust-node (dịch vụ, unit, drop-in systemd, drop-in/khối inline sshd, binary).
+✔ ĐÃ GỠ sshtrust-node (dịch vụ, unit, drop-in systemd, drop-in/khối inline sshd gồm cả HostCertificate, binary).
 Còn giữ lại (xóa tay nếu không cần nữa):
-  - $ETC_SSHTRUST        (user_ca.pub, revoked.krl, principals/, trạng thái)
+  - $HOST_KEY            (khóa host của sshd: KHÔNG bao giờ bị installer xóa; sshd không còn trình chứng chỉ host sau khi reload)
+  - $ETC_SSHTRUST        (user_ca.pub, revoked.krl, principals/, ssh_host_ecdsa_key-cert.pub, trạng thái)
   - $SECRET_DIR          (secret của node: $SECRET_DEFAULT)
   - $SSHD_BAK            (bản sao lưu sshd_config nếu installer đã sửa file đó)
   - dòng '$SSHD_INCLUDE_LINE' trong $SSHD_CONFIG (nếu installer chèn; vô hại)
@@ -541,6 +561,22 @@ EOF
     case $SHIP in 0 | 1) ;; *) die "SSHTRUST_SHIP_LOGINS chỉ nhận 0 hoặc 1." ;; esac
     HARDEN=${SSHTRUST_HARDEN:-0}
     case $HARDEN in 0 | 1) ;; *) die "SSHTRUST_HARDEN chỉ nhận 0 hoặc 1." ;; esac
+    HOST_CERT=${SSHTRUST_HOST_CERT:-1}
+    case $HOST_CERT in 0 | 1) ;; *) die "SSHTRUST_HOST_CERT chỉ nhận 0 hoặc 1." ;; esac
+    HOST_NAMES=${SSHTRUST_HOST_NAMES:-}
+    # Comma separated DNS names / IP literals; the node normalizes them and the CA matches them against
+    # policy.hosts. Goes into a systemd unit: only characters that cannot inject lines or variables.
+    case $HOST_NAMES in *[!A-Za-z0-9.,:-]*) die "SSHTRUST_HOST_NAMES chỉ được chứa A-Za-z0-9 . , : - (danh sách tên host ngăn bằng dấu phẩy, không khoảng trắng, không wildcard)." "đặt ví dụ SSHTRUST_HOST_NAMES=db1.prod.evg.internal,10.20.0.11" ;; esac
+    case $HOST_NAMES in ,* | *, | *,,*) die "SSHTRUST_HOST_NAMES có phần tử rỗng (dấu phẩy thừa)." "sửa danh sách, ví dụ db1.prod.evg.internal,10.20.0.11" ;; esac
+    HOST_CA_PINS=''
+    if [ -n "${SSHTRUST_HOST_CA_FINGERPRINT:-}" ]; then
+      local hp_in hp
+      read -ra hp_in <<<"${SSHTRUST_HOST_CA_FINGERPRINT//,/ }"
+      for hp in "${hp_in[@]}"; do
+        printf '%s\n' "$hp" | grep -Eq '^SHA256:[A-Za-z0-9+/]{43}$' || die "SSHTRUST_HOST_CA_FINGERPRINT phải có dạng SHA256:<43 ký tự base64> (nhận được '$hp'); nhiều vân tay ngăn bằng dấu phẩy (xoay khóa)." "lấy vân tay bằng: ssh-keygen -l -f host_ca.pub"
+        HOST_CA_PINS=${HOST_CA_PINS:+$HOST_CA_PINS,}$hp
+      done
+    fi
     CLIENT_ID=$CLIENT_ID_IN
     if is_placeholder "$CLIENT_ID"; then CLIENT_ID=''; fi
     [ -n "$CLIENT_ID" ] || die "Thiếu client ID của node (client Keycloak, ví dụ sshtrust-node-db1-prod)." "dùng lệnh cài one-time từ admin portal (trang server), hoặc đặt SSHTRUST_CLIENT_ID"
@@ -589,6 +625,11 @@ EOF
     say "Token URL: $TOKEN_URL"
     say "Client ID: $CLIENT_ID${SERVER:+, server: $SERVER}"
     say "Gửi log đăng nhập: $([ "$SHIP" = 1 ] && echo bật || echo tắt); cứng hóa sshd: $([ "$HARDEN" = 1 ] && echo BẬT || echo tắt)"
+    if [ "$HOST_CERT" = 1 ]; then
+      say "Host certificate: bật (tên host: ${HOST_NAMES:-$(uname -n) [mặc định: hostname máy]}); host CA $([ -n "$HOST_CA_PINS" ] && echo "ghim $HOST_CA_PINS" || echo 'CHƯA ghim (đặt SSHTRUST_HOST_CA_FINGERPRINT)')"
+    else
+      say "Host certificate: tắt (SSHTRUST_HOST_CERT=0)."
+    fi
   }
 
   # The unit always reads the secret from $SECRET_DEFAULT (root:root 0600 in a 0700 directory):
@@ -831,6 +872,42 @@ EOF
       "SSHTRUST_CLIENT_SECRET_FILE=${TRIAL_SECRET:-$SECRET_PATH}" "SSHTRUST_USER_CA_FINGERPRINT=$USER_CA_FP"
     if [ -n "$SERVER" ]; then printf '%s\n' "SSHTRUST_SERVER=$SERVER"; fi
     if [ "$INSECURE" = 1 ]; then printf '%s\n' "SSHTRUST_INSECURE_DEV=1"; fi
+    # Only once a certificate was really obtained (HC_ENV=1): until then the node must not keep asking
+    # a CA that refused (the trial run in particular must not depend on the host certificate).
+    if [ "$HC_ENV" = 1 ]; then host_env_lines; fi
+  }
+  host_env_lines() {
+    printf '%s\n' "SSHTRUST_HOST_CERT=1"
+    if [ -n "$HOST_NAMES" ]; then printf '%s\n' "SSHTRUST_HOST_NAMES=$HOST_NAMES"; fi
+    if [ -n "$HOST_CA_PINS" ]; then printf '%s\n' "SSHTRUST_HOST_CA_FINGERPRINT=$HOST_CA_PINS"; fi
+  }
+
+  # run_node_once <log> [VAR=value ...]: run "$BIN -once" with the node's environment plus the extra
+  # variables, in the same sandbox as the service when systemd-run can do that. Output goes to <log>.
+  # Sets ONCE_SANDBOX (1 = sandboxed). Returns the node's exit status.
+  run_node_once() {
+    local log=$1 envs=() line
+    shift
+    while IFS= read -r line; do envs+=("$line"); done < <(node_env_lines)
+    for line in "$@"; do envs+=("$line"); done
+    local runner=()
+    if have timeout; then runner=(timeout 120); fi
+    local sd_ver
+    sd_ver=$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }') || true
+    case $sd_ver in '' | *[!0-9]*) sd_ver=0 ;; esac
+    ONCE_SANDBOX=0
+    if have systemd-run && [ "$sd_ver" -ge 240 ]; then
+      # Same sandbox as the service (PrivateTmp, ProtectHome, ProtectSystem=strict): a secret or file
+      # the service could not see must fail HERE, not once a minute in the background.
+      local sargs=()
+      for line in "${envs[@]}"; do sargs+=("--setenv=$line"); done
+      ONCE_SANDBOX=1
+      ${runner[@]+"${runner[@]}"} systemd-run --quiet --wait --pipe --collect \
+        -p PrivateTmp=yes -p ProtectHome=yes -p ProtectSystem=strict -p "ReadWritePaths=$ETC_SSHTRUST" -p NoNewPrivileges=yes -p RuntimeMaxSec=120 \
+        "${sargs[@]}" "$BIN" -once >"$log" 2>&1
+    else
+      env -i PATH="$PATH" "${envs[@]}" ${runner[@]+"${runner[@]}"} "$BIN" -once >"$log" 2>&1
+    fi
   }
 
   trial_sync() {
@@ -839,25 +916,12 @@ EOF
       plan "$BIN -once với cấu hình trên; phải thành công trước khi đụng tới sshd"
       return 0
     fi
-    local envs=() line
-    while IFS= read -r line; do envs+=("$line"); done < <(node_env_lines)
-    local runner=()
-    if have timeout; then runner=(timeout 120); fi
-    local ok=0 sd_ver
-    sd_ver=$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }') || true
-    case $sd_ver in '' | *[!0-9]*) sd_ver=0 ;; esac
-    if have systemd-run && [ "$sd_ver" -ge 240 ]; then
-      # Same sandbox as the service (PrivateTmp, ProtectHome, ProtectSystem=strict): a secret or file
-      # the service could not see must fail HERE, not once a minute in the background.
-      local sargs=()
-      for line in "${envs[@]}"; do sargs+=("--setenv=$line"); done
+    local ok=0
+    if run_node_once "$WORK/once.log"; then ok=1; fi
+    if [ "$ONCE_SANDBOX" = 1 ]; then
       say "Chạy trong cùng sandbox với dịch vụ (systemd-run: PrivateTmp, ProtectHome, ProtectSystem=strict)."
-      if ${runner[@]+"${runner[@]}"} systemd-run --quiet --wait --pipe --collect \
-        -p PrivateTmp=yes -p ProtectHome=yes -p ProtectSystem=strict -p "ReadWritePaths=$ETC_SSHTRUST" -p NoNewPrivileges=yes -p RuntimeMaxSec=120 \
-        "${sargs[@]}" "$BIN" -once >"$WORK/once.log" 2>&1; then ok=1; fi
     else
       say "Ghi chú: không có systemd-run (hoặc systemd < 240, ví dụ Rocky 8 có systemd 239) nên chạy thử NGOÀI sandbox của dịch vụ; lỗi đọc secret do sandbox chỉ lộ ra sau khi bật dịch vụ (bước kiểm tra sau restart sẽ bắt)."
-      if env -i PATH="$PATH" "${envs[@]}" ${runner[@]+"${runner[@]}"} "$BIN" -once >"$WORK/once.log" 2>&1; then ok=1; fi
     fi
     if [ "$ok" != 1 ]; then
       close_line; sed 's/^/    | /' "$WORK/once.log" >&2 || true
@@ -879,6 +943,128 @@ EOF
     RESTORE_UCA=0
     rm -f "$BIN.prev"
     commit_secret
+  }
+
+  # ---- host certificate ---------------------------------------------------------------------
+  # host_key_type: the key type of $HOST_KEY ("ecdsa-sha2-nistp256" for P-256), empty when unreadable.
+  host_key_type() {
+    ssh-keygen -y -P '' -f "$HOST_KEY" 2>/dev/null | awk 'NR == 1 { print $1 }' || true
+  }
+
+  # check_host_key: read-only decisions, run before anything is installed. (1) An existing host key
+  # that is not P-256 stops the run (the CA certifies only ecdsa-sha2-nistp256; the installer never
+  # overwrites a host key). (2) A HostCertificate that someone else already configured is left alone.
+  # (3) Whether a HostKey line is needed: a HostKey line turns sshd's default key list OFF, so it is
+  # only added when explicit HostKey lines exist and none of them is the ECDSA key. Needs the text
+  # scan of check_existing_sshd (HOSTKEYS_TXT/HOSTCERT_TXT; our own drop-in/block is skipped by it).
+  check_host_key() {
+    HC_STATE=off HC_FOREIGN='' HK_LINE=0
+    [ "$HOST_CERT" = 1 ] || return 0
+    HC_STATE=pending
+    if [ -e "$HOST_KEY" ]; then
+      local kt
+      kt=$(host_key_type)
+      case $kt in
+        ecdsa-sha2-nistp256) ;;
+        '') soft_fail "Không đọc được khóa host $HOST_KEY (hỏng, hoặc có passphrase). Installer không bao giờ ghi đè khóa host." "kiểm tra $HOST_KEY, hoặc chạy lại với SSHTRUST_HOST_CERT=0 (không cấp host certificate; app iOS sẽ không kết nối được)" ;;
+        *) soft_fail "Khóa host $HOST_KEY là '$kt', không phải ECDSA P-256 (ecdsa-sha2-nistp256): CA chỉ chứng nhận P-256 và app iOS chỉ tin máy chủ trình chứng chỉ P-256. Installer không bao giờ ghi đè khóa host có sẵn. Hoặc chạy lại với SSHTRUST_HOST_CERT=0 (không cấp host certificate), hoặc tự thay khóa này bằng P-256 sau khi sao lưu khóa cũ (máy khách đã lưu khóa cũ sẽ báo đổi khóa host): ssh-keygen -q -t ecdsa -b 256 -N '' -f $HOST_KEY" "chạy lại với SSHTRUST_HOST_CERT=0, hoặc đổi khóa host sang P-256 như hướng dẫn ở trên" ;;
+      esac
+    fi
+    local v hk_explicit=0 hk_ecdsa=0
+    while IFS= read -r v; do
+      [ -n "$v" ] || continue
+      [ "$v" = "$HOST_CERT_FILE" ] || HC_FOREIGN="$HC_FOREIGN $v"
+    done <<<"$HOSTCERT_TXT"
+    while IFS= read -r v; do
+      [ -n "$v" ] || continue
+      hk_explicit=1
+      if [ "$v" = "$HOST_KEY" ]; then hk_ecdsa=1; fi
+    done <<<"$HOSTKEYS_TXT"
+    if [ "$hk_explicit" = 1 ] && [ "$hk_ecdsa" = 0 ] && [ -z "$SCAN_INCOMPLETE" ]; then HK_LINE=1; fi
+    if [ -n "$HC_FOREIGN" ]; then HC_STATE=foreign; fi
+    return 0
+  }
+
+  cert_fingerprint() { # sha256 of the certificate file, empty when absent
+    if [ -f "$HOST_CERT_FILE" ]; then sha256_of "$HOST_CERT_FILE"; fi
+  }
+
+  # obtain_host_cert: make sure the ECDSA host key exists, then ask the CA for the certificate once
+  # (node -once with SSHTRUST_HOST_CERT=1). Best effort: a refusal (403: no policy.hosts entry), an
+  # unreachable CA or a failing sshd -t never fail the install; they only leave HostCertificate out
+  # of sshd (HOST_CERT_OK stays 0) and print what the admin must do. The node is told not to reload
+  # sshd (RELOAD_CMD=none): the installer reloads it itself once the sshd config is written.
+  obtain_host_cert() {
+    [ "$HOST_CERT" = 1 ] || return 0
+    step "Cấp host certificate (app iOS cần)"
+    HOST_CERT_OK=0
+    if [ "$HC_STATE" = foreign ]; then
+      warn "sshd đã có HostCertificate khác:$HC_FOREIGN. Bỏ qua host certificate của sshtrust (hai chứng chỉ cho một khóa host làm sshd không đoán được). Gộp tay hoặc xóa dòng đó rồi chạy lại nếu muốn dùng chứng chỉ của sshtrust."
+      HC_DETAIL="sshd đã có HostCertificate khác:$HC_FOREIGN"
+      return 0
+    fi
+    if [ "$DRY" = 1 ]; then
+      plan "bảo đảm có khóa host ECDSA P-256 $HOST_KEY (chưa có thì ssh-keygen -q -t ecdsa -b 256 -N ''; không bao giờ ghi đè khóa có sẵn)"
+      plan "$BIN -once với SSHTRUST_HOST_CERT=1 (tên host: ${HOST_NAMES:-$(uname -n)}) để xin chứng chỉ từ CA, ghi $HOST_CERT_FILE"
+      plan "chỉ khi xin được: thêm HostCertificate $HOST_CERT_FILE vào sshd$([ "$HK_LINE" = 1 ] && echo " (kèm HostKey $HOST_KEY vì sshd đang liệt kê HostKey tường minh không có khóa ECDSA)"); CA từ chối (403) thì KHÔNG bật HostCertificate, sshd giữ nguyên"
+      HOST_CERT_OK=1
+      HC_ENV=1
+      return 0
+    fi
+    if [ ! -e "$HOST_KEY" ]; then
+      if ! ssh-keygen -q -t ecdsa -b 256 -N '' -f "$HOST_KEY" >"$WORK/hostkey.log" 2>&1; then
+        close_line; sed 's/^/    | /' "$WORK/hostkey.log" >&2 || true
+        warn "Không tạo được khóa host $HOST_KEY: bỏ qua host certificate (sshd giữ nguyên)."
+        HC_STATE=nokey
+        HC_DETAIL="không tạo được khóa host $HOST_KEY"
+        return 0
+      fi
+      HC_CREATED=1
+      if have restorecon; then restorecon "$HOST_KEY" "$HOST_KEY.pub" >/dev/null 2>&1 || true; fi
+      say "Đã tạo khóa host ECDSA P-256 $HOST_KEY (khóa host có sẵn của sshd không bị đụng tới)."
+    else
+      say "Dùng khóa host ECDSA P-256 sẵn có: $HOST_KEY"
+    fi
+    local before after extra=() line
+    before=$(cert_fingerprint)
+    while IFS= read -r line; do extra+=("$line"); done < <(host_env_lines)
+    extra+=("SSHTRUST_HOST_CERT_RELOAD_CMD=none")
+    # The exit status is not used: "-once" also fails for unrelated sync problems the trial run already
+    # ruled out. What counts is whether the node reports a host certificate failure, and the file.
+    run_node_once "$WORK/hostcert.log" "${extra[@]}" || true
+    after=$(cert_fingerprint)
+    local cert_txt=''
+    if [ -n "$after" ]; then cert_txt=$(ssh-keygen -L -f "$HOST_CERT_FILE" 2>/dev/null || true); fi
+    if [ -n "$after" ] && ! grep -q 'host certificate renewal failed' "$WORK/hostcert.log" &&
+      case $cert_txt in *'host certificate'*) true ;; *) false ;; esac; then
+      HOST_CERT_OK=1
+      HC_STATE=ok
+      HC_ENV=1
+      if [ "$before" != "$after" ]; then HC_CHANGED=1; fi
+      HC_DETAIL=$(printf '%s\n' "$cert_txt" | awk '/^ *Valid:/ { sub(/^ *Valid: */, ""); v = $0 } /^ *Principals:/ { p = 1; next } p && /^ *[A-Z][A-Za-z ]*:/ { p = 0 } p { gsub(/ /, ""); if ($0 != "") pr = pr (pr ? "," : "") $0 } END { printf "%s; tên host: %s", v, pr }')
+      say "Có host certificate $HOST_CERT_FILE ($HC_DETAIL)."
+      if [ -z "$HOST_CA_PINS" ]; then
+        warn "Host CA CHƯA ghim: node chấp nhận chứng chỉ ký bởi bất kỳ khóa nào CA dùng. Ghim bằng SSHTRUST_HOST_CA_FINGERPRINT=SHA256:... (ssh-keygen -l -f host_ca.pub) rồi chạy lại."
+      fi
+      return 0
+    fi
+    # Not obtained: sshd stays as it is (no HostCertificate), the install goes on.
+    local names=${HOST_NAMES:-$(uname -n)}
+    names=${names,,}
+    if grep -q 'CA answered 403' "$WORK/hostcert.log"; then
+      HC_STATE=denied
+      HC_DETAIL="CA từ chối cấp host certificate (403)"
+      warn "CA TỪ CHỐI cấp host certificate cho '$names' (HTTP 403). Cài đặt vẫn tiếp tục và sshd KHÔNG bị bật HostCertificate (đăng nhập bằng chứng chỉ người dùng vẫn bình thường), nhưng app iOS chỉ kết nối tới máy trình chứng chỉ host P-256 nên sẽ báo \"máy chủ không có chứng chỉ host P-256\" tới khi xử lý xong."
+      printf '    Admin CA phải thêm mục policy.hosts (rồi khởi động lại CA), với tên host CHÍNH XÁC của máy này, ví dụ:\n      policy:\n        hosts:\n          - client: %s\n            subject: "<sub của service account %s>"   # khuyến nghị\n            hostnames: ["%s"]\n    Tên host lấy từ SSHTRUST_HOST_NAMES, mặc định hostname máy (%s); nếu CA dùng tên khác (FQDN, IP) hãy chạy lại với SSHTRUST_HOST_NAMES=<tên1,tên2>. Xong chạy lại installer (cài lại an toàn).\n' "$CLIENT_ID" "$CLIENT_ID" "${names//,/\", \"}" "$(uname -n)" >&2
+    else
+      HC_STATE=failed
+      HC_DETAIL="không xin được host certificate"
+      warn "Không xin được host certificate từ CA (không phải lỗi 403). Cài đặt vẫn tiếp tục, sshd KHÔNG bị bật HostCertificate. Log của node:"
+      close_line; grep -E 'host certificate|"level":"ERROR"' "$WORK/hostcert.log" | tail -n 5 | sed 's/^/    | /' >&2 || true
+      printf '    Sửa nguyên nhân (CA, mạng, tên host, khóa host) rồi chạy lại installer; xem deploy/README-node.md, mục "Host certificate".\n' >&2
+    fi
+    HOST_CERT_OK=0
+    return 0
   }
 
   # The three directives the drop-in sets, and the value each must have.
@@ -940,7 +1126,7 @@ EOF
   # SCAN_INCOMPLETE, which the caller treats as a blocking finding: a scan that did not cover the
   # whole configuration proves nothing.
   scan_sshd_file() {
-    local f=$1 depth=$2 line n=0 key rest lk g p
+    local f=$1 depth=$2 line n=0 key rest lk g p hv inblock=0
     if [ "$depth" -gt 16 ]; then
       SCAN_INCOMPLETE+="$f: Include lồng quá 16 tầng (giới hạn của sshd), không quét tiếp"$'\n'
       return 0
@@ -950,6 +1136,12 @@ EOF
       n=$((n + 1))
       line=${line%$'\r'}
       line=${line#"${line%%[![:space:]]*}"}
+      # Our own inline block (sshd without Include) is skipped like our drop-in: it is rewritten anyway.
+      case $line in
+        '# BEGIN sshtrust') inblock=1; continue ;;
+        '# END sshtrust') inblock=0; continue ;;
+      esac
+      [ "$inblock" = 0 ] || continue
       case $line in '' | '#'*) continue ;; esac
       key=${line%%[[:space:]=]*}
       rest=${line#"$key"}
@@ -977,11 +1169,18 @@ EOF
         revokedkeys | trustedusercakeys | authorizedprincipalsfile)
           if [ "$MATCH_SEEN" = 1 ]; then HITS_TXT+="$f:$n: $line"$'\n'; fi
           ;;
+        hostkey | hostcertificate)
+          # Not allowed inside Match (sshd rejects it), so no Match handling; only what is listed
+          # globally matters (see check_host_key). Value = first word, quotes removed.
+          hv=${rest//\"/}
+          read -r hv _ <<<"$hv" || true
+          if [ "$lk" = hostkey ]; then HOSTKEYS_TXT+="$hv"$'\n'; else HOSTCERT_TXT+="$hv"$'\n'; fi
+          ;;
       esac
     done <"$f"
   }
   scan_sshd_config() {
-    MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE=''
+    MATCH_SEEN=0 HITS_TXT='' MATCH_TXT='' SCAN_INCOMPLETE='' HOSTKEYS_TXT='' HOSTCERT_TXT=''
     scan_sshd_file "$SSHD_CONFIG" 0
   }
 
@@ -1081,6 +1280,7 @@ EOF
       die "Khối '# BEGIN sshtrust' ... '# END sshtrust' trong $SSHD_CONFIG bị hỏng (thiếu/thừa dòng đánh dấu hoặc lặp). Dừng, chưa thay đổi gì; không tự sửa để khỏi xóa nhầm cấu hình của bạn." "sửa tay (giữ đúng một cặp BEGIN/END hoặc xóa cả khối) trong $SSHD_CONFIG rồi chạy lại"
     fi
     if read_sshd_effective; then
+      HK_BEFORE=$(eff_values hostkey "$EFF")
       for d in revokedkeys trustedusercakeys authorizedprincipalsfile; do
         want=$(expect_of "$d")
         while IFS= read -r v; do
@@ -1150,6 +1350,11 @@ RevokedKeys /etc/ssh/sshtrust/revoked.krl
 PubkeyAuthentication yes
 LogLevel VERBOSE
 EOF
+    if [ "$HC_DIRECTIVES" = 1 ]; then
+      printf '%s\n' "# Host certificate (P-256) issued by the CA; sshtrust-node renews it and reloads sshd."
+      if [ "$HK_LINE" = 1 ]; then printf 'HostKey %s\n' "$HOST_KEY"; fi
+      printf 'HostCertificate %s\n' "$HOST_CERT_FILE"
+    fi
     if [ "$HARDEN" = 1 ]; then
       cat <<'EOF'
 # SSHTRUST_HARDEN=1: certificate-only logins. Password and authorized_keys logins are disabled.
@@ -1193,6 +1398,7 @@ EOF
       warn "Giữ nguyên phiên SSH đang mở và thử đăng nhập bằng chứng chỉ ở phiên mới TRƯỚC khi đóng phiên này."
     fi
     local need_include=0 bstate target=$SSHD_DROPIN
+    HC_DIRECTIVES=$HOST_CERT_OK
     if needs_include; then need_include=1; fi
     if [ "$INLINE" = 1 ]; then target="khối '# BEGIN sshtrust' trong $SSHD_CONFIG"; fi
     target_desc=$target
@@ -1211,6 +1417,35 @@ EOF
       return 0
     fi
 
+    HC_RETRY=0
+    apply_sshd_config
+    if [ "$HC_RETRY" = 1 ]; then
+      # The host certificate directives were rolled back with everything else (see apply_sshd_config):
+      # write the config again without them. The certificate is optional, the rest must still happen.
+      HC_RETRY=0 HC_DIRECTIVES=0 HOST_CERT_OK=0 HC_STATE=failed
+      # The node service was told to renew the certificate (SSHTRUST_HOST_CERT=1) before sshd was
+      # configured; without HostCertificate in sshd that would be pointless, so take it out again.
+      drop_host_env_from_service
+      apply_sshd_config
+    fi
+  }
+
+  # drop_host_env_from_service: rewrite the service's 10-config.conf without the host certificate
+  # variables and restart the node so the running process stops asking for certificates.
+  drop_host_env_from_service() {
+    HC_ENV=0
+    write_unit_dropin
+    if [ "$LAST_CHANGED" = 1 ]; then
+      systemctl daemon-reload
+      systemctl restart sshtrust-node || warn "Không restart được sshtrust-node sau khi gỡ SSHTRUST_HOST_CERT khỏi cấu hình dịch vụ; chạy tay: systemctl restart sshtrust-node"
+    fi
+  }
+
+  # apply_sshd_config: write the drop-in / inline block (and the Include line when needed), then verify
+  # with sshd -t and sshd -T and roll back on any problem. Uses need_include, bstate and target of
+  # configure_sshd (bash dynamic scope). With HC_DIRECTIVES=1 and a problem that only concerns the host
+  # certificate directives it rolls back, sets HC_RETRY=1 and returns 0 (the caller applies again without them).
+  apply_sshd_config() {
     local new=$WORK/dropin.conf had_dropin=0 had_include_change=0
     sshd_dropin_content >"$new"
     if [ "$INLINE" != 1 ]; then install -d -m 0755 -o 0 -g 0 "$SSHD_DROPIN_DIR"; fi
@@ -1248,9 +1483,21 @@ EOF
       if [ "$LAST_CHANGED" = 1 ]; then SSHD_CHANGED=1; fi
     fi
 
+    # A renewed certificate file only reaches sshd through a reload, even when sshd_config did not change.
+    if [ "$HC_DIRECTIVES" = 1 ] && [ "$HC_CHANGED" = 1 ]; then SSHD_CHANGED=1; fi
+
     if ! "$SSHD_BIN" -t 2>"$WORK/sshd-t.log"; then
       close_line; sed 's/^/    | /' "$WORK/sshd-t.log" >&2 || true
       rollback_sshd "$had_dropin" "$had_include_change"
+      if [ "$HC_DIRECTIVES" = 1 ]; then
+        # Maybe it is the host certificate directives (a broken certificate file, an sshd quirk). Do not
+        # fail the whole install for an optional feature: the caller writes the config again without
+        # them; if sshd -t still fails then, the die below fires as before.
+        warn "'sshd -t' báo lỗi khi có HostCertificate (xem ở trên). Đã khôi phục cấu hình sshd và cài tiếp KHÔNG có HostCertificate/HostKey; chạy lại sau khi xem 'sshd -t' và file $HOST_CERT_FILE, hoặc SSHTRUST_HOST_CERT=0."
+        HC_DETAIL="sshd -t báo lỗi khi bật HostCertificate"
+        HC_RETRY=1
+        return 0
+      fi
       die "'sshd -t' báo lỗi (xem ở trên); đã khôi phục cấu hình sshd như cũ, sshd không bị reload. Nguyên nhân thường gặp: cấu hình sshd sẵn có đã lỗi (chạy 'sshd -t' để xem)." "sửa lỗi cấu hình sshd nêu ở trên rồi chạy lại (sshd chưa bị đổi, không bị reload)"
     fi
     say "Đã ghi $target; 'sshd -t' đạt."
@@ -1260,6 +1507,25 @@ EOF
     # config and roll back (not just warn) when it is not what sshtrust needs.
     local EFF='' d want vals bad_hard='' bad_soft=''
     if read_sshd_effective; then
+      if [ "$HC_DIRECTIVES" = 1 ]; then
+        # The certificate must be what sshd reports now, and no host key sshd offered before may be gone
+        # (a stray HostKey line would switch the default keys off: clients would see a changed host key).
+        local hc_eff hk_after hk_lost='' hk
+        hc_eff=$(eff_values hostcertificate "$EFF")
+        hk_after=$(eff_values hostkey "$EFF")
+        while IFS= read -r hk; do
+          [ -n "$hk" ] || continue
+          printf '%s\n' "$hk_after" | grep -qxF -- "$hk" || hk_lost="$hk_lost $hk"
+        done <<<"$HK_BEFORE"
+        if ! printf '%s\n' "$hc_eff" | grep -qxF -- "$HOST_CERT_FILE" || [ -n "$hk_lost" ]; then
+          warn "Cấu hình sshd hiệu lực không như mong đợi với host certificate (hostcertificate='$(printf '%s' "$hc_eff" | tr '\n' ' ')', khóa host mất:${hk_lost:- không}). Đã khôi phục cấu hình sshd và cài tiếp KHÔNG có HostCertificate; chạy lại sau khi xem 'sshd -T | grep -i -E \"hostkey|hostcertificate\"', hoặc SSHTRUST_HOST_CERT=0."
+          HC_DETAIL="sshd -T không cho thấy HostCertificate/khóa host như mong đợi"
+          rollback_sshd "$had_dropin" "$had_include_change"
+          HC_RETRY=1
+          return 0
+        fi
+        say "HostCertificate $HOST_CERT_FILE có hiệu lực (sshd -T); mọi khóa host trước đó vẫn còn."
+      fi
       for d in trustedusercakeys revokedkeys authorizedprincipalsfile; do
         want=$(expect_of "$d")
         vals=$(eff_values "$d" "$EFF")
@@ -1344,17 +1610,8 @@ WantedBy=multi-user.target
 EOF
   }
 
-  install_node_service() {
-    step "Cài và bật dịch vụ sshtrust-node"
-    if [ "$DRY" = 1 ]; then
-      plan "ghi $UNIT (0644)"
-      plan "ghi $UNIT_DROPIN (0644) với:"
-      { node_env_lines; printf '%s\n' "SSHTRUST_SHIP_LOGINS=$SHIP" "SSHTRUST_JOURNAL_UNIT=$SSHD_UNIT"; } | sed 's/^/        Environment=/'
-      plan "systemctl daemon-reload; systemctl enable sshtrust-node; systemctl restart sshtrust-node"
-      return 0
-    fi
-    node_unit_content >"$WORK/unit"
-    put_file "$WORK/unit" "$UNIT" 0644
+  # write_unit_dropin: the node's environment as a systemd drop-in (sets LAST_CHANGED via put_file).
+  write_unit_dropin() {
     install -d -m 0755 -o 0 -g 0 "$UNIT_DIR"
     {
       echo "# Written by install-node.sh; re-running the installer overwrites this file. No secrets here."
@@ -1366,6 +1623,20 @@ EOF
       )
     } >"$WORK/dropin-systemd.conf"
     put_file "$WORK/dropin-systemd.conf" "$UNIT_DROPIN" 0644
+  }
+
+  install_node_service() {
+    step "Cài và bật dịch vụ sshtrust-node"
+    if [ "$DRY" = 1 ]; then
+      plan "ghi $UNIT (0644)"
+      plan "ghi $UNIT_DROPIN (0644) với:"
+      { node_env_lines; printf '%s\n' "SSHTRUST_SHIP_LOGINS=$SHIP" "SSHTRUST_JOURNAL_UNIT=$SSHD_UNIT"; } | sed 's/^/        Environment=/'
+      plan "systemctl daemon-reload; systemctl enable sshtrust-node; systemctl restart sshtrust-node"
+      return 0
+    fi
+    node_unit_content >"$WORK/unit"
+    put_file "$WORK/unit" "$UNIT" 0644
+    write_unit_dropin
     selinux_relabel
     systemctl daemon-reload
     systemctl enable sshtrust-node >/dev/null 2>&1
@@ -1476,6 +1747,27 @@ MSG
       warn "Chưa có tài khoản Unix cho: $PR_MISSING (CA đã cấp quyền vào các tài khoản này nhưng người dùng không đăng nhập được cho tới khi tạo tài khoản, ví dụ: useradd -m <tên>)."
     fi
     selinux_avc
+    # Does sshd really present the host certificate now? Best effort, never a failure: sshd may listen
+    # elsewhere or not have been reloaded (socket activation, stopped service).
+    HC_LIVE=''
+    # (ssh-keyscan cannot do this: it does not know certificate key types. A client that accepts only
+    # the certificate algorithm prints "Server host certificate" with -v, or fails to negotiate. With
+    # StrictHostKeyChecking=yes and an empty known_hosts it stops at host key verification, i.e. before
+    # any login attempt: no failed-login noise in sshd's log.)
+    if [ "$HC_STATE" = ok ] && have ssh; then
+      local port runner=() out
+      port=$("$SSHD_BIN" -T 2>/dev/null | awk 'tolower($1) == "port" { print $2; exit }') || true
+      case $port in '' | *[!0-9]*) port=22 ;; esac
+      if have timeout; then runner=(timeout 20); fi
+      # Captured first, then matched: "ssh | grep -q" would die of SIGPIPE under pipefail.
+      out=$(${runner[@]+"${runner[@]}"} ssh -v -p "$port" -o HostKeyAlgorithms=ecdsa-sha2-nistp256-cert-v01@openssh.com -o StrictHostKeyChecking=yes \
+        -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 \
+        nobody@127.0.0.1 true 2>&1 || true)
+      case $out in
+        *'Server host certificate'*) HC_LIVE=ok ;;
+        *) HC_LIVE=unknown ;;
+      esac
+    fi
   }
 
   # The closing block of a successful run: result line, short checklist, and only what is still to do.
@@ -1502,6 +1794,18 @@ MSG
       printf '  ✔ principals: %s tài khoản đã nhận%s\n' "$PR_TOTAL" "$([ -n "$PR_NAMES" ] && echo " (có tài khoản Unix: $PR_NAMES)")"
     fi
     if [ "$INLINE" = 1 ]; then printf '  i sshd cũ không có Include: cấu hình nằm trong khối "# BEGIN sshtrust" ở đầu %s\n' "$SSHD_CONFIG"; fi
+    case $HC_STATE in
+      ok)
+        printf '  ✔ host certificate P-256 đã cấp và bật trong sshd (HostCertificate %s; %s); node tự gia hạn khi còn dưới 1/3 thời hạn\n' "$HOST_CERT_FILE" "$HC_DETAIL"
+        if [ "$HC_LIVE" = ok ]; then
+          printf '  ✔ sshd đang trình chứng chỉ host (ssh -v 127.0.0.1)\n'
+        else
+          printf '  ! chưa xác nhận được sshd trình chứng chỉ host (sshd chưa reload, nghe cổng/địa chỉ khác?): ssh -v -o HostKeyAlgorithms=ecdsa-sha2-nistp256-cert-v01@openssh.com -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null -o BatchMode=yes <host> true 2>&1 | grep "Server host certificate"\n'
+        fi ;;
+      off) printf '  i host certificate tắt (SSHTRUST_HOST_CERT=0): app iOS sẽ không kết nối được tới server này\n' ;;
+      *) printf '  ! host certificate CHƯA bật (%s): sshd không trình chứng chỉ host, app iOS sẽ báo "máy chủ không có chứng chỉ host P-256"\n' "$HC_DETAIL" ;;
+    esac
+    if [ "$HC_CREATED" = 1 ]; then printf '  i đã tạo khóa host ECDSA P-256 mới %s (khóa host có sẵn khác của sshd không bị đụng tới; máy khách chưa biết khóa này, họ tin qua host CA)\n' "$HOST_KEY"; fi
     local todo=0
     printf '\nViệc cần làm tiếp:\n'
     if [ -n "$PR_MISSING" ]; then todo=$((todo + 1)); printf '  %s. Tạo tài khoản Unix còn thiếu: %s\n' "$todo" "$PR_MISSING"; fi
@@ -1509,6 +1813,10 @@ MSG
     if [ "$CHK_CA" != ok ]; then todo=$((todo + 1)); printf '  %s. Kiểm tra tay sshd có áp dụng cấu hình sshtrust (xem dòng ! ở trên).\n' "$todo"; fi
     if [ -n "$SELINUX_NOTE" ]; then todo=$((todo + 1)); printf '  %s. Xử lý các AVC của SELinux đã nêu ở trên.\n' "$todo"; fi
     if [ "$HARDEN" = 1 ]; then todo=$((todo + 1)); printf '  %s. Đã bật cứng hóa (mật khẩu/authorized_keys bị tắt): thử đăng nhập bằng chứng chỉ ở phiên MỚI trước khi đóng phiên này.\n' "$todo"; fi
+    case $HC_STATE in
+      denied) todo=$((todo + 1)); printf '  %s. Host certificate: admin CA thêm mục policy.hosts (client %s, hostname chính xác %s) rồi chạy lại installer.\n' "$todo" "$CLIENT_ID" "${HOST_NAMES:-$(uname -n)}" ;;
+      failed | nokey | foreign) todo=$((todo + 1)); printf '  %s. Host certificate: xử lý nguyên nhân nêu ở trên (%s) rồi chạy lại installer.\n' "$todo" "$HC_DETAIL" ;;
+    esac
     todo=$((todo + 1))
     printf '  %s. Thử đăng nhập từ máy client: sshtrust connect %s\n' "$todo" "${SERVER:-<server>}"
     printf 'Gỡ cài đặt: curl -fsSL %s/install.sh | sudo bash -s -- --uninstall\n' "$CA_URL"
@@ -1549,12 +1857,14 @@ MSG
   preflight
   resolve_config
   check_existing_sshd
+  check_host_key
   download_binary
   fetch_user_ca
   resolve_secret
   install_binary
   install_user_ca
   trial_sync
+  obtain_host_cert
   # The node runs (and is verified) BEFORE sshd is told to trust the CA: if it cannot sync, sshd
   # must not end up trusting a CA whose KRL is never refreshed.
   install_node_service
@@ -1586,6 +1896,10 @@ Biến môi trường:
   SSHTRUST_SHIP_LOGINS          1 (mặc định) gửi log đăng nhập về CA, 0 để tắt
   SSHTRUST_NODE_SHA256          ghim sha256 của binary (lấy qua kênh khác)
   SSHTRUST_HARDEN               1 = tắt mật khẩu/authorized_keys (mặc định 0)
+  SSHTRUST_HOST_CERT            1 (mặc định) cấp và tự gia hạn host certificate P-256 (app iOS cần); 0 để tắt.
+                                Cần mục policy.hosts trong cấu hình CA; CA từ chối thì sshd KHÔNG bị bật HostCertificate
+  SSHTRUST_HOST_NAMES           tên host để chứng nhận, ngăn bằng dấu phẩy (mặc định: hostname máy); phải khớp policy.hosts của CA
+  SSHTRUST_HOST_CA_FINGERPRINT  ghim host CA (SHA256:..., nhiều vân tay ngăn bằng dấu phẩy khi xoay khóa); không đặt = chỉ cảnh báo
   SSHTRUST_FORCE                1 = bỏ qua chặn an toàn (sshd có RevokedKeys/TrustedUserCAKeys sẵn; sshd -t lỗi khi --uninstall)
   SSHTRUST_NO_DEPS              1 = không tự cài curl/ssh-keygen/... thiếu bằng apt/dnf (thiếu thì dừng)
   SSHTRUST_VERBOSE              1 = in chi tiết từng bước (mặc định chỉ một dòng mỗi bước, chi tiết khi lỗi)
