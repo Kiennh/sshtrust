@@ -136,7 +136,8 @@ public struct DiscoveryResult: Equatable, Sendable {
 }
 
 /// Lấy cấu hình từ CA qua cache. Luật (giống CLI): cache còn hạn 12 giờ thì dùng luôn (trừ khi `force`, tức đăng nhập/đổi CA);
-/// cache cũ chỉ được dùng khi CA KHÔNG trả lời được (lỗi mạng hoặc HTTP 5xx), tối đa 7 ngày, và với `force` chỉ khi là lỗi mạng.
+/// cache cũ chỉ được dùng khi CA KHÔNG trả lời được (lỗi mạng, HTTP 5xx, hoặc 429/503 do giới hạn tần suất/quá tải), tối đa 7 ngày.
+/// Với `force`: chỉ khi lỗi mạng hoặc 429/503 (CA tạm thời không phục vụ được); 500/502/504 thì không dùng cache.
 /// 404, payload bị từ chối, redirect bị từ chối: không bao giờ dùng cache.
 public final class ClientDiscoverer: @unchecked Sendable {
     public static let ttl: TimeInterval = 12 * 3600
@@ -201,8 +202,8 @@ public final class ClientDiscoverer: @unchecked Sendable {
                 throw error
             case _ where age < -60 || age > Self.maxStale:
                 throw ClientDiscoveryError.noFallback("\(error.localizedDescription); bản cấu hình đã lưu quá cũ (tối đa \(maxDays) ngày) nên không dùng.")
-            case _ where force && kind != .network:
-                throw ClientDiscoveryError.noFallback("\(error.localizedDescription); đăng nhập không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được).")
+            case .server where force:
+                throw ClientDiscoveryError.noFallback("\(error.localizedDescription); đăng nhập không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được hoặc CA đang giới hạn tần suất/quá tải).")
             default:
                 let mins = max(0, Int(age / 60))
                 return DiscoveryResult(config: c.config,
@@ -214,11 +215,14 @@ public final class ClientDiscoverer: @unchecked Sendable {
 
     // MARK: Mạng
 
-    enum Transience { case notTransient, server, network }
+    /// `throttled`: 429 (giới hạn tần suất) và 503 (quá tải/bảo trì) là CA TẠM THỜI không phục vụ được.
+    /// Khác `server` (500/502/504), loại này vẫn được dùng cache còn hợp lệ kể cả khi đăng nhập (`force`).
+    enum Transience { case notTransient, server, throttled, network }
 
     static func transience(_ e: Error) -> Transience {
         switch e as? ClientDiscoveryError {
         case .network?: return .network
+        case .httpStatus(let c)? where c == 429 || c == 503: return .throttled
         case .httpStatus(let c)? where c >= 500: return .server
         default: return .notTransient
         }

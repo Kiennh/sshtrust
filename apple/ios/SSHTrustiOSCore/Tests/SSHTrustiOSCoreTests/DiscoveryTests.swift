@@ -185,6 +185,43 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertTrue(r.fromCache)
     }
 
+    /// M2: CA đang giới hạn tần suất (429) hoặc quá tải (503) là lỗi TẠM THỜI: đăng nhập vẫn dùng cache còn hợp lệ.
+    func testForceLoginUsesCacheWhenCAIsRateLimitedOrUnavailable() async throws {
+        for status in [429, 503] {
+            let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
+            DiscoveryStub.setHandler { _ in reply(goodJSON) }
+            _ = try await disc.resolve(caURL: caURL, force: false)
+            clock.advance(60)
+            DiscoveryStub.setHandler { _ in reply("", status: status) }
+            let r = try await disc.resolve(caURL: caURL, force: true)
+            XCTAssertTrue(r.fromCache, "HTTP \(status) với force: phải dùng cache")
+            XCTAssertEqual(r.config.issuer, "https://sso.example.com/realms/evg")
+            XCTAssertTrue(r.notice?.contains("dùng bản đã lưu") ?? false, "HTTP \(status)")
+        }
+    }
+
+    /// Ranh giới M2: 429/503 cho phép cache khi đăng nhập, nhưng 500/502/504 và 404 thì vẫn không.
+    func testForceLoginStillRefusesCacheForOtherServerErrorsAnd404() async throws {
+        for status in [500, 502, 504, 404] {
+            let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
+            DiscoveryStub.setHandler { _ in reply(goodJSON) }
+            _ = try await disc.resolve(caURL: caURL, force: false)
+            clock.advance(60)
+            DiscoveryStub.setHandler { _ in reply("", status: status) }
+            do {
+                _ = try await disc.resolve(caURL: caURL, force: true)
+                XCTFail("HTTP \(status) với force: không được dùng cache")
+            } catch {}
+        }
+    }
+
+    /// 429 không có cache (lần đầu) thì báo lỗi, không bịa cấu hình.
+    func testRateLimitedWithoutCacheFails() async {
+        DiscoveryStub.setHandler { _ in reply("", status: 429) }
+        do { _ = try await discoverer(freshDefaults(), DiscoveryClock(t0)).resolve(caURL: caURL, force: true); XCTFail() }
+        catch { XCTAssertEqual(error as? ClientDiscoveryError, .httpStatus(429)) }
+    }
+
     func testCacheIsBoundToCAURL() async throws {
         DiscoveryStub.setHandler { _ in reply(goodJSON) }
         let clock = DiscoveryClock(t0); let d = freshDefaults(); let disc = discoverer(d, clock)
