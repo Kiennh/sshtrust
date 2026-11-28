@@ -1,11 +1,20 @@
 package ca
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"errors"
+	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func needSSHKeygen(t *testing.T) {
@@ -67,4 +76,74 @@ func TestBuildKRLRejectsZeroVersion(t *testing.T) {
 	if KRLVersion(time.Unix(0, 0)) == 0 || KRLVersion(time.Time{}) == 0 {
 		t.Fatal("KRLVersion returned 0")
 	}
+}
+
+// R2-04: ssh-keygen -k rejects `serial: 0` and writes no KRL; BuildKRL drops
+// it (with an ERROR log) so the other revocations are still published.
+func TestBuildKRLSkipsSerialZero(t *testing.T) {
+	needSSHKeygen(t)
+	signer := newSigner(t)
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+
+	b, err := BuildKRL(context.Background(), signer.PublicKey(), []uint64{0, 42, 0}, 1767225600)
+	if err != nil {
+		t.Fatalf("a serial 0 broke the whole KRL: %v", err)
+	}
+	if v, _ := krlHeader(t, b); v != 1767225600 {
+		t.Fatalf("krl_version = %d", v)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "serial 0") {
+		t.Fatalf("no ERROR log for serial 0: %q", logs.String())
+	}
+	// 42 is on the KRL; 43 is not.
+	for serial, want := range map[uint64]bool{42: true, 43: false} {
+		if got := krlRevokesSerial(t, b, signer, serial); got != want {
+			t.Errorf("serial %d revoked = %v, want %v", serial, got, want)
+		}
+	}
+	// Only serial 0: still a valid (empty) KRL.
+	if _, err := BuildKRL(context.Background(), signer.PublicKey(), []uint64{0}, 1767225600); err != nil {
+		t.Fatalf("KRL of serial 0 only: %v", err)
+	}
+}
+
+// The local issuer never signs serial 0.
+func TestRandomSerialIsNeverZero(t *testing.T) {
+	for range 1000 {
+		if randomSerial() == 0 {
+			t.Fatal("serial 0")
+		}
+	}
+}
+
+// krlRevokesSerial asks ssh-keygen -Q whether krl revokes a cert with serial
+// signed by signer (exit status 1 when it does).
+func krlRevokesSerial(t *testing.T, krl []byte, signer ssh.Signer, serial uint64) bool {
+	t.Helper()
+	dir := t.TempDir()
+	cert := &ssh.Certificate{Key: newSigner(t).PublicKey(), Serial: serial, CertType: ssh.UserCert, KeyId: "x",
+		ValidPrincipals: []string{"x"}, ValidBefore: ssh.CertTimeInfinity}
+	if err := cert.SignCert(rand.Reader, signer); err != nil {
+		t.Fatal(err)
+	}
+	krlPath, certPath := filepath.Join(dir, "krl"), filepath.Join(dir, "cert.pub")
+	if err := os.WriteFile(krlPath, krl, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certPath, ssh.MarshalAuthorizedKey(cert), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("ssh-keygen", "-Q", "-f", krlPath, certPath).CombinedOutput()
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return false
+	case errors.As(err, &ee) && ee.ExitCode() == 1:
+		return true
+	}
+	t.Fatalf("ssh-keygen -Q: %v %s", err, out)
+	return false
 }

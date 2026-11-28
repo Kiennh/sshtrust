@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,13 @@ func BuildKRL(ctx context.Context, caPub ssh.PublicKey, serials []uint64, versio
 	}
 	var spec strings.Builder
 	for _, s := range serials {
+		if s == 0 {
+			// ssh-keygen -k rejects "serial: 0" ("revoke serial failed") and
+			// writes no KRL at all: one bad row must not stop every other
+			// revocation from being published (R2-04).
+			slog.Error("KRL: skipping certificate serial 0 (cannot be revoked by serial)")
+			continue
+		}
 		fmt.Fprintf(&spec, "serial: %d\n", s)
 	}
 	specFile := filepath.Join(dir, "spec")

@@ -570,7 +570,7 @@ func TestVaultSignStillWorks(t *testing.T) {
 	v.userCA = caSigner.PublicKey() // as Init would have loaded it
 	f.sign = func() (int, string) {
 		now := clk.now()
-		cert := &ssh.Certificate{Key: caSigner.PublicKey(), CertType: ssh.UserCert, KeyId: "alice@dev1",
+		cert := &ssh.Certificate{Key: caSigner.PublicKey(), Serial: 7, CertType: ssh.UserCert, KeyId: "alice@dev1",
 			ValidPrincipals: []string{"alice"}, ValidAfter: uint64(now.Add(-30 * time.Second).Unix()),
 			ValidBefore: uint64(now.Add(time.Hour).Unix()),
 			Permissions: ssh.Permissions{Extensions: DefaultUserExtensions()}}

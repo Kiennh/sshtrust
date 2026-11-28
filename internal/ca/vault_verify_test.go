@@ -221,6 +221,9 @@ func TestVaultVerifyRejectsUnfaithfulCertificates(t *testing.T) {
 			c.Extensions = map[string]string{"permit-pty": ""}
 			return nil
 		}},
+		// R2-04: serial 0 breaks `ssh-keygen -k`, a cert with it could never be revoked.
+		{name: "serial 0 (user)", edit: func(c *ssh.Certificate) ssh.Signer { c.Serial = 0; return nil }},
+		{name: "serial 0 (host)", host: true, edit: func(c *ssh.Certificate) ssh.Signer { c.Serial = 0; return nil }},
 		{name: "signature broken after signing", post: func(c *ssh.Certificate) { c.Nonce[0] ^= 0xff }},
 		{name: "principals changed after signing", post: func(c *ssh.Certificate) {
 			c.ValidPrincipals = []string{"alice", "web1:deploy"} // same set, but the signature covered the old order

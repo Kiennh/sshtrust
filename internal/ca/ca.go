@@ -194,8 +194,14 @@ func (l *LocalIssuer) IssueHost(_ context.Context, r HostCertRequest) (*ssh.Cert
 	return cert, nil
 }
 
+// randomSerial is never 0: ssh-keygen -k rejects serial 0, so such a
+// certificate could not go on a KRL (R2-04).
 func randomSerial() uint64 {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return binary.BigEndian.Uint64(b[:])
+	for {
+		var b [8]byte
+		_, _ = rand.Read(b[:])
+		if s := binary.BigEndian.Uint64(b[:]); s != 0 {
+			return s
+		}
+	}
 }

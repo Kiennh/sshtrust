@@ -238,6 +238,11 @@ func (v *VaultIssuer) verifyCert(cert *ssh.Certificate, want certExpect) error {
 	if want.ca == nil {
 		return errors.New("chưa có khóa công khai của CA (Init chưa chạy hoặc thiếu mount) để kiểm chữ ký")
 	}
+	// Serial 0 cannot go on a KRL (ssh-keygen -k rejects it), so a cert with
+	// it could never be revoked (R2-04).
+	if cert.Serial == 0 {
+		return errors.New("serial của chứng chỉ là 0 (không thu hồi được qua KRL)")
+	}
 	if cert.CertType != want.certType {
 		return fmt.Errorf("sai loại chứng chỉ (%d, cần %d)", cert.CertType, want.certType)
 	}
