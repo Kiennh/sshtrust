@@ -41,7 +41,7 @@ audit:
   retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
 
 policy:
-  group_prefix: "/ssh/"
+  group_prefix: "/sshtrust/"
   default_ttl: 8h
   sensitive: ["root", "prod-*"]
   sensitive_ttl: 1h
