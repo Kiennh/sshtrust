@@ -978,7 +978,10 @@ func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, device
 	if err != nil {
 		return "", err
 	}
-	d, err := s.Store.GetDevice(ctx, deviceID)
+	// Locking read (FOR SHARE on PostgreSQL): a plain read could still see an
+	// admin attestation that a concurrent unattest is removing, whose
+	// revocation sweep missed the cert recorded just before (R2-02).
+	d, err := s.Store.GetDeviceForRecheck(ctx, deviceID)
 	if err != nil {
 		return "", err
 	}

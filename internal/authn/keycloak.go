@@ -37,6 +37,11 @@ type Identity struct {
 	// the original value, so it measures the login, not the token. 0 =
 	// claim absent.
 	AuthTime int64 `json:"auth_time"`
+	// IssuedAt: the token's iat (unix seconds), set by Verify from the
+	// verified token (not decoded here, so a fractional iat never rejects the
+	// token). 0 = claim absent. Node endpoints use it to refuse tokens issued
+	// before a node client secret rotation (policy.NodeTokenPredatesRotation).
+	IssuedAt int64 `json:"-"`
 	// ResourceAccess: Keycloak client roles in the token
 	// (resource_access.<client>.roles), e.g. realm-management/manage-clients.
 	ResourceAccess map[string]ClientRoles `json:"resource_access,omitempty"`
@@ -109,6 +114,9 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Identity, error) {
 	var id Identity
 	if err := tok.Claims(&id); err != nil {
 		return nil, err
+	}
+	if !tok.IssuedAt.IsZero() {
+		id.IssuedAt = tok.IssuedAt.Unix()
 	}
 	// Fail closed: a missing or different typ is not an access token. An ID
 	// token with an audience mapper to sshtrust-ca would otherwise pass.

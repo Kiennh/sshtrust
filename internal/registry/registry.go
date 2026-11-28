@@ -125,6 +125,10 @@ type HostCert struct {
 var (
 	ErrNotFound = errors.New("registry: not found")
 	ErrExists   = errors.New("registry: already exists")
+	// ErrInvalidSerial: a certificate with serial 0 was offered to
+	// RecordCert/RecordHostCert. `ssh-keygen -k` rejects `serial: 0`, so one
+	// such serial on a KRL would break the whole list (R2-04).
+	ErrInvalidSerial = errors.New("registry: certificate serial must not be 0")
 	// ErrWrongStatus: TransitionDeviceStatus found the device in another
 	// status than expected; nothing changed.
 	ErrWrongStatus = errors.New("registry: device not in the expected status")
@@ -181,6 +185,14 @@ type DeviceStore interface {
 	// then sub, at most limit (<= 0: no cap).
 	ListDeviceOwners(ctx context.Context, limit int) ([]DeviceOwner, error)
 	GetDevice(ctx context.Context, id string) (*Device, error)
+	// GetDeviceForRecheck is GetDevice for the post-issuance re-check of
+	// /v1/ssh/sign. On PostgreSQL it reads the row with SELECT ... FOR SHARE:
+	// a plain read under READ COMMITTED would still see the old row while a
+	// concurrent AdminUnattestDevice (or any device change) holds its
+	// uncommitted UPDATE, and the cert recorded just before would escape the
+	// unattest's revocation. FOR SHARE waits for that transaction and then
+	// sees its result (R2-02).
+	GetDeviceForRecheck(ctx context.Context, id string) (*Device, error)
 	ListDevices(ctx context.Context, ownerSub string) ([]*Device, error) // ownerSub "" = all
 	SetDeviceStatus(ctx context.Context, id string, s DeviceStatus) error
 	// TransitionDeviceStatus atomically sets the status of device id to to

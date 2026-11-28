@@ -962,6 +962,11 @@ func (s *Server) nodePrincipals(w http.ResponseWriter, r *http.Request) {
 		if !policy.NodeOwnsServer(id, sv) {
 			continue
 		}
+		if policy.NodeTokenPredatesRotation(id, sv) {
+			s.Log.Warn("node token refused: issued before secret rotation", "path", r.URL.Path, "node_client", id.AuthorizedParty, "server", sv.Name)
+			writeErr(w, http.StatusForbidden, policy.ErrNodeTokenRotated.Error())
+			return
+		}
 		host, err := policy.NormalizeHostname(sv.Hostname)
 		if err != nil {
 			host = sv.Hostname // legacy row: as stored

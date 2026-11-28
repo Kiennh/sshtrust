@@ -570,6 +570,11 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 	var only *registry.Server
 	for _, sv := range svs {
 		if policy.NodeOwnsServer(id, sv) {
+			if policy.NodeTokenPredatesRotation(id, sv) {
+				s.Log.Warn("node token refused: issued before secret rotation", "path", r.URL.Path, "node_client", id.AuthorizedParty, "server", sv.Name)
+				writeErr(w, http.StatusForbidden, policy.ErrNodeTokenRotated.Error())
+				return
+			}
 			mine[sv.Name] = sv
 			only = sv
 		}

@@ -89,6 +89,11 @@ func TestHostCertsRevokedWhenServerChanges(t *testing.T) {
 		t.Fatalf("audit %+v", ev.Detail)
 	}
 
+	// The secret changed: tokens made before the rotation are refused, so the
+	// node proceeds with a token issued after it.
+	f.hostSign(t, http.StatusForbidden, "db1", "db1b.evg.internal")
+	f.nodeTokenIAT("db1", "sshtrust-node-db1", pinned, f.now.Unix()+1)
+
 	// node_client change: certs of the old client.
 	cert3 := f.hostSign(t, http.StatusOK, "db1", "db1b.evg.internal")
 	f.kc.Add("sshtrust-node-db1c", nil)
@@ -139,21 +144,21 @@ func TestHostCertRevocationIsScoped(t *testing.T) {
 func TestRotateSecretHostRevocationFailureIsReported(t *testing.T) {
 	f := newHostRegFixture(t)
 	sv := decode[api.ServerCreateResponse](t, f.mustDo(t, http.StatusCreated, "POST", "/v1/admin/servers", "admin", provReq("db1", "sshtrust-node-db1")))
-	f.srv.Store = failingHostRevokeStore{f.store}
+	f.srv.Store = failingRotateStore{f.store}
 	f.h = f.srv.Handler()
 	rot := decode[api.NodeClientSecretResponse](t, f.mustDo(t, http.StatusOK, "POST", rotatePath(sv.ID), "admin", nil))
 	if rot.NodeClientSecret == "" || rot.NodeClientSecret != f.kc.ByClientID("sshtrust-node-db1").Secret {
 		t.Fatalf("new secret lost: %+v", rot)
 	}
 	ev := f.lastAudit(t, api.ActionNodeClientRotateSecret)
-	if ev.Detail["revoke_host_certs_failed"] != true || !strings.Contains(f.log.String(), "revoke host certs after rotation failed") {
+	if ev.Detail["revoke_host_certs_failed"] != true || !strings.Contains(f.log.String(), "record rotation and revoke host certs after rotation failed") {
 		t.Fatalf("audit %+v log %s", ev.Detail, f.log)
 	}
 }
 
-type failingHostRevokeStore struct{ registry.Store }
+type failingRotateStore struct{ registry.Store }
 
-func (failingHostRevokeStore) RevokeHostCerts(context.Context, []string, string, time.Time) (int64, error) {
+func (failingRotateStore) RotateNodeClient(context.Context, string, string, time.Time) (int64, error) {
 	return 0, errors.New("unreachable")
 }
 

@@ -38,6 +38,14 @@ type Server struct {
 	// when the CA itself created the client (PinNodeClientSub); "" for
 	// clients attached by hand. Cleared whenever NodeClient changes.
 	NodeClientSub string
+	// NodeClientRotatedAt: when the secret of NodeClient was last rotated
+	// (CA clock; zero = never), set only by RotateNodeClient. Tokens of the
+	// client issued at or before it are refused on the node endpoints
+	// (policy.NodeTokenPredatesRotation). Only moves forward while NodeClient
+	// is unchanged; cleared whenever NodeClient changes (it is about one
+	// client's secret, like NodeClientSub); CreateServer and UpdateServer
+	// ignore the value they are given.
+	NodeClientRotatedAt time.Time
 	// Tags (sorted, unique; ValidTag) and GroupIDs (IDs of the server groups
 	// it belongs to, sorted) are read-only here: CreateServer and UpdateServer
 	// ignore them (SetServerTags, AddServerGroupMembers and
@@ -358,9 +366,18 @@ type AccessStore interface {
 	// PinNodeClientSub records sub as NodeClientSub of server id, only if its
 	// NodeClient is still nodeClient (non-empty); otherwise ErrNotFound.
 	PinNodeClientSub(ctx context.Context, id, nodeClient, sub string) error
+	// RotateNodeClient records that the secret of server id's node client was
+	// rotated at now (NodeClientRotatedAt, never moved backwards) and revokes
+	// the live host certs requested by nodeClient, in ONE transaction: either
+	// both happen or neither (the old secret must not stay usable for new
+	// certs while its certs are on the KRL). Returns the number of host certs
+	// revoked. ErrNotFound when the server is gone or its NodeClient is no
+	// longer nodeClient (nothing changes then; those certs were revoked when
+	// it changed).
+	RotateNodeClient(ctx context.Context, id, nodeClient string, now time.Time) (int64, error)
 	// UpdateServer replaces every field except ID, Name, CreatedAt and
-	// NodeClientSub (kept while NodeClient is unchanged, cleared otherwise;
-	// s.NodeClientSub is ignored). When the hostname changes, live host certs
+	// NodeClientSub and NodeClientRotatedAt (kept while NodeClient is
+	// unchanged, cleared otherwise; the values in s are ignored). When the hostname changes, live host certs
 	// naming the old hostname are revoked; when the NodeClient changes, so are
 	// those requested by the old (non-empty) NodeClient, in the same
 	// transaction.
@@ -460,6 +477,15 @@ func keptNodeClientSub(cur *Server, nodeClient string) string {
 		return cur.NodeClientSub
 	}
 	return ""
+}
+
+// keptNodeClientRotatedAt: the rotation mark belongs to one client, like the
+// pinned sub.
+func keptNodeClientRotatedAt(cur *Server, nodeClient string) time.Time {
+	if nodeClient != "" && nodeClient == cur.NodeClient {
+		return cur.NodeClientRotatedAt
+	}
+	return time.Time{}
 }
 
 func cloneServer(s *Server) *Server {

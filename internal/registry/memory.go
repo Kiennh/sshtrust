@@ -176,6 +176,11 @@ func (m *MemoryStore) GetDevice(_ context.Context, id string) (*Device, error) {
 	return &cp, nil
 }
 
+// GetDeviceForRecheck: the mutex already serialises every device change.
+func (m *MemoryStore) GetDeviceForRecheck(ctx context.Context, id string) (*Device, error) {
+	return m.GetDevice(ctx, id)
+}
+
 func (m *MemoryStore) ListDevices(_ context.Context, owner string) ([]*Device, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -224,6 +229,9 @@ func (m *MemoryStore) TouchDevice(_ context.Context, id string, at time.Time) er
 }
 
 func (m *MemoryStore) RecordCert(_ context.Context, c *IssuedCert) error {
+	if c.Serial == 0 {
+		return ErrInvalidSerial
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := *c
@@ -267,6 +275,9 @@ func (m *MemoryStore) RevokeCertsForOwner(_ context.Context, sub string) error {
 }
 
 func (m *MemoryStore) RecordHostCert(_ context.Context, c *HostCert) error {
+	if c.Serial == 0 {
+		return ErrInvalidSerial
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := *c
@@ -361,7 +372,8 @@ func (m *MemoryStore) CreateServer(_ context.Context, s *Server) error {
 		return ErrNodeClientInUse
 	}
 	cp := cloneServer(s)
-	cp.Tags, cp.GroupIDs = nil, nil // SetServerTags / AddServerGroupMembers only
+	cp.Tags, cp.GroupIDs = nil, nil      // SetServerTags / AddServerGroupMembers only
+	cp.NodeClientRotatedAt = time.Time{} // RotateNodeClient only
 	m.servers[s.ID] = cp
 	return nil
 }
@@ -431,6 +443,19 @@ func (m *MemoryStore) PinNodeClientSub(_ context.Context, id, nodeClient, sub st
 	return nil
 }
 
+func (m *MemoryStore) RotateNodeClient(_ context.Context, id, nodeClient string, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.servers[id]
+	if !ok || nodeClient == "" || s.NodeClient != nodeClient {
+		return 0, ErrNotFound
+	}
+	if now.After(s.NodeClientRotatedAt) {
+		s.NodeClientRotatedAt = now
+	}
+	return m.revokeHostCertsLocked(nil, nodeClient, now), nil
+}
+
 func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, plan RevokePlan) (*ServerMutation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -444,6 +469,7 @@ func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, 
 	upd := cloneServer(s)
 	upd.Name, upd.CreatedAt = cur.Name, cur.CreatedAt
 	upd.NodeClientSub = keptNodeClientSub(cur, upd.NodeClient)
+	upd.NodeClientRotatedAt = keptNodeClientRotatedAt(cur, upd.NodeClient) // only RotateNodeClient sets it
 	upd.Tags, upd.GroupIDs = slices.Clone(cur.Tags), slices.Clone(cur.GroupIDs)
 	res := &ServerMutation{RemovedAccounts: []string{}, DeletedGrants: []string{}}
 	for _, a := range cur.Accounts {

@@ -559,3 +559,28 @@ func TestVerifyRequiresBearerTokenType(t *testing.T) {
 		}
 	}
 }
+
+// R2-01: Verify exposes iat (unix seconds); an absent iat is 0, and a
+// fractional iat does not reject the token.
+func TestVerifyParsesIssuedAt(t *testing.T) {
+	srv := idpServer(t, "")
+	v := newVerifier(t, srv)
+	key := mustKey(t, trustedKeyOnce)
+	base := validClaims(srv.URL)
+
+	iat := time.Now().Add(-90 * time.Second).Unix()
+	id, err := v.Verify(context.Background(), signRS256(t, key, "k1", with(base, map[string]any{"iat": iat})))
+	if err != nil || id.IssuedAt != iat {
+		t.Fatalf("iat = %d (%v), want %d", id.IssuedAt, err, iat)
+	}
+	// Fractional iat (allowed by RFC 7519 NumericDate): truncated, not rejected.
+	id, err = v.Verify(context.Background(), signRS256(t, key, "k1", with(base, map[string]any{"iat": float64(iat) + 0.5})))
+	if err != nil || id.IssuedAt != iat {
+		t.Fatalf("fractional iat = %d (%v), want %d", id.IssuedAt, err, iat)
+	}
+	// Absent iat: token still valid, IssuedAt 0 (policy treats it as stale for rotated nodes).
+	id, err = v.Verify(context.Background(), signRS256(t, key, "k1", without(base, "iat")))
+	if err != nil || id.IssuedAt != 0 {
+		t.Fatalf("absent iat = %d (%v), want 0", id.IssuedAt, err)
+	}
+}

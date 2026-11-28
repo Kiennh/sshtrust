@@ -23,14 +23,15 @@ func pgCode(err error) string {
 	return ""
 }
 
-const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.node_client, s.node_client_sub, s.created_at, s.updated_at,
+const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.node_client, s.node_client_sub,
+	COALESCE(s.node_client_rotated_at, '0001-01-01 00:00:00+00'::timestamptz), s.created_at, s.updated_at,
 	ARRAY(SELECT a.account FROM server_accounts a WHERE a.server_id = s.id ORDER BY a.account),
 	ARRAY(SELECT t.tag FROM server_tags t WHERE t.server_id = s.id ORDER BY t.tag),
 	ARRAY(SELECT m.group_id FROM server_group_members m WHERE m.server_id = s.id ORDER BY m.group_id)`
 
 // serverDest returns the scan destinations of serverCols.
 func serverDest(s *Server) []any {
-	return []any{&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub,
+	return []any{&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub, &s.NodeClientRotatedAt,
 		&s.CreatedAt, &s.UpdatedAt, &s.Accounts, &s.Tags, &s.GroupIDs}
 }
 
@@ -176,6 +177,30 @@ func (p *PostgresStore) PinNodeClientSub(ctx context.Context, id, nodeClient, su
 	return nil
 }
 
+// RotateNodeClient: the row update and the host cert revocation share one
+// transaction (see AccessStore.RotateNodeClient). GREATEST keeps the mark
+// monotonic when replicas with slightly different clocks rotate concurrently.
+func (p *PostgresStore) RotateNodeClient(ctx context.Context, id, nodeClient string, now time.Time) (int64, error) {
+	var n int64
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE servers
+			SET node_client_rotated_at = GREATEST(COALESCE(node_client_rotated_at, $3), $3)
+			WHERE id=$1 AND $2 <> '' AND node_client=$2`, id, nodeClient, now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		n, err = revokeHostCertsExec(ctx, tx, nil, nodeClient, now)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Time, plan RevokePlan) (*ServerMutation, error) {
 	var res *ServerMutation
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
@@ -187,10 +212,12 @@ func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Ti
 		if err != nil {
 			return err
 		}
-		// SET expressions see the old row: the pinned sub survives only while
-		// node_client is unchanged (keptNodeClientSub).
+		// SET expressions see the old row: the pinned sub and the rotation mark
+		// survive only while node_client is unchanged (keptNodeClientSub,
+		// keptNodeClientRotatedAt).
 		_, err = tx.Exec(ctx, `UPDATE servers SET hostname=$2, port=$3, env=$4, description=$5,
 			node_client_sub = CASE WHEN $6 <> '' AND node_client = $6 THEN node_client_sub ELSE '' END,
+			node_client_rotated_at = CASE WHEN $6 <> '' AND node_client = $6 THEN node_client_rotated_at ELSE NULL END,
 			node_client=$6, updated_at=$7 WHERE id=$1`,
 			s.ID, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.UpdatedAt)
 		if err := serverUniqueErr(err); err != nil {

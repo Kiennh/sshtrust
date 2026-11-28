@@ -94,6 +94,9 @@ var (
 	ErrTooManyHostnames = fmt.Errorf("policy: tối đa %d hostnames", MaxHostnames)
 	ErrBadHostname      = errors.New("policy: hostname không hợp lệ")
 	ErrHostNotAllowed   = errors.New("policy: hostname nằm ngoài phạm vi được phép của node")
+	// ErrNodeTokenRotated: the token was issued before (or in the same second
+	// as) the last rotation of the node client's secret, or carries no iat.
+	ErrNodeTokenRotated = errors.New("policy: token cấp trước khi xoay secret của client node; hãy xin token mới bằng secret mới")
 
 	// ErrHostAllowOff: the node is bound to a registry server but
 	// policy.host_allow is empty, so that path is disabled (fail closed).
@@ -142,6 +145,24 @@ func NodeOwnsServer(id *authn.Identity, sv *registry.Server) bool {
 		(sv.NodeClientSub == "" || sv.NodeClientSub == id.Subject)
 }
 
+// NodeTokenPredatesRotation reports whether id, a token of the node client of
+// sv, was issued before the secret of that client was last rotated
+// (sv.NodeClientRotatedAt, R2-01): an access token stays valid offline until
+// exp, so whoever held the old secret could otherwise keep using a token
+// obtained with it. False when sv was never rotated. Once it was, a token
+// without iat counts as stale (fail closed), and so does iat <= the mark in
+// whole seconds (the mark is rounded down, so a token issued in the second of
+// the rotation, possibly with the old secret, never slips through). There is
+// deliberately no tolerance on that side; CA and Keycloak clocks must be
+// NTP-synchronised, and skew only ever refuses a fresh token (the node retries).
+// Callers check NodeOwnsServer first.
+func NodeTokenPredatesRotation(id *authn.Identity, sv *registry.Server) bool {
+	if id == nil || sv == nil || sv.NodeClientRotatedAt.IsZero() {
+		return false
+	}
+	return id.IssuedAt <= 0 || id.IssuedAt <= sv.NodeClientRotatedAt.Unix()
+}
+
 // DecideHost is DecideHostWith without registry servers (policy.hosts only).
 func (c *Config) DecideHost(id *authn.Identity, requested []string) (*HostDecision, error) {
 	return c.DecideHostWith(id, requested, nil)
@@ -188,6 +209,12 @@ func (c *Config) DecideHostIn(id *authn.Identity, requested []string, servers []
 			}
 			sv = s
 		}
+	}
+	// A token of this client issued before the secret was rotated is refused
+	// whichever source would have allowed it: same client, same secret.
+	if sv != nil && NodeOwnsServer(id, sv) && NodeTokenPredatesRotation(id, sv) {
+		return nil, &HostError{Source: SourceServerRegistry, Server: sv.Name,
+			SubjectPinned: sv.NodeClientSub != "" || c.staticSubject(id.AuthorizedParty) != "", Err: ErrNodeTokenRotated}
 	}
 	static := false
 	for _, r := range c.Hosts {

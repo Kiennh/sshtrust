@@ -171,6 +171,13 @@ func (p *PostgresStore) GetDevice(ctx context.Context, id string) (*Device, erro
 	return scanDevice(p.db.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id=$1`, id))
 }
 
+// GetDeviceForRecheck: see Store.GetDeviceForRecheck. The row lock is held
+// only for this statement (autocommit), which is enough: a cert recorded
+// before the read is committed, so a later change's revocation sees it.
+func (p *PostgresStore) GetDeviceForRecheck(ctx context.Context, id string) (*Device, error) {
+	return scanDevice(p.db.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id=$1 FOR SHARE`, id))
+}
+
 func (p *PostgresStore) ListDevices(ctx context.Context, owner string) ([]*Device, error) {
 	rows, err := p.db.Query(ctx, `SELECT `+deviceCols+` FROM devices
 		WHERE ($1 = '' OR owner_sub = $1) ORDER BY created_at DESC`, owner)
@@ -220,6 +227,9 @@ func (p *PostgresStore) TouchDevice(ctx context.Context, id string, at time.Time
 }
 
 func (p *PostgresStore) RecordCert(ctx context.Context, c *IssuedCert) error {
+	if c.Serial == 0 {
+		return ErrInvalidSerial
+	}
 	var created *time.Time
 	if !c.CreatedAt.IsZero() {
 		created = &c.CreatedAt
@@ -264,6 +274,9 @@ func (p *PostgresStore) RevokeCertsForOwner(ctx context.Context, sub string) err
 }
 
 func (p *PostgresStore) RecordHostCert(ctx context.Context, c *HostCert) error {
+	if c.Serial == 0 {
+		return ErrInvalidSerial
+	}
 	_, err := p.db.Exec(ctx, `INSERT INTO host_certs
 		(serial, key_id, hostnames, host_key_fp, node_client, node_sub, valid_after, valid_until, remote_addr)
 		VALUES ($1::numeric,$2,$3,$4,$5,$6,$7,$8,$9)`,

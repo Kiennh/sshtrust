@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.13.0
+  version: 0.13.1
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -121,7 +121,7 @@ info:
     của Host CA: serial của host cert đã thu hồi chưa hết hạn. CA thu hồi host cert (cùng giao dịch với thay đổi) khi:
     xóa server; đổi hostname (cert mang hostname cũ); đổi hoặc bỏ node_client (cert do client cũ xin); và khi xoay secret
     của client node (cert do client đó xin). `revoked_host_certs` trong phản hồi (DELETE/PUT server, rotate-secret) là
-    số cert vừa thu hồi. Cả hai KRL được cache 5 giây mỗi bản CA và giới hạn theo IP (429). Gỡ mẫu host_allow KHÔNG thu
+    số cert vừa thu hồi. Cả hai KRL được cache 5 giây mỗi bản CA (lỗi dựng cache 2 giây, 0.13.1) và giới hạn theo IP (429). Gỡ mẫu host_allow KHÔNG thu
     hồi cert đã cấp. Phía client dùng KRL host (`RevokedHostKeys`) chưa cài.
 
     **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0, 0.6.0, 0.7.0, 0.8.0).** Các thao tác sau cần claim `auth_time` của token
@@ -1256,6 +1256,10 @@ paths:
         hostname/node_client của server hoặc xoay secret của client node; client phải dùng KRL đó (RevokedHostKeys, chưa
         cài ở client) thì thu hồi mới có hiệu lực. Gỡ mẫu host_allow không thu hồi. Cert chưa thu hồi hợp lệ tới hết
         hạn (policy.host_ttl, mặc định 30 ngày, tối đa 90): khi dùng host_allow nên đặt host_ttl ngắn (vd 168h).
+        TOKEN CẤP TRƯỚC KHI XOAY SECRET (0.13.1): sau khi xoay secret của client node, CA từ chối (403) token của client đó
+        có iat <= thời điểm xoay (tính theo giây, làm tròn xuống) hoặc không có iat, vì access token cũ vẫn hợp lệ tới exp;
+        node lấy token mới bằng secret mới. Chỉ áp cho server đã từng xoay. Cùng luật ở GET /v1/node/principals và
+        POST /v1/node/events.
         Node bị chiếm: xoay secret (thu hồi cert của client đó) hoặc đổi khóa Host CA. Lần ra cert đã cấp: audit host_cert.issue có serial
         (target_id), server, node_client, hostnames, host_key, valid_until. Audit host_cert.issue/host_cert.deny ghi
         detail.source (server_registry | policy_hosts), detail.server (nguồn registry) và detail.subject_pinned. Thông
@@ -1266,7 +1270,7 @@ paths:
         "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/HostSignResponse" } } } }
         "400": { description: JSON hoặc host_public_key không hợp lệ / không phải ecdsa-sha2-nistp256, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { description: thiếu hoặc sai token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp sub đã ghim, node không gắn server nào và không có trong policy.hosts, hostname khác hostname của server / ngoài phạm vi policy.hosts, hostname của server ngoài host_allow hiệu lực hoặc trùng server có node khác, host_allow hiệu lực rỗng, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "không phải service account node (username/client_id không khớp azp), token cấp trước khi xoay secret của client (0.13.1: 'token cấp trước khi xoay secret của client node; hãy xin token mới bằng secret mới'), sub không khớp sub đã ghim, node không gắn server nào và không có trong policy.hosts, hostname khác hostname của server / ngoài phạm vi policy.hosts, hostname của server ngoài host_allow hiệu lực hoặc trùng server có node khác, host_allow hiệu lực rỗng, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "500": { description: "Lỗi nội bộ, kể cả không đọc được mẫu host_allow của admin (fail-closed: không cấp)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/devices/{id}/approve:
@@ -1407,7 +1411,7 @@ paths:
   /v1/node/principals:
     get:
       summary: Principal cho AuthorizedPrincipalsFile của các server có node_client = azp của token
-      description: Node chưa được gán server nào ⇒ 200 với servers rỗng. Token người dùng ⇒ 403. Nếu policy.hosts ghim subject cho client này thì sub phải khớp (403). Server có node_client_pinned chỉ trả cho token có đúng sub đã ghim (sub khác ⇒ server đó không có trong danh sách).
+      description: Node chưa được gán server nào ⇒ 200 với servers rỗng. Token người dùng ⇒ 403. Nếu policy.hosts ghim subject cho client này thì sub phải khớp (403). Server có node_client_pinned chỉ trả cho token có đúng sub đã ghim (sub khác ⇒ server đó không có trong danh sách). (0.13.1) Token của client cấp trước (hoặc cùng giây với) lần xoay secret gần nhất của server, hoặc không có iat ⇒ 403 'token cấp trước khi xoay secret của client node'.
       security: [{ keycloakNode: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/NodePrincipals" } } } }
@@ -1426,7 +1430,7 @@ paths:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/NodeEventsResponse" } } } }
         "400": { description: "JSON sai, trường lạ, quá lớn hoặc > 200 sự kiện", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { description: "Không phải service account node, sub không khớp, hoặc node chưa được gán server nào", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "Không phải service account node, sub không khớp, node chưa được gán server nào, hoặc (0.13.1) token cấp trước khi xoay secret của client node", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   # ---------- admin ----------
   /v1/admin/devices:
     get:
@@ -1631,7 +1635,10 @@ paths:
         auth_time_missing, trước khi gọi Keycloak). Secret cũ hết hiệu lực NGAY: node đang chạy phải được cấu hình lại.
         Mọi phiên cài chưa dùng của server bị hủy (chúng mang secret cũ). (0.13.0) Host cert còn hạn do client này
         xin bị thu hồi (KRL của Host CA; revoked_host_certs; lỗi thu hồi chỉ ghi log và audit revoke_host_certs_failed,
-        không làm mất secret mới); node xin cert mới ở lần gia hạn kế. Secret mới chỉ có trong phản hồi này
+        không làm mất secret mới; khi đó hãy xoay lại); node xin cert mới ở lần gia hạn kế. (0.13.1) CA ghi mốc xoay
+        trong cùng giao dịch với việc thu hồi và từ chối ở /v1/hosts/sign, /v1/node/principals, /v1/node/events token của
+        client cấp trước mốc (access token cũ vẫn hợp lệ offline tới exp); node phải lấy token mới bằng secret mới (đồng
+        hồ CA và Keycloak phải đồng bộ NTP). Secret mới chỉ có trong phản hồi này
         (Cache-Control: no-store), CA không lưu, không ghi log/audit. Ghi audit node_client.rotate_secret.
       security: [{ keycloak: [] }]
       responses:

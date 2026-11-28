@@ -67,13 +67,23 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// The old secret may have leaked: whoever held it could have obtained a
-	// host certificate for a key of their own. Revoke the certs this client
-	// requested (they go on the Host CA's KRL). The node asks for a new one
+	// host certificate for a key of their own, and its access tokens stay
+	// valid offline until exp. In ONE transaction: record the rotation mark
+	// (tokens of the client with iat <= mark are refused by the node
+	// endpoints, R2-01) and revoke the certs this client requested (they go on
+	// the Host CA's KRL). The mark is taken after Keycloak rotated, so any
+	// token made with the old secret predates it. The node asks for a new cert
 	// at its next renewal. The secret is already rotated, so a failure here is
-	// reported (log, audit), never turned into a lost new secret.
-	revokedHost, err := s.Store.RevokeHostCerts(ctx, nil, sv.NodeClient, s.Now())
+	// reported (log, audit; rotate again), never turned into a lost new secret.
+	revokedHost, err := s.Store.RotateNodeClient(ctx, sv.ID, sv.NodeClient, s.Now())
+	if errors.Is(err, registry.ErrNotFound) {
+		// The server or its node_client changed meanwhile: no row to mark
+		// (no server serves this client's tokens any more), but the certs
+		// requested by the client are revoked all the same.
+		revokedHost, err = s.Store.RevokeHostCerts(ctx, nil, sv.NodeClient, s.Now())
+	}
 	if err != nil {
-		s.Log.Error("revoke host certs after rotation failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		s.Log.Error("record rotation and revoke host certs after rotation failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
 		ev.Detail["revoke_host_certs_failed"] = true
 	}
 	ev.Detail["revoked_host_certs"] = revokedHost
