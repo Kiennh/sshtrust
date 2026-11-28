@@ -13,13 +13,15 @@ NET="${COMPOSE_NETWORK:-sshtrust_default}"
 NAME="sshtrust-tunnel-test"
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
+# Body của /healthz: file tạm riêng (mktemp, quyền 600), xóa khi thoát; không dùng /tmp/<tên>.$$ (dễ bị symlink/đoán tên).
+BODY="$(mktemp "${TMPDIR:-/tmp}/tt-body.XXXXXX")" || exit 1
 
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
 bad()  { printf '  \033[31m✘\033[0m %s\n' "$*"; }
 info() { printf '%s\n' "$*"; }
 die()  { bad "$*"; exit 1; }
 
-cleanup() { [ "$KEEP" = 1 ] || docker rm -f "$NAME" >/dev/null 2>&1; }
+cleanup() { rm -f "$BODY"; [ "$KEEP" = 1 ] || docker rm -f "$NAME" >/dev/null 2>&1; }
 trap cleanup EXIT
 
 # Lọc mọi dòng có dạng token trước khi in log ra màn hình.
@@ -139,8 +141,8 @@ info "6) Gọi CA qua HTTPS công khai"
 fail=0; good=""
 for h in $hosts; do
   case "$h" in \**) continue ;; esac   # bỏ qua wildcard
-  code=$(curl -s -o /tmp/tt-body.$$ -w '%{http_code}' --max-time 15 "https://$h/healthz")
-  body=$(cat /tmp/tt-body.$$ 2>/dev/null); rm -f /tmp/tt-body.$$
+  code=$(curl -s -o "$BODY" -w '%{http_code}' --max-time 15 "https://$h/healthz")
+  body=$(cat "$BODY" 2>/dev/null)
   if [ "$code" = "200" ] && [ "$body" = "ok" ]; then ok "https://$h/healthz → 200 ok"; good="$h"
   else bad "https://$h/healthz → HTTP $code (${body:0:60})"; fail=1; fi
 done
