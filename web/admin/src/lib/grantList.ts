@@ -1,15 +1,15 @@
 import type { Grant, GrantFilter, SubjectType } from '../api/types';
 
-/** Loại chủ thể đang chọn ở màn hình "Theo người dùng / nhóm / thiết bị": '' = tất cả. */
+/** Loại chủ thể đang chọn ở màn hình "Theo người dùng / nhóm / role / thiết bị": '' = tất cả. */
 export type SubjectTypeChoice = SubjectType | '';
 
 /** Kích thước trang chọn được (CA nhận limit 1..500). */
 export const PAGE_SIZES = [25, 50, 100] as const;
 export const DEFAULT_PAGE_SIZE = 25;
 
-/** Đọc `type` từ URL: 'user' | 'group' | 'device', thiếu/sai = tất cả; có `subject` mà thiếu type = 'user' (link cũ). */
+/** Đọc `type` từ URL: 'user' | 'group' | 'role' | 'device', thiếu/sai = tất cả; có `subject` mà thiếu type = 'user' (link cũ). */
 export function parseTypeParam(type: string | null, subject: string | null): SubjectTypeChoice {
-  if (type === 'user' || type === 'group' || type === 'device') return type;
+  if (type === 'user' || type === 'group' || type === 'role' || type === 'device') return type;
   return subject ? 'user' : '';
 }
 

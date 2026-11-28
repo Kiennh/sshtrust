@@ -57,6 +57,8 @@ const BADGE_CLASS: Record<string, string> = {
   'env-prod': 'bg-red-lt',
   'env-staging': 'bg-yellow-lt',
   'env-dev': 'bg-blue-lt',
+  'subject-group': 'bg-azure-lt',
+  'subject-role': 'bg-purple-lt',
 };
 
 export function Badge({ kind, children, title }: { kind?: string; children: ReactNode; title?: string }) {

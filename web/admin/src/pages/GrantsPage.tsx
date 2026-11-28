@@ -324,14 +324,17 @@ function BySubject({
           >
             <option value="">Tất cả</option>
             <option value="user">Người dùng</option>
-            <option value="group">Nhóm (role)</option>
+            <option value="group">Nhóm (group Keycloak)</option>
+            <option value="role">Role (realm role Keycloak)</option>
             <option value="device">Thiết bị</option>
           </select>
         </Field>
         <Field
           label={
             draftType === 'group'
-              ? 'Tên role/nhóm (tùy chọn)'
+              ? 'Tên nhóm, ngay dưới /ssh/ (tùy chọn)'
+              : draftType === 'role'
+                ? 'Tên realm role (tùy chọn)'
               : draftType === 'user'
                 ? 'Username (tùy chọn)'
                 : draftType === 'device'
@@ -362,8 +365,8 @@ function BySubject({
       </FilterCard>
       {type === 'user' && single && (
         <p className="text-secondary small">
-          Chỉ gồm quyền cấp trực tiếp cho username này. Quyền cấp cho thiết bị của người dùng lọc ở loại "Thiết bị"; quyền theo nhóm
-          Keycloak xem ở <Link to={`/users/${encodeURIComponent(subject)}`}>trang người dùng</Link> (cert còn hạn) hoặc tìm theo nhóm.
+          Chỉ gồm quyền cấp trực tiếp cho username này. Quyền cấp cho thiết bị của người dùng lọc ở loại "Thiết bị"; quyền theo nhóm hoặc role
+          Keycloak xem ở <Link to={`/users/${encodeURIComponent(subject)}`}>trang người dùng</Link> (cert còn hạn) hoặc tìm theo nhóm/role.
         </p>
       )}
       {type === 'device' && single && (
@@ -384,7 +387,7 @@ function BySubject({
                 ? 'Không có quyền nào cấp cho chủ thể này.'
                 : type === ''
                   ? 'Chưa có quyền nào được cấp.'
-                  : `Chưa có quyền nào cấp cho ${type === 'user' ? 'người dùng' : type === 'group' ? 'nhóm' : 'thiết bị'}.`}
+                  : `Chưa có quyền nào cấp cho ${type === 'user' ? 'người dùng' : type === 'group' ? 'nhóm' : type === 'role' ? 'role' : 'thiết bị'}.`}
             </Empty>
           ) : (
             <div className={grants.loading ? 'opacity-50' : undefined} aria-busy={grants.loading}>

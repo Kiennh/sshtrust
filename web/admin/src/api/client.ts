@@ -18,6 +18,10 @@ import type {
   GrantFilter,
   GrantPage,
   GrantRequest,
+  HostAllowDeleteResponse,
+  HostAllowEntry,
+  HostAllowRequest,
+  HostAllowResponse,
   InstallSession,
   NodeClientSecretResponse,
   RevocationResponse,
@@ -107,6 +111,17 @@ export const CODE_DEVICE_NOT_ACTIVE = 'device_not_active';
 export const CODE_SOFTWARE_KEY = 'software_key';
 export const CODE_PLATFORM_ATTESTED = 'platform_attested';
 export const CODE_NOT_ADMIN_ATTESTED = 'not_admin_attested';
+export const CODE_SELF_DELETE = 'self_delete';
+export const CODE_DEVICE_DELETED = 'device_deleted';
+/** /v1/admin/host-allow (0.8.0): 409 mẫu đã có / đã đủ số mẫu admin tối đa / mẫu thuộc cấu hình CA (không gỡ được). */
+export const CODE_HOST_ALLOW_EXISTS = 'host_allow_exists';
+export const CODE_HOST_ALLOW_LIMIT = 'host_allow_limit';
+export const CODE_CONFIG_MANAGED = 'config_managed';
+
+/** DELETE /v1/admin/host-allow: `pattern` là tham số duy nhất, mã hóa bằng encodeURIComponent ('*' => %2A như ví dụ của openapi). */
+export function hostAllowRemovePath(pattern: string): string {
+  return `/v1/admin/host-allow?pattern=${encodeURIComponent(pattern).replace(/\*/g, '%2A')}`;
+}
 
 /** Ba mã 403 là lỗi cấu hình/quyền Keycloak của tài khoản admin: hiển thị `error` của CA, không đăng nhập lại. */
 function isKeycloakAccessCode(code: string | undefined): boolean {
@@ -254,10 +269,13 @@ export function createApi(opts: ClientOptions) {
     // servers
     listServers: () => json<Server[]>('GET', '/v1/admin/servers'),
     getServer: (id: string) => json<Server>('GET', `/v1/admin/servers/${enc(id)}`),
-    /** provision_node_client=true là thao tác nguy hiểm (token nâng quyền). */
-    createServer: (req: ServerRequest) =>
-      json<ServerCreateResponse>('POST', '/v1/admin/servers', req, undefined, req.provision_node_client === true),
-    /** `dangerous`: node_client hoặc env đổi (xem serverUpdateIsDangerous) => dùng token nâng quyền. */
+    /**
+     * provision_node_client=true là thao tác nguy hiểm (token nâng quyền); khi host_allow hiệu lực khác rỗng, gắn
+     * node_client có sẵn cũng vậy (`opts.dangerous`, xem serverCreateIsDangerous).
+     */
+    createServer: (req: ServerRequest, opts: { dangerous?: boolean } = {}) =>
+      json<ServerCreateResponse>('POST', '/v1/admin/servers', req, undefined, req.provision_node_client === true || opts.dangerous === true),
+    /** `dangerous`: node_client/env đổi, hoặc hostname đổi khi host_allow bật (xem serverUpdateIsDangerous) => dùng token nâng quyền. */
     updateServer: (id: string, req: ServerRequest, opts: { dangerous?: boolean } = {}) =>
       json<ServerUpdateResponse>('PUT', `/v1/admin/servers/${enc(id)}`, req, undefined, opts.dangerous === true),
     deleteServer: (id: string) => json<ServerDeleteResponse>('DELETE', `/v1/admin/servers/${enc(id)}`),
@@ -277,6 +295,14 @@ export function createApi(opts: ClientOptions) {
      */
     rotateNodeClientSecret: (id: string) =>
       json<NodeClientSecretResponse>('POST', `/v1/admin/servers/${enc(id)}/node-client/rotate-secret`),
+
+    // host_allow (0.8.0): mẫu hostname được phép cấp host certificate cho node
+    getHostAllow: (signal?: AbortSignal) => json<HostAllowResponse>('GET', '/v1/admin/host-allow', undefined, signal),
+    /** Thao tác nguy hiểm (luôn cần đăng nhập gần đây/token nâng quyền). 201 => HostAllowEntry. */
+    addHostAllow: (pattern: string) =>
+      json<HostAllowEntry>('POST', '/v1/admin/host-allow', { pattern } satisfies HostAllowRequest),
+    /** Thao tác nguy hiểm. Chỉ NGĂN CẤP MỚI: không đổi server, không thu hồi host certificate đã cấp. */
+    removeHostAllow: (pattern: string) => json<HostAllowDeleteResponse>('DELETE', hostAllowRemovePath(pattern)),
 
     // grants
     listGrants: (f: GrantFilter = {}) =>
@@ -316,6 +342,8 @@ export function createApi(opts: ClientOptions) {
     listDevices: (f: DeviceFilter = {}) =>
       json<Device[]>('GET', '/v1/admin/devices' + buildQuery({ ...f })),
     approveDevice: (id: string) => none('POST', `/v1/admin/devices/${enc(id)}/approve`),
+    /** Xoá hẳn thiết bị (0.6.0): thao tác nguy hiểm (token nâng quyền / 401 reauth_required); 204. */
+    deleteDevice: (id: string) => none('DELETE', `/v1/admin/devices/${enc(id)}`),
     revokeDevice: (id: string) => none('POST', `/v1/devices/${enc(id)}/revoke`),
     /**
      * Xác nhận phần cứng thủ công (0.5.0): thao tác nguy hiểm (token nâng quyền / 401 reauth_required). `note` đã được

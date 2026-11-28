@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
 import { ConfirmDialog, RevokedCerts, type ConfirmOutcome } from '../components/ConfirmDialog';
 import { InstallCard } from '../components/InstallCard';
+import { NodePinnedBadge } from '../components/NodePinnedBadge';
 import { SecretField } from '../components/SecretField';
 import { ServerForm } from '../components/ServerForm';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
@@ -118,7 +119,16 @@ export function ServerDetailPage() {
               {s.hostname}:{s.port}
             </DataItem>
             <DataItem title="Mô tả">{s.description || <span className="text-secondary">-</span>}</DataItem>
-            <DataItem title="Node client">{s.node_client || <span className="text-secondary">chưa gán</span>}</DataItem>
+            <DataItem title="Node client">
+              {s.node_client ? (
+                <>
+                  {s.node_client}
+                  <NodePinnedBadge server={s} />
+                </>
+              ) : (
+                <span className="text-secondary">chưa gán</span>
+              )}
+            </DataItem>
             <DataItem title="ID">
               <code>{s.id}</code>
             </DataItem>
@@ -191,7 +201,9 @@ export function ServerDetailPage() {
                     {g.subject_type === 'user' ? (
                       <Link to={`/users/${encodeURIComponent(g.subject)}`}>{g.subject}</Link>
                     ) : (
-                      <>nhóm {g.subject}</>
+                      <>
+                        {g.subject_type === 'role' ? 'role' : 'nhóm'} {g.subject}
+                      </>
                     )}
                   </td>
                   <td>{g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}</td>

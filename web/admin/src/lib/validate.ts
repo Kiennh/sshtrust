@@ -5,6 +5,10 @@ export const RE_ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/;
 export const RE_NODE_CLIENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const RE_USER_SUBJECT = /^[a-z0-9][a-z0-9._@+-]{0,127}$/;
 export const RE_GROUP_SUBJECT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const RE_ROLE_SUBJECT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** Realm role mặc định của Keycloak, CA cấm cấp quyền theo các tên này. */
+export const FORBIDDEN_ROLES = ['offline_access', 'uma_authorization'] as const;
+export const FORBIDDEN_ROLE_PREFIX = 'default-roles-';
 export const RE_DEVICE_ID = /^[0-9a-f]{32}$/;
 
 export interface ServerFormValues {
@@ -45,13 +49,27 @@ export function validateAccount(a: string, existing: readonly string[]): string 
   return null;
 }
 
+export function isForbiddenRole(name: string): boolean {
+  const n = name.toLowerCase();
+  return (FORBIDDEN_ROLES as readonly string[]).includes(n) || n.startsWith(FORBIDDEN_ROLE_PREFIX);
+}
+
 export function validateSubject(type: SubjectType, subject: string): string | null {
+  if (type === 'role') {
+    if (!RE_ROLE_SUBJECT.test(subject)) {
+      return 'Tên realm role: chữ/số và . _ -, bắt đầu bằng chữ hoặc số, tối đa 128 ký tự.';
+    }
+    if (isForbiddenRole(subject)) {
+      return 'Không cấp quyền theo role mặc định của Keycloak (offline_access, uma_authorization, default-roles-*).';
+    }
+    return null;
+  }
   const re = type === 'user' ? RE_USER_SUBJECT : type === 'device' ? RE_DEVICE_ID : RE_GROUP_SUBJECT;
   if (re.test(subject)) return null;
   if (type === 'device') return 'ID thiết bị gồm đúng 32 ký tự hex (0-9, a-f).';
   return type === 'user'
     ? 'Username: chữ thường/số và . _ @ + -, bắt đầu bằng chữ hoặc số.'
-    : 'Tên role/nhóm: chữ/số và . _ -, bắt đầu bằng chữ hoặc số (không gồm tiền tố nhóm hay dấu /).';
+    : 'Tên nhóm: chữ/số và . _ -, bắt đầu bằng chữ hoặc số; chỉ ghi tên nhóm con ngay dưới /ssh/ (không gồm tiền tố hay dấu /).';
 }
 
 export interface GrantWarning {

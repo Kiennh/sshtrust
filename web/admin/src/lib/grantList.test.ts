@@ -22,6 +22,7 @@ describe('parseTypeParam', () => {
   it('nhận user/group/device, thiếu/sai = tất cả', () => {
     expect(parseTypeParam('user', null)).toBe('user');
     expect(parseTypeParam('group', null)).toBe('group');
+    expect(parseTypeParam('role', null)).toBe('role');
     expect(parseTypeParam('device', null)).toBe('device');
     expect(parseTypeParam(null, null)).toBe('');
     expect(parseTypeParam('admin', null)).toBe('');
@@ -38,6 +39,7 @@ describe('subjectFilter / subjectParams', () => {
     expect(subjectFilter('', '')).toEqual({});
     expect(subjectFilter('', 'bỏ qua')).toEqual({});
     expect(subjectFilter('group', '')).toEqual({ subject_type: 'group' });
+    expect(subjectFilter('role', 'ssh-ops')).toEqual({ subject_type: 'role', subject: 'ssh-ops' });
     expect(subjectFilter('device', 'a'.repeat(32))).toEqual({ subject_type: 'device', subject: 'a'.repeat(32) });
   });
   it('query string của tab', () => {

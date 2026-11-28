@@ -22,6 +22,16 @@ describe('validate', () => {
     expect(validateSubject('group', 'dev-team')).toBeNull();
     expect(validateSubject('group', '/ssh/dev-team')).not.toBeNull();
     expect(validateSubject('group', '')).not.toBeNull();
+    expect(validateSubject('role', 'ssh-ops')).toBeNull();
+    expect(validateSubject('role', 'a.b_c-1')).toBeNull();
+    expect(validateSubject('role', '')).not.toBeNull();
+    expect(validateSubject('role', 'ssh:ops')).not.toBeNull();
+    expect(validateSubject('role', '-x')).not.toBeNull();
+    expect(validateSubject('role', 'a'.repeat(129))).not.toBeNull();
+    expect(validateSubject('role', 'offline_access')).not.toBeNull();
+    expect(validateSubject('role', 'uma_authorization')).not.toBeNull();
+    expect(validateSubject('role', 'default-roles-evg-dev')).not.toBeNull();
+    expect(validateSubject('role', 'default-rolesx')).toBeNull();
   });
 
   it('subject device: đúng 32 hex chữ thường', () => {
@@ -129,9 +139,20 @@ describe('loadConfig', () => {
     expect(loadConfig({ ...ok, VITE_ADMIN_GROUP: '/g' }).adminGroup).toBe('/g');
   });
   it('thiếu biến hoặc URL sai => lỗi', () => {
-    expect(() => loadConfig({})).toThrow(/VITE_CA_URL/);
+    expect(() => loadConfig({}, '')).toThrow(/VITE_CA_URL/);
     expect(() => loadConfig({ ...ok, VITE_CA_URL: 'ftp://x' })).toThrow(/http/);
     expect(() => loadConfig({ ...ok, VITE_OIDC_ISSUER: 'không-phải-url' })).toThrow(/URL/);
+  });
+});
+
+describe('loadConfig: CA cùng origin', () => {
+  const { VITE_CA_URL: _omit, ...noCa } = { VITE_CA_URL: '', VITE_OIDC_ISSUER: 'http://keycloak:8080/realms/x', VITE_OIDC_CLIENT_ID: 'sshtrust-admin' };
+  it('VITE_CA_URL trống => dùng origin của trang', () => {
+    expect(loadConfig(noCa, 'https://trust.example.com').caUrl).toBe('https://trust.example.com');
+    expect(loadConfig({ ...noCa, VITE_CA_URL: '  ' }, 'https://trust.example.com').caUrl).toBe('https://trust.example.com');
+  });
+  it('đặt VITE_CA_URL thì ưu tiên giá trị đó', () => {
+    expect(loadConfig({ ...noCa, VITE_CA_URL: 'http://ca.test/' }, 'https://x').caUrl).toBe('http://ca.test');
   });
 });
 

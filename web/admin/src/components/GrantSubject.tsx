@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
 import { shorten } from '../lib/format';
-import { deviceStatusNote, type SubjectView } from '../lib/grantSubject';
+import { deviceStatusNote, SUBJECT_TYPE_SHORT, type SubjectView } from '../lib/grantSubject';
 import { Badge, StatusBadge } from './ui';
 
 /**
- * Ô "Được cấp cho": người dùng (link trang người dùng), nhóm (role) hoặc thiết bị (tên + chủ + trạng thái).
+ * Ô "Được cấp cho": người dùng (link trang người dùng), nhóm (group Keycloak), role (realm role Keycloak) hoặc thiết bị (tên + chủ + trạng thái).
  * Grant thiết bị cho thiết bị `pending` vẫn hiển thị rõ trạng thái: quyền có hiệu lực khi thiết bị được duyệt.
  */
 export function GrantSubject({ view }: { view: SubjectView }) {
@@ -13,7 +13,14 @@ export function GrantSubject({ view }: { view: SubjectView }) {
     return (
       <>
         {name}
-        <div className="text-secondary small">{view.typeLabel}</div>
+        <div className="text-secondary small">
+          {view.type === 'group' || view.type === 'role' ? (
+            <Badge kind={view.type === 'role' ? 'subject-role' : 'subject-group'} title={view.typeLabel}>
+              {SUBJECT_TYPE_SHORT[view.type]}
+            </Badge>
+          ) : null}
+          {view.typeLabel}
+        </div>
       </>
     );
   }

@@ -1,7 +1,9 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
-import { serverUpdateIsDangerous } from '../lib/dangerous';
+import { serverCreateIsDangerous, serverUpdateIsDangerous } from '../lib/dangerous';
+import { hostAllowActive, isHostAllowServerError } from '../lib/hostAllow';
+import { Link } from 'react-router-dom';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
 import { ENVS, ENV_CHANGE_NOTE, ENV_INFO } from '../lib/envInfo';
@@ -38,6 +40,7 @@ export function ServerForm({ server, onClose }: Props) {
   const provisionAvailable = creating && features?.node_client_provisioning === true;
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState<ShownError | undefined>();
+  const [hostAllowHint, setHostAllowHint] = useState(false);
 
   const set = <K extends keyof ServerFormValues>(k: K, val: ServerFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
   // Khi tạo mới, gợi ý node_client theo tên server cho tới khi người dùng tự sửa.
@@ -62,6 +65,7 @@ export function ServerForm({ server, onClose }: Props) {
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setApiError(undefined);
+    setHostAllowHint(false);
     const req = {
       name: v.name,
       hostname: v.hostname.trim(),
@@ -73,7 +77,11 @@ export function ServerForm({ server, onClose }: Props) {
     };
     const doProvision = creating && provisionAvailable && canProvision(features, req.node_client) && provision;
     // Nguy hiểm: tự tạo client Keycloak khi tạo server, hoặc đổi node_client/env khi sửa. CA vẫn quyết định.
-    const dangerousOp = doProvision || (!creating && serverUpdateIsDangerous(server, req));
+    // host_allow hiệu lực khác rỗng (0.7.0): gắn node_client có sẵn khi tạo, hoặc đổi hostname của server có node_client, cũng nguy hiểm.
+    const hostAllowOn = hostAllowActive(features);
+    const dangerousOp = creating
+      ? serverCreateIsDangerous({ node_client: req.node_client, provision_node_client: doProvision }, hostAllowOn)
+      : serverUpdateIsDangerous(server, req, hostAllowOn);
     setBusy(true);
     try {
       const call = async () => {
@@ -81,7 +89,9 @@ export function ServerForm({ server, onClose }: Props) {
           const r = await api.updateServer(server.id, req, { dangerous: dangerousOp });
           return () => onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs });
         }
-        const { node_client_secret, ...created } = await api.createServer(doProvision ? { ...req, provision_node_client: true } : req);
+        const { node_client_secret, ...created } = await api.createServer(doProvision ? { ...req, provision_node_client: true } : req, {
+          dangerous: dangerousOp,
+        });
         return () => onClose(created, undefined, node_client_secret);
       };
       const done = dangerousOp ? await dangerous.run(call) : await call();
@@ -92,6 +102,7 @@ export function ServerForm({ server, onClose }: Props) {
       done();
     } catch (e) {
       setApiError(toShownError(e, describeApiError(e, 'clients')));
+      setHostAllowHint(isHostAllowServerError(e));
       setBusy(false);
     }
   }
@@ -148,6 +159,15 @@ export function ServerForm({ server, onClose }: Props) {
             <Field label="Mô tả" error={errors.description}>
               <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
             </Field>
+            {hostAllowActive(features) && (
+              <div className="form-hint mb-3">
+                host_allow đang bật: server có node client phải có hostname khớp một mẫu (hiện có {features?.host_allow?.length} mẫu; xem mục{' '}
+                <Link to="/host-allow" onClick={() => onClose(null)}>
+                  Host cert
+                </Link>
+                ), và không được trùng hostname với server khác có node client. Gắn node client có sẵn hoặc đổi hostname của server có node client cần đăng nhập lại gần đây.
+              </div>
+            )}
             <Field label="Node client (Keycloak client ID của sshtrust-node; cần để hiện lệnh cài đặt)" error={errors.node_client}>
               <input className={ctl(errors.node_client)} value={v.node_client} onChange={(e) => {
                   setClientEdited(true);
@@ -168,6 +188,15 @@ export function ServerForm({ server, onClose }: Props) {
               </Field>
             )}
             <ShownErrorBox error={apiError} onElevated={() => submitRef.current()} />
+            {hostAllowHint && (
+              <div className="form-hint mb-3">
+                Danh sách hostname được phép cấp host certificate quản trị ở mục{' '}
+                <Link to="/host-allow" onClick={() => onClose(null)}>
+                  Host cert
+                </Link>
+                .
+              </div>
+            )}
           </div>
           <div className="modal-footer">
             <button type="button" className="btn" disabled={busy} onClick={() => onClose(null)}>

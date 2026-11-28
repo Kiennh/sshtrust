@@ -18,6 +18,7 @@ import {
   type AuditView,
   type Range,
 } from '../lib/auditFilter';
+import { auditDetailSummary } from '../lib/auditDetail';
 import { CSV_MAX_ROWS } from '../lib/csv';
 import { fmtTime, shorten } from '../lib/format';
 import { usePaged } from '../lib/useAsync';
@@ -280,6 +281,15 @@ function AuditRow({ e }: { e: AuditEvent }) {
                 </DataItem>
               )}
             </Datagrid>
+            {auditDetailSummary(e.action, e.detail).length > 0 && (
+              <Datagrid>
+                {auditDetailSummary(e.action, e.detail).map((i) => (
+                  <DataItem key={i.title} title={i.title}>
+                    {i.value}
+                  </DataItem>
+                ))}
+              </Datagrid>
+            )}
             <pre>{JSON.stringify(e.detail, null, 2)}</pre>
           </td>
         </tr>

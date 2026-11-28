@@ -33,7 +33,7 @@ npm run dev                    # http://localhost:5173 (cổng cố định, str
 
 | Biến | Bắt buộc | Ý nghĩa |
 | --- | --- | --- |
-| `VITE_CA_URL` | có | URL gốc của sshtrust-ca |
+| `VITE_CA_URL` | không | URL gốc của sshtrust-ca; để trống = CA cùng origin với portal (caddy chia đường dẫn), image không phụ thuộc hostname |
 | `VITE_OIDC_ISSUER` | có | Issuer của realm Keycloak |
 | `VITE_OIDC_CLIENT_ID` | có | Client OIDC public (`sshtrust-admin`) |
 | `VITE_OIDC_ELEVATED_CLIENT_ID` | không | Client OIDC public nâng quyền cho thao tác nguy hiểm (xem "Xác thực và bảo mật"); khác `VITE_OIDC_CLIENT_ID`; bắt buộc khi CA đã cấu hình client nâng quyền |
@@ -66,9 +66,9 @@ npm run build    # tsc --noEmit + vite build => dist/
   trả 403 `keycloak_forbidden`; token thiếu claim `auth_time` => 403 `auth_time_missing`; token của client portal thường mang `realm-management`
   (cấu hình Keycloak sai, CA chặn mọi `/v1/admin/*`) => 403 `portal_token_overprivileged`. Ba mã này là lỗi
   cấu hình/quyền: portal hiển thị thông điệp nêu rõ quyền cần có, KHÔNG kích hoạt đăng nhập lại.
-- Thao tác nguy hiểm (9, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
+- Thao tác nguy hiểm (10, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
   (`provision_node_client`), đổi `node_client` hoặc ĐỔI `env` khi sửa server, xóa server, tạo phiên cài, tạo lại secret
-  của node, tạo quyền (mọi grant), duyệt thiết bị, xác nhận phần cứng thủ công (`POST /v1/admin/devices/{id}/attest`; gỡ xác nhận bằng `DELETE` không nguy hiểm). CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
+  của node, tạo quyền (mọi grant), duyệt thiết bị, xác nhận phần cứng thủ công (`POST /v1/admin/devices/{id}/attest`; gỡ xác nhận bằng `DELETE` không nguy hiểm), xoá hẳn thiết bị (`DELETE /v1/admin/devices/{id}`). CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
   `GET /v1/admin/features` (mặc định 300 giây) và, khi cấu hình client nâng quyền, nếu token không phải của client đó.
   Phân biệt rõ với 401 thường:
   - **Token nâng quyền (khuyến nghị, `VITE_OIDC_ELEVATED_CLIENT_ID`)**: token của portal thường (`VITE_OIDC_CLIENT_ID`)
@@ -123,7 +123,7 @@ npm run build    # tsc --noEmit + vite build => dist/
 | `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
 | `/grants` | Ma trận account x chủ thể (người dùng, nhóm, thiết bị) theo server; tab "Theo người dùng / nhóm / thiết bị" xem MỌI quyền đã cấp (bảng phẳng, phân trang phía CA) hoặc lọc theo loại/chủ thể; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`), `GET /v1/admin/devices` (chọn thiết bị) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
-| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm; hộp xác nhận hiện quyền cấp riêng sẵn có), xác nhận/gỡ xác nhận phần cứng thủ công (xem dưới), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST`/`DELETE /v1/admin/devices/{id}/attest`, `POST /v1/devices/{id}/revoke`, `GET /v1/admin/grants` (quyền của thiết bị), `GET /v1/admin/servers` (env) |
+| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm; hộp xác nhận hiện quyền cấp riêng sẵn có), xác nhận/gỡ xác nhận phần cứng thủ công (xem dưới), thu hồi, xoá hẳn (xem dưới) | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST`/`DELETE /v1/admin/devices/{id}/attest`, `POST /v1/devices/{id}/revoke`, `DELETE /v1/admin/devices/{id}`, `GET /v1/admin/grants` (quyền của thiết bị), `GET /v1/admin/servers` (env) |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
 | `/audit` | Log truy cập, bộ lọc trên URL, phân trang con trỏ, chi tiết JSON, xuất CSV | `GET /v1/admin/audit` |
 
@@ -137,6 +137,11 @@ Ghi chú:
   `admin` với `attested=false` hoặc `features.admin_attestation` tắt nghĩa là CA đang bỏ qua xác nhận này (cảnh báo đỏ, `adminAttestationInEffect`).
   CA cũ (< 0.5.0) không trả `attestation_method`: `attested=true` coi là `platform`. Ô còn hiện đầy đủ `device_fingerprint` (`SHA256:...`) và
   `serial` (thiết bị tự khai, CA không kiểm chứng) khi API admin trả.
+- Xoá hẳn thiết bị (0.6.0, docs/keys.md 3.2): nút "Xoá hẳn" (đỏ) trên mọi thiết bị, kể cả đã thu hồi; "Thu hồi" vẫn là nút riêng để chỉ
+  cắt quyền. Là thao tác nguy hiểm (`reauth="device-delete"`, 401 `reauth_required` xử lý như duyệt/xác nhận: token nâng quyền, thử lại một lần).
+  Hộp xác nhận nêu đối tượng và hậu quả (thu hồi mọi cert còn hạn, xoá grant gắn thiết bị, không hoàn tác, khóa không đăng ký lại được -
+  409 `device_deleted`, audit được giữ) và bắt gõ lại đúng tên thiết bị. Nút vô hiệu kèm lý do khi `owner_username` trùng tài khoản đang đăng
+  nhập (CA so `sub`, vẫn trả 403 `self_delete`, có thông điệp riêng); 404 báo đã xoá và làm mới danh sách khi đóng hộp thoại. Logic ở `src/lib/deviceDelete.ts`.
 - Xác nhận phần cứng thủ công (docs/keys.md 3.1): nút "Xác nhận phần cứng" chỉ hiện khi `features.admin_attestation` bật, thiết bị `active`,
   `key_protection` ≠ `software` và chưa `platform` (thiết bị đã `admin` hiện "Xác nhận lại phần cứng", thay xác nhận cũ); vô hiệu kèm lý
   do khi `owner_username` trùng tài khoản đang đăng nhập (portal chỉ biết username; CA so `sub` và vẫn trả 403 `self_attest`). Hộp thoại
@@ -182,21 +187,26 @@ Ghi chú:
   kết quả cũ khi gõ tiếp, gọi `GET /v1/admin/directory/users?q=&limit=10`. Bắt buộc chọn một mục (không submit được giá
   trị gõ tự do; lỗi "Chọn người dùng từ danh sách."); prefill từ nút "Cấp" trong ma trận coi như đã chọn (CA vẫn kiểm
   tra lại). Lỗi 429/502/409 hiện thông điệp tiếng Việt; 403 `keycloak_forbidden` nêu rõ tài khoản admin cần `view-users`. `user_directory` tắt hoặc features chưa tải: giữ ô nhập tự do
-  + gợi ý từ `GET /v1/admin/users`; loại "Nhóm" không đổi. Tab "Theo người dùng / nhóm" luôn là ô nhập tự do (để xem/
+  + gợi ý từ `GET /v1/admin/users`; loại "Nhóm" không đổi. Tab "Theo người dùng / nhóm / role" luôn là ô nhập tự do (để xem/
   thu hồi grant của user đã bị xóa khỏi Keycloak).
-- Màn hình Quyền, tab "Theo người dùng / nhóm / thiết bị" (`?view=subject`): bảng phẳng, phân trang phía CA (`GET
+- Màn hình Quyền, tab "Theo người dùng / nhóm / role / thiết bị" (`?view=subject`): bảng phẳng, phân trang phía CA (`GET
   /v1/admin/grants?limit=&cursor=`, thứ tự created_at rồi id; `listGrantsPage` trả `{items, nextCursor, total}` đọc header
   `X-Next-Cursor`/`X-Total-Count`; thiếu header do CORS thì chỉ mất tổng). Mặc định mọi quyền; cỡ trang 25/50/100; nút
   Trước/Sau giữ chồng cursor trong bộ nhớ (`src/lib/grantList.ts`, `pager*`); đổi bộ lọc hoặc cỡ trang => về trang đầu (không bao
   giờ dùng lại cursor của bộ lọc khác), xóa hết quyền ở trang cuối => lùi một trang. Dòng "Hiển thị X–Y trong tổng N quyền".
   Cột: `account:server` (account trong `<code>`, server link sang `/servers/<id>`, badge root) | Được cấp cho | Hạn | Lý do |
-  Cấp bởi | Xóa. "Được cấp cho" (`GrantSubject`, `src/lib/grantSubject.ts`): người dùng (link `/users/<u>`), nhóm (role) hoặc thiết bị
+  Cấp bởi | Xóa. "Được cấp cho" (`GrantSubject`, `src/lib/grantSubject.ts`): người dùng (link `/users/<u>`), nhóm (group Keycloak, badge "Nhóm"), role (realm role Keycloak, badge "Role") hoặc thiết bị
   = tên thiết bị (hoặc ID rút gọn) + chủ (link `/devices?owner=`) + badge trạng thái (`device_status`; `pending` kèm "Có hiệu
   lực khi thiết bị được duyệt"; thiếu trạng thái = CA không còn bản ghi thiết bị). Bộ lọc Loại: Tất cả (mặc định) / Người dùng /
-  Nhóm (role) / Thiết bị gửi `subject_type`; ô chủ thể (khớp chính xác, bắt buộc chọn loại, `validateSubject`; thiết bị = ID 32 hex,
-  chữ hoa tự đổi thường) gửi thêm `subject` và vẫn phân trang. URL: `?view=subject` = tất cả; `&type=user|group|device` và
+  Nhóm (group Keycloak) / Role (realm role Keycloak) / Thiết bị gửi `subject_type`; ô chủ thể (khớp chính xác, bắt buộc chọn loại, `validateSubject`; thiết bị = ID 32 hex,
+  chữ hoa tự đổi thường) gửi thêm `subject` và vẫn phân trang. URL: `?view=subject` = tất cả; `&type=user|group|role|device` và
   `&subject=` giữ nguyên ý nghĩa (có `subject` mà thiếu `type` coi là `user`). Không lọc phía client; quyền hết hạn làm mờ kèm badge.
-- Ma trận "Theo server" vẫn gọi `listGrants` KHÔNG limit (CA trả đủ grant của server); cột chủ thể gồm người dùng, nhóm rồi thiết bị
+- Loại chủ thể `role` (API 0.9.0) = realm role Keycloak (claim `realm_access.roles`); `group` = tên group ngay dưới `/ssh/`
+  (vd. `dev-team` ↔ `/ssh/dev-team`, không gồm `/`). Form "Thêm quyền" có chú thích theo loại và validate phía client
+  (`validateSubject`: regex `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; role cấm `offline_access`, `uma_authorization`,
+  `default-roles-*`); CA vẫn là nơi quyết định cuối (400 hiển thị thông điệp CA, 409 trùng như cũ). Grant role không tra Keycloak
+  nên không có gợi ý/kiểm tra tồn tại. Cột "Nguồn" ở trang người dùng hiển thị `via` dạng `role:<tên>` là "role <tên>".
+- Ma trận "Theo server" vẫn gọi `listGrants` KHÔNG limit (CA trả đủ grant của server); cột chủ thể gồm người dùng, nhóm, role rồi thiết bị
   (nhãn tên thiết bị + chủ + trạng thái); ô "+" của cột thiết bị mở form với thiết bị đã chọn sẵn.
 - Form "Thêm quyền" có loại chủ thể "Thiết bị" (`DevicePicker`, logic `src/lib/devicePicker.ts`): chọn từ `GET /v1/admin/devices`
   (tìm theo chủ/tên/ID; thiết bị `revoked` hiện nhưng không chọn được; `pending` chọn được kèm cảnh báo "có hiệu lực khi được
@@ -215,7 +225,7 @@ Ghi chú:
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: nhãn tiếng Việt cho action ở `src/lib/auditFilter.ts` (gồm `install_session.create/consume`,
-  `node_client.rotate_secret`, `device.attest`/`device.unattest`/`device.attest_revoked_policy` (CA thu hồi cert của thiết bị xác nhận thủ công khi khởi động với cờ tắt; nằm trong nhóm lọc "Thiết bị"; chi tiết ghi chú/vân tay/người trước hiển thị ở JSON chi tiết như mọi hành động); nhóm lọc "Lệnh cài node", "Client của node"). Bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
+  `node_client.rotate_secret`, `device.delete` (nhãn "Xoá hẳn thiết bị"; chi tiết hiện `previously_revoked`, `revoked_certs`, `deleted_grants` ở dạng đọc được trước JSON, `src/lib/auditDetail.ts`), `device.attest`/`device.unattest`/`device.attest_revoked_policy` (CA thu hồi cert của thiết bị xác nhận thủ công khi khởi động với cờ tắt; nằm trong nhóm lọc "Thiết bị"; chi tiết ghi chú/vân tay/người trước hiển thị ở JSON chi tiết như mọi hành động); nhóm lọc "Lệnh cài node", "Client của node"). Bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
   `result`, `source`, `range`=`1h|24h|7d|30d|all|custom`, `from`, `to`) nên chia sẻ link được; không bao giờ chứa
   token. Mặc định 24 giờ qua. Sự kiện node có `verified:false` được đánh dấu "chưa xác minh".
 - Xuất CSV: CA cắt ở 10.000 dòng; khi bị cắt portal cảnh báo và (nếu đọc được header `X-SSHTrust-Next-Cursor`)

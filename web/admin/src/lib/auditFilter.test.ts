@@ -105,6 +105,9 @@ describe('nhãn action audit', () => {
     expect(ACTION_GROUPS.some((g) => g.prefix === 'node_client.')).toBe(true);
   });
   it('có nhãn cho xác nhận/gỡ xác nhận phần cứng thủ công, nằm trong nhóm lọc Thiết bị', () => {
+    expect(ACTION_LABELS['host_allow.add']).toBeTruthy();
+    expect(ACTION_LABELS['host_allow.remove']).toBeTruthy();
+    expect(ACTION_GROUPS.some((g) => g.prefix === 'host_allow.')).toBe(true);
     expect(ACTION_LABELS['device.attest']).toBe('Xác nhận phần cứng thủ công');
     expect(ACTION_LABELS['device.unattest']).toBe('Gỡ xác nhận phần cứng thủ công');
     expect(ACTION_LABELS['device.attest_revoked_policy']).toBeTruthy();

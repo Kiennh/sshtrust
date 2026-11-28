@@ -1,6 +1,6 @@
 import type { Server, ServerRequest } from '../api/types';
 
-// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 9 thao tác). Thao tác nguy hiểm gửi token
+// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 0.8.0: 14 mục, trong đó 11 và 12 có điều kiện). Thao tác nguy hiểm gửi token
 // NÂNG QUYỀN (client `VITE_OIDC_ELEVATED_CLIENT_ID`, auth_time mới) khi đã cấu hình; mọi endpoint khác dùng token thường.
 //  1. POST   /v1/admin/servers                          khi provision_node_client=true   (có điều kiện)
 //  2. PUT    /v1/admin/servers/{id}                     khi node_client đổi              (có điều kiện)
@@ -11,6 +11,11 @@ import type { Server, ServerRequest } from '../api/types';
 //  7. POST   /v1/admin/servers/{id}/node-client/rotate-secret
 //  8. POST   /v1/admin/devices/{id}/approve
 //  9. POST   /v1/admin/devices/{id}/attest   (DELETE cùng đường dẫn chỉ rút quyền: KHÔNG nguy hiểm)
+// 10. DELETE /v1/admin/devices/{id}          xoá hẳn thiết bị (0.6.0)
+// 11. POST   /v1/admin/servers               có node_client KHÔNG provision, khi host_allow hiệu lực khác rỗng (có điều kiện)
+// 12. PUT    /v1/admin/servers/{id}          hostname đổi, server có node_client, host_allow khác rỗng        (có điều kiện)
+// 13. POST   /v1/admin/host-allow            thêm mẫu hostname được cấp host certificate (0.8.0)
+// 14. DELETE /v1/admin/host-allow            gỡ mẫu (0.8.0; luôn cần đăng nhập gần đây, kể cả khi có client nâng quyền)
 
 export type DangerRule = 'always' | 'conditional';
 
@@ -23,6 +28,9 @@ const RULES: { method: string; path: RegExp; rule: DangerRule }[] = [
   { method: 'POST', path: /^\/v1\/admin\/servers\/[^/]+\/node-client\/rotate-secret$/, rule: 'always' },
   { method: 'POST', path: /^\/v1\/admin\/devices\/[^/]+\/approve$/, rule: 'always' },
   { method: 'POST', path: /^\/v1\/admin\/devices\/[^/]+\/attest$/, rule: 'always' },
+  { method: 'DELETE', path: /^\/v1\/admin\/devices\/[^/]+$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/host-allow$/, rule: 'always' },
+  { method: 'DELETE', path: /^\/v1\/admin\/host-allow$/, rule: 'always' },
 ];
 
 /** null => không phải thao tác nguy hiểm. `conditional` phụ thuộc nội dung request (nơi gọi quyết định). */
@@ -41,7 +49,29 @@ export function needsElevatedToken(method: string, path: string, conditionalDang
   return r === 'always' || (r === 'conditional' && conditionalDanger);
 }
 
-/** PUT /v1/admin/servers/{id} là thao tác nguy hiểm khi node_client hoặc env thay đổi (so với server hiện có). */
-export function serverUpdateIsDangerous(current: Pick<Server, 'node_client' | 'env'>, req: Pick<ServerRequest, 'node_client' | 'env'>): boolean {
-  return (req.node_client ?? '') !== current.node_client || req.env !== current.env;
+/** Chuẩn hóa hostname như CA để so sánh (chữ thường, bỏ khoảng trắng hai đầu và dấu '.' cuối). */
+function normHost(h: string | undefined): string {
+  return (h ?? '').trim().toLowerCase().replace(/\.$/, '');
+}
+
+/**
+ * PUT /v1/admin/servers/{id} là thao tác nguy hiểm khi node_client hoặc env thay đổi (so với server hiện có), hoặc (0.7.0)
+ * khi `hostAllowActive` (features.host_allow khác rỗng) và hostname đổi trong khi server có node_client: node đó xin được
+ * host certificate cho hostname mới.
+ */
+export function serverUpdateIsDangerous(
+  current: Pick<Server, 'node_client' | 'env'> & Partial<Pick<Server, 'hostname'>>,
+  req: Pick<ServerRequest, 'node_client' | 'env'> & Partial<Pick<ServerRequest, 'hostname'>>,
+  hostAllowActive = false,
+): boolean {
+  if ((req.node_client ?? '') !== current.node_client || req.env !== current.env) return true;
+  return hostAllowActive && (req.node_client ?? '') !== '' && normHost(req.hostname) !== normHost(current.hostname);
+}
+
+/**
+ * POST /v1/admin/servers là thao tác nguy hiểm khi tự tạo client Keycloak (provision), hoặc (0.7.0) khi `hostAllowActive`
+ * và gắn node_client có sẵn: client đó xin được host certificate cho hostname của server.
+ */
+export function serverCreateIsDangerous(req: Pick<ServerRequest, 'node_client' | 'provision_node_client'>, hostAllowActive: boolean): boolean {
+  return req.provision_node_client === true || (hostAllowActive && (req.node_client ?? '').trim() !== '');
 }

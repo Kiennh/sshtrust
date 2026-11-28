@@ -1,8 +1,8 @@
-// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.5.x). Đổi hợp đồng API => sửa ở đây.
+// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.8.x). Đổi hợp đồng API => sửa ở đây.
 
 export type Env = 'dev' | 'staging' | 'prod';
 export type DeviceStatus = 'pending' | 'active' | 'revoked';
-export type SubjectType = 'user' | 'group' | 'device';
+export type SubjectType = 'user' | 'group' | 'role' | 'device';
 export type AuditResult = 'ok' | 'denied' | 'error';
 
 export interface ApiErrorBody {
@@ -11,7 +11,8 @@ export interface ApiErrorBody {
    * Mã máy đọc được của CA: `reauth_required` (401, kèm max_age_seconds), `keycloak_forbidden` và
    * `auth_time_missing` và `portal_token_overprivileged` (403); `device_not_found` (400) / `device_revoked` (409) khi
    * tạo grant device; `admin_attestation_disabled`, `self_attest` (403), `device_not_active`, `software_key`,
-   * `platform_attested`, `not_admin_attested` (409) khi xác nhận/gỡ xác nhận phần cứng thủ công (0.5.0).
+   * `platform_attested`, `not_admin_attested` (409) khi xác nhận/gỡ xác nhận phần cứng thủ công (0.5.0);
+   * `host_allow_exists`, `host_allow_limit`, `config_managed` (409) ở /v1/admin/host-allow (0.8.0).
    * Không dựa vào header WWW-Authenticate (CORS không expose).
    */
   code?: string;
@@ -82,6 +83,11 @@ export interface Server {
   description: string;
   accounts: string[];
   node_client: string;
+  /**
+   * 0.7.0; CA cũ không trả => coi là false. true: CA đã ghim sub của service account của node_client (client do CA tự tạo):
+   * endpoint node chỉ nhận token có đúng sub đó.
+   */
+  node_client_pinned?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -120,6 +126,55 @@ export interface Features {
    * (POST trả 403 admin_attestation_disabled); vẫn cho gỡ (DELETE luôn dùng được).
    */
   admin_attestation?: boolean;
+  /**
+   * 0.7.0 (CA cũ không trả => coi là rỗng); từ 0.8.0 là danh sách HIỆU LỰC (policy.host_allow của cấu hình ∪ mẫu admin
+   * thêm). Khác rỗng: node của server có node_client xin được host certificate theo hostname của server nếu khớp một mẫu;
+   * gắn node_client có sẵn / đổi hostname của server có node_client là thao tác nguy hiểm (cần đăng nhập gần đây).
+   */
+  host_allow?: string[];
+}
+
+/** POST /v1/admin/host-allow (0.8.0). CA chuẩn hóa mẫu (chữ thường, bỏ dấu '.' cuối). */
+export interface HostAllowRequest {
+  pattern: string;
+}
+
+/** Server có node_client khớp một mẫu host_allow (chỉ node của server có node_client xin host certificate qua registry). */
+export interface HostAllowServer {
+  id: string;
+  name: string;
+  hostname: string;
+}
+
+export type HostAllowSource = 'config' | 'admin';
+
+/** Một mục của GET /v1/admin/host-allow; cũng là thân 201 của POST. */
+export interface HostAllowEntry {
+  pattern: string;
+  /** config = policy.host_allow trong file cấu hình CA (chỉ đọc); admin = thêm qua portal, gỡ được. */
+  source: HostAllowSource;
+  /** Chỉ source=admin. */
+  created_by?: string;
+  created_by_username?: string;
+  created_at?: string;
+  /** Có khi mẫu được phép nhưng rộng (ít hơn 3 nhãn cố định). Tiếng Việt, để hiển thị. */
+  warning?: string;
+  /** Số server có node_client mà hostname khớp mẫu này. */
+  servers: number;
+  /** Server sẽ không còn khớp mẫu hiệu lực nào nếu gỡ mẫu này. Luôn rỗng với source=config. */
+  affected_if_removed: HostAllowServer[];
+}
+
+export interface HostAllowResponse {
+  patterns: HostAllowEntry[];
+  admin_patterns: number;
+  max_admin_patterns: number;
+}
+
+/** DELETE /v1/admin/host-allow?pattern= 200. */
+export interface HostAllowDeleteResponse {
+  pattern: string;
+  affected_servers: HostAllowServer[];
 }
 
 /** GET /v1/admin/directory/users: người dùng Keycloak đang bật (Keycloak, bằng chính token của admin đang đăng nhập). */
@@ -217,8 +272,8 @@ export interface UserGrant {
   env: string;
   account: string;
   principal: string;
-  /** `user`: cấp trực tiếp cho username; `device`: cấp cho một thiết bị của username (kèm `device_id`). */
-  via: 'user' | 'device';
+  /** `user`: cấp trực tiếp cho username; `role:<tên>`: qua realm role Keycloak; `device`: cấp cho một thiết bị của username (kèm `device_id`). */
+  via: 'user' | 'device' | `role:${string}`;
   /** Chỉ via=device: ID thiết bị được cấp. */
   device_id?: string;
   expires_at?: string;

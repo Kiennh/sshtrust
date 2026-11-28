@@ -9,15 +9,20 @@ export interface AppConfig {
 
 type Env = Record<string, string | undefined>;
 
-/** Đọc cấu hình từ biến Vite; ném lỗi tiếng Việt nếu thiếu/sai. Không có giá trị cứng. */
-export function loadConfig(env: Env): AppConfig {
+/**
+ * Đọc cấu hình từ biến Vite; ném lỗi tiếng Việt nếu thiếu/sai. Không có giá trị cứng.
+ * VITE_CA_URL để trống => CA cùng origin với portal (reverse proxy chia đường dẫn): dùng origin của trang,
+ * nên cùng một image chạy ở mọi hostname mà không cần build lại.
+ */
+export function loadConfig(env: Env, origin: string = typeof window !== 'undefined' ? window.location.origin : ''): AppConfig {
   const missing: string[] = [];
   const get = (k: string) => {
     const v = env[k]?.trim();
     if (!v) missing.push(k);
     return v ?? '';
   };
-  const caUrl = get('VITE_CA_URL');
+  const caUrl = env.VITE_CA_URL?.trim() || origin;
+  if (!caUrl) missing.push('VITE_CA_URL');
   const oidcIssuer = get('VITE_OIDC_ISSUER');
   const oidcClientId = get('VITE_OIDC_CLIENT_ID');
   if (missing.length) throw new Error(`Thiếu biến môi trường: ${missing.join(', ')} (xem .env.example).`);

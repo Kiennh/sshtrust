@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Api } from '../api/client';
 import type { Features } from '../api/types';
 import { useAuth } from './AuthProvider';
@@ -15,16 +15,30 @@ function loadFeatures(api: Api): Promise<Features | null> {
   return p;
 }
 
-/** Features của CA, tải một lần và dùng chung. `loading` đúng cho tới khi có kết quả. */
-export function useFeatures(): { features: Features | null; loading: boolean } {
+/**
+ * Bỏ bản features đã nhớ: lần `useFeatures` kế tiếp (component mới gắn) tải lại từ CA. Gọi sau khi thao tác làm đổi
+ * features (vd. thêm/gỡ mẫu host_allow: form server dựa vào `features.host_allow` để biết khi nào gắn node_client cần
+ * đăng nhập lại).
+ */
+export function invalidateFeatures(api: Api): void {
+  cache.delete(api);
+}
+
+/** Features của CA, tải một lần và dùng chung. `loading` đúng cho tới khi có kết quả; `reload` bỏ bản nhớ và tải lại. */
+export function useFeatures(): { features: Features | null; loading: boolean; reload: () => void } {
   const { api } = useAuth();
   const [state, setState] = useState<{ features: Features | null; loading: boolean }>({ features: null, loading: true });
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let cancelled = false;
     loadFeatures(api).then((f) => !cancelled && setState({ features: f, loading: false }));
     return () => {
       cancelled = true;
     };
+  }, [api, tick]);
+  const reload = useCallback(() => {
+    invalidateFeatures(api);
+    setTick((t) => t + 1);
   }, [api]);
-  return state;
+  return { ...state, reload };
 }

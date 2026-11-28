@@ -9,6 +9,7 @@ import { resolveSubject } from '../lib/directorySearch';
 import { useAsync } from '../lib/useAsync';
 import { deviceSelectionError } from '../lib/devicePicker';
 import { grantWarnings, validateSubject } from '../lib/validate';
+import { subjectHint } from '../lib/grantSubject';
 import { DevicePicker } from './DevicePicker';
 import { UserPicker } from './UserPicker';
 import { ShownErrorBox } from './ElevateAction';
@@ -37,7 +38,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
   // `subject`: ô nhập tự do (nhóm, hoặc người dùng khi CA chưa bật thư mục). `picked`: người dùng đã chọn từ
   // thư mục Keycloak; prefill từ draft (nút "Cấp" trong ma trận) coi như đã chọn, server vẫn kiểm tra lại.
   const [subject, setSubject] = useState(draft?.subject ?? '');
-  const [picked, setPicked] = useState(draft?.subjectType !== 'group' && draft?.subjectType !== 'device' ? (draft?.subject ?? '') : '');
+  const [picked, setPicked] = useState(draft?.subjectType !== 'group' && draft?.subjectType !== 'role' && draft?.subjectType !== 'device' ? (draft?.subject ?? '') : '');
   // Thiết bị đã chọn (ID 32 hex); prefill từ cột thiết bị của ma trận.
   const [deviceId, setDeviceId] = useState(draft?.subjectType === 'device' ? (draft.subject ?? '') : '');
   // Danh sách thiết bị chỉ tải khi cần (chọn loại "Thiết bị" lần đầu), không tải lại khi đổi qua lại giữa các loại.
@@ -152,7 +153,10 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                   Người dùng
                 </Check>
                 <Check type="radio" checked={subjectType === 'group'} onChange={() => setSubjectType('group')}>
-                  Nhóm (role Keycloak)
+                  Nhóm (group Keycloak)
+                </Check>
+                <Check type="radio" checked={subjectType === 'role'} onChange={() => setSubjectType('role')}>
+                  Role (realm role Keycloak)
                 </Check>
                 <Check type="radio" checked={subjectType === 'device'} onChange={() => setSubjectType('device')}>
                   Thiết bị
@@ -187,7 +191,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 </div>
               ) : (
                 <Field
-                  label={subjectType === 'user' ? 'Username' : 'Tên role/nhóm (vd. dev-team)'}
+                  label={subjectType === 'user' ? 'Username' : subjectType === 'group' ? 'Tên nhóm (vd. dev-team)' : 'Tên realm role (vd. ssh-ops)'}
                   error={errors.subject}
                   className="col-sm-7"
                 >
@@ -203,6 +207,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                     spellCheck={false}
                     autoComplete="off"
                   />
+                  {subjectHint(subjectType) && <div className="form-hint text-secondary small mt-1">{subjectHint(subjectType)}</div>}
                   {subjectType === 'user' && (
                     <datalist id="known-users">
                       {users.data?.map((u) => (

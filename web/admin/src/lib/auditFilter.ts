@@ -10,6 +10,7 @@ export const ACTION_GROUPS: { prefix: string; label: string }[] = [
   { prefix: 'user.', label: 'Người dùng' },
   { prefix: 'install_session.', label: 'Lệnh cài node' },
   { prefix: 'node_client.', label: 'Client của node' },
+  { prefix: 'host_allow.', label: 'Hostname cho host cert' },
 ];
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -18,6 +19,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'device.revoke': 'Thu hồi thiết bị',
   'device.attest': 'Xác nhận phần cứng thủ công',
   'device.unattest': 'Gỡ xác nhận phần cứng thủ công',
+  'device.delete': 'Xoá hẳn thiết bị',
   'device.attest_revoked_policy': 'CA thu hồi cert của thiết bị xác nhận thủ công (cờ tắt)',
   'cert.issue': 'Cấp cert',
   'cert.deny': 'Từ chối cấp cert',
@@ -34,6 +36,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'install_session.create': 'Tạo lệnh cài node',
   'install_session.consume': 'Lệnh cài node được dùng',
   'node_client.rotate_secret': 'Tạo lại secret của node',
+  'host_allow.add': 'Thêm hostname được cấp host cert',
+  'host_allow.remove': 'Gỡ hostname được cấp host cert',
 };
 
 export const RANGES = ['1h', '24h', '7d', '30d', 'all', 'custom'] as const;

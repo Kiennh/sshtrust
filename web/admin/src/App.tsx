@@ -7,6 +7,7 @@ import { AuditPage } from './pages/AuditPage';
 import { CertsPage } from './pages/CertsPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { GrantsPage } from './pages/GrantsPage';
+import { HostAllowPage } from './pages/HostAllowPage';
 import { ServerByName, ServerDetailPage } from './pages/ServerDetailPage';
 import { ServersPage } from './pages/ServersPage';
 import { UserDetailPage, UsersPage } from './pages/UsersPage';
@@ -73,6 +74,7 @@ const NAV = [
   ['/users', 'Người dùng', 'users'],
   ['/devices', 'Thiết bị', 'devices'],
   ['/certs', 'Chứng chỉ', 'certificate'],
+  ['/host-allow', 'Host cert', 'list-check'],
   ['/audit', 'Log truy cập', 'history'],
 ] as const;
 
@@ -171,6 +173,7 @@ function Shell() {
               <Route path="users/:username" element={<UserDetailPage />} />
               <Route path="devices" element={<DevicesPage />} />
               <Route path="certs" element={<CertsPage />} />
+              <Route path="host-allow" element={<HostAllowPage />} />
               <Route path="audit" element={<AuditPage />} />
               <Route path="*" element={<div className="alert alert-warning">Không tìm thấy trang.</div>} />
             </Routes>

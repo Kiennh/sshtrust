@@ -5,10 +5,12 @@ import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { AttestDeviceDialog, UnattestDeviceDialog } from '../components/DeviceAttestation';
+import { DeleteDeviceDialog } from '../components/DeviceDeleteDialog';
 import { DeviceKeyCell } from '../components/DeviceKeyCell';
 import { DevicePendingGrants } from '../components/DevicePendingGrants';
 import { Alert, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
 import { attestActions, keyAssurance } from '../lib/deviceAttest';
+import { selfDeleteReason } from '../lib/deviceDelete';
 import { fmtTime, shorten } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
 
@@ -115,8 +117,9 @@ export function DevicesPage() {
 export function DeviceActions({ device, onChanged }: { device: Device; onChanged: () => void }) {
   const { api, username } = useAuth();
   const { features } = useFeatures();
-  const [mode, setMode] = useState<'approve' | 'revoke' | 'attest' | 'unattest' | null>(null);
+  const [mode, setMode] = useState<'approve' | 'revoke' | 'attest' | 'unattest' | 'delete' | null>(null);
   const { showAttest, attestDisabledReason: selfReason, showUnattest } = attestActions(device, features, username);
+  const deleteReason = selfDeleteReason(device, username);
   const label = `${device.name} (${device.owner_username ?? 'không rõ chủ'}, ${device.platform})`;
   return (
     <>
@@ -153,7 +156,31 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
             Thu hồi
           </button>
         )}
+        <span title={deleteReason ?? undefined}>
+          <button
+            className="btn btn-sm btn-danger"
+            disabled={deleteReason !== null}
+            aria-describedby={deleteReason ? `self-delete-${device.id}` : undefined}
+            onClick={() => setMode('delete')}
+          >
+            Xoá hẳn
+          </button>
+          {deleteReason && (
+            <span id={`self-delete-${device.id}`} className="d-block text-secondary small" style={{ maxWidth: '16rem' }}>
+              {deleteReason}
+            </span>
+          )}
+        </span>
       </div>
+      {mode === 'delete' && (
+        <DeleteDeviceDialog
+          device={device}
+          onClose={(done) => {
+            setMode(null);
+            if (done) onChanged();
+          }}
+        />
+      )}
       {mode === 'attest' && (
         <AttestDeviceDialog
           device={device}

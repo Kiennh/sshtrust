@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { AddServerGuideModal } from '../components/AddServerGuideModal';
+import { NodePinnedBadge } from '../components/NodePinnedBadge';
 import { ServerForm } from '../components/ServerForm';
 import { Badge, Empty, EnvBadge, ErrorBox, Field, FilterCard, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import type { Server } from '../api/types';
@@ -87,7 +88,16 @@ export function ServersPage() {
                       ))
                     )}
                   </td>
-                  <td>{s.node_client || <span className="text-secondary">chưa gán</span>}</td>
+                  <td>
+                    {s.node_client ? (
+                      <>
+                        {s.node_client}
+                        <NodePinnedBadge server={s} />
+                      </>
+                    ) : (
+                      <span className="text-secondary">chưa gán</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

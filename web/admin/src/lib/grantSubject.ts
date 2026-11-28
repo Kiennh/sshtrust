@@ -1,11 +1,27 @@
 import type { DeviceStatus, Grant, SubjectType } from '../api/types';
 import { shorten } from './format';
 
+/** Nhãn ngắn (badge, câu văn): "Nhóm" và "Role" luôn khác nhau bằng chữ, không chỉ bằng màu. */
+export const SUBJECT_TYPE_SHORT: Record<SubjectType, string> = {
+  user: 'Người dùng',
+  group: 'Nhóm',
+  role: 'Role',
+  device: 'Thiết bị',
+};
+
 export const SUBJECT_TYPE_LABELS: Record<SubjectType, string> = {
   user: 'người dùng',
-  group: 'nhóm (role)',
+  group: 'nhóm (group Keycloak)',
+  role: 'role (realm role Keycloak)',
   device: 'thiết bị',
 };
+
+/** Chú thích dưới ô nhập chủ thể của form thêm quyền (chỉ group/role cần giải thích). */
+export function subjectHint(type: SubjectType): string | undefined {
+  if (type === 'group') return 'Chỉ ghi tên nhóm con ngay dưới /ssh/, ví dụ dev-team.';
+  if (type === 'role') return 'Tên realm role, ví dụ ssh-ops; không dùng offline_access, uma_authorization, default-roles-*.';
+  return undefined;
+}
 
 /** Cách hiển thị ô "Được cấp cho" của một grant. */
 export interface SubjectView {
@@ -30,8 +46,8 @@ export function subjectView(g: SubjectFields): SubjectView {
   if (g.subject_type === 'user') {
     return { type: 'user', typeLabel, primary: g.subject, link: `/users/${encodeURIComponent(g.subject)}` };
   }
-  if (g.subject_type === 'group') {
-    return { type: 'group', typeLabel, primary: g.subject };
+  if (g.subject_type === 'group' || g.subject_type === 'role') {
+    return { type: g.subject_type, typeLabel, primary: g.subject };
   }
   return {
     type: 'device',
@@ -51,7 +67,7 @@ export function subjectText(g: SubjectFields): string {
 }
 
 export function viewText(v: SubjectView): string {
-  if (v.type !== 'device') return `${v.typeLabel.replace(' (role)', '')} ${v.primary}`;
+  if (v.type !== 'device') return `${SUBJECT_TYPE_SHORT[v.type].toLowerCase()} ${v.primary}`;
   return `thiết bị ${v.primary}${v.owner ? ` (chủ ${v.owner})` : ''}`;
 }
 
@@ -78,6 +94,8 @@ export function deleteConsequence(g: Pick<Grant, 'subject_type' | 'subject' | 'd
       const name = g.device_name?.trim() ? `${g.device_name.trim()} ` : '';
       return `Chỉ cert còn hạn của thiết bị này (${name}ID ${g.subject}) mang principal này bị thu hồi (đưa vào KRL); cert của các thiết bị khác, kể cả cùng chủ, không bị ảnh hưởng.`;
     }
+    case 'role':
+      return 'Cert còn hạn mang principal này của MỌI người dùng cấp từ quyền theo role (realm role Keycloak) bị thu hồi (đưa vào KRL).';
     default:
       return 'Cert còn hạn mang principal này của MỌI người dùng cấp từ quyền nhóm bị thu hồi (đưa vào KRL).';
   }
@@ -86,11 +104,12 @@ export function deleteConsequence(g: Pick<Grant, 'subject_type' | 'subject' | 'd
 /** Câu thứ hai của hộp xóa: ai không còn principal này khi xin cert mới. */
 export function deleteFollowUp(type: SubjectType): string {
   return type === 'device'
-    ? 'Thiết bị này xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal, vd. cấp cho chủ hoặc nhóm).'
+    ? 'Thiết bị này xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal, vd. cấp cho chủ, nhóm hoặc role).'
     : 'Người dùng xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal).';
 }
 
 /** Nhãn cột "Nguồn" ở trang người dùng (`UserGrant.via`). */
 export function viaLabel(via: string): string {
+  if (via.startsWith('role:')) return `role ${via.slice('role:'.length)}`;
   return via === 'device' ? 'thiết bị' : via === 'user' ? 'người dùng' : via;
 }

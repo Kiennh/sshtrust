@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteConsequence, deleteFollowUp, deviceStatusNote, subjectText, subjectView, viaLabel } from './grantSubject';
+import { deleteConsequence, deleteFollowUp, deviceStatusNote, SUBJECT_TYPE_SHORT, subjectHint, subjectText, subjectView, viaLabel } from './grantSubject';
 
 const id = '0123456789abcdef0123456789abcdef';
 
@@ -14,8 +14,21 @@ describe('subjectView', () => {
   });
   it('nhóm: không có link', () => {
     const v = subjectView({ subject_type: 'group', subject: 'dev-team' });
-    expect(v).toMatchObject({ type: 'group', primary: 'dev-team', typeLabel: 'nhóm (role)' });
+    expect(v).toMatchObject({ type: 'group', primary: 'dev-team', typeLabel: 'nhóm (group Keycloak)' });
     expect(v.link).toBeUndefined();
+  });
+  it('role: nhãn riêng, khác nhóm, không có link', () => {
+    const v = subjectView({ subject_type: 'role', subject: 'ssh-ops' });
+    expect(v).toMatchObject({ type: 'role', primary: 'ssh-ops', typeLabel: 'role (realm role Keycloak)' });
+    expect(v.link).toBeUndefined();
+    expect(subjectText({ subject_type: 'role', subject: 'ssh-ops' })).toBe('role ssh-ops');
+    expect(SUBJECT_TYPE_SHORT.role).not.toBe(SUBJECT_TYPE_SHORT.group);
+    expect(deleteConsequence({ subject_type: 'role', subject: 'ssh-ops' })).toContain('role');
+  });
+  it('chú thích form theo loại', () => {
+    expect(subjectHint('group')).toContain('/ssh/');
+    expect(subjectHint('role')).toContain('default-roles-*');
+    expect(subjectHint('user')).toBeUndefined();
   });
   it('thiết bị: tên + chủ + trạng thái, link lọc thiết bị theo chủ', () => {
     expect(subjectView({ subject_type: 'device', subject: id, device_name: 'MacBook', device_owner: 'alice', device_status: 'pending' })).toEqual({
@@ -84,6 +97,7 @@ describe('viaLabel', () => {
   it('nhãn tiếng Việt của UserGrant.via', () => {
     expect(viaLabel('device')).toBe('thiết bị');
     expect(viaLabel('user')).toBe('người dùng');
+    expect(viaLabel('role:ssh-ops')).toBe('role ssh-ops');
     expect(viaLabel('group:x')).toBe('group:x');
   });
 });

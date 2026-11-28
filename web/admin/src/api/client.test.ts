@@ -585,4 +585,62 @@ describe('grants: phân trang và chủ thể thiết bị', () => {
       code: 'device_revoked',
     });
   });
+
+  it('host_allow: GET/POST/DELETE đúng đường dẫn, mã hóa pattern bằng encodeURIComponent, đúng một tham số', async () => {
+    const { api, calls } = setup((_u, init) =>
+      init.method === 'DELETE' ? jsonRes({ pattern: '*.prod.evg.internal', affected_servers: [] }) : jsonRes({ patterns: [], admin_patterns: 0, max_admin_patterns: 200 }),
+    );
+    await api.getHostAllow();
+    await api.addHostAllow('*.prod.evg.internal');
+    await api.removeHostAllow('*.prod.evg.internal');
+    await api.removeHostAllow('a b&c=d#e/f?g');
+    expect(calls[0]!.url).toBe('http://ca.test/v1/admin/host-allow');
+    expect(calls[1]!.init.method).toBe('POST');
+    expect(calls[1]!.init.body).toBe('{"pattern":"*.prod.evg.internal"}');
+    expect(calls[2]!.url).toBe('http://ca.test/v1/admin/host-allow?pattern=%2A.prod.evg.internal');
+    expect(calls[2]!.init.method).toBe('DELETE');
+    expect(calls[2]!.init.body).toBeUndefined();
+    const u = new URL(calls[3]!.url);
+    expect([...u.searchParams.keys()]).toEqual(['pattern']);
+    expect(u.searchParams.get('pattern')).toBe('a b&c=d#e/f?g');
+  });
+
+  it('host_allow: 409 mang code, 429 mang Retry-After, 401 reauth_required không gọi onUnauthorized', async () => {
+    const { api, onUnauthorized } = setup(() => jsonRes({ error: 'mẫu đã có', code: 'host_allow_exists' }, 409));
+    await expect(api.addHostAllow('a.b')).rejects.toMatchObject({ status: 409, code: 'host_allow_exists', message: 'mẫu đã có' });
+    const r2 = setup(() => jsonRes({ error: 'chậm lại' }, 429, { 'Retry-After': '12' }));
+    await expect(r2.api.addHostAllow('a.b')).rejects.toMatchObject({ status: 429, retryAfter: 12 });
+    const r3 = setup(() => jsonRes({ error: 'x', code: 'reauth_required', max_age_seconds: 300 }, 401));
+    await expect(r3.api.removeHostAllow('a.b')).rejects.toMatchObject({ status: 401, code: 'reauth_required' });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(r3.onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('host_allow: thêm/gỡ luôn dùng token nâng quyền khi có; xem danh sách dùng token thường', async () => {
+    const calls: { url: string; auth: string | undefined }[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, auth: (init.headers as Record<string, string>).Authorization });
+      return jsonRes({});
+    }) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: 'http://ca.test', getToken: () => 'normal', getElevatedToken: () => 'elevated', fetchImpl });
+    await api.getHostAllow();
+    await api.addHostAllow('a.b');
+    await api.removeHostAllow('a.b');
+    expect(calls.map((c) => c.auth)).toEqual(['Bearer normal', 'Bearer elevated', 'Bearer elevated']);
+  });
+
+  it('createServer/updateServer: opts.dangerous quyết định token nâng quyền (host_allow bật)', async () => {
+    const auths: (string | undefined)[] = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      auths.push((init.headers as Record<string, string>).Authorization);
+      return jsonRes({});
+    }) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: 'http://ca.test', getToken: () => 'normal', getElevatedToken: () => 'elevated', fetchImpl });
+    const req = { name: 's', hostname: 'h', env: 'dev' as const, node_client: 'n1' };
+    await api.createServer(req);
+    await api.createServer(req, { dangerous: true });
+    await api.updateServer('id1', req);
+    await api.updateServer('id1', req, { dangerous: true });
+    expect(auths).toEqual(['Bearer normal', 'Bearer elevated', 'Bearer normal', 'Bearer elevated']);
+  });
 });
