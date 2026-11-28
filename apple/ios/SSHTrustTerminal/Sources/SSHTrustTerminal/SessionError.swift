@@ -21,9 +21,9 @@ public enum HostKeyError: Error, Equatable, LocalizedError {
         case .notCertified:
             return "Máy chủ chỉ trình khóa trần, không có chứng chỉ host do CA của SSHTrust ký. Đã từ chối kết nối để tránh máy giả mạo."
         case .patternNotSet:
-            return "Chưa đặt mẫu host CA hợp lệ trong Cài đặt (không chấp nhận mẫu trống hoặc chỉ gồm ký tự đại diện) nên chưa thể xác minh máy chủ. Đã từ chối kết nối."
+            return "CA không cấp mẫu host CA hợp lệ (không chấp nhận mẫu trống hoặc chỉ gồm ký tự đại diện) nên chưa thể xác minh máy chủ. Đã từ chối kết nối."
         case .hostNotCovered(let h, let p):
-            return "Máy chủ \(h) không thuộc mẫu host CA \"\(p)\" trong Cài đặt nên không được tin bằng host CA này. Đã từ chối kết nối."
+            return "Máy chủ \(h) không thuộc mẫu host CA \"\(p)\" do CA cấp nên không được tin bằng host CA này. Đã từ chối kết nối."
         case .untrustedCA:
             return "Chứng chỉ host của máy chủ do một CA lạ ký (không phải host CA đã ghim của SSHTrust). Có thể đây là máy giả mạo. Đã từ chối kết nối."
         case .wrongKind:

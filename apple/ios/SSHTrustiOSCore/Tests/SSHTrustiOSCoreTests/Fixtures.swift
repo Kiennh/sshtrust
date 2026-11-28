@@ -22,6 +22,13 @@ func device(_ id: String, _ status: String) -> DeviceResponse {
     """.utf8))
 }
 
+/// Cấu hình CA giả cho test (không gọi mạng). `pattern` là mẫu host CA trả về ("" = CA không cấp).
+func fakeResolver(pattern: String = "*.corp.example", issuer: String = "https://sso.example.com/realms/x",
+                  clientID: String = "sshtrust-ios") -> ClientResolver {
+    let c = ClientDiscovery(issuer: issuer, clientID: clientID, hostPattern: pattern)
+    return { _, _ in DiscoveryResult(config: c, notice: nil, fromCache: false) }
+}
+
 final class FakeBackend: Backend, @unchecked Sendable {
     var session = true
     var deviceList: [DeviceResponse] = []

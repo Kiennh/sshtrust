@@ -41,7 +41,7 @@ public enum TerminalHostTrust {
                                 pins: HostCAPinStore) -> Result<Trusted, ConnectError> {
         guard HostPattern.isAcceptable(pattern) else {
             return .failure(ConnectError(message: pattern.isEmpty
-                ? "Chưa đặt mẫu host CA trong Cài đặt nên chưa xác minh được máy chủ. Nhập mẫu cụ thể (ví dụ *.corp.example) rồi thử lại."
+                ? "CA không cung cấp mẫu host (host_pattern) nên chưa xác minh được máy chủ; không kết nối."
                 : HostPattern.rejectionMessage))
         }
         guard let raw = hostCA?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
@@ -71,5 +71,5 @@ public enum TerminalHostTrust {
 public enum TerminalText {
     public static let secureEnclaveTitle = "Dùng SSH với khóa Secure Enclave"
     public static let secureEnclaveBody = "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Hãy dùng terminal nhúng của SSHTrust: bấm \"Kết nối\", xác thực Face ID/Touch ID, app ký trực tiếp bằng khóa trong chip và mở phiên SSH ngay trong app."
-    public static let needsHostPattern = "Terminal nhúng chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký. Hãy đặt \"Mẫu host CA\" trong Cài đặt (ví dụ *.corp.example) trước."
+    public static let needsHostPattern = "CA không cung cấp mẫu host (host_pattern), nên app không xác minh được chứng chỉ host của máy chủ và không kết nối. Nhờ quản trị viên bật host_allow trên CA, rồi đăng nhập lại để lấy cấu hình mới."
 }

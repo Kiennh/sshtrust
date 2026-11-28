@@ -46,8 +46,8 @@ final class SecureEnclaveSelectionTests: XCTestCase {
 
     func makeModel(_ b: FakeBackend, compat: Bool = false, enrolled: Bool = true) -> AppModel {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
-        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"; s.deviceID = enrolled ? "dev-1" : ""; s.compatMode = compat; s.save(d)
-        return AppModel(profile: DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17"), makeBackend: { _ in b },
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.deviceID = enrolled ? "dev-1" : ""; s.compatMode = compat; s.save(d)
+        return AppModel(profile: DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17"), makeBackend: { _, _ in b }, resolveClient: fakeResolver(),
                         defaults: d, now: { fixtureNow })
     }
 

@@ -8,8 +8,8 @@ final class TerminalPrepTests: XCTestCase {
 
     func makeModel(_ b: FakeBackend, pattern: String = "*.corp.example", defaults: UserDefaults? = nil, managed: ManagedConfig? = nil) -> AppModel {
         let d = defaults ?? UserDefaults(suiteName: "t-" + UUID().uuidString)!
-        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"; s.deviceID = "dev-1"; s.hostPattern = pattern; s.save(d)
-        return AppModel(profile: profile, makeBackend: { _ in b }, defaults: d, managed: managed, now: { fixtureNow })
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.deviceID = "dev-1"; s.save(d)
+        return AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(pattern: pattern), defaults: d, managed: managed, now: { fixtureNow })
     }
 
     func ready(_ b: FakeBackend) {

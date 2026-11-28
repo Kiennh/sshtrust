@@ -88,8 +88,8 @@ final class EphemeralExportTests: XCTestCase {
     func testModelExportsFreshKeyEveryTimeAndRejectsMismatchedCert() async throws {
         let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
         let d = defaults()
-        var s = AppSettings(); s.deviceID = "dev-1"; s.compatMode = true; s.hostPattern = "*.corp.example"; s.save(d)
-        let m = AppModel(profile: DeviceProfile(defaultName: "i", osVersion: "iOS 17"), makeBackend: { _ in b }, defaults: d, now: { fixtureNow })
+        var s = AppSettings(); s.deviceID = "dev-1"; s.compatMode = true; s.save(d)
+        let m = AppModel(profile: DeviceProfile(defaultName: "i", osVersion: "iOS 17"), makeBackend: { _, _ in b }, resolveClient: fakeResolver(), defaults: d, now: { fixtureNow })
         await m.start(runLoop: false)
         let a = await m.exportBundle(server: b.serverList[0], account: "deploy")
         let c = await m.exportBundle(server: b.serverList[0], account: "deploy")
@@ -108,19 +108,19 @@ final class EphemeralExportTests: XCTestCase {
 
 final class TransportPolicyTests: XCTestCase {
     func testReleaseRejectsAllHTTPAndEmptyDefaults() {
-        var s = AppSettings(); s.caURL = "http://localhost:8443"; s.issuer = "https://sso.example.com/realms/x"
+        var s = AppSettings(); s.caURL = "http://localhost:8443"
         XCTAssertThrowsError(try s.validate(policy: .release)) { XCTAssertTrue(($0 as! AppSettings.Invalid).message.contains("https")) }
         s.caURL = "http://ca.corp"; XCTAssertThrowsError(try s.validate(policy: .release))
         s.caURL = "https://ca.example.com"; XCTAssertNoThrow(try s.validate(policy: .release))
         XCTAssertFalse(s.hasInsecureEndpoint(policy: .release))
-        s.issuer = "http://sso.example.com"; XCTAssertTrue(s.hasInsecureEndpoint(policy: .release))
+        s.caURL = "http://ca.example.com"; XCTAssertTrue(s.hasInsecureEndpoint(policy: .release))
 
-        var empty = AppSettings(); empty.caURL = ""; empty.issuer = ""
+        var empty = AppSettings(); empty.caURL = ""
         XCTAssertThrowsError(try empty.validate(policy: .release), "để trống thì chưa cấu hình")
     }
 
     func testSingleLabelHostIsNotSafeLocal() {
-        var s = AppSettings(); s.issuer = "https://sso.example.com/realms/x"
+        var s = AppSettings()
         for host in ["intranet", "ca", "evil"] {
             s.caURL = "http://\(host):8443"
             XCTAssertThrowsError(try s.validate(policy: .debug), "http://\(host) không được coi là local an toàn")
@@ -135,7 +135,7 @@ final class TransportPolicyTests: XCTestCase {
     }
 
     func testDebugAllowsOnlySingleLabelMDNSHost() {
-        var s = AppSettings(); s.issuer = "https://sso.example.com/realms/x"
+        var s = AppSettings()
         s.caURL = "http://nguyens-macbook-pro.local:8443"
         XCTAssertNoThrow(try s.validate(policy: .debug))
         for bad in ["http://a.b.local:8443", "http://.local:8443", "http://evil.local.com:8443", "http://x.localhost.evil.com"] {
@@ -157,40 +157,52 @@ final class TransportPolicyTests: XCTestCase {
     }
 }
 
-// MARK: M3 - cấu hình cấp sẵn, xác nhận, hostPattern, TOFU, hostCA
+// MARK: M3 - cấu hình cấp sẵn, xác nhận đổi CA, mẫu host từ CA, TOFU, hostCA
 
 @MainActor
 final class EndpointTrustTests: XCTestCase {
     let profile = DeviceProfile(defaultName: "i", osVersion: "iOS 17")
 
-    func testManagedConfigLocksFieldsAndOverridesEdits() async throws {
+    func testManagedConfigLocksCAAndOverridesEdits() async throws {
         let d = defaults()
-        d.set(["ca_url": "https://ca.corp.example", "issuer": "https://sso.corp.example/realms/c",
-               "client_id": "mdm-client", "host_pattern": "*.corp.example"], forKey: ManagedConfig.managedKey)
+        d.set(["ca_url": "https://ca.corp.example", "host_ca_fingerprint": "SHA256:abc"], forKey: ManagedConfig.managedKey)
         let m = ManagedConfig.load(defaults: d, info: ["SSHTrustCAURL": "https://ignored.example"])
         XCTAssertEqual(m.caURL, "https://ca.corp.example", "managed ghi đè Info.plist")
         let b = FakeBackend()
-        let model = AppModel(profile: profile, makeBackend: { _ in b }, defaults: d, managed: m, now: { fixtureNow })
-        XCTAssertTrue(model.settings.caLocked && model.settings.issuerLocked && model.settings.clientIDLocked && model.settings.hostPatternLocked)
+        let model = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(), defaults: d, managed: m, now: { fixtureNow })
+        XCTAssertTrue(model.settings.caLocked)
         var edit = model.settings
-        edit.caURL = "https://evil.example"; edit.issuer = "https://evil.example"; edit.clientID = "x"; edit.hostPattern = "*.evil"
+        edit.caURL = "https://evil.example"
         XCTAssertFalse(model.needsEndpointConfirmation(edit), "sửa ô khóa bị bỏ qua nên không đổi endpoint")
         try await model.apply(settings: edit)
         XCTAssertEqual(model.settings.caURL, "https://ca.corp.example")
-        XCTAssertEqual(model.settings.hostPattern, "*.corp.example")
         XCTAssertNil(d.string(forKey: "sshtrust.caURL"), "giá trị cấp sẵn không ghi xuống UserDefaults")
     }
 
-    func testInfoPlistKeysAndEmptyValuesIgnored() {
-        let m = ManagedConfig.load(defaults: defaults(), info: ["SSHTrustCAURL": "https://a.example", "SSHTrustIssuer": "  ", "SSHTrustHostCAFingerprint": "SHA256:abc"])
-        XCTAssertEqual(m.caURL, "https://a.example"); XCTAssertNil(m.issuer); XCTAssertEqual(m.hostCAFingerprint, "SHA256:abc")
+    func testInfoPlistKeysAndBlankValuesIgnored() {
+        let m = ManagedConfig.load(defaults: defaults(), info: ["SSHTrustCAURL": "https://a.example", "SSHTrustHostCAFingerprint": "SHA256:abc"])
+        XCTAssertEqual(m.caURL, "https://a.example"); XCTAssertEqual(m.hostCAFingerprint, "SHA256:abc")
+        XCTAssertNil(ManagedConfig.load(defaults: defaults(), info: ["SSHTrustCAURL": "  "]).caURL)
+    }
+
+    /// Issuer/client_id/mẫu host không còn là cài đặt: khóa cũ trong UserDefaults bị bỏ và dọn.
+    func testRetiredSettingsAreDroppedFromDefaults() {
+        let d = defaults()
+        d.set("https://sso.old.example/realms/x", forKey: "sshtrust.issuer")
+        d.set("old-client", forKey: "sshtrust.clientID")
+        d.set("*.old.example", forKey: "sshtrust.hostPattern")
+        d.set("https://ca.example.com", forKey: "sshtrust.caURL")
+        let s = AppSettings.load(d, managed: ManagedConfig())
+        XCTAssertEqual(s.caURL, "https://ca.example.com")
+        XCTAssertNil(d.object(forKey: "sshtrust.issuer")); XCTAssertNil(d.object(forKey: "sshtrust.clientID"))
+        XCTAssertNil(d.object(forKey: "sshtrust.hostPattern"))
     }
 
     func testManualEndpointChangeNeedsConfirmationShowingHost() async throws {
         let b = FakeBackend()
         let d = defaults()
-        var s0 = AppSettings(); s0.caURL = "https://ca.example.com"; s0.issuer = "https://sso.example.com/realms/x"; s0.save(d)
-        let model = AppModel(profile: profile, makeBackend: { _ in b }, defaults: d, managed: ManagedConfig(), now: { fixtureNow })
+        var s0 = AppSettings(); s0.caURL = "https://ca.example.com"; s0.save(d)
+        let model = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(), defaults: d, managed: ManagedConfig(), now: { fixtureNow })
         var n = model.settings; n.caURL = "https://other.example.org:9443"
         XCTAssertTrue(model.needsEndpointConfirmation(n))
         do { try await model.apply(settings: n); XCTFail("phải đòi xác nhận") }
@@ -198,32 +210,74 @@ final class EndpointTrustTests: XCTestCase {
         XCTAssertEqual(model.settings.caURL, "https://ca.example.com", "chưa xác nhận thì không đổi")
         try await model.apply(settings: n, confirmedEndpoints: true)
         XCTAssertEqual(model.settings.caURL, "https://other.example.org:9443")
-        // Không đổi endpoint thì không cần xác nhận.
+        // Không đổi CA thì không cần xác nhận.
         var same = model.settings; same.compatMode = false
         XCTAssertFalse(model.needsEndpointConfirmation(same))
+    }
+
+    /// Đổi CA mà CA mới không có /v1/client-config thì giữ nguyên CA cũ và thiết bị, không đăng xuất.
+    func testFailedDiscoveryOnCAChangeKeepsOldSettings() async throws {
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]
+        let d = defaults()
+        var s0 = AppSettings(); s0.caURL = "https://ca.example.com"; s0.deviceID = "dev-1"; s0.save(d)
+        let failing: ClientResolver = { ca, _ in
+            if ca.contains("other") { throw ClientDiscoveryError.unsupported }
+            return DiscoveryResult(config: ClientDiscovery(issuer: "https://sso.example.com/realms/x", clientID: "c", hostPattern: "*.corp.example"),
+                                   notice: nil, fromCache: false)
+        }
+        let model = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: failing, defaults: d, now: { fixtureNow })
+        await model.start(runLoop: false)
+        var n = model.settings; n.caURL = "https://other.example.org"
+        do { try await model.apply(settings: n, confirmedEndpoints: true); XCTFail("CA mới không có /v1/client-config phải báo lỗi") }
+        catch { XCTAssertTrue(AppModel.message(for: error).contains("API ≥ 0.12.0")) }
+        XCTAssertEqual(model.settings.caURL, "https://ca.example.com")
+        XCTAssertEqual(model.settings.deviceID, "dev-1", "CA mới lỗi thì không xóa thiết bị")
+        XCTAssertFalse(b.loggedOut)
+    }
+
+    func testClientConfigComesFromDiscoveryNotSettings() async {
+        let b = FakeBackend()
+        let d = defaults()
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.save(d)
+        let m = AppModel(profile: profile, makeBackend: { _, _ in b },
+                         resolveClient: fakeResolver(pattern: "*.prod.evg.internal", issuer: "https://sso.evg/realms/p", clientID: "ios-prod"),
+                         defaults: d, now: { fixtureNow })
+        await m.start(runLoop: false)
+        XCTAssertEqual(m.client?.issuer, "https://sso.evg/realms/p")
+        XCTAssertEqual(m.client?.clientID, "ios-prod")
+        XCTAssertEqual(m.hostPattern, "*.prod.evg.internal")
     }
 
     func testHostPatternRules() {
         for bad in ["", "*", "*.*", "?", "a b", "a\tb", "!a", ",a", "*,"] { XCTAssertFalse(HostPattern.isAcceptable(bad), bad) }
         for ok in ["*.corp.example", "web1", "10.0.*", "*.a.example,!bad.a.example"] { XCTAssertTrue(HostPattern.isAcceptable(ok), ok) }
-        // Bản cũ lưu "*": load về rỗng.
-        let d = defaults(); d.set("*", forKey: "sshtrust.hostPattern")
-        XCTAssertEqual(AppSettings.load(d, managed: ManagedConfig()).hostPattern, "")
-        var s = AppSettings(); s.caURL = "https://c.example"; s.issuer = "https://i.example"; s.hostPattern = "*"
-        XCTAssertThrowsError(try s.validate(policy: .release))
     }
 
     func testEmptyHostPatternRefusesKnownHostsButStillExportsKey() async throws {
         let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
         let d = defaults()
-        var s = AppSettings(); s.deviceID = "dev-1"; s.compatMode = true; s.save(d) // hostPattern mặc định rỗng
-        let m = AppModel(profile: profile, makeBackend: { _ in b }, defaults: d, now: { fixtureNow })
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.deviceID = "dev-1"; s.compatMode = true; s.save(d)
+        let m = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(pattern: ""), defaults: d, now: { fixtureNow })
         await m.start(runLoop: false)
         let got = await m.exportBundle(server: b.serverList[0], account: "deploy")
         let bundle = try XCTUnwrap(got)
         XCTAssertNil(bundle.knownHosts)
         XCTAssertTrue(bundle.knownHostsIssue?.contains("mẫu host") ?? false)
         XCTAssertEqual(m.banner?.kind, .error)
+    }
+
+    /// CA không cấp mẫu host: terminal từ chối TRƯỚC khi xin chứng chỉ, không rơi về `*`.
+    func testTerminalRefusedBeforeCertWhenCAGivesNoHostPattern() async {
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
+        let d = defaults()
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.deviceID = "dev-1"; s.save(d)
+        let m = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(pattern: ""), defaults: d, now: { fixtureNow })
+        await m.start(runLoop: false)
+        XCTAssertFalse(m.canConnectTerminal)
+        let t = await m.prepareTerminal(server: b.serverList[0], account: "deploy")
+        XCTAssertNil(t)
+        XCTAssertTrue(b.signCalls.isEmpty, "không có mẫu host thì không xin chứng chỉ")
+        XCTAssertTrue(m.banner?.text.contains("host_pattern") ?? false)
     }
 
     func testTOFUPinAndMismatch() throws {

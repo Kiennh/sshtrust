@@ -7,12 +7,19 @@ import Foundation
 /// Quy tắc "đủ cụ thể" giống `HostPattern.isAcceptable` của SSHTrustiOSCore: mẫu không có mục dương nào chứa chữ/số
 /// (ví dụ `*`) bị từ chối, nên host CA không bao giờ được tin cho mọi host.
 public enum HostPatternMatcher {
+    /// Giới hạn toàn chuỗi `host_pattern` (khớp CA và CLI Go `maxHostPatternLen`). Chỉ kiểm CÚ PHÁP ở discovery
+    /// (`ClientDiscovery`); ở đây dùng để chặn chuỗi quá dài khi kết nối.
+    public static let maxPatternBytes = 1024
+    /// Giới hạn của MỘT hostname (DNS, 253 ký tự). Áp cho từng mục trong danh sách, KHÔNG áp cho cả chuỗi:
+    /// một danh sách nhiều mục (`a.example,b.example,...`) có thể dài hơn 253 ký tự và vẫn hợp lệ.
+    public static let maxItemBytes = 253
+
     public static func isAcceptable(_ pattern: String) -> Bool {
-        guard !pattern.isEmpty, pattern.count <= 253 else { return false }
+        guard !pattern.isEmpty, pattern.utf8.count <= maxPatternBytes else { return false }
         for u in pattern.unicodeScalars where u.properties.isWhitespace || u.properties.generalCategory == .control { return false }
         var positives = 0
         for item in pattern.split(separator: ",", omittingEmptySubsequences: false) {
-            if item.isEmpty { return false }
+            if item.isEmpty || item.utf8.count > maxItemBytes { return false }
             if item.hasPrefix("!") { continue }
             positives += 1
             guard item.contains(where: { $0.isLetter || $0.isNumber }) else { return false }

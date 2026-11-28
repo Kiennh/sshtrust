@@ -313,9 +313,9 @@ struct CertDetailView: View {
     var terminalSection: some View {
         Section {
             Button { showTerminal = true } label: { Label("Kết nối", systemImage: "terminal") }
-                .disabled(model.busy != nil || !HostPattern.isAcceptable(model.settings.hostPattern))
+                .disabled(model.busy != nil || !model.canConnectTerminal)
         } header: { Text("Terminal") } footer: {
-            if !HostPattern.isAcceptable(model.settings.hostPattern) {
+            if !model.canConnectTerminal {
                 Text(TerminalText.needsHostPattern).foregroundColor(.red)
             } else {
                 Text("Mở phiên SSH ngay trong app, xác thực bằng chứng chỉ ở trên và khóa của thiết bị (\(model.keyProtection == .secureEnclave ? "trong Secure Enclave, hỏi Face ID/Touch ID" : "khóa phần mềm")). Chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký; máy khác bị từ chối. App xuống nền thì phiên đóng.")
@@ -457,18 +457,11 @@ struct SettingsTab: View {
             Form {
                 Section {
                     field("Địa chỉ CA", $draft.caURL, locked: draft.caLocked)
-                    field("Issuer Keycloak", $draft.issuer, locked: draft.issuerLocked)
-                    field("Client ID", $draft.clientID, locked: draft.clientIDLocked)
-                    field("Mẫu host CA (known_hosts), ví dụ *.corp.example", $draft.hostPattern, locked: draft.hostPatternLocked)
                     if let p = draft.problem() { Text(p).font(.callout).foregroundColor(draft.hasInsecureEndpoint() ? .red : .orange) }
-                    if draft.hostPattern.isEmpty && draft.problem() == nil {
-                        Text("Chưa đặt mẫu host: chế độ tương thích sẽ không xuất known_hosts cho tới khi bạn đặt mẫu cụ thể.")
-                            .font(.callout).foregroundColor(.orange)
-                    }
                 } header: { Text("Kết nối") } footer: {
-                    Text(draft.caLocked || draft.issuerLocked || draft.clientIDLocked || draft.hostPatternLocked
-                         ? "Ô có biểu tượng khóa do tổ chức cấp sẵn, không sửa được."
-                         : "Bản phát hành chỉ chấp nhận https. Đổi CA/Issuer sẽ hỏi xác nhận host đích.")
+                    Text(draft.caLocked
+                         ? "Ô có biểu tượng khóa do tổ chức cấp sẵn, không sửa được. Issuer, client ID và mẫu host lấy tự động từ CA khi đăng nhập."
+                         : "Chỉ cần nhập địa chỉ CA (https). Issuer, client ID và mẫu host lấy tự động từ CA khi đăng nhập. Đổi CA sẽ hỏi xác nhận host đích.")
                 }
                 Section {
                     Toggle("Chế độ tương thích (Termius...)", isOn: $draft.compatMode)
@@ -515,6 +508,8 @@ struct SettingsTab: View {
                     LabeledContent("Giai đoạn", value: model.stage.title)
                     LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
                     LabeledContent("Khóa", value: model.keyStatus.label)
+                    LabeledContent("Issuer (từ CA)", value: model.client.map { Validation.clean($0.issuer) } ?? "chưa lấy")
+                    LabeledContent("Mẫu host (từ CA)", value: model.hostPattern.isEmpty ? "CA không cấp" : Validation.clean(model.hostPattern))
                 }
                 Section {
                     Button("Đăng xuất") { Task { await model.signOut() } }.disabled(model.stage == .signedOut)
@@ -524,7 +519,7 @@ struct SettingsTab: View {
             }
             .navigationTitle("Cài đặt")
             .onAppear { draft = model.settings }
-            .confirmationDialog("Đổi máy chủ đích? Từ nay app gửi token và yêu cầu chứng chỉ tới CA \(draft.endpointHosts.ca) và đăng nhập tại \(draft.endpointHosts.issuer). Bạn sẽ phải đăng nhập và đăng ký lại thiết bị.",
+            .confirmationDialog("Đổi máy chủ đích? Từ nay app gửi token và yêu cầu chứng chỉ tới CA \(draft.caHost). Cấu hình đăng nhập được lấy từ CA mới. Bạn sẽ phải đăng nhập và đăng ký lại thiết bị.",
                                 isPresented: $confirmEndpoints, titleVisibility: .visible) {
                 Button("Đúng, đổi sang máy chủ này", role: .destructive) { save(confirmed: true) }
             }

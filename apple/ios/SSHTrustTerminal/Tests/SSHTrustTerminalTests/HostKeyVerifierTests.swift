@@ -204,4 +204,20 @@ final class HostPatternMatcherTests: XCTestCase {
             XCTAssertFalse(HostPatternMatcher.matches(hostname: "anything", pattern: p), p)
         }
     }
+
+    /// 253 là giới hạn của MỘT hostname (từng mục), không của cả chuỗi: danh sách 305 byte gồm nhiều host cụ thể vẫn hợp lệ.
+    func testLengthLimitIsPerHostnameNotWholePattern() {
+        let long = (0..<17).map { "h\(100 + $0).corp.example" }.joined(separator: ",")
+        XCTAssertEqual(long.utf8.count, 305)
+        XCTAssertTrue(HostPatternMatcher.isAcceptable(long))
+        XCTAssertTrue(HostPatternMatcher.matches(hostname: "h103.corp.example", pattern: long))
+        XCTAssertFalse(HostPatternMatcher.matches(hostname: "h999.corp.example", pattern: long))
+
+        let oneItemTooLong = "*.corp," + String(repeating: "a", count: 254) + ".example"
+        XCTAssertFalse(HostPatternMatcher.isAcceptable(oneItemTooLong), "một mục > 253 byte không phải hostname hợp lệ")
+
+        let total1025 = (0..<57).map { "h\(100 + $0).corp.example" }.joined(separator: ",")
+        XCTAssertEqual(total1025.utf8.count, 1025)
+        XCTAssertFalse(HostPatternMatcher.isAcceptable(total1025), "quá 1024 byte không chấp nhận")
+    }
 }

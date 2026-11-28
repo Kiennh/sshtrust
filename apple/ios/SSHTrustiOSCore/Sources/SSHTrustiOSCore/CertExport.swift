@@ -84,7 +84,7 @@ public enum KnownHostsDecision: Equatable, Sendable {
     public static func evaluate(hostCA: String?, pattern: String, caURL: String, managedFingerprint: String?,
                                 pins: HostCAPinStore) -> KnownHostsDecision {
         guard HostPattern.isAcceptable(pattern) else {
-            return .refuse("Chưa xuất known_hosts: \(pattern.isEmpty ? "chưa đặt mẫu host CA trong Cài đặt." : HostPattern.rejectionMessage)")
+            return .refuse("Chưa xuất known_hosts: \(pattern.isEmpty ? "CA không cung cấp mẫu host (host_pattern)." : HostPattern.rejectionMessage)")
         }
         guard let ca = hostCA?.trimmingCharacters(in: .whitespacesAndNewlines), !ca.isEmpty else {
             return .refuse("Chưa xuất known_hosts: CA không trả host CA.")

@@ -27,7 +27,7 @@ struct SSHTrustApp: App {
         })
         let v = UIDevice.current.systemVersion
         let profile = DeviceProfile(defaultName: UIDevice.current.name, osVersion: "iOS \(v)")
-        let m = AppModel(profile: profile, makeBackend: { try LiveBackend(settings: $0, profile: profile, browser: browser) })
+        let m = AppModel(profile: profile, makeBackend: { try LiveBackend(settings: $0, client: $1, profile: profile, browser: browser) })
         _model = StateObject(wrappedValue: m)
         Task { @MainActor in await m.start() }
     }

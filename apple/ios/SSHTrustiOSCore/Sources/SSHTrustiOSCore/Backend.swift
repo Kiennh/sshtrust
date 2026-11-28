@@ -50,6 +50,7 @@ public extension Backend {
 }
 
 /// Cài đặt thật: Keycloak (OIDC + PKCE qua ASWebAuthenticationSession) + CA + khóa trong Keychain (phần mềm) hoặc Secure Enclave.
+/// `client` là cấu hình CA trả về (issuer, client_id); token được gắn với đúng cặp này (`BoundTokenStore`).
 public final class LiveBackend: Backend, @unchecked Sendable {
     private let ca: CAClient
     private let oidc: OIDCClient
@@ -58,12 +59,13 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     private let browser: BrowserAuthenticating
     private let profile: DeviceProfile
 
-    public init(settings: AppSettings, profile: DeviceProfile, browser: BrowserAuthenticating,
-                tokens: TokenStore = KeychainTokenStore(), keys: any KeyStore? = nil) throws {
-        let cfg = OIDCConfig(issuer: try settings.issuerURL(), clientID: settings.clientID.trimmingCharacters(in: .whitespaces))
-        self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: tokens)
+    public init(settings: AppSettings, client: ClientDiscovery, profile: DeviceProfile, browser: BrowserAuthenticating,
+                tokens: TokenStore? = nil, keys: any KeyStore? = nil) throws {
+        let cfg = OIDCConfig(issuer: try client.issuerURL(), clientID: client.clientID)
+        let store = tokens ?? BoundTokenStore(binding: TokenBinding(issuer: client.issuer, clientID: client.clientID))
+        self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: store)
         self.ca = CAClient(baseURL: try settings.caBaseURL())
-        self.tokens = tokens; self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings); self.browser = browser; self.profile = profile
+        self.tokens = store; self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings); self.browser = browser; self.profile = profile
     }
 
     public func hasSession() async -> Bool { ((try? tokens.load()) ?? nil) != nil }

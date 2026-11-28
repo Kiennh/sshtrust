@@ -8,8 +8,8 @@ final class CoreTests: XCTestCase {
 
     func makeModel(_ b: FakeBackend, compat: Bool = false, pattern: String = "*.corp.example") -> AppModel {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
-        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"; s.deviceID = "dev-1"; s.compatMode = compat; s.hostPattern = pattern; s.save(d)
-        return AppModel(profile: profile, makeBackend: { _ in b }, defaults: d, now: { fixtureNow })
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.deviceID = "dev-1"; s.compatMode = compat; s.save(d)
+        return AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(pattern: pattern), defaults: d, now: { fixtureNow })
     }
 
     func testStageResolve() {
@@ -27,8 +27,7 @@ final class CoreTests: XCTestCase {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
         var s = AppSettings.load(d)
         XCTAssertFalse(s.compatMode, "chế độ tương thích phải mặc định TẮT")
-        XCTAssertEqual(s.hostPattern, "", "mẫu host mặc định phải rỗng, không còn *")
-        s.caURL = "https://ca.example.com"; s.issuer = "https://sso.example.com/realms/x"
+        s.caURL = "https://ca.example.com"
         XCTAssertNoThrow(try s.validate())
         s.compatMode = true; s.save(d)
         XCTAssertTrue(AppSettings.load(d).compatMode)

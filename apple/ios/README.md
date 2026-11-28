@@ -11,7 +11,7 @@ project.yml                 # XcodeGen -> SSHTrust.xcodeproj (chỉ commit proje
 Package.resolved            # ghim commit mọi phụ thuộc từ xa của app (SwiftTerm, NIO, swift-crypto...); regen.sh chép vào xcworkspace
 regen.sh                    # xcodegen generate + đặt Package.resolved đúng chỗ (xcodegen xóa xcworkspace mỗi lần sinh lại)
 SSHTrustiOSCore/            # Swift package: logic không UI, `swift test` chạy được trên macOS
-  Sources/SSHTrustiOSCore/  # Stage (state machine), AppModel, Backend (LiveBackend), Settings, Validation, CertExport
+  Sources/SSHTrustiOSCore/  # Stage (state machine), AppModel, Backend (LiveBackend), Settings, ClientDiscovery (cấu hình từ CA), Validation, CertExport
   Tests/SSHTrustiOSCoreTests/
 SSHTrustTerminal/           # Swift package: phiên SSH nhúng (SSHClientSession, HostKeyVerifier, KeyBridge), `swift test` chạy được trên macOS
   Sources/SSHTrustTerminal/
@@ -63,8 +63,7 @@ dựng CA/Keycloak qua https (hoặc truyền cấu hình cấp sẵn).
 Đăng nhập (`ASWebAuthenticationSession`) -> đăng ký thiết bị (`platform=ios`, tên mặc định `UIDevice.name`,
 `os_version="iOS x.y"`, không serial, `key_protection=secure_enclave` trên máy thật, `software` trên Simulator) -> chờ admin duyệt (poll 5 giây) -> danh sách
 `account@server` từ CA (tìm kiếm) -> chọn một dòng thì xin cert principal `<server>:<account>` -> màn chi tiết
-(KeyID, principals, thời hạn còn lại). Tab Nhật ký (`/v1/audit/me`), Cài đặt (CA URL, issuer, client id, mẫu host,
-chế độ tương thích, ghim host CA, đăng xuất, quên thiết bị). Token và khóa nằm trong Keychain của Kit; token không được log.
+(KeyID, principals, thời hạn còn lại). Tab Nhật ký (`/v1/audit/me`), Cài đặt (Địa chỉ CA, chế độ tương thích, ghim host CA, cấu hình đang dùng lấy từ CA, đăng xuất, quên thiết bị). Token và khóa nằm trong Keychain của Kit; token không được log.
 Chứng chỉ chỉ giữ trong bộ nhớ, không ghi đĩa.
 
 ## Chế độ tương thích Termius/JuiceSSH
@@ -80,26 +79,59 @@ không ghi Keychain/đĩa, hợp lệ tới khi cert hết hạn (CA giới hạ
   Books, PDF, in, danh bạ...). Đây là danh sách chặn nên không đầy đủ (extension bên thứ ba vẫn hiện), vì thế khóa riêng không đi qua nó.
 - Khi khóa thiết bị là Secure Enclave thì không xuất (nếu cho khóa tạm phần mềm đi cùng device key SE, CA sẽ coi là
   thiết bị phần cứng và nới TTL/prod).
-- known_hosts: dòng `@cert-authority <mẫu> <host CA>` chỉ xuất khi (1) mẫu host đã đặt và cụ thể (mặc định RỖNG, `*` trần bị
-  từ chối), (2) host CA parse được như đúng một khóa `ecdsa-sha2-nistp256` (một dòng, base64 chuẩn tắc, không ký tự điều
+- known_hosts: dòng `@cert-authority <mẫu> <host CA>` chỉ xuất khi (1) mẫu host do CA cấp (`host_pattern`) và cụ thể (không có thì không xuất; `*` trần bị từ chối), (2) host CA parse được như đúng một khóa `ecdsa-sha2-nistp256` (một dòng, base64 chuẩn tắc, không ký tự điều
   khiển; dòng xuất dựng lại từ khóa đã parse, bỏ comment), (3) fingerprint khớp bản ghim: TOFU lần đầu theo từng CA URL, hoặc
   `host_ca_fingerprint` cấp sẵn (khi có thì không TOFU). Khác ghim -> từ chối known_hosts + cảnh báo; Cài đặt có "Xóa ghim host CA".
   Khóa + cert vẫn xuất được khi known_hosts bị từ chối (kèm lý do trên màn hình).
 
-## Mạng, ATS và cấu hình cấp sẵn
+## Mạng, ATS và cấu hình từ CA
 
-- Release: chỉ `https` (ATS mặc định, không có exception); CA URL/Issuer mặc định TRỐNG cho tới khi cấu hình. Không còn
-  `http`. Debug (`#if DEBUG` trong `TransportPolicy`): cho `http` tới `localhost`, `127.0.0.1`, `::1` và `keycloak` (liệt kê
-  rõ vì stack dev đặt `KC_HOSTNAME=http://keycloak:8080` và OIDC so issuer tuyệt đối; host một nhãn khác KHÔNG còn được coi là
-  local). Mặc định Debug vẫn là stack dev. Info.plist: Release không có `NSAppTransportSecurity`; Debug được thêm
-  `NSAllowsLocalNetworking` bởi script postBuild trong `project.yml` (PlistBuddy trên Info.plist đã build).
-- Cấp sẵn (khi có thì ô CA/Issuer/Client ID/mẫu host chỉ đọc, ghi đè mọi chỉnh sửa, không ghi xuống UserDefaults):
-  Managed App Config `com.apple.configuration.managed` với khóa `ca_url`, `issuer`, `client_id`, `host_pattern`,
-  `host_ca_fingerprint`; hoặc build setting `SSHTRUST_CA_URL`, `SSHTRUST_ISSUER`, `SSHTRUST_CLIENT_ID`, `SSHTRUST_HOST_PATTERN`,
-  `SSHTRUST_HOST_CA_FINGERPRINT` (truyền `xcodebuild ... SSHTRUST_CA_URL=https://ca.corp`) -> khóa Info.plist `SSHTrustCAURL`...
-  Managed thắng build setting.
-- Đổi CA/Issuer thủ công: hộp xác nhận hiện host đích (và phải đăng nhập/đăng ký lại); `AppModel.apply` từ chối nếu thiếu
-  `confirmedEndpoints`. Ô cấu hình sai (http ở Release, mẫu `*`...) hiện lỗi đỏ và nút Lưu bị khóa.
+**Client chỉ có một thứ để nhập: Địa chỉ CA (`ca_url`).** Issuer Keycloak, client ID và mẫu host (`host_pattern`) KHÔNG còn là
+cài đặt của client, chúng chỉ đến từ CA qua discovery (mục dưới). Các khóa UserDefaults cũ `sshtrust.issuer`,
+`sshtrust.clientID`, `sshtrust.hostPattern` được bỏ và xóa khi khởi động. Khóa `issuer`, `client_id`, `host_pattern` trong
+Managed App Config và build setting `SSHTRUST_ISSUER`, `SSHTRUST_CLIENT_ID`, `SSHTRUST_HOST_PATTERN` bị bỏ qua (không còn đọc).
+
+- Release: chỉ `https` (ATS mặc định, không có exception); Địa chỉ CA mặc định TRỐNG cho tới khi nhập. Debug (`#if DEBUG`
+  trong `TransportPolicy`): cho `http` tới `localhost`, `127.0.0.1`, `::1`, `keycloak` (liệt kê rõ vì stack dev đặt
+  `KC_HOSTNAME=http://keycloak:8080`) và `<tên-máy>.local` đúng một nhãn. Mặc định Debug là stack dev (`http://localhost:8443`).
+  Info.plist: Release không có `NSAppTransportSecurity`; Debug được thêm `NSAllowsLocalNetworking` bởi script postBuild trong `project.yml`.
+- Cấp sẵn (khi có thì ô Địa chỉ CA chỉ đọc): Managed App Config `com.apple.configuration.managed` với khóa `ca_url` và
+  `host_ca_fingerprint`; hoặc build setting `SSHTRUST_CA_URL`, `SSHTRUST_HOST_CA_FINGERPRINT` (truyền
+  `xcodebuild ... SSHTRUST_CA_URL=https://ca.corp`) -> khóa Info.plist `SSHTrustCAURL`, `SSHTrustHostCAFingerprint`. Managed thắng build setting.
+- Một thao tác cấu hình tại một thời điểm: đăng nhập (`signIn`, giữ suốt lúc chờ trình duyệt), đổi CA/cài đặt (`apply`), quên thiết bị và khởi động
+  dùng chung khóa lỏng `configBusy` trên MainActor. Thao tác đến khi đang bận bị từ chối với thông báo "thử lại sau", không ghi đè backend/client.
+- Đổi CA thủ công: hộp xác nhận hiện host đích. `AppModel.apply` lấy cấu hình từ CA MỚI trước; nếu CA mới không trả lời được
+  (hoặc không có `/v1/client-config`) thì giữ nguyên CA cũ, không đăng xuất, không xóa thiết bị. Nếu thành công: đăng xuất phiên của CA cũ
+  (bằng backend cũ), xóa cache discovery, xóa thiết bị và yêu cầu đăng nhập/đăng ký lại.
+
+### Cấu hình từ CA (discovery, `SSHTrustiOSCore/ClientDiscovery.swift`)
+
+- Yêu cầu: `GET {ca_url}/v1/client-config?platform=ios`, công khai, không xác thực, không gửi token. Trả 200 với JSON
+  `{"issuer":"https://...","client_id":"...","host_pattern":"*.prod.evg.internal,localhost"}`. Cần CA hợp đồng 0.12.0 trở lên:
+  CA trả 404 thì app báo "CA không cung cấp /v1/client-config: cần CA mới (API ≥ 0.12.0 cho iOS)."
+- Phiên HTTP: timeout ~10 giây; body tối đa 64 KB (đọc dần, cắt khi vượt); không theo redirect sang máy khác; không hạ https -> http;
+  tối đa 3 lần chuyển hướng cùng máy. `ca_url` phải https (http chỉ trong Debug theo chính sách trên).
+- Kiểm tra từng trường, cả khi đọc lại cache: `issuer` là URL https (hoặc http theo chính sách Debug), không có userinfo, query,
+  fragment, khoảng trắng hay ký tự điều khiển; `client_id` khớp `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; `host_pattern` (nếu có) chỉ kiểm CÚ PHÁP, đúng parity với Go
+  `ValidateHostPattern`: ASCII in được, không khoảng trắng/ký tự điều khiển, tối đa 1024 byte. Discovery KHÔNG kiểm "đủ cụ thể": CA có
+  nhiều host_allow thì chuỗi gộp có thể dài (kể cả > 253) hoặc chỉ gồm ký tự đại diện (`*`), và discovery vẫn thành công. `host_pattern`
+  vắng hoặc rỗng nghĩa là CA không cấp mẫu host. Giới hạn 253 là của MỘT hostname (áp từng mục, không áp cả chuỗi).
+- Phần "đủ cụ thể" (`HostPatternMatcher.isAcceptable`, cùng quy tắc với `HostPattern` của Core) áp ở nơi KẾT NỐI
+  (`prepareTerminal`, trước khi xin chứng chỉ), ở `HostKeyVerifier` và ở `KnownHostsDecision` (ghi known_hosts). Mẫu `*` hay chỉ ký tự đại diện
+  bị từ chối với thông điệp rõ (không rơi về `*`); mẫu rỗng báo "CA không cấp mẫu host".
+- Cache: UserDefaults khóa `sshtrust.clientDiscovery` (không lưu Keychain), gắn `ca_url`. Còn hạn 12 giờ thì dùng luôn (trừ khi đăng nhập/đổi CA).
+  Cache cũ chỉ dùng khi CA không trả lời được (lỗi mạng hoặc HTTP 5xx), tối đa 7 ngày; khi đăng nhập chỉ dùng nếu là lỗi mạng.
+  404, payload bị từ chối, redirect bị từ chối: không bao giờ dùng cache. Cache hỏng hoặc khác `ca_url` coi như không có. Luật này giống CLI (`internal/agent/discovery.go`).
+- Khởi động: dùng cache còn hạn hoặc hỏi CA. **Đăng nhập (`signIn`) luôn hỏi lại CA** (`force`). Nếu issuer đổi, app báo và token cũ không dùng được.
+- CA không cấp `host_pattern`: app KHÔNG kết nối terminal (từ chối trước khi xin chứng chỉ, thông điệp tiếng Việt), không rơi về `*`;
+  known_hosts không được xuất. Nút "Kết nối" bị khóa trong trường hợp này.
+
+### Token gắn với issuer và client_id (M1, `BoundTokenStore` trong SSHTrustKit)
+
+- Token trong Keychain được lưu cùng `issuer` và `client_id` đã cấp nó. Đọc với cặp hiện hành khác bản đã lưu (CA đổi issuer hoặc client):
+  token bị XÓA cục bộ và trả nil. Refresh, revoke và `id_token_hint` KHÔNG bao giờ gửi tới issuer khác; người dùng đăng nhập lại.
+- Token của bản cũ (không có binding) cũng bị bỏ ở lần đọc đầu tiên: cần đăng nhập lại một lần sau khi cập nhật bản này.
+- Lớp này nằm trong `SSHTrustKit` (thêm mới, không sửa `OIDCClient`/`TokenSet`) nên macOS không đổi hành vi; chỉ iOS dùng `BoundTokenStore`.
 
 ## Khóa: Secure Enclave hay phần mềm
 
@@ -121,7 +153,7 @@ thì thiết bị bị từ chối (xem phần Go trong báo cáo, mặc định
 
 ## Terminal nhúng (SSH ngay trong app)
 
-Màn chi tiết chứng chỉ có nút "Kết nối" (nút bị khóa nếu chưa đặt "Mẫu host CA" cụ thể trong Cài đặt): mở màn terminal toàn
+Màn chi tiết chứng chỉ có nút "Kết nối" (nút bị khóa nếu CA không cấp mẫu host): mở màn terminal toàn
 màn hình (`TerminalScreen`, SwiftTerm), xin/dùng lại chứng chỉ principal `<server>:<account>` như luồng cũ, rồi mở phiên SSH
 tới `hostname:port` với user SSH = account. Xác thực DUY NHẤT bằng `publickey` với chứng chỉ người dùng, ký trực tiếp bằng khóa
 của thiết bị (Secure Enclave: Face ID/Touch ID mỗi lần ký; khóa phần mềm trên Simulator chạy cùng đường mã). Không password,
@@ -207,7 +239,7 @@ Dùng Apple ID thường (Personal Team), không cần trả phí:
    và các capability trả phí khác.
 4. Vẫn dùng được: URL scheme `sshtrust://` (khai trong Info.plist, không cần entitlement), `ASWebAuthenticationSession`,
    Keychain của app, và Secure Enclave qua CryptoKit (không cần entitlement).
-5. Mạng: iPhone phải tới được CA và Keycloak. Đặt Địa chỉ CA/Issuer về IP/hostname của máy dev trong tab Cài đặt (xem mục Dựng);
+5. Mạng: iPhone phải tới được CA và Keycloak. Đặt Địa chỉ CA về IP/hostname của máy dev trong tab Cài đặt (xem mục Dựng); issuer và client ID lấy từ CA, không cần nhập;
    (Release chỉ https; Debug chỉ http tới localhost/keycloak.)
 
 Checklist kiểm tra Secure Enclave thật (làm thủ công, chưa ai chạy trong repo này):
@@ -225,7 +257,7 @@ Checklist kiểm tra Secure Enclave thật (làm thủ công, chưa ai chạy tr
 
 Checklist terminal nhúng trên iPhone thật (làm thủ công, chưa ai chạy trong repo này; cần một máy chủ có `HostCertificate` do host CA của SSHTrust ký và `TrustedUserCAKeys` = user CA):
 
-- [ ] Cài đặt > Mẫu host CA đặt đúng (ví dụ `*.corp.example`); chi tiết cert > "Kết nối": hộp Face ID/Touch ID hiện khi ký đăng nhập SSH (và lần nữa nếu vừa xin chứng chỉ mới).
+- [ ] CA cấp `host_pattern` đúng (Cài đặt > Trạng thái > "Mẫu host (từ CA)"); chi tiết cert > "Kết nối": hộp Face ID/Touch ID hiện khi ký đăng nhập SSH (và lần nữa nếu vừa xin chứng chỉ mới).
 - [ ] Vào được shell; `echo $TERM` ra `xterm-256color`; gõ lệnh, màu/vim/htop hiển thị đúng; thanh phụ phím Esc/Ctrl/Tab/mũi tên hoạt động (Ctrl+C trên thanh phụ và nút Ctrl-C ở trên).
 - [ ] Xoay máy / mở-đóng bàn phím: `stty size` đổi đúng (resize).
 - [ ] Hủy hộp Face ID: thấy "Bạn đã hủy xác thực sinh trắc học...", không treo, "Kết nối lại" chạy được.
@@ -252,6 +284,21 @@ Checklist máy chủ ngoài, phím tắt, lịch sử (làm thủ công, chưa a
 
 ## Đã kiểm chứng / chưa
 
+Lượt "cấu hình từ CA" (chỉ `ca_url` ở client; token gắn issuer/client_id; xem các mục trên):
+
+- Đã chạy (macOS, máy dev): `swift test` `SSHTrustKit` 90 test xanh (gồm 6 test `BoundTokenStore`: token gắn đúng cặp, cặp khác thì xóa,
+  token bản cũ bị bỏ, refresh giữ binding). `swift test` `SSHTrustiOSCore` 112 test xanh (gồm 25 test discovery với URLProtocol giả, không gọi mạng:
+  payload hợp lệ và 14 payload xấu, 404, redirect sang máy khác / hạ https / cùng máy, http không loopback, cache còn hạn / cũ / quá 7 ngày /
+  force / lỗi mạng, cache hỏng và khác `ca_url`, issuer đổi, đăng nhập luôn hỏi CA; CA không cấp `host_pattern` thì từ chối trước khi xin chứng chỉ;
+  đổi CA lỗi thì giữ nguyên). `swift test` `SSHTrustTerminal` 66 test xanh (gồm test với sshd thật của macOS).
+- Đã build: `xcodebuild` target SSHTrust cấu hình Debug và Release, `generic/platform=iOS Simulator`, `BUILD SUCCEEDED`. Info.plist đã build đúng:
+  Release không có ATS; Debug có `NSAllowsLocalNetworking`; chỉ còn `SSHTrustCAURL` và `SSHTrustHostCAFingerprint` (không còn Issuer/ClientID/HostPattern).
+- CHƯA chạy: app trên simulator (máy này không có runtime iOS Simulator, nên không cài/khởi chạy được app) và trên iPhone; chưa thử với CA
+  hợp đồng 0.12.0 thật (`/v1/client-config` mới chỉ có trong test giả); chưa đăng nhập Keycloak thật; chưa kiểm Managed App Config trên máy thật;
+  chưa thử hộp xác nhận đổi CA và luồng "CA đổi issuer" trên giao diện.
+
+
+
 - Đã chạy: `swift test` trong `SSHTrustKit` và `SSHTrustiOSCore` (macOS; Debug và `-c release`), `xcodebuild ... build` cho
   `generic/platform=iOS Simulator` ở cả Debug và Release; kiểm tra Info.plist đã build (Debug có ATS local, Release không có).
 - Terminal nhúng, đã chạy: `swift test` trong `SSHTrustTerminal` gồm test tích hợp với **sshd thật của macOS** (OpenSSH, 127.0.0.1, cổng cao, CA/khóa sinh tạm bằng
@@ -274,4 +321,5 @@ Checklist máy chủ ngoài, phím tắt, lịch sử (làm thủ công, chưa a
 - Terminal nhúng chưa chạy trên thiết bị (xem checklist); NIOSSH phải vendor kèm bản vá host certificate, nên đề xuất upstream cấu hình host key algorithm cho client để bỏ bản vá.
   Chỉ P-256; chưa có port forwarding/SFTP, nhiều phiên song song, keepalive, hay xuất bản ghi phiên.
 - Chưa nhận callback qua `onOpenURL` ngoài ASWebAuthenticationSession; chưa có UI iPad riêng.
+- Breaking với bản trước: token cũ bị bỏ (đăng nhập lại một lần); Managed App Config/build setting `issuer`, `client_id`, `host_pattern` không còn tác dụng; CA phải là bản 0.12.0 trở lên cho iOS.
 - Không có cache danh sách server trên đĩa (mở app là tải lại).

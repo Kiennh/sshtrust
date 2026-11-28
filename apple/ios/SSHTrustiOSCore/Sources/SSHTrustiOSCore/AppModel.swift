@@ -12,6 +12,9 @@ public struct ConnectError: Error, LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+/// Lấy cấu hình CA (có cache). Tham số thứ hai `force`: bỏ cache còn hạn (đăng nhập, đổi CA).
+public typealias ClientResolver = @Sendable (_ caURL: String, _ force: Bool) async throws -> DiscoveryResult
+
 /// View-model của toàn app. Không phụ thuộc SwiftUI/UIKit nên test được.
 @MainActor
 public final class AppModel: ObservableObject {
@@ -27,19 +30,43 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var busy: String?
     /// Chứng chỉ đã cấp trong phiên này, khóa `server:account`. Chỉ ở bộ nhớ.
     @Published public private(set) var held: [String: HeldCert] = [:]
+    /// Cấu hình CA đang dùng (issuer, client_id, mẫu host). nil khi chưa lấy được từ CA.
+    @Published public private(set) var client: ClientDiscovery?
 
     public let profile: DeviceProfile
-    private let makeBackend: (AppSettings) throws -> Backend
+    private let makeBackend: (AppSettings, ClientDiscovery) throws -> Backend
+    private let resolveClient: ClientResolver
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private let pinStore: HostCAPinStore
     private var backend: Backend?
     private var loop: Task<Void, Never>?
+    /// Khóa lỏng trên MainActor: chỉ MỘT thao tác đổi cấu hình (start, đăng nhập, apply CA/cài đặt, quên thiết bị) chạy
+    /// tại một thời điểm. Không có khóa này, `apply` (đổi CA) chạy xen giữa `signIn` (đang chờ CA/trình duyệt) có thể bị
+    /// `signIn` ghi đè backend/client của CA cũ sau khi đã đổi settings sang CA mới.
+    private var configBusy = false
 
-    public init(profile: DeviceProfile, makeBackend: @escaping (AppSettings) throws -> Backend,
+    private func withConfigLock<T>(_ body: () async throws -> T) async throws -> T {
+        guard !configBusy else {
+            throw AppSettings.Invalid(message: "Đang đăng nhập hoặc đổi cấu hình CA; thử lại sau khi xong.")
+        }
+        configBusy = true
+        defer { configBusy = false }
+        return try await body()
+    }
+
+    /// `resolveClient` mặc định là discovery thật (mạng + cache trong `defaults`). Test truyền bản giả.
+    public init(profile: DeviceProfile, makeBackend: @escaping (AppSettings, ClientDiscovery) throws -> Backend,
+                resolveClient: ClientResolver? = nil,
                 defaults: UserDefaults = .standard, managed: ManagedConfig? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.profile = profile; self.makeBackend = makeBackend; self.defaults = defaults; self.now = now
         self.pinStore = HostCAPinStore(defaults: defaults)
+        if let resolveClient {
+            self.resolveClient = resolveClient
+        } else {
+            let live = ClientDiscoverer(defaults: defaults, now: now)
+            self.resolveClient = { try await live.resolve(caURL: $0, force: $1) }
+        }
         self.settings = AppSettings.load(defaults, managed: managed)
     }
 
@@ -48,7 +75,7 @@ public final class AppModel: ObservableObject {
     // MARK: Khởi động
 
     public func start(runLoop: Bool = true) async {
-        do { backend = try makeBackend(settings) } catch { backend = nil; fail(error); return }
+        do { try await withConfigLock { try await install(settings, force: false, known: nil) } } catch { backend = nil; client = nil; fail(error); return }
         await refreshStatus()
         if stage.isReady { await refreshServers() }
         if runLoop { startLoop() }
@@ -95,16 +122,24 @@ public final class AppModel: ObservableObject {
     // MARK: Onboarding
 
     public func signIn() async {
-        guard let b = backend else { return fail(ConnectError(message: "Cấu hình chưa hợp lệ, mở Cài đặt để sửa.")) }
-        busy = "Đang đăng nhập qua trình duyệt…"
-        defer { busy = nil }
+        // Đăng nhập: lấy lại cấu hình từ CA (issuer/client_id có thể đã đổi). Token của cấu hình cũ bị bỏ ở `hasSession`/`login`.
+        // Giữ khóa cấu hình suốt lúc đăng nhập: `apply` đến giữa chừng phải chờ/bị từ chối, không đổi backend bên dưới.
         do {
-            try await b.login()
-            banner = nil
-            await refreshStatus()
-            if stage.isReady { await refreshServers() }
-        } catch let e as OIDCError where e == .cancelled {
-            info("Đã hủy đăng nhập.")
+            try await withConfigLock {
+                busy = "Đang lấy cấu hình từ CA…"
+                defer { busy = nil }
+                try await install(settings, force: true, known: nil)
+                guard let b = backend else { return }
+                busy = "Đang đăng nhập qua trình duyệt…"
+                do {
+                    try await b.login()
+                    banner = nil
+                    await refreshStatus()
+                    if stage.isReady { await refreshServers() }
+                } catch let e as OIDCError where e == .cancelled {
+                    info("Đã hủy đăng nhập.")
+                } catch { fail(error) }
+            }
         } catch { fail(error) }
     }
 
@@ -173,6 +208,11 @@ public final class AppModel: ObservableObject {
         held[Validation.principal(server: server, account: account)]
     }
 
+    /// Mẫu host do CA cấp ("" = CA không cung cấp).
+    public var hostPattern: String { client?.hostPattern ?? "" }
+    /// Terminal nhúng chỉ mở khi CA cấp mẫu host: không có mẫu thì không xác minh được host key (không rơi về `*`).
+    public var canConnectTerminal: Bool { !hostPattern.isEmpty }
+
     /// Xin chứng chỉ đúng principal `<server>:<account>` (dùng lại nếu còn >= 3 phút cho đúng khóa).
     @discardableResult
     public func requestCert(server: MyServer, account: String) async -> HeldCert? {
@@ -238,7 +278,7 @@ public final class AppModel: ObservableObject {
             guard x.issued.cert.covers(key: x.publicKey, principal: principal, now: now(), minLeft: 1) else {
                 throw ConnectError(message: "Chứng chỉ CA trả về không khớp khóa tạm hoặc đã hết hạn; không xuất.")
             }
-            let kh = KnownHostsDecision.evaluate(hostCA: x.issued.hostCA, pattern: settings.hostPattern, caURL: settings.caURL,
+            let kh = KnownHostsDecision.evaluate(hostCA: x.issued.hostCA, pattern: hostPattern, caURL: settings.caURL,
                                                  managedFingerprint: settings.managed.hostCAFingerprint, pins: pinStore)
             switch kh {
             case .refuse(let m): fail(ConnectError(message: m))
@@ -260,12 +300,16 @@ public final class AppModel: ObservableObject {
     }
 
     /// Chuẩn bị mở terminal nhúng: xin (hoặc dùng lại) chứng chỉ đúng principal `<server>:<account>`, quyết định có tin
-    /// host CA không (ghim TOFU/cấp sẵn, mẫu host cụ thể), và lấy khóa thiết bị để ký trực tiếp. nil nếu thất bại
+    /// host CA không (ghim TOFU/cấp sẵn, mẫu host do CA cấp), và lấy khóa thiết bị để ký trực tiếp. nil nếu thất bại
     /// (lý do nằm ở `banner`). Hết hạn chứng chỉ thì phải gọi lại để xin chứng chỉ mới; phiên đang mở không tái xác thực.
     public func prepareTerminal(server: MyServer, account: String) async -> TerminalTarget? {
         guard let b = backend else { return nil }
+        // Kiểm tra mẫu host TRƯỚC khi xin chứng chỉ: không có mẫu thì không kết nối, không cần cấp chứng chỉ vô ích.
+        guard canConnectTerminal else { fail(ConnectError(message: TerminalText.needsHostPattern)); return nil }
+        // Mẫu quá rộng (vd `*`, chỉ ký tự đại diện) bị từ chối tại đây, trước khi xin chứng chỉ; không rơi về `*`.
+        guard HostPattern.isAcceptable(hostPattern) else { fail(ConnectError(message: HostPattern.rejectionMessage)); return nil }
         guard let h = await requestCert(server: server, account: account) else { return nil }
-        switch TerminalHostTrust.evaluate(hostCA: h.hostCA, pattern: settings.hostPattern, caURL: settings.caURL,
+        switch TerminalHostTrust.evaluate(hostCA: h.hostCA, pattern: hostPattern, caURL: settings.caURL,
                                           managedFingerprint: settings.managed.hostCAFingerprint, pins: pinStore) {
         case .failure(let e):
             fail(e)
@@ -281,7 +325,7 @@ public final class AppModel: ObservableObject {
                 if let note { info(note) } else { banner = nil }
                 return TerminalTarget(serverName: server.name, host: server.hostname, port: server.port, account: h.account,
                                       principal: h.principal, certificateLine: h.authorizedKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      signingKey: key, hostCA: trusted.key, hostPattern: settings.hostPattern, firstUseNote: note)
+                                      signingKey: key, hostCA: trusted.key, hostPattern: hostPattern, firstUseNote: note)
             } catch { fail(error); return nil }
         }
     }
@@ -323,46 +367,86 @@ public final class AppModel: ObservableObject {
     }
 
     public func forgetDevice() async {
-        await signOut()
-        do { try backend?.deleteKeys() } catch { fail(error); return }
-        settings.deviceID = ""; settings.deviceName = ""; settings.keyProtection = ""
-        settings.save(defaults)
-        backend = try? makeBackend(settings) // chọn lại loại khóa theo cài đặt hiện tại
-        info("Đã xóa khóa và thông tin thiết bị trên máy này.")
+        do {
+            try await withConfigLock {
+                await signOut()
+                try backend?.deleteKeys()
+                settings.deviceID = ""; settings.deviceName = ""; settings.keyProtection = ""
+                settings.save(defaults)
+                // chọn lại loại khóa theo cài đặt hiện tại
+                backend = client.flatMap { try? makeBackend(settings, $0) }
+                info("Đã xóa khóa và thông tin thiết bị trên máy này.")
+            }
+        } catch { fail(error) }
     }
 
     // MARK: Cài đặt
 
-    /// Lưu cấu hình đã kiểm tra. Đổi CA/Keycloak thì phải đăng nhập lại vì token thuộc môi trường cũ.
-    /// true khi lưu `new` sẽ đổi CA/Issuer (UI phải hiện hộp xác nhận host đích trước).
+    /// Lưu cấu hình đã kiểm tra. Đổi CA thì phải đăng nhập lại vì token thuộc môi trường cũ.
+    /// true khi lưu `new` sẽ đổi CA (UI phải hiện hộp xác nhận host đích trước).
     public func needsEndpointConfirmation(_ new: AppSettings) -> Bool {
         var n = new; n.applyManaged(settings.managed)
         return !n.sameEndpoints(as: settings)
     }
 
-    /// Đổi CA/Issuer thủ công (không phải giá trị cấp sẵn) phải kèm `confirmedEndpoints: true`, nghĩa là UI đã hiện
+    /// Đổi CA thủ công (không phải giá trị cấp sẵn) phải kèm `confirmedEndpoints: true`, nghĩa là UI đã hiện
     /// host đích và người dùng đồng ý. Trường cấp sẵn luôn bị ghi đè về giá trị cấp sẵn, bất kể `new` chứa gì.
+    /// Đổi CA: lấy cấu hình từ CA mới TRƯỚC khi thay đổi gì; CA mới không trả lời được thì giữ nguyên cài đặt cũ.
     public func apply(settings new0: AppSettings, confirmedEndpoints: Bool = false) async throws {
+        try await withConfigLock { try await applyLocked(new0, confirmedEndpoints: confirmedEndpoints) }
+    }
+
+    private func applyLocked(_ new0: AppSettings, confirmedEndpoints: Bool) async throws {
         var new = new0
         new.applyManaged(settings.managed)
         try new.validate()
-        if !new.sameEndpoints(as: settings) && !confirmedEndpoints {
-            let h = new.endpointHosts
-            throw AppSettings.Invalid(message: "Đổi CA/Issuer cần xác nhận: CA = \(h.ca), Issuer = \(h.issuer).")
+        let changedCA = !new.sameEndpoints(as: settings)
+        if changedCA && !confirmedEndpoints {
+            throw AppSettings.Invalid(message: "Đổi CA cần xác nhận: CA = \(new.caHost).")
         }
-        let changedEnv = new.caURL != settings.caURL || new.issuer != settings.issuer || new.clientID != settings.clientID
         var s = new
-        if changedEnv { s.deviceID = ""; s.deviceName = ""; s.keyProtection = "" }
-        let newBackend = try makeBackend(s)
-        if s.compatMode && newBackend.keyProtection == .secureEnclave {
-            throw AppSettings.Invalid(message: KeyStatus.make(settings: s, protection: newBackend.keyProtection).compatExplanation(compatOn: true))
+        if changedCA { s.deviceID = ""; s.deviceName = ""; s.keyProtection = "" }
+        let known = changedCA ? nil : client
+        let built = try await buildBackend(s, force: true, known: known)
+        if s.compatMode && built.backend.keyProtection == .secureEnclave {
+            throw AppSettings.Invalid(message: KeyStatus.make(settings: s, protection: built.backend.keyProtection).compatExplanation(compatOn: true))
         }
-        if changedEnv { await signOut() }
+        if changedCA {
+            await signOut()   // đăng xuất phiên của CA cũ bằng backend cũ trước khi đổi
+            ClientDiscoverer.forgetCache(defaults: defaults)
+        }
         if !s.compatMode { held = [:] }
         settings = s
         settings.save(defaults)
-        backend = newBackend
+        client = built.client
+        backend = built.backend
+        if let n = built.notice { info(n) }
         await refreshStatus()
+    }
+
+    // MARK: Cấu hình từ CA
+
+    /// Lấy cấu hình từ CA rồi dựng backend (chưa đổi trạng thái). `known` dùng thay cho việc hỏi CA.
+    private func buildBackend(_ s: AppSettings, force: Bool, known: ClientDiscovery?) async throws
+        -> (client: ClientDiscovery, backend: Backend, notice: String?) {
+        try s.validate()
+        let cfg: ClientDiscovery
+        let notice: String?
+        if let known {
+            cfg = known; notice = nil
+        } else {
+            let r = try await resolveClient(s.caURL.trimmingCharacters(in: .whitespacesAndNewlines), force)
+            cfg = r.config; notice = r.notice
+        }
+        return (cfg, try makeBackend(s, cfg), notice)
+    }
+
+    /// Cài cấu hình CA đang dùng (khởi động, đăng nhập). Lỗi: giữ backend = nil và ném lỗi cho người gọi.
+    private func install(_ s: AppSettings, force: Bool, known: ClientDiscovery?) async throws {
+        let built = try await buildBackend(s, force: force, known: known)
+        client = built.client
+        backend = built.backend
+        if let n = built.notice { info(n) }
     }
 
     // MARK: Lỗi
