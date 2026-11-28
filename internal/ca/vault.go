@@ -248,16 +248,28 @@ func (v *VaultIssuer) client() *http.Client {
 	return &c
 }
 
-// redirectErr turns a 3xx answer into an error naming only the target's
-// scheme, host and path (no userinfo, query or fragment).
+// maxRedirectPath bounds the Location path echoed in errors.
+const maxRedirectPath = 128
+
+// redirectErr turns a 3xx answer into an error. A real redirect names only
+// the target's scheme, host and path (no userinfo, query or fragment; a long
+// path is cut). A 3xx that is no redirect (304, or no valid Location) is
+// reported as an unexpected status instead of a bogus "redirect to ...".
 func redirectErr(req *http.Request, resp *http.Response) error {
 	if resp.StatusCode < 300 || resp.StatusCode > 399 {
 		return nil
 	}
-	target := "(không có Location)"
-	if loc, err := req.URL.Parse(resp.Header.Get("Location")); err == nil && resp.Header.Get("Location") != "" {
-		target = (&url.URL{Scheme: loc.Scheme, Host: loc.Host, Path: loc.Path}).String()
+	rawLoc := resp.Header.Get("Location")
+	loc, err := req.URL.Parse(rawLoc)
+	if resp.StatusCode == http.StatusNotModified || rawLoc == "" || err != nil || loc.Host == "" {
+		return fmt.Errorf("vault trả HTTP 3xx bất thường (%d) cho %s; CA không theo redirect, "+
+			"kiểm tra địa chỉ Vault (signer.vault.addr trong ca.yaml, api_addr của Vault)", resp.StatusCode, req.URL.Path)
 	}
+	path := loc.Path
+	if len(path) > maxRedirectPath {
+		path = path[:maxRedirectPath] + "..."
+	}
+	target := (&url.URL{Scheme: loc.Scheme, Host: loc.Host, Path: path}).String()
 	return fmt.Errorf("vault trả redirect (HTTP %d) tới %s cho %s; CA không theo redirect, "+
 		"kiểm tra địa chỉ Vault (signer.vault.addr trong ca.yaml, api_addr của Vault)", resp.StatusCode, target, req.URL.Path)
 }

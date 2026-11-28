@@ -85,3 +85,62 @@ func TestVaultClientKeepsCallerSettings(t *testing.T) {
 		t.Fatal("default client must have a timeout")
 	}
 }
+
+// Review W2: a 3xx that is no redirect is not described as one, and a long
+// Location path is cut.
+func TestRedirectErrDescriptions(t *testing.T) {
+	long := "/" + strings.Repeat("a", 300)
+	cases := []struct {
+		name     string
+		status   int
+		location string
+		want     []string
+		notWant  []string
+	}{
+		{"304 without Location", http.StatusNotModified, "", []string{"HTTP 3xx bất thường (304)"}, []string{"redirect (HTTP", "tới"}},
+		{"304 with Location", http.StatusNotModified, "https://evil.example/x?token=" + testVaultToken,
+			[]string{"HTTP 3xx bất thường (304)"}, []string{"evil.example", "tới", "token="}},
+		{"302 without Location", http.StatusFound, "", []string{"HTTP 3xx bất thường (302)"}, []string{"redirect (HTTP", "tới"}},
+		{"302 unparsable Location", http.StatusFound, "http://[::1", []string{"HTTP 3xx bất thường (302)"}, []string{"redirect (HTTP", "tới"}},
+		{"302 normal", http.StatusFound, "https://vault2.example:8200/v1/x?token=" + testVaultToken + "#f",
+			[]string{"redirect (HTTP 302) tới https://vault2.example:8200/v1/x "}, []string{"token=", "#f", "bất thường"}},
+		{"302 userinfo", http.StatusFound, "https://user:pass@vault2.example/v1/x",
+			[]string{"tới https://vault2.example/v1/x "}, []string{"user", "pass"}},
+		{"302 long path", http.StatusFound, "https://vault2.example" + long + "?q=1",
+			[]string{"tới https://vault2.example" + long[:maxRedirectPath] + "... "}, []string{long[:maxRedirectPath+1], "q=1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "https://vault.example:8200/v1/auth/token/lookup-self", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp := &http.Response{StatusCode: tc.status, Header: http.Header{}}
+			if tc.location != "" {
+				resp.Header.Set("Location", tc.location)
+			}
+			got := redirectErr(req, resp)
+			if got == nil {
+				t.Fatal("want error")
+			}
+			msg := got.Error()
+			assertNoToken(t, msg)
+			for _, w := range tc.want {
+				if !strings.Contains(msg, w) {
+					t.Fatalf("error %q lacks %q", msg, w)
+				}
+			}
+			for _, w := range tc.notWant {
+				if strings.Contains(msg, w) {
+					t.Fatalf("error %q must not contain %q", msg, w)
+				}
+			}
+			if !strings.Contains(msg, "/v1/auth/token/lookup-self") || !strings.Contains(msg, "ca.yaml") {
+				t.Fatalf("error %q lacks request path or hint", msg)
+			}
+		})
+	}
+	if redirectErr(nil, &http.Response{StatusCode: 200}) != nil || redirectErr(nil, &http.Response{StatusCode: 400}) != nil {
+		t.Fatal("non-3xx must not be an error")
+	}
+}
