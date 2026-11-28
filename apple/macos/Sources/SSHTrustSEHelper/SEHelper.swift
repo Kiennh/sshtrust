@@ -6,6 +6,7 @@ import SSHTrustKit
 ///
 ///     sshtrust-se available                              exit 0 nếu có Secure Enclave, ngược lại 1
 ///     sshtrust-se pubkey --dir D --role device|user      in một dòng authorized_keys, tạo khóa nếu chưa có
+///                                                        (hai role dùng CÙNG một khóa `device_se`: in cùng public key)
 ///     sshtrust-se sign   --dir D --role device|user      stdin = thông điệp thô (<= 1 MiB, không rỗng);
 ///                                                        stdout = base64(r||s, 64 byte) + "\n"
 ///                                                        (chỉ ký thông điệp thuộc miền của role, xem `Domain`)
@@ -18,8 +19,10 @@ public enum SEHelper {
     public static let maxInput = 1 << 20
 
     /// Miền thông điệp được ký theo role, để một tiến trình lạ không dùng helper làm "máy ký tùy ý".
+    /// Hai role dùng cùng một khóa (`device_se`, vì CA chỉ ưu đãi phần cứng cho chứng chỉ trên chính khóa thiết bị),
+    /// nên miền thông điệp là thứ duy nhất phân biệt chúng và hai miền không giao nhau:
     /// - device: chỉ `EnrollMessage` / `SignMessage` (tiền tố của `internal/api/types.go`).
-    /// - user: chỉ yêu cầu userauth `publickey` cho một chứng chỉ ecdsa-sha2-nistp256 của đúng khóa người dùng
+    /// - user: chỉ yêu cầu userauth `publickey` cho một chứng chỉ ecdsa-sha2-nistp256 của chính khóa này
     ///   (cùng hàm kiểm `UserAuthRequest` với ssh-agent của app).
     /// Ngoài miền thì từ chối trước khi chạm vào Secure Enclave.
     public enum Domain: Equatable {
@@ -157,7 +160,7 @@ public enum SEHelper {
             guard let d = Domain.classify(signMessage, role: cmd.role!) else {
                 return .fail(ExitCode.other, cmd.role == .device
                     ? "Thông điệp không phải EnrollMessage/SignMessage của SSHTrust nên khóa thiết bị từ chối ký."
-                    : "Thông điệp không phải yêu cầu xác thực SSH cho chứng chỉ ecdsa-sha2-nistp256 nên khóa người dùng từ chối ký.")
+                    : "Thông điệp không phải yêu cầu xác thực SSH cho chứng chỉ ecdsa-sha2-nistp256 nên khóa từ chối ký (role user).")
             }
             domain = d
             if cmd.role == .device { reasons.device = d.reason } else { reasons.user = d.reason }
@@ -175,7 +178,7 @@ public enum SEHelper {
             case .sign:
                 let key = cmd.role == .device ? try store.deviceKey() : try store.userKey()
                 if case .userAuth(let point)? = domain, point != key.publicKey.x963 {
-                    return .fail(ExitCode.other, "Chứng chỉ trong yêu cầu không thuộc khóa người dùng của thiết bị này nên không ký.")
+                    return .fail(ExitCode.other, "Chứng chỉ trong yêu cầu không thuộc khóa của thiết bị này nên không ký.")
                 }
                 let rs = try await key.sign(signMessage)
                 guard rs.count == 64 else { return .fail(ExitCode.other, "Chữ ký có độ dài bất thường.") }

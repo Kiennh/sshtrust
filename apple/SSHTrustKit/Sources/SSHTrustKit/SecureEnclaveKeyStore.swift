@@ -185,7 +185,12 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
     }
 
     public func deviceKey() throws -> any SigningKey { try loadOrCreate("device_se", reason: reasons.device) }
-    public func userKey() throws -> any UserSigningKey { try loadOrCreate("id_se", reason: reasons.user) }
+    /// Khóa SSH được chứng nhận CHÍNH LÀ khóa thiết bị (`device_se`): CA chỉ ưu đãi phần cứng cho chứng chỉ trên
+    /// đúng khóa thiết bị (`policy.HardwareBackedKey`, docs/keys.md mục 2.1 và 3). Không còn khóa `id_se` riêng;
+    /// blob `id_se` của bản cũ chỉ bị xóa ở `deleteAll()`. Khác `deviceKey()` ở lời giải thích hộp xác thực
+    /// (`reasons.user`, dùng khi ssh đăng nhập). Xuất PEM luôn nil. Khóa này ký hai miền thông điệp khác hẳn nhau
+    /// (PoP và userauth); bên gọi ký (helper, agent) chịu trách nhiệm chỉ ký đúng miền.
+    public func userKey() throws -> any UserSigningKey { try loadOrCreate("device_se", reason: reasons.user) }
 
     /// Chưa có chứng thực phần cứng: App Attest/DeviceCheck cần tài khoản Apple Developer trả phí
     /// (capability), không dùng được với Personal Team. Trả nil nên CA ghi `attested=false`; xem
@@ -195,7 +200,7 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
     public func deleteAll() throws {
         lock.lock(); defer { lock.unlock() }
         try storage.delete(service: service, account: "device_se")
-        try storage.delete(service: service, account: "id_se")
+        try storage.delete(service: service, account: "id_se") // khóa người dùng riêng của bản cũ, nếu còn
     }
 
     private func loadOrCreate(_ account: String, reason: String?) throws -> SecureEnclaveSigningKey {

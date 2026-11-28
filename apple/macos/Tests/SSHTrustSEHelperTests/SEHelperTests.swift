@@ -28,7 +28,8 @@ final class FakeKeyStore: KeyStore, @unchecked Sendable {
     var keyCalls = 0
     var protection: KeyProtection { .secureEnclave }
     let dev = SoftwareSigningKey(privateKey: P256.Signing.PrivateKey())
-    let usr = SoftwareSigningKey(privateKey: P256.Signing.PrivateKey())
+    /// Khóa SSH = khóa thiết bị (một blob `device_se`), như `SecureEnclaveKeyStore.userKey()`.
+    var usr: SoftwareSigningKey { dev }
     var error: Error?
     var deleted = false
     func deviceKey() throws -> any SigningKey { keyCalls += 1; if let e = error { throw e }; return dev }
@@ -65,7 +66,7 @@ final class SEHelperTests: XCTestCase {
         XCTAssertTrue(s.hasPrefix("ecdsa-sha2-nistp256 AAAA"))
         let d = await run(["pubkey", "--dir", "/tmp/k", "--role", "device"], store: st)
         XCTAssertEqual(String(data: d.stdout, encoding: .utf8), st.dev.publicKey.authorizedKey)
-        XCTAssertNotEqual(d.stdout, r.stdout)
+        XCTAssertEqual(d.stdout, r.stdout, "hai role in cùng một khóa")
     }
 
     func testSignOutputVerifiesAgainstRawMessageSHA256() async throws {
@@ -79,7 +80,6 @@ final class SEHelperTests: XCTestCase {
         XCTAssertEqual(raw.count, 64)
         let sig = try P256.Signing.ECDSASignature(rawRepresentation: raw)
         XCTAssertTrue(st.dev.publicKey.cryptoKitKey.isValidSignature(sig, for: msg))     // ký SHA-256 của đúng từng byte
-        XCTAssertFalse(st.usr.publicKey.cryptoKitKey.isValidSignature(sig, for: msg))    // đúng vai trò
         // Qua PoP wire: Go VerifyProof nhận cùng định dạng.
         XCTAssertTrue(PoP.verify(publicKey: st.dev.publicKey, message: msg, proof: try PoP.proof(rawRS: raw)))
     }

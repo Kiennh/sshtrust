@@ -117,7 +117,8 @@ final class SecureEnclaveTests: XCTestCase {
         let ks = try seStore(st)
         let dev = try skipOnEnvError { try ks.deviceKey() }
         let user = try skipOnEnvError { try ks.userKey() }
-        XCTAssertNotEqual(dev.publicKey, user.publicKey)
+        XCTAssertEqual(dev.publicKey, user.publicKey, "khóa SSH = khóa thiết bị (HardwareBackedKey)")
+        XCTAssertNil(try st.read(service: "t", account: "id_se"), "không tạo id_se riêng")
         // Tải lại từ blob (mô phỏng khởi động lại app) ra cùng khóa.
         let ks2 = SecureEnclaveKeyStore(storage: st, service: "t", accessPolicy: .none)
         XCTAssertEqual(try ks2.deviceKey().publicKey, dev.publicKey)
@@ -126,6 +127,20 @@ final class SecureEnclaveTests: XCTestCase {
         XCTAssertTrue(PoP.verify(publicKey: dev.publicKey, message: msg, proof: proof))
         XCTAssertNil(try user.exportOpenSSHPrivateKey(comment: "x"))
         try ks.deleteAll()
+        XCTAssertNil(try st.read(service: "t", account: "device_se"))
+    }
+
+    func testUserKeyIsDeviceKeyAndLegacyIdSeIsLeftAloneUntilDeleteAll() throws {
+        let st = InMemoryStorage()
+        let ks = try seStore(st)
+        // Bản cũ để lại id_se: userKey() không dùng nó và không đụng tới nó.
+        try st.write(Data([9, 9, 9]), service: "t", account: "id_se")
+        let u = try skipOnEnvError { try ks.userKey() }
+        XCTAssertEqual(try ks.deviceKey().publicKey, u.publicKey)
+        XCTAssertEqual(try st.read(service: "t", account: "id_se"), Data([9, 9, 9]))
+        XCTAssertEqual(try st.read(service: "t", account: "device_se") != nil, true)
+        try ks.deleteAll()
+        XCTAssertNil(try st.read(service: "t", account: "id_se"), "deleteAll xóa cả id_se cũ")
         XCTAssertNil(try st.read(service: "t", account: "device_se"))
     }
 
