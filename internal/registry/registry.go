@@ -117,7 +117,9 @@ type HostCert struct {
 	ValidAfter time.Time
 	ValidUntil time.Time
 	RemoteAddr string
-	CreatedAt  time.Time
+	// Revoked: put on the Host CA's KRL (GET /v1/krl/host) until it expires.
+	Revoked   bool
+	CreatedAt time.Time
 }
 
 var (
@@ -238,6 +240,15 @@ type DeviceStore interface {
 	RevokeCertsForOwner(ctx context.Context, ownerSub string) error
 
 	RecordHostCert(ctx context.Context, c *HostCert) error
+	// RevokedHostSerials returns serials of revoked host certs that have not
+	// yet expired (input of the Host CA's KRL).
+	RevokedHostSerials(ctx context.Context, now time.Time) ([]uint64, error)
+	// RevokeHostCerts marks revoked every host cert still valid at now that
+	// lists one of hostnames (case-insensitive) or was requested by
+	// nodeClient (non-empty). Returns the number newly revoked. UpdateServer
+	// and DeleteServer do this inside their own transaction; this is for the
+	// other callers (node client secret rotation).
+	RevokeHostCerts(ctx context.Context, hostnames []string, nodeClient string, now time.Time) (int64, error)
 
 	// RevokeCertsWithPrincipal marks revoked every cert still valid at now
 	// whose principals contain principal. username != "" restricts it to

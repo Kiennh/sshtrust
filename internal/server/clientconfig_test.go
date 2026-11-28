@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -580,8 +581,10 @@ func TestOpenAPIClientConfigContract(t *testing.T) {
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Info.Version != "0.12.0" {
-		t.Errorf("version %s", doc.Info.Version)
+	// The contract arrived in 0.12.0; later versions keep it.
+	var maj, min int
+	if _, err := fmt.Sscanf(doc.Info.Version, "%d.%d.", &maj, &min); err != nil || maj != 0 || min < 12 {
+		t.Errorf("version %s, want >= 0.12.0", doc.Info.Version)
 	}
 	node, ok := doc.Paths["/v1/client-config"]["get"]
 	if !ok {

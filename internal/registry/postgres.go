@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -268,4 +269,47 @@ func (p *PostgresStore) RecordHostCert(ctx context.Context, c *HostCert) error {
 		VALUES ($1::numeric,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		u64str(c.Serial), c.KeyID, c.Hostnames, c.HostKeyFP, c.NodeClient, c.NodeSub, c.ValidAfter, c.ValidUntil, c.RemoteAddr)
 	return err
+}
+
+func (p *PostgresStore) RevokedHostSerials(ctx context.Context, now time.Time) ([]uint64, error) {
+	rows, err := p.db.Query(ctx, `SELECT serial::text FROM host_certs WHERE revoked AND valid_until > $1`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []uint64
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, parseU64(s))
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) RevokeHostCerts(ctx context.Context, hostnames []string, nodeClient string, now time.Time) (int64, error) {
+	return revokeHostCertsExec(ctx, p.db, hostnames, nodeClient, now)
+}
+
+// hostCertExecer is what pool and transaction both offer.
+type hostCertExecer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// revokeHostCertsExec: see Store.RevokeHostCerts. Hostnames are compared
+// lower-cased.
+func revokeHostCertsExec(ctx context.Context, db hostCertExecer, hostnames []string, nodeClient string, now time.Time) (int64, error) {
+	lower := make([]string, len(hostnames))
+	for i, h := range hostnames {
+		lower[i] = strings.ToLower(h)
+	}
+	tag, err := db.Exec(ctx, `UPDATE host_certs SET revoked=TRUE
+		WHERE NOT revoked AND valid_until > $1
+		  AND (EXISTS (SELECT 1 FROM unnest(hostnames) h WHERE lower(h) = ANY($2::text[]))
+		       OR ($3 <> '' AND node_client = $3))`, now, lower, nodeClient)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }

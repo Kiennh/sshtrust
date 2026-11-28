@@ -339,6 +339,10 @@ type ServerMutation struct {
 	RevokedAccounts []string // accounts whose principals were revoked
 	DeletedGrants   []string // IDs of grants deleted by cascade
 	RevokedCerts    int64    // live certs put on the KRL
+	// RevokedHostCerts: live host certs put on the Host CA's KRL because the
+	// server was deleted, or its hostname / node_client changed (they name
+	// the old hostname or were requested by the old node client).
+	RevokedHostCerts int64
 }
 
 // AccessStore holds servers, their login accounts and grants. Mutations
@@ -356,13 +360,17 @@ type AccessStore interface {
 	PinNodeClientSub(ctx context.Context, id, nodeClient, sub string) error
 	// UpdateServer replaces every field except ID, Name, CreatedAt and
 	// NodeClientSub (kept while NodeClient is unchanged, cleared otherwise;
-	// s.NodeClientSub is ignored).
+	// s.NodeClientSub is ignored). When the hostname changes, live host certs
+	// naming the old hostname are revoked; when the NodeClient changes, so are
+	// those requested by the old (non-empty) NodeClient, in the same
+	// transaction.
 	// Grants on removed accounts are deleted, and live certs carrying the
 	// principals of plan(before, after) accounts (plus removed ones) are
 	// revoked at now, in the same transaction. ErrNodeClientInUse as above.
 	UpdateServer(ctx context.Context, s *Server, now time.Time, plan RevokePlan) (*ServerMutation, error)
 	// DeleteServer deletes the server and its grants and revokes live certs
-	// carrying any of its principals, atomically.
+	// carrying any of its principals, and live host certs naming its hostname
+	// or requested by its NodeClient, atomically.
 	DeleteServer(ctx context.Context, id string, now time.Time) (*Server, *ServerMutation, error)
 
 	// CreateGrant fails with ErrExists on a duplicate (server, account,
@@ -469,4 +477,19 @@ func cloneGrant(g *Grant) *Grant {
 		cp.ExpiresAt = &t
 	}
 	return &cp
+}
+
+// hostCertRevocation says which live host certs must be revoked when server
+// before becomes after (nil = deleted): those naming the old hostname when it
+// changes or the server goes, and those requested by the old non-empty
+// node_client when it changes or the server goes. Servers merely edited
+// otherwise (port, env, accounts) revoke nothing.
+func hostCertRevocation(before, after *Server) (hostnames []string, nodeClient string) {
+	if after == nil || before.Hostname != after.Hostname {
+		hostnames = []string{before.Hostname}
+	}
+	if after == nil || before.NodeClient != after.NodeClient {
+		nodeClient = before.NodeClient
+	}
+	return hostnames, nodeClient
 }

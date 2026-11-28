@@ -363,6 +363,9 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	ev.Detail["removed_accounts"], ev.Detail["revoked_accounts"], ev.Detail["revoked_certs"] =
 		res.RemovedAccounts, res.RevokedAccounts, res.RevokedCerts
+	// Host certs naming the old hostname / from the old node client are on
+	// the Host CA's KRL now (docs/keys.md section 9).
+	ev.Detail["revoked_host_certs"] = res.RevokedHostCerts
 	addCascade(ev.Detail, res.DeletedGrants)
 	// node_client changed or cleared: best-effort removal of the old client,
 	// only if SSHTrust created it for this server. A new node_client is never
@@ -376,7 +379,7 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.ServerUpdateResponse{
 		Server: toServerResponse(upd), RemovedAccounts: res.RemovedAccounts, RevokedCerts: res.RevokedCerts,
-		OldNodeClientRemoved: removed, OldNodeClientNote: note,
+		RevokedHostCerts: res.RevokedHostCerts, OldNodeClientRemoved: removed, OldNodeClientNote: note,
 	})
 }
 
@@ -397,7 +400,7 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	ev.Server = sv.Name
 	ev.Detail = map[string]any{"hostname": sv.Hostname, "env": sv.Env, "accounts": sv.Accounts,
-		"node_client": sv.NodeClient, "revoked_certs": res.RevokedCerts}
+		"node_client": sv.NodeClient, "revoked_certs": res.RevokedCerts, "revoked_host_certs": res.RevokedHostCerts}
 	addCascade(ev.Detail, res.DeletedGrants)
 	// After the deletion and revocation committed: best-effort cleanup of
 	// the Keycloak client SSHTrust created for this server.
@@ -407,7 +410,7 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.ServerDeleteResponse{RevokedCerts: res.RevokedCerts,
-		NodeClientRemoved: removed, NodeClientNote: note})
+		RevokedHostCerts: res.RevokedHostCerts, NodeClientRemoved: removed, NodeClientNote: note})
 }
 
 // checkHostAllow refuses (400) a server with a node_client whose hostname is

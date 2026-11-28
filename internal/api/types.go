@@ -287,7 +287,11 @@ type ServerCreateResponse struct {
 // ever deleted; failures do not undo the server deletion); NodeClientNote
 // explains the outcome when the server had a node_client.
 type ServerDeleteResponse struct {
-	RevokedCerts      int64  `json:"revoked_certs"`
+	RevokedCerts int64 `json:"revoked_certs"`
+	// RevokedHostCerts (0.13.0): live host certificates put on the Host CA's
+	// KRL (GET /v1/krl/host) because they name the server's hostname or came
+	// from its node client.
+	RevokedHostCerts  int64  `json:"revoked_host_certs"`
 	NodeClientRemoved bool   `json:"node_client_removed"`
 	NodeClientNote    string `json:"node_client_note,omitempty"`
 }
@@ -439,6 +443,9 @@ type NodeClientSecretResponse struct {
 	NodeClient               string `json:"node_client"`
 	NodeClientSecret         string `json:"node_client_secret"`
 	CancelledInstallSessions int64  `json:"cancelled_install_sessions"`
+	// RevokedHostCerts (0.13.0): live host certificates requested by this
+	// node client, put on the Host CA's KRL (the old secret may have leaked).
+	RevokedHostCerts int64 `json:"revoked_host_certs"`
 }
 
 // Install session limits (POST /v1/admin/servers/{id}/install-sessions).
@@ -554,11 +561,14 @@ type TagSummary struct {
 // for this server; OldNodeClientRemoved/OldNodeClientNote report the outcome
 // (note absent when nothing was attempted).
 type ServerUpdateResponse struct {
-	Server               ServerResponse `json:"server"`
-	RemovedAccounts      []string       `json:"removed_accounts"`
-	RevokedCerts         int64          `json:"revoked_certs"`
-	OldNodeClientRemoved bool           `json:"old_node_client_removed"`
-	OldNodeClientNote    string         `json:"old_node_client_note,omitempty"`
+	Server          ServerResponse `json:"server"`
+	RemovedAccounts []string       `json:"removed_accounts"`
+	RevokedCerts    int64          `json:"revoked_certs"`
+	// RevokedHostCerts (0.13.0): live host certificates put on the Host CA's
+	// KRL because the hostname or node_client changed (see ServerDeleteResponse).
+	RevokedHostCerts     int64  `json:"revoked_host_certs"`
+	OldNodeClientRemoved bool   `json:"old_node_client_removed"`
+	OldNodeClientNote    string `json:"old_node_client_note,omitempty"`
 }
 
 // ---- admin: grants ----

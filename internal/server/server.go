@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net"
@@ -104,6 +105,8 @@ type Server struct {
 	// hostPatterns caches the host_pattern of /v1/client-config for a few
 	// seconds (see clientconfig.go).
 	hostPatterns hostPatternCache
+	// userKRL / hostKRLCache: the built KRLs of GET /v1/krl and /v1/krl/host.
+	userKRL, hostKRLCache krlCache
 }
 
 func (s *Server) defaults() {
@@ -159,7 +162,9 @@ func (s *Server) Handler() http.Handler {
 	// Public, unauthenticated: login parameters for a client that only knows
 	// the CA URL (no secrets; see clientconfig.go).
 	mux.HandleFunc("GET /v1/client-config", s.clientConfig)
+	// Public KRLs (no secrets): cached and rate limited per IP (krl.go).
 	mux.HandleFunc("GET /v1/krl", s.krl)
+	mux.HandleFunc("GET /v1/krl/host", s.hostKRL)
 	// Public, unauthenticated: node bootstrap (no secrets; see NodeInstall).
 	mux.HandleFunc("GET /install.sh", s.installScript)
 	mux.HandleFunc("GET /dl/{name}", s.download)
@@ -399,21 +404,6 @@ func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *auth
 func (s *Server) userCA(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
 	w.Write(ssh.MarshalAuthorizedKey(s.Issuer.UserCAPublicKey()))
-}
-
-func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
-	serials, err := s.Store.RevokedSerials(r.Context(), s.Now())
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	b, err := ca.BuildKRL(r.Context(), s.Issuer.UserCAPublicKey(), serials, ca.KRLVersion(s.Now()))
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Write(b)
 }
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
@@ -665,19 +655,36 @@ func (s *Server) revokeUser(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	// Cut access with every means available before reporting a failure: a
+	// device that cannot be marked revoked must not keep the user's live
+	// certificates alive, so the certificates are revoked whatever happens to
+	// the statuses. A device deleted meanwhile (ErrNotFound) is already gone.
+	failed := 0
 	for _, d := range ds {
-		_ = s.Store.SetDeviceStatus(r.Context(), d.ID, registry.StatusRevoked)
+		if err := s.Store.SetDeviceStatus(r.Context(), d.ID, registry.StatusRevoked); err != nil && !errors.Is(err, registry.ErrNotFound) {
+			failed++
+			s.Log.Error("revoke user: set device status failed", "user_sub", sub, "device_id", d.ID, "err", err)
+		}
 	}
-	if err := s.Store.RevokeCertsForOwner(r.Context(), sub); err != nil {
-		s.internal(w, err)
-		return
-	}
+	certsErr := s.Store.RevokeCertsForOwner(r.Context(), sub)
 	username := ""
 	if len(ds) > 0 {
 		username = ds[0].OwnerUsername
 	}
-	_ = s.audit(r, registry.AuditEvent{Action: api.ActionUserRevoke, TargetType: "user", TargetID: sub,
-		User: username, UserSub: sub, Detail: map[string]any{"devices": len(ds)}})
+	ev := registry.AuditEvent{Action: api.ActionUserRevoke, TargetType: "user", TargetID: sub,
+		User: username, UserSub: sub, Detail: map[string]any{"devices": len(ds), "failed_devices": failed}}
+	if failed > 0 || certsErr != nil {
+		// The admin must see that the user is not fully revoked and retry.
+		ev.Result = registry.ResultError
+		ev.Detail["certs_revoked"] = certsErr == nil
+		_ = s.audit(r, ev)
+		if certsErr == nil {
+			certsErr = fmt.Errorf("revoke user %s: %d of %d devices not marked revoked", sub, failed, len(ds))
+		}
+		s.internal(w, certsErr)
+		return
+	}
+	_ = s.audit(r, ev)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -753,6 +760,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	keyID := id.PreferredUsername + "@" + d.ID
 	cert, err := s.Issuer.IssueUser(r.Context(), ca.UserCertRequest{
 		PublicKey: sshPub, KeyID: keyID, Principals: dec.Principals, TTL: dec.TTL,
+		// No agent forwarding when any principal is sensitive (docs/keys.md 3.4).
+		Extensions: ca.UserExtensions(dec.Sensitive),
 	})
 	if err != nil {
 		s.internal(w, err)

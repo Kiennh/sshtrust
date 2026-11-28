@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -274,6 +275,45 @@ func (m *MemoryStore) RecordHostCert(_ context.Context, c *HostCert) error {
 	return nil
 }
 
+func (m *MemoryStore) RevokedHostSerials(_ context.Context, now time.Time) ([]uint64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []uint64
+	for _, c := range m.hosts {
+		if c.Revoked && c.ValidUntil.After(now) {
+			out = append(out, c.Serial)
+		}
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) RevokeHostCerts(_ context.Context, hostnames []string, nodeClient string, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.revokeHostCertsLocked(hostnames, nodeClient, now), nil
+}
+
+// revokeHostCertsLocked: see Store.RevokeHostCerts. Caller holds m.mu.
+func (m *MemoryStore) revokeHostCertsLocked(hostnames []string, nodeClient string, now time.Time) int64 {
+	var n int64
+	for _, c := range m.hosts {
+		if c.Revoked || !c.ValidUntil.After(now) {
+			continue
+		}
+		hit := nodeClient != "" && c.NodeClient == nodeClient
+		for _, h := range c.Hostnames {
+			if slices.ContainsFunc(hostnames, func(x string) bool { return strings.EqualFold(x, h) }) {
+				hit = true
+			}
+		}
+		if hit {
+			c.Revoked = true
+			n++
+		}
+	}
+	return n
+}
+
 // HostCerts returns a copy of recorded host certificates (tests, dev tooling).
 func (m *MemoryStore) HostCerts() []HostCert {
 	m.mu.RLock()
@@ -426,6 +466,8 @@ func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, 
 	for _, a := range res.RevokedAccounts {
 		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(cur.Name, a), "", "", now)
 	}
+	names, client := hostCertRevocation(cur, upd)
+	res.RevokedHostCerts = m.revokeHostCertsLocked(names, client, now)
 	m.servers[s.ID] = upd
 	return res, nil
 }
@@ -449,6 +491,8 @@ func (m *MemoryStore) DeleteServer(_ context.Context, id string, now time.Time) 
 	for _, a := range s.Accounts {
 		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(s.Name, a), "", "", now)
 	}
+	names, client := hostCertRevocation(s, nil)
+	res.RevokedHostCerts = m.revokeHostCertsLocked(names, client, now)
 	return s, res, nil
 }
 func (m *MemoryStore) CreateGrant(_ context.Context, g *Grant) error {

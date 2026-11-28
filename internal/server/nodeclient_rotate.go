@@ -66,6 +66,17 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadGateway, "không xoay được client secret trên Keycloak (xem log CA); secret có thể đã bị đổi hoặc chưa — hãy thử lại")
 		return
 	}
+	// The old secret may have leaked: whoever held it could have obtained a
+	// host certificate for a key of their own. Revoke the certs this client
+	// requested (they go on the Host CA's KRL). The node asks for a new one
+	// at its next renewal. The secret is already rotated, so a failure here is
+	// reported (log, audit), never turned into a lost new secret.
+	revokedHost, err := s.Store.RevokeHostCerts(ctx, nil, sv.NodeClient, s.Now())
+	if err != nil {
+		s.Log.Error("revoke host certs after rotation failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		ev.Detail["revoke_host_certs_failed"] = true
+	}
+	ev.Detail["revoked_host_certs"] = revokedHost
 	n, err := s.Store.CancelInstallSessions(ctx, sv.ID)
 	if err != nil {
 		// The sessions would install a dead secret: the node fails to
@@ -88,7 +99,7 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 	}
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.NodeClientSecretResponse{NodeClient: sv.NodeClient, NodeClientSecret: secret,
-		CancelledInstallSessions: n})
+		CancelledInstallSessions: n, RevokedHostCerts: revokedHost})
 }
 
 // pinNodeClient records the sub of sv's managed node client on the row,

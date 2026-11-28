@@ -237,6 +237,12 @@ func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Ti
 			}
 			res.RevokedCerts += n
 		}
+		names, client := hostCertRevocation(cur, upd)
+		n, err := revokeHostCertsExec(ctx, tx, names, client, now)
+		if err != nil {
+			return err
+		}
+		res.RevokedHostCerts = n
 		return nil
 	})
 	if err != nil {
@@ -275,6 +281,12 @@ func (p *PostgresStore) DeleteServer(ctx context.Context, id string, now time.Ti
 			}
 			res.RevokedCerts += n
 		}
+		names, client := hostCertRevocation(s, nil)
+		n, err := revokeHostCertsExec(ctx, tx, names, client, now)
+		if err != nil {
+			return err
+		}
+		res.RevokedHostCerts = n
 		out = s
 		return nil
 	})

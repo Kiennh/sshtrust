@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -10,7 +10,7 @@ info:
     (ai được vào server nào bằng account nào). Principal của (server, account) luôn là
     `<server.name>:<account>` (tên server `^[a-z0-9][a-z0-9.-]{0,62}$`, account `^[a-z_][a-z0-9_-]{0,31}$`,
     nên dấu `:` không mơ hồ). Chứng chỉ của user = principal cũ từ nhóm Keycloak `<group_prefix><role>`
-    (giữ tương thích; tên chứa `:` bị bỏ) ∪ `<server>:<account>` của mọi grant còn hiệu lực khớp
+    (giữ tương thích; chỉ nhận tên khớp `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` — tên chứa `:`, `,`, khoảng trắng, glob… bị bỏ; principal `root` luôn nhạy cảm và chỉ cho khóa phần cứng) ∪ `<server>:<account>` của mọi grant còn hiệu lực khớp
     **chính xác** username (`subject_type=user`), tên nhóm (`subject_type=group`), (0.9.0) realm role Keycloak
     (`subject_type=role`, xem bên dưới), hoặc (0.4.0) ID của **chính thiết bị
     đang xin cert** (`subject_type=device`, xem bên dưới). sshtrust-node ghi
@@ -114,8 +114,15 @@ info:
     HỢP mẫu admin thêm qua API (nguồn `admin`, lưu trong DB). CA đọc danh sách này ở MỖI request (ký host cert,
     tạo/sửa server, features), nên thêm/gỡ mẫu có hiệu lực ngay trên mọi bản CA, không cần khởi động lại. Hiệu lực rỗng
     ⇒ nhánh registry tắt (fail-closed). Gỡ mẫu CHỈ NGĂN CẤP MỚI: không đổi server nào, host certificate đã cấp vẫn hợp
-    lệ tới hết hạn (host cert không thu hồi được). `features.host_allow` trả danh sách hiệu lực. Thêm và gỡ mẫu là thao
+    lệ tới hết hạn (gỡ mẫu không thu hồi host cert đã cấp). `features.host_allow` trả danh sách hiệu lực. Thêm và gỡ mẫu là thao
     tác nguy hiểm (đăng nhập lại) và được ghi audit trong cùng giao dịch với thay đổi.
+
+    **Thu hồi host certificate và KRL của Host CA (0.13.0, docs/keys.md mục 9).** `GET /v1/krl/host` (công khai) trả KRL
+    của Host CA: serial của host cert đã thu hồi chưa hết hạn. CA thu hồi host cert (cùng giao dịch với thay đổi) khi:
+    xóa server; đổi hostname (cert mang hostname cũ); đổi hoặc bỏ node_client (cert do client cũ xin); và khi xoay secret
+    của client node (cert do client đó xin). `revoked_host_certs` trong phản hồi (DELETE/PUT server, rotate-secret) là
+    số cert vừa thu hồi. Cả hai KRL được cache 5 giây mỗi bản CA và giới hạn theo IP (429). Gỡ mẫu host_allow KHÔNG thu
+    hồi cert đã cấp. Phía client dùng KRL host (`RevokedHostKeys`) chưa cài.
 
     **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0, 0.6.0, 0.7.0, 0.8.0).** Các thao tác sau cần claim `auth_time` của token
     admin không cũ hơn `admin_reauth_max_age` (features.reauth_max_age_seconds, mặc định 300 giây) và, khi đặt
@@ -335,7 +342,8 @@ components:
             Khi host_allow hiệu lực khác rỗng (features.host_allow khác rỗng: cấu hình ∪ mẫu admin) và server có
             node_client: hostname phải khớp một mẫu của host_allow, nếu không ⇒ 400 (kiểm khi tạo, và khi sửa hostname hoặc node_client). Node của
             server xin host certificate cho ĐÚNG hostname này (POST /v1/hosts/sign); đổi hostname chỉ chặn CẤP MỚI cho
-            tên cũ — cert đã cấp vẫn hợp lệ tới hết hạn (host cert không thu hồi được). Không được trùng hostname với
+            tên cũ, và (0.13.0) thu hồi host cert còn hạn mang hostname cũ (vào KRL của Host CA, GET /v1/krl/host).
+            Không được trùng hostname với
             server khác khi một trong hai có node_client ⇒ 409.
         port: { type: integer, minimum: 1, maximum: 65535, default: 22, description: "0 hoặc bỏ trống = 22" }
         env: { type: string, enum: [dev, staging, prod] }
@@ -420,6 +428,7 @@ components:
       required: [revoked_certs, node_client_removed]
       properties:
         revoked_certs: { type: integer, format: int64, description: "Số cert vừa đưa vào KRL" }
+        revoked_host_certs: { type: integer, format: int64, description: "(0.13.0) Số host cert vừa đưa vào KRL của Host CA (mang hostname của server hoặc do node_client của nó xin)" }
         node_client_removed:
           type: boolean
           description: >
@@ -616,6 +625,7 @@ components:
         node_client: { type: string }
         node_client_secret: { type: string }
         cancelled_install_sessions: { type: integer, format: int64, description: "Số phiên cài chưa dùng bị hủy (mang secret cũ)" }
+        revoked_host_certs: { type: integer, format: int64, description: "(0.13.0) Số host cert của client này vừa đưa vào KRL của Host CA (secret cũ có thể đã lộ)" }
     ServerUpdateResponse:
       type: object
       required: [server, removed_accounts, revoked_certs]
@@ -623,6 +633,7 @@ components:
         server: { $ref: "#/components/schemas/Server" }
         removed_accounts: { type: array, items: { type: string } }
         revoked_certs: { type: integer, format: int64, description: "Số cert vừa đưa vào KRL" }
+        revoked_host_certs: { type: integer, format: int64, description: "(0.13.0) Số host cert vừa đưa vào KRL của Host CA khi hostname đổi (cert mang hostname cũ) hoặc node_client đổi/xóa (cert do client cũ xin)" }
         old_node_client_removed:
           type: boolean
           description: "true ⇒ CA đã xóa client Keycloak cũ (do SSHTrust tạo cho chính server này) vì PUT đổi/xóa node_client"
@@ -1157,10 +1168,27 @@ paths:
     get:
       summary: OpenSSH KRL of revoked, unexpired certificates
       description: >
-        KRL nhị phân OpenSSH. Trường krl_version trong header là số nguyên tăng đơn điệu
+        KRL nhị phân OpenSSH của User CA. Trường krl_version trong header là số nguyên tăng đơn điệu
         (hiện tại = thời điểm sinh KRL, unix giây, luôn > 0). sshtrust-node phải từ chối KRL có
         krl_version nhỏ hơn bản đang cài (chống lùi phiên bản); bằng nhau thì chấp nhận được.
-      responses: { "200": { description: KRL, content: { application/octet-stream: {} } } }
+        (0.13.0) Công khai, nhưng KRL dựng sẵn được cache 5 giây mỗi bản CA (thu hồi hiện ra muộn tối đa 5 giây)
+        và giới hạn tần suất theo IP (rate_limits.krl_per_minute, mặc định 120; 429 kèm Retry-After; chung ngân sách
+        với /v1/krl/host).
+      responses:
+        "200": { description: KRL, content: { application/octet-stream: {} } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/krl/host:
+    get:
+      summary: OpenSSH KRL of revoked, unexpired host certificates (Host CA)
+      description: >
+        (0.13.0) KRL nhị phân OpenSSH của Host CA: serial các host certificate đã thu hồi (xóa server, đổi
+        hostname/node_client, xoay secret client node — docs/keys.md mục 9) chưa hết hạn. Cùng định dạng, ngữ nghĩa
+        krl_version (tăng đơn điệu, nhận bằng nhau, từ chối nhỏ hơn), cache 5 giây và giới hạn tần suất như /v1/krl.
+        Client dùng bằng `RevokedHostKeys <file>` của ssh (client chưa cài). 404 nếu CA không có Host CA.
+      responses:
+        "200": { description: KRL, content: { application/octet-stream: {} } }
+        "404": { description: CA không có Host CA, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/devices:
     post:
       summary: Enroll this device
@@ -1218,10 +1246,11 @@ paths:
         ghim subject cho client này thì sub cũng phải khớp subject đó. CA đọc registry mỗi request: thêm/sửa/xóa server,
         đổi hostname hay node_client có hiệu lực ngay với việc CẤP MỚI, không cần khởi động lại CA. (2) policy.hosts tĩnh
         (như trước): mục có client = azp, glob theo nhãn, subject nếu có.
-        KHÔNG THU HỒI ĐƯỢC: host certificate đã cấp không nằm trong KRL (KRL chỉ cho User CA), nên xóa server, đổi
-        hostname/node_client hay xoay secret chỉ ngăn cấp mới; cert đã cấp vẫn hợp lệ tới hết hạn (policy.host_ttl, mặc
-        định 30 ngày, tối đa 90). Node bị chiếm: đổi khóa Host CA (client phải tin khóa mới) hoặc chờ cert hết hạn —
-        khi dùng host_allow nên đặt host_ttl ngắn (vd 168h). Lần ra cert đã cấp: audit host_cert.issue có serial
+        THU HỒI (0.13.0): host certificate đã cấp được đưa vào KRL của Host CA (GET /v1/krl/host) khi xóa server, đổi
+        hostname/node_client của server hoặc xoay secret của client node; client phải dùng KRL đó (RevokedHostKeys, chưa
+        cài ở client) thì thu hồi mới có hiệu lực. Gỡ mẫu host_allow không thu hồi. Cert chưa thu hồi hợp lệ tới hết
+        hạn (policy.host_ttl, mặc định 30 ngày, tối đa 90): khi dùng host_allow nên đặt host_ttl ngắn (vd 168h).
+        Node bị chiếm: xoay secret (thu hồi cert của client đó) hoặc đổi khóa Host CA. Lần ra cert đã cấp: audit host_cert.issue có serial
         (target_id), server, node_client, hostnames, host_key, valid_until. Audit host_cert.issue/host_cert.deny ghi
         detail.source (server_registry | policy_hosts), detail.server (nguồn registry) và detail.subject_pinned. Thông
         điệp ký (HostSignMessage) không đổi.
@@ -1541,6 +1570,8 @@ paths:
     delete:
       summary: Xóa server, mọi grant của nó, và thu hồi cert mang principal của nó (cùng một transaction)
       description: >
+        (0.13.0) Host cert còn hạn mang hostname của server, hoặc do node_client của nó xin, cũng bị thu hồi (KRL của
+        Host CA, trong cùng giao dịch; revoked_host_certs).
         Sau khi xóa và thu hồi thành công, nếu tính năng tự tạo client bật: CA xóa client Keycloak node_client
         chỉ khi nó tồn tại và mang thuộc tính sshtrust_server_id = id server này (bằng token của admin). Best-effort:
         Keycloak lỗi hoặc từ chối (admin thiếu manage-clients) thì server vẫn đã bị xóa và cert đã bị thu hồi
@@ -1592,7 +1623,9 @@ paths:
         tay hoặc của server khác ⇒ 409, không đổi gì. Gọi Keycloak bằng token của admin (thiếu manage-clients ⇒ 403
         keycloak_forbidden). Thao tác nguy hiểm: luôn cần đăng nhập gần đây (401 reauth_required / 403
         auth_time_missing, trước khi gọi Keycloak). Secret cũ hết hiệu lực NGAY: node đang chạy phải được cấu hình lại.
-        Mọi phiên cài chưa dùng của server bị hủy (chúng mang secret cũ). Secret mới chỉ có trong phản hồi này
+        Mọi phiên cài chưa dùng của server bị hủy (chúng mang secret cũ). (0.13.0) Host cert còn hạn do client này
+        xin bị thu hồi (KRL của Host CA; revoked_host_certs; lỗi thu hồi chỉ ghi log và audit revoke_host_certs_failed,
+        không làm mất secret mới); node xin cert mới ở lần gia hạn kế. Secret mới chỉ có trong phản hồi này
         (Cache-Control: no-store), CA không lưu, không ghi log/audit. Ghi audit node_client.rotate_secret.
       security: [{ keycloak: [] }]
       responses:
