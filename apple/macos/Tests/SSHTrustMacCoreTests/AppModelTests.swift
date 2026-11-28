@@ -219,6 +219,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(be.keysDeleted)
     }
 
+    func testResolvedIssuerAndClientIDArePublishedFromBackend() async {
+        be.issuerFromCA = "https://kc.example/realms/r"
+        be.clientIDFromCA = "sshtrust-client"
+        be.deviceList = [device("dev-1", "active")]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        let m = model()
+        await m.start(runLoop: false)
+        XCTAssertEqual(m.resolvedIssuer, "https://kc.example/realms/r")
+        XCTAssertEqual(m.resolvedClientID, "sshtrust-client")
+    }
+
+    func testSameCAKeepsDeviceAndSession() async throws {
+        be.deviceList = [device("dev-1", "active")]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        let m = model()
+        await m.start(runLoop: false)
+        var s = m.settings
+        s.deviceName = "Mac mới"
+        try await m.apply(settings: s)
+        XCTAssertFalse(be.loggedOut, "không đổi CA thì không đăng xuất")
+        XCTAssertEqual(m.settings.deviceID, "dev-1")
+        XCTAssertEqual(AppSettings.load(defaults).deviceID, "dev-1")
+    }
+
     func testChangingEnvironmentSignsOut() async throws {
         be.deviceList = [device("dev-1", "active")]
         defaults.set("dev-1", forKey: "sshtrust.deviceID")

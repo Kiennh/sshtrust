@@ -291,11 +291,9 @@ struct StatusTab: View {
     @State private var confirmForget = false
     @State private var confirmUnenroll = false
 
-    /// Ô Nâng cao để trống = CLI lấy issuer từ CA; hiện giá trị CLI đang dùng nếu đã biết.
+    /// Issuer/client_id do CLI lấy từ CA (chỉ đọc): hiện giá trị CLI đang dùng nếu đã biết.
     private var issuerLabel: String {
-        if !model.settings.issuer.isEmpty { return model.settings.issuer }
-        if let r = model.resolvedIssuer { return "\(r) (từ CA)" }
-        return "tự động từ CA"
+        model.resolvedIssuer.map { "\($0) (từ CA)" } ?? "chưa lấy được từ CA"
     }
 
     var body: some View {
@@ -307,6 +305,7 @@ struct StatusTab: View {
                         LabeledContent("Giai đoạn", value: model.stage.title)
                         LabeledContent("CA", value: model.settings.caURL)
                         LabeledContent("Keycloak", value: issuerLabel)
+                        if let cid = model.resolvedClientID { LabeledContent("Client ID", value: "\(cid) (từ CA)") }
                         LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
                         LabeledContent("Khóa", value: model.keyStatus.label)
                         Text(model.keyStatus.attestationLine(attested: model.currentDeviceAttested)).font(.caption).foregroundStyle(.secondary)
@@ -426,19 +425,7 @@ struct SettingsTab: View {
             Section {
                 TextField("Địa chỉ CA", text: $draft.caURL)
             } header: { Text("Kết nối") } footer: {
-                Text("Chỉ cần địa chỉ CA: CLI tự lấy Keycloak và Client ID từ CA.").font(.caption)
-            }
-            Section {
-                TextField("Issuer Keycloak", text: $draft.issuer, prompt: Text("để trống: tự động lấy từ CA"))
-                TextField("Client ID", text: $draft.clientID, prompt: Text("để trống: tự động lấy từ CA"))
-                TextField("Mẫu host CA (known_hosts)", text: $draft.hostPattern, prompt: Text("để trống: tự động lấy từ CA"))
-                if draft.issuer.isEmpty {
-                    LabeledContent("Issuer đang dùng", value: model.resolvedIssuer ?? "chưa lấy được từ CA")
-                }
-            } header: { Text("Nâng cao (tùy chọn)") } footer: {
-                Text("Để trống cả ba ô thì CLI tự lấy từ CA. Chỉ nhập khi cần giá trị khác CA công bố. "
-                     + "CA cũ chưa có endpoint /v1/client-config: nhập Issuer Keycloak ở đây, nếu không đăng nhập sẽ báo thiếu issuer.")
-                    .font(.caption)
+                Text("Chỉ cần địa chỉ CA: CLI tự lấy Keycloak và Client ID từ CA. Xem ở tab Trạng thái.").font(.caption)
             }
             Section {
                 Toggle("Ưu tiên Secure Enclave", isOn: $draft.preferSecureEnclave)
@@ -453,10 +440,7 @@ struct SettingsTab: View {
             }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
-                Button("Về mặc định dev") {
-                    draft.caURL = AppSettings.defaultCAURL; draft.issuer = ""
-                    draft.clientID = ""; draft.hostPattern = ""
-                }
+                Button("Về mặc định dev") { draft.caURL = AppSettings.defaultCAURL }
                 Spacer()
                 if saved { Text("Đã lưu").foregroundStyle(.green) }
                 Button("Lưu") {
@@ -466,7 +450,7 @@ struct SettingsTab: View {
                     }
                 }.keyboardShortcut(.defaultAction)
             }
-            Text("Đổi CA hoặc Keycloak sẽ đăng xuất và xóa thông tin thiết bị đã lưu. Dev: cần dòng `127.0.0.1 keycloak` trong /etc/hosts.")
+            Text("Đổi địa chỉ CA sẽ đăng xuất và xóa thông tin thiết bị đã lưu. Dev: cần dòng `127.0.0.1 keycloak` trong /etc/hosts.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)

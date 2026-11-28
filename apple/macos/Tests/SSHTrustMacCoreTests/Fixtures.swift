@@ -50,6 +50,11 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var revokeError: Error?
     var keyProtection: KeyProtection = .software
     var pemCalls = 0
+    /// Issuer/client_id "CA trả về" (CLI resolve); chỉ đọc, như `resolvedIssuer` của CLIBackend.
+    var issuerFromCA: String?
+    var clientIDFromCA: String?
+    var resolvedIssuer: String? { issuerFromCA }
+    var resolvedClientID: String? { clientIDFromCA }
     var pub = try! SSHPublicKey(x963: try! SSHCertificate(authorizedKey: fixtureCert).ecdsaPoint!)
 
     func hasSession() async -> Bool { session }

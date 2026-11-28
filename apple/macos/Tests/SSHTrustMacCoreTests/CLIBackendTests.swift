@@ -81,12 +81,17 @@ final class CLIBackendTests: XCTestCase {
         XCTAssertNil(b.sshInvocation(server: "web1", account: "-oProxyCommand=x"))
     }
 
-    func testResolvedIssuerFromStatus() async throws {
+    func testResolvedIssuerAndClientIDFromStatus() async throws {
         let b = backend()
-        XCTAssertNil(b.resolvedIssuer)
-        cli.results["status"] = ok(#"{"ca_url":"http://ca","issuer":"http://kc/realms/r","device_id":"","key_protection":"","logged_in":false,"devices":[]}"#)
+        XCTAssertNil(b.resolvedIssuer); XCTAssertNil(b.resolvedClientID)
+        cli.results["status"] = ok(#"{"ca_url":"http://ca","issuer":"http://kc/realms/r","client_id":"sshtrust-client","device_id":"","key_protection":"","logged_in":false,"devices":[]}"#)
         _ = await b.hasSession()
         XCTAssertEqual(b.resolvedIssuer, "http://kc/realms/r")
+        XCTAssertEqual(b.resolvedClientID, "sshtrust-client")
+        // CLI cũ không in client_id, hoặc issuer rỗng: coi như chưa biết.
+        cli.results["status"] = ok(#"{"ca_url":"http://ca","issuer":"","device_id":"","key_protection":"","logged_in":false,"devices":[]}"#)
+        _ = await b.hasSession()
+        XCTAssertNil(b.resolvedIssuer); XCTAssertNil(b.resolvedClientID)
     }
 
     func testConfigFileSharedWithCLI() throws {
@@ -96,10 +101,11 @@ final class CLIBackendTests: XCTestCase {
                                to: f.url, mode: 0o600)
         let s = f.overlay(AppSettings())
         XCTAssertEqual(s.caURL, "https://ca.x"); XCTAssertEqual(s.deviceID, "dev-7"); XCTAssertEqual(s.keyProtection, "secure_enclave")
-        var n = s; n.deviceID = ""; n.keyProtection = ""; n.hostPattern = "*.evg"
+        var n = s; n.deviceID = ""; n.keyProtection = ""
         try f.write(n)
         let j = try JSONSerialization.jsonObject(with: Data(contentsOf: f.url)) as! [String: Any]
-        XCTAssertNil(j["device_id"]); XCTAssertEqual(j["extra"] as? Int, 1); XCTAssertEqual(j["host_pattern"] as? String, "*.evg")
+        XCTAssertNil(j["device_id"]); XCTAssertEqual(j["extra"] as? Int, 1)
+        XCTAssertNil(j["issuer"], "khóa cũ do CLI/app trước ghi phải bị xóa")
     }
 
     func testBackendWritesConfigOnlyIfMissing() throws {

@@ -23,8 +23,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var busy: String?
     @Published public private(set) var tray: TrayStatus = .signedOut
     @Published public private(set) var certs: [SSHCertificate] = []
-    /// Issuer mà CLI đang dùng (đã resolve từ CA nếu ô Nâng cao để trống); nil nếu chưa biết.
+    /// Issuer và client_id mà CLI đang dùng (lấy từ CA); chỉ hiển thị, không nhập tay. nil nếu chưa biết.
     @Published public private(set) var resolvedIssuer: String?
+    @Published public private(set) var resolvedClientID: String?
 
     private let makeBackend: (AppSettings) throws -> Backend
     private let dir: StateDir
@@ -110,6 +111,7 @@ public final class AppModel: ObservableObject {
         guard let b = backend else { return }
         let signedIn = await b.hasSession()
         resolvedIssuer = b.resolvedIssuer
+        resolvedClientID = b.resolvedClientID
         guard signedIn else { setStage(.signedOut); return }
         do {
             let list = try await b.devices()
@@ -215,7 +217,7 @@ public final class AppModel: ObservableObject {
             } catch { fail(error) }
             return
         }
-        let c = Connector(backend: b, dir: dir, hostPattern: settings.effectiveHostPattern, agent: agent, now: now)
+        let c = Connector(backend: b, dir: dir, agent: agent, now: now)
         do {
             let plan = try await c.connect(server: server, account: account, deviceID: settings.deviceID, launcher: launcher)
             banner = nil
@@ -239,7 +241,7 @@ public final class AppModel: ObservableObject {
             banner = nil
             return argv.map(SSHCommand.shellQuote).joined(separator: " ")
         }
-        let c = Connector(backend: b, dir: dir, hostPattern: settings.effectiveHostPattern, agent: agent, now: now)
+        let c = Connector(backend: b, dir: dir, agent: agent, now: now)
         do {
             let plan = try await c.prepare(server: server, account: account, deviceID: settings.deviceID)
             banner = nil
@@ -329,11 +331,12 @@ public final class AppModel: ObservableObject {
 
     // MARK: Cài đặt
 
-    /// Lưu cấu hình mới (đã kiểm tra). Đổi CA/Keycloak thì phải đăng nhập lại vì token thuộc môi trường cũ.
+    /// Lưu cấu hình mới (đã kiểm tra). Đổi địa chỉ CA = đổi môi trường: đăng xuất và xóa thiết bị cục bộ
+    /// (token, thiết bị và Keycloak của CA cũ không còn dùng được; issuer/client_id do CLI lấy lại từ CA mới).
     public func apply(settings new: AppSettings) async throws {
         let n = new.normalized()
         try n.validate()
-        let changedEnv = n.caURL != settings.caURL || n.issuer != settings.issuer || n.clientID != settings.clientID
+        let changedEnv = n.caURL != settings.caURL
         var s = n
         if changedEnv { s.deviceID = ""; s.deviceName = "" }
         // Loại khóa đã ghi chỉ đổi khi enroll/quên thiết bị, không đổi qua màn Cài đặt.

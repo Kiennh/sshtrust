@@ -32,9 +32,6 @@ final class StateTests: XCTestCase {
         let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
         var s = AppSettings.load(d)
         XCTAssertEqual(s.caURL, "http://localhost:8443")
-        XCTAssertEqual(s.issuer, "")      // rỗng = tự động lấy từ CA
-        XCTAssertEqual(s.clientID, "")
-        XCTAssertEqual(s.hostPattern, "")
         XCTAssertNoThrow(try s.validate())
         XCTAssertFalse(s.isInsecureRemote)
         s.caURL = "https://ca.evg.example"; s.deviceID = "d9"

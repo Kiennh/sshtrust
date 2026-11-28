@@ -1,9 +1,13 @@
 import Foundation
 
 /// `config.json` của CLI Go (`<state>/config.json`) — nguồn cấu hình dùng chung giữa app và `sshtrust`.
-/// Các khóa chia sẻ: ca_url, issuer, client_id, host_pattern, device_id, key_protection. Khóa khác trong file
-/// (do CLI thêm sau này) được giữ nguyên khi ghi. Tên thiết bị và ưu tiên Secure Enclave chỉ có ở app (UserDefaults).
+/// App chỉ đọc/ghi `ca_url`, `device_id`, `key_protection`. Khóa khác trong file (do CLI thêm sau này) được giữ nguyên khi ghi.
+/// Tên thiết bị và ưu tiên Secure Enclave chỉ có ở app (UserDefaults).
 public struct ConfigFile: Sendable {
+    /// Khóa do bản cũ ghi (issuer/client_id/host_pattern). Bây giờ CLI lấy chúng từ CA (`/v1/client-config`),
+    /// nên app bỏ qua khi đọc và xóa khi ghi.
+    static let retiredKeys = ["issuer", "client_id", "host_pattern"]
+
     public let url: URL
     public init(dir: URL) { url = dir.appendingPathComponent("config.json") }
 
@@ -15,31 +19,22 @@ public struct ConfigFile: Sendable {
     public var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// Phủ giá trị trong file lên `base`. `device_id`/`key_protection` lấy theo file kể cả khi rỗng (CLI là nguồn sự thật).
-    /// `issuer`/`client_id`/`host_pattern` lấy theo file: khóa vắng nghĩa là "tự động từ CA", không lấy từ `base`
-    /// (UserDefaults có thể còn giá trị mặc định cũ). Khi file chưa có, `base` được chuẩn hóa như bình thường.
+    /// Khi file chưa có, `base` được chuẩn hóa như bình thường.
     public func overlay(_ base: AppSettings) -> AppSettings {
         guard let j = read() else { return base.normalized() }
         var s = base
-        func str(_ k: String) -> String? { (j[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        if let v = str("ca_url") { s.caURL = v }
-        s.issuer = str("issuer") ?? ""
-        s.clientID = str("client_id") ?? ""
-        s.hostPattern = str("host_pattern") ?? ""
+        if let v = (j["ca_url"] as? String), !v.isEmpty { s.caURL = v }
         s.deviceID = (j["device_id"] as? String) ?? ""
         s.keyProtection = (j["key_protection"] as? String) ?? ""
         return s.normalized()
     }
 
-    /// Ghi (gộp) các khóa chia sẻ, giữ khóa lạ; 0600.
-    /// `issuer`/`client_id`/`host_pattern` chỉ ghi khi người dùng nhập (khác rỗng); rỗng thì XÓA khóa khỏi file
-    /// để CLI tự lấy từ CA. Mặc định cũ của app (`client_id`=sshtrust-client, `host_pattern`=*) cũng bị xóa.
+    /// Ghi (gộp) `ca_url`, `device_id`, `key_protection`; giữ khóa lạ; xóa các khóa cũ `retiredKeys`. 0600.
     public func write(_ s: AppSettings) throws {
         var j = read() ?? [:]
         let n = s.normalized()
         j["ca_url"] = n.caURL
-        for (key, value) in [("issuer", n.issuer), ("client_id", n.clientID), ("host_pattern", n.hostPattern)] {
-            if value.isEmpty { j.removeValue(forKey: key) } else { j[key] = value }
-        }
+        for key in Self.retiredKeys { j.removeValue(forKey: key) }
         if s.deviceID.isEmpty { j.removeValue(forKey: "device_id") } else { j["device_id"] = s.deviceID }
         if s.keyProtection.isEmpty { j.removeValue(forKey: "key_protection") } else { j["key_protection"] = s.keyProtection }
         let d = try JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])

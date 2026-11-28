@@ -10,8 +10,9 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     private let lock = NSLock()
     private var _protection: KeyProtection
     private var _resolvedIssuer: String?
+    private var _resolvedClientID: String?
 
-    /// `settings`: ghi `config.json` nếu CLI chưa có (để CLI biết CA/Keycloak), không đè file đã có.
+    /// `settings`: ghi `config.json` nếu CLI chưa có (để CLI biết CA), không đè file đã có.
     public init(settings: AppSettings, runner: CLIRunner, config: ConfigFile? = nil) {
         self.runner = runner
         self.preferSecureEnclave = settings.preferSecureEnclave
@@ -21,7 +22,11 @@ public final class CLIBackend: Backend, @unchecked Sendable {
 
     public var keyProtection: KeyProtection { lock.lock(); defer { lock.unlock() }; return _protection }
     public var resolvedIssuer: String? { lock.lock(); defer { lock.unlock() }; return _resolvedIssuer }
-    private func setResolvedIssuer(_ v: String?) { lock.lock(); defer { lock.unlock() }; _resolvedIssuer = v }
+    public var resolvedClientID: String? { lock.lock(); defer { lock.unlock() }; return _resolvedClientID }
+    private func setResolved(issuer: String?, clientID: String?) {
+        lock.lock(); defer { lock.unlock() }
+        _resolvedIssuer = issuer; _resolvedClientID = clientID
+    }
     private func setProtection(_ raw: String) {
         lock.lock(); defer { lock.unlock() }
         _protection = KeyProtection(rawValue: raw) ?? .software
@@ -50,10 +55,14 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     private struct Status: Decodable {
         var loggedIn: Bool
         var keyProtection: String?
-        /// Issuer đã resolve (tường minh hoặc từ CA); rỗng nếu chưa lấy được.
+        /// Issuer đã resolve (lấy từ CA); rỗng nếu chưa lấy được.
         var issuer: String?
+        /// client_id đã resolve (lấy từ CA). CLI có thể chưa in khóa này: khi vắng thì nil.
+        var clientID: String?
         var devices: [DeviceResponse]
-        enum CodingKeys: String, CodingKey { case loggedIn = "logged_in", keyProtection = "key_protection", issuer, devices }
+        enum CodingKeys: String, CodingKey {
+            case loggedIn = "logged_in", keyProtection = "key_protection", issuer, clientID = "client_id", devices
+        }
     }
 
     private func status() async throws -> Status {
@@ -61,7 +70,8 @@ public final class CLIBackend: Backend, @unchecked Sendable {
         do {
             let s = try APICoding.makeDecoder().decode(Status.self, from: d)
             if let k = s.keyProtection, !k.isEmpty { setProtection(k) }
-            setResolvedIssuer(s.issuer.flatMap { $0.isEmpty ? nil : $0 })
+            setResolved(issuer: s.issuer.flatMap { $0.isEmpty ? nil : $0 },
+                        clientID: s.clientID.flatMap { $0.isEmpty ? nil : $0 })
             return s
         } catch { throw ConnectError(message: "sshtrust trả về dữ liệu trạng thái không đọc được: \(error.localizedDescription)") }
     }

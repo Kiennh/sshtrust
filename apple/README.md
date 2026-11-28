@@ -101,26 +101,29 @@ Duyệt thiết bị trong dev: bước 5 của mục "Client macOS" ở README 
 **Chế độ nhẹ (mặc định của app macOS): app là giao diện của CLI `sshtrust` (Go).** App không tự giữ khóa/token nữa:
 đăng nhập, enroll, unenroll, danh sách server, nhật ký và kết nối đều gọi `sshtrust` (`login`, `enroll --json`, `unenroll --yes`,
 `servers --json`, `log --json`, `status --json`, và Terminal chạy `sshtrust ssh <account>@<server>`). Cấu hình, khóa, token, chứng chỉ
-dùng chung với dòng lệnh: `~/.sshtrust/` (hoặc `SSHTRUST_HOME`; `config.json` là nguồn cấu hình, app ghi các khóa
-chỉ ghi `ca_url` và các khóa tường minh người dùng nhập, xem "Cài đặt" bên dưới) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở CA, dù bấm trên
+dùng chung với dòng lệnh: `~/.sshtrust/` (hoặc `SSHTRUST_HOME`; `config.json` là nguồn cấu hình, app chỉ ghi `ca_url`,
+`device_id`, `key_protection`, xem "Cài đặt" bên dưới) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở CA, dù bấm trên
 app hay gõ lệnh. Tên thiết bị và ưu tiên Secure Enclave vẫn nằm ở UserDefaults của app (ưu tiên tắt → app đặt
 `SSHTRUST_KEY_PROTECTION=software` khi enroll).
 App tìm binary theo thứ tự: `SSHTRUST_BIN`, `Contents/Helpers/sshtrust` (do `build-app.sh` gói; không đặt ở `MacOS/` vì
 macOS không phân biệt hoa/thường, trùng tên `SSHTrust`), `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `~/go/bin`. Bản dựng từ
 Xcode (`project.yml`) chưa gói `sshtrust`: cài vào một trong các chỗ trên hoặc đặt `SSHTRUST_BIN`. Mã `LiveBackend`/`Connector`/
-`SSHAgent` (app tự giữ khóa) còn trong repo cho test và app iOS, không còn dùng ở app macOS. Đoạn "Kết nối" dưới đây mô tả cách cũ đó.
+`SSHAgent` (app tự giữ khóa) còn trong repo cho test; app macOS không khởi tạo `LiveBackend` và `SSHAgent` (`agent: nil`).
+`LiveBackend` nhận issuer/client_id qua tham số `OIDCConfig`, không đọc từ Cài đặt. Đoạn "Kết nối" dưới đây mô tả cách cũ đó.
 
-Cài đặt (tab Cài đặt): chỉ có **Địa chỉ CA** là bắt buộc. Ba ô trong "Nâng cao (tùy chọn)" (Issuer Keycloak, Client ID,
-Mẫu host CA) để trống nghĩa là "tự động lấy từ CA": CLI gọi `GET <ca_url>/v1/client-config` và cache ở `~/.sshtrust/discovery.json`.
-Khi lưu, app chỉ ghi vào `config.json` những khóa người dùng thật sự nhập (khác rỗng); ô trống thì xóa khóa đó khỏi file, còn
-`device_id`, `key_protection` và mọi khóa lạ được giữ nguyên. Giá trị tường minh trong `config.json` luôn thắng giá trị CA, nên
-đừng nhập thứ không cần thiết. Tab Trạng thái và ô Nâng cao hiện issuer CLI đang dùng (từ `sshtrust status --json`) khi ô để trống.
+Cài đặt (tab Cài đặt): chỉ có **Địa chỉ CA**. Keycloak (issuer), Client ID và mẫu host của `known_hosts` không nhập
+tay: CLI gọi `GET <ca_url>/v1/client-config` và cache ở `~/.sshtrust/discovery.json`. Tab Trạng thái hiện issuer và client_id
+CLI đang dùng (chỉ đọc, ghi chú "(từ CA)", lấy từ `sshtrust status --json`).
 
-- Migration: `config.json` cũ do app ghi có thể còn `client_id = sshtrust-client` và `host_pattern = "*"`. Đó là mặc định cũ
-  của app, nên app hiển thị hai ô này như trống; khi bấm Lưu, app xóa hai khóa đó khỏi file. App không xóa ngầm khi khởi động.
-  `issuer` cũ được giữ nguyên (có thể do người dùng nhập); muốn tự động thì xóa ô Issuer và Lưu.
-- CA cũ chưa có `/v1/client-config`: nhập Issuer Keycloak trong mục Nâng cao, nếu không CLI báo thiếu issuer khi đăng nhập.
-- "Về mặc định dev" đặt CA về `http://localhost:8443` và để ba ô Nâng cao trống.
+Đổi địa chỉ CA là đổi môi trường: app đăng xuất và xóa thiết bị đã lưu cục bộ (giữ nguyên hành vi cũ). "Về mặc định dev" đặt CA
+về `http://localhost:8443` và cũng áp dụng quy tắc này.
+
+Khi lưu, app ghi `config.json` chỉ với `ca_url`, `device_id`, `key_protection`; mọi khóa khác trong file (kể cả khóa lạ do CLI
+thêm) được giữ nguyên. Ba khóa `issuer`, `client_id`, `host_pattern` do bản cũ ghi bị XÓA khi app ghi file và bị bỏ qua khi đọc:
+CLI luôn lấy chúng từ CA. UserDefaults: các khóa `sshtrust.issuer`, `sshtrust.clientID`, `sshtrust.hostPattern` của bản cũ bị bỏ
+qua khi đọc và xóa ở lần lưu đầu tiên. App không xóa ngầm khi khởi động.
+
+CA chưa có `/v1/client-config` thì CLI báo lỗi khi đăng nhập (thiếu issuer); app không còn ô nhập để vượt qua, cần CA có endpoint này.
 
 Kết nối: xin cert đúng principal `<server>:<account>` nếu chưa có cert còn >= 3 phút cho đúng khóa, ghi
 `certs/<server>__<account>-cert.pub`, `id_ecdsa` (0600) và `known_hosts` vào
