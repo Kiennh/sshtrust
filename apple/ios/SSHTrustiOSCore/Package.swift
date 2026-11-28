@@ -7,13 +7,14 @@ let package = Package(
     name: "SSHTrustiOSCore",
     platforms: [.macOS(.v13), .iOS(.v16)],
     products: [.library(name: "SSHTrustiOSCore", targets: ["SSHTrustiOSCore"])],
-    dependencies: [.package(path: "../../SSHTrustKit")],
+    dependencies: [.package(path: "../../SSHTrustKit"), .package(path: "../SSHTrustTerminal")],
     targets: [
         .target(name: "SSHTrustiOSCore",
-                dependencies: [.product(name: "SSHTrustKit", package: "SSHTrustKit")],
+                dependencies: [.product(name: "SSHTrustKit", package: "SSHTrustKit"),
+                               .product(name: "SSHTrustTerminal", package: "SSHTrustTerminal")],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "SSHTrustiOSCoreTests",
-                    dependencies: ["SSHTrustiOSCore", .product(name: "SSHTrustKit", package: "SSHTrustKit")],
+                    dependencies: ["SSHTrustiOSCore", .product(name: "SSHTrustKit", package: "SSHTrustKit"), .product(name: "SSHTrustTerminal", package: "SSHTrustTerminal")],
                     swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

@@ -44,7 +44,11 @@ public enum KeyStoreSelection {
 
     public static func makeStore(settings s: AppSettings, secureEnclaveAvailable: Bool = KeyStoreSelection.secureEnclaveUsable) -> any KeyStore {
         switch choose(settings: s, secureEnclaveAvailable: secureEnclaveAvailable).protection {
-        case .secureEnclave: return SecureEnclaveKeyStore()
+        case .secureEnclave:
+            // Lời giải thích trong hộp Face ID/Touch ID: ký proof của thiết bị hoặc đăng nhập SSH ở terminal nhúng.
+            return SecureEnclaveKeyStore(authenticationReasons: .init(
+                device: "Xác nhận khóa thiết bị SSHTrust để xin chứng chỉ SSH",
+                user: "Xác nhận đăng nhập SSH bằng khóa trong Secure Enclave"))
         case .software: return SoftwareKeychainKeyStore()
         }
     }

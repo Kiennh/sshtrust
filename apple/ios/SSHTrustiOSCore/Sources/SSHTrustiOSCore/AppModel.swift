@@ -259,6 +259,33 @@ public final class AppModel: ObservableObject {
         return nil
     }
 
+    /// Chuẩn bị mở terminal nhúng: xin (hoặc dùng lại) chứng chỉ đúng principal `<server>:<account>`, quyết định có tin
+    /// host CA không (ghim TOFU/cấp sẵn, mẫu host cụ thể), và lấy khóa thiết bị để ký trực tiếp. nil nếu thất bại
+    /// (lý do nằm ở `banner`). Hết hạn chứng chỉ thì phải gọi lại để xin chứng chỉ mới; phiên đang mở không tái xác thực.
+    public func prepareTerminal(server: MyServer, account: String) async -> TerminalTarget? {
+        guard let b = backend else { return nil }
+        guard let h = await requestCert(server: server, account: account) else { return nil }
+        switch TerminalHostTrust.evaluate(hostCA: h.hostCA, pattern: settings.hostPattern, caURL: settings.caURL,
+                                          managedFingerprint: settings.managed.hostCAFingerprint, pins: pinStore) {
+        case .failure(let e):
+            fail(e)
+            return nil
+        case .success(let trusted):
+            do {
+                let key = try b.userSigningKey()
+                // Khớp khóa/principal đã kiểm ở requestCert và được kiểm lại ở tầng terminal (KeyBridge) trước khi hỏi Face ID.
+                guard h.cert.isValid(now: now()) else {
+                    throw ConnectError(message: "Chứng chỉ đã hết hạn hoặc chưa có hiệu lực. Hãy thử lại để xin chứng chỉ mới.")
+                }
+                let note = trusted.firstUse ? "Đã ghim host CA lần đầu: \(trusted.key.fingerprint). Lần sau host CA khác sẽ bị từ chối." : nil
+                if let note { info(note) } else { banner = nil }
+                return TerminalTarget(serverName: server.name, host: server.hostname, port: server.port, account: h.account,
+                                      principal: h.principal, certificateLine: h.authorizedKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                                      signingKey: key, hostCA: trusted.key, hostPattern: settings.hostPattern, firstUseNote: note)
+            } catch { fail(error); return nil }
+        }
+    }
+
     /// Xóa ghim host CA của CA hiện tại (chỉ khi quản trị viên xác nhận đã đổi CA).
     public func resetHostCAPin() {
         pinStore.clear(forCA: settings.caURL)

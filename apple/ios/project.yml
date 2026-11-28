@@ -9,6 +9,13 @@ packages:
     path: ../SSHTrustKit
   SSHTrustiOSCore:
     path: SSHTrustiOSCore
+  # Phiên SSH nhúng (SwiftNIO SSH vendor + một bản vá host certificate, xem Vendor/swift-nio-ssh/SSHTRUST-PATCH.md).
+  SSHTrustTerminal:
+    path: SSHTrustTerminal
+  # Terminal UIKit (MIT). Ghim theo commit của v1.99.4; build plugin của SwiftTerm cần -skipPackagePluginValidation khi xcodebuild (xem README).
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    revision: b30669619244453a66b14a6b10ec859e3016d6fd # v1.99.4 (ghim theo commit, không theo tag)
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -25,6 +32,10 @@ targets:
         product: SSHTrustKit
       - package: SSHTrustiOSCore
         product: SSHTrustiOSCore
+      - package: SSHTrustTerminal
+        product: SSHTrustTerminal
+      - package: SwiftTerm
+        product: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: vn.evgcorp.sshtrust.ios
@@ -43,6 +54,8 @@ targets:
         CFBundleDisplayName: SSHTrust
         # Khóa Secure Enclave dùng sinh trắc học khi ký; thiếu khóa này iOS sẽ dừng app (TCC crash).
         NSFaceIDUsageDescription: SSHTrust dùng Face ID để xác nhận mỗi lần ký chứng chỉ SSH bằng khóa trong Secure Enclave.
+        # Terminal nhúng mở socket TCP tới máy chủ trong mạng nội bộ: iOS hỏi quyền Mạng cục bộ lần đầu.
+        NSLocalNetworkUsageDescription: SSHTrust cần truy cập mạng nội bộ để mở phiên SSH tới máy chủ trong mạng của bạn.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CFBundleURLTypes:

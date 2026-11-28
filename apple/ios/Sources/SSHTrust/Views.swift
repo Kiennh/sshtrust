@@ -66,12 +66,45 @@ struct ActivityView: UIViewControllerRepresentable {
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var external: ExternalStore
+    @ObservedObject var history: CommandHistoryStore
+    @ObservedObject var shortcuts: ShortcutStore
     var body: some View {
         TabView {
-            ServersTab(model: model).tabItem { Label("Máy chủ", systemImage: "server.rack") }
+            ServersTab(model: model, external: external, history: history, shortcuts: shortcuts)
+                .tabItem { Label("Máy chủ", systemImage: "server.rack") }
             AuditTab(model: model).tabItem { Label("Nhật ký", systemImage: "list.bullet.rectangle") }
-            SettingsTab(model: model).tabItem { Label("Cài đặt", systemImage: "gearshape") }
+            SettingsTab(model: model, external: external, history: history, shortcuts: shortcuts)
+                .tabItem { Label("Cài đặt", systemImage: "gearshape") }
         }
+    }
+}
+
+// MARK: - Nguồn terminal
+
+extension TerminalSource {
+    /// Máy chủ của SSHTrust: chứng chỉ do CA cấp.
+    @MainActor static func ca(model: AppModel, server: MyServer, account: String) -> TerminalSource {
+        TerminalSource(title: "\(account)@\(Validation.clean(server.name))",
+                       historyKey: "ca:\(server.name):\(account)",
+                       prepare: { _ in await model.prepareTerminal(server: server, account: account).map(TerminalLaunch.trusted) },
+                       failureText: { model.banner?.text ?? "Không chuẩn bị được kết nối." })
+    }
+
+    /// Máy chủ tự thêm: khóa SSH hoặc mật khẩu, host key ghim.
+    @MainActor static func external(store: ExternalStore, server: ExternalServer) -> TerminalSource {
+        final class Box { var text = "Không chuẩn bị được kết nối." }
+        let box = Box()
+        var s = TerminalSource(title: "\(Validation.clean(server.username))@\(Validation.clean(server.name))",
+                               historyKey: server.historyKey,
+                               needsPassword: store.needsPasswordPrompt(server.id),
+                               prepare: { pw in
+                                   do { return .external(try store.target(for: server.id, passwordOverride: pw)) }
+                                   catch { box.text = AppModel.message(for: error); return nil }
+                               },
+                               failureText: { box.text })
+        s.pinHostKey = { fp, host, port in store.setHostPin(fp, host: host, port: port) }
+        return s
     }
 }
 
@@ -116,10 +149,20 @@ struct OnboardingView: View {
 
 struct ServersTab: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var external: ExternalStore
+    @ObservedObject var history: CommandHistoryStore
+    @ObservedObject var shortcuts: ShortcutStore
+    @State private var connecting: ExternalServer?
+    @State private var adding = false
+    @State private var editing: ExternalServer?
+    @State private var deleting: ExternalServer?
+
     var body: some View {
         NavigationView {
             List {
                 if let _ = model.banner { Section { BannerView(model: model) } }
+                ExternalServersSection(external: external, onConnect: { connecting = $0 }, onAdd: { adding = true },
+                                       onEdit: { editing = $0 }, onDelete: { deleting = $0 })
                 if !model.stage.isReady {
                     Section { OnboardingView(model: model).padding(.vertical, 4) }
                 } else if model.rows.isEmpty {
@@ -128,9 +171,9 @@ struct ServersTab: View {
                             .foregroundColor(.secondary)
                     }
                 } else {
-                    Section(footer: footer) {
+                    Section(header: Text("Máy chủ của công ty (SSHTrust)"), footer: footer) {
                         ForEach(model.rows) { r in
-                            NavigationLink(destination: CertDetailView(model: model, server: r.server, account: r.account)) {
+                            NavigationLink(destination: CertDetailView(model: model, history: history, shortcuts: shortcuts, server: r.server, account: r.account)) {
                                 RowView(row: r)
                             }
                             .disabled(r.account.hardwareKeyRequired)
@@ -142,6 +185,15 @@ struct ServersTab: View {
             .searchable(text: $model.query, prompt: "Tìm server hoặc account")
             .refreshable { await model.refreshStatus(); await model.refreshServers() }
             .overlay { if let b = model.busy { BusyView(text: b) } }
+            .fullScreenCover(item: $connecting) { srv in
+                TerminalScreen(source: .external(store: external, server: srv), history: history, shortcuts: shortcuts)
+            }
+            .sheet(isPresented: $adding) { NavigationStack { ExternalServerForm(external: external, server: nil) } }
+            .sheet(item: $editing) { s in NavigationStack { ExternalServerForm(external: external, server: s) } }
+            .confirmationDialog("Xóa máy chủ \(Validation.clean(deleting?.name ?? ""))? Mật khẩu đã lưu của máy này cũng bị xóa (khóa SSH và lịch sử lệnh giữ nguyên).",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                Button("Xóa", role: .destructive) { if let d = deleting { external.deleteServer(d.id) }; deleting = nil }
+            }
         }
         .navigationViewStyle(.stack)
     }
@@ -192,12 +244,15 @@ struct RowView: View {
 
 struct CertDetailView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var history: CommandHistoryStore
+    @ObservedObject var shortcuts: ShortcutStore
     let server: MyServer
     let account: MyAccount
     @State private var bundle: CompatBundle?
     @State private var confirmExport = false
     @State private var copied: String?
     @State private var sharing: String?
+    @State private var showTerminal = false
 
     var held: HeldCert? { model.heldCert(server: server.name, account: account.account) }
 
@@ -212,6 +267,7 @@ struct CertDetailView: View {
             }
             if let h = held {
                 certSection(h)
+                terminalSection
                 if model.keyProtection == .secureEnclave { secureEnclaveSection }
                 else if model.settings.compatMode { exportSection(h) } else { compatOffSection }
             } else {
@@ -227,6 +283,9 @@ struct CertDetailView: View {
         }
         .navigationTitle("\(account.account)@\(Validation.clean(server.name))")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $showTerminal) {
+            TerminalScreen(source: .ca(model: model, server: server, account: account.account), history: history, shortcuts: shortcuts)
+        }
         .overlay { if let b = model.busy { BusyView(text: b) } }
         .task { if held == nil { await model.requestCert(server: server, account: account.account) } }
         .confirmationDialog(CompatWarning.title, isPresented: $confirmExport, titleVisibility: .visible) {
@@ -251,10 +310,23 @@ struct CertDetailView: View {
         }
     }
 
+    var terminalSection: some View {
+        Section {
+            Button { showTerminal = true } label: { Label("Kết nối", systemImage: "terminal") }
+                .disabled(model.busy != nil || !HostPattern.isAcceptable(model.settings.hostPattern))
+        } header: { Text("Terminal") } footer: {
+            if !HostPattern.isAcceptable(model.settings.hostPattern) {
+                Text(TerminalText.needsHostPattern).foregroundColor(.red)
+            } else {
+                Text("Mở phiên SSH ngay trong app, xác thực bằng chứng chỉ ở trên và khóa của thiết bị (\(model.keyProtection == .secureEnclave ? "trong Secure Enclave, hỏi Face ID/Touch ID" : "khóa phần mềm")). Chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký; máy khác bị từ chối. App xuống nền thì phiên đóng.")
+            }
+        }
+    }
+
     var secureEnclaveSection: some View {
         Section {
-            Label(CompatWarning.secureEnclaveTitle, systemImage: "lock.shield.fill").foregroundColor(.secondary)
-            Text(CompatWarning.secureEnclaveBody).font(.callout).foregroundColor(.secondary)
+            Label(TerminalText.secureEnclaveTitle, systemImage: "lock.shield.fill").foregroundColor(.secondary)
+            Text(TerminalText.secureEnclaveBody).font(.callout).foregroundColor(.secondary)
         }
     }
 
@@ -350,6 +422,11 @@ struct AuditTab: View {
 
 struct SettingsTab: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var external: ExternalStore
+    @ObservedObject var history: CommandHistoryStore
+    @ObservedObject var shortcuts: ShortcutStore
+    @State private var confirmClearHistory = false
+    @State private var confirmWipeExternal = false
     @State private var draft = AppSettings()
     @State private var error: String?
     @State private var saved = false
@@ -406,6 +483,16 @@ struct SettingsTab: View {
                          + "\(KeyStoreSelection.choose(settings: model.settings).reason)")
                 }
                 Section {
+                    NavigationLink { ShortcutsEditor(store: shortcuts) } label: { Label("Phím tắt bàn phím", systemImage: "keyboard") }
+                    NavigationLink { KeysView(external: external) } label: { Label("Khóa SSH của tôi", systemImage: "key") }
+                    Toggle("Lưu lịch sử lệnh theo máy chủ", isOn: $history.isEnabled)
+                    Button("Xóa toàn bộ lịch sử lệnh…", role: .destructive) { confirmClearHistory = true }
+                    Button("Xóa mọi máy chủ ngoài, khóa và mật khẩu…", role: .destructive) { confirmWipeExternal = true }
+                        .disabled(external.servers.isEmpty && external.keys.isEmpty)
+                } header: { Text("Terminal & máy chủ ngoài") } footer: {
+                    Text("Lịch sử lưu trên máy này (mã hóa theo khóa màn hình, không vào bản sao lưu) và bỏ qua dòng gõ ở lời nhắc mật khẩu, trong vim/less..., hoặc bắt đầu bằng dấu cách.")
+                }
+                Section {
                     Button("Lưu cài đặt") {
                         if model.needsEndpointConfirmation(draft), draft.problem() == nil { confirmEndpoints = true }
                         else { save(confirmed: false) }
@@ -440,6 +527,12 @@ struct SettingsTab: View {
             .confirmationDialog("Đổi máy chủ đích? Từ nay app gửi token và yêu cầu chứng chỉ tới CA \(draft.endpointHosts.ca) và đăng nhập tại \(draft.endpointHosts.issuer). Bạn sẽ phải đăng nhập và đăng ký lại thiết bị.",
                                 isPresented: $confirmEndpoints, titleVisibility: .visible) {
                 Button("Đúng, đổi sang máy chủ này", role: .destructive) { save(confirmed: true) }
+            }
+            .confirmationDialog("Xóa toàn bộ lịch sử lệnh của mọi máy chủ?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
+                Button("Xóa lịch sử", role: .destructive) { history.clearAll() }
+            }
+            .confirmationDialog("Xóa mọi máy chủ ngoài, khóa SSH, mật khẩu đã lưu và host key đã ghim? Không hoàn tác được.", isPresented: $confirmWipeExternal, titleVisibility: .visible) {
+                Button("Xóa tất cả", role: .destructive) { external.wipeAll(); history.clearAll() }
             }
             .confirmationDialog("Xóa ghim host CA? Chỉ làm khi quản trị viên xác nhận đã đổi CA.",
                                 isPresented: $confirmResetPin, titleVisibility: .visible) {

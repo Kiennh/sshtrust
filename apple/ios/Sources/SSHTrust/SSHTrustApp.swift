@@ -4,9 +4,21 @@ import SSHTrustKit
 import SwiftUI
 import UIKit
 
+/// Chặn bàn phím bên thứ ba trong toàn app: nó thấy được mọi phím gõ (cả trong terminal và khi đăng nhập). Chỉ chặn
+/// extension point `keyboard`; các extension khác giữ mặc định của hệ thống.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, shouldAllowExtensionPointIdentifier extensionPointIdentifier: UIApplication.ExtensionPointIdentifier) -> Bool {
+        extensionPointIdentifier != .keyboard
+    }
+}
+
 @main
 struct SSHTrustApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model: AppModel
+    @StateObject private var external = ExternalStore()
+    @StateObject private var history = CommandHistoryStore()
+    @StateObject private var shortcuts = ShortcutStore()
 
     init() {
         let browser = ASWebAuthenticationBrowser(anchor: {
@@ -21,6 +33,6 @@ struct SSHTrustApp: App {
     }
 
     var body: some Scene {
-        WindowGroup { RootView(model: model) }
+        WindowGroup { RootView(model: model, external: external, history: history, shortcuts: shortcuts) }
     }
 }

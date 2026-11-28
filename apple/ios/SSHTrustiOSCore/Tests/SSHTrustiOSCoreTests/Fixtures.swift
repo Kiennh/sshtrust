@@ -58,7 +58,12 @@ final class FakeBackend: Backend, @unchecked Sendable {
     func audit(_ q: AuditQuery) async throws -> AuditPage {
         try APICoding.makeDecoder().decode(AuditPage.self, from: Data(#"{"events":[],"next_cursor":null}"#.utf8))
     }
+    var signingKey: (any SigningKey)? = SoftwareSigningKey.ephemeral()
     func userPublicKey() throws -> SSHPublicKey { pub }
+    func userSigningKey() throws -> any SigningKey {
+        guard let k = signingKey else { throw ConnectError(message: "không có khóa") }
+        return k
+    }
     /// Cert là fixture (khóa `pub`) vì test không có CA để ký; PEM là khóa tạm thật, mỗi lần một khóa mới.
     func issueExportKey(deviceID: String, principal: String) async throws -> ExportedKey {
         if keyProtection == .secureEnclave { throw ConnectError(message: CompatWarning.secureEnclaveBody) }

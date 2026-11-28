@@ -35,12 +35,18 @@ public protocol Backend: Sendable {
     /// Chỉ gọi khi người dùng chủ động xuất; ném lỗi nếu khóa thiết bị nằm trong phần cứng.
     func issueExportKey(deviceID: String, principal: String) async throws -> ExportedKey
     func deleteKeys() throws
+    /// Khóa SSH của thiết bị (được CA chứng nhận) cho terminal nhúng, để ký trực tiếp bằng khóa trong chip/Keychain.
+    /// Không xuất khóa; Secure Enclave vẫn đòi Face ID/Touch ID ở mỗi lần ký.
+    func userSigningKey() throws -> any SigningKey
     /// Loại khóa đang dùng. Khóa `.secureEnclave` không xuất được nên chế độ tương thích bị vô hiệu.
     var keyProtection: KeyProtection { get }
 }
 
 public extension Backend {
     var keyProtection: KeyProtection { .software }
+    func userSigningKey() throws -> any SigningKey {
+        throw ConnectError(message: "Thiết bị này chưa hỗ trợ terminal nhúng.")
+    }
 }
 
 /// Cài đặt thật: Keycloak (OIDC + PKCE qua ASWebAuthenticationSession) + CA + khóa trong Keychain (phần mềm) hoặc Secure Enclave.
@@ -81,6 +87,7 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     }
 
     public func userPublicKey() throws -> SSHPublicKey { try keys.userKey().publicKey }
+    public func userSigningKey() throws -> any SigningKey { try keys.userKey() }
     public func issueExportKey(deviceID: String, principal: String) async throws -> ExportedKey {
         try await EphemeralExport.issue(ca: ca, token: try await oidc.validAccessToken(), keyStore: keys, deviceID: deviceID, principal: principal)
     }
