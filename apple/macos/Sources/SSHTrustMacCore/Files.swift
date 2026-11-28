@@ -71,12 +71,24 @@ public struct StateDir: Sendable {
         }
     }
 
-    /// `@cert-authority <pattern> <host CA>`; bỏ qua nếu CA không trả host CA hoặc dữ liệu chứa ký tự lạ.
-    public func writeKnownHosts(hostCA: String?, pattern: String = "*") throws {
-        guard let ca = hostCA?.trimmingCharacters(in: .whitespacesAndNewlines), !ca.isEmpty,
-              !ca.contains("\n"), !ca.contains("\r"), !pattern.contains(where: { $0.isWhitespace }) else { return }
-        try FileIO.writeAtomic(Data("@cert-authority \(pattern) \(ca)\n".utf8),
-                               to: URL(fileURLWithPath: knownHostsPath), mode: 0o644)
+    /// Ghi `@cert-authority <pattern> <host CA>`. Không có mặc định: mẫu và host CA phải hợp lệ (`KnownHostsLine.make`),
+    /// nếu không thì ném lỗi và GIỮ file cũ (không ghi `*` thay thế).
+    public func writeKnownHosts(hostCA: String?, pattern: String) throws {
+        let line = try KnownHostsLine.make(pattern: pattern, hostCA: hostCA)
+        do {
+            try FileIO.writeAtomic(Data((line + "\n").utf8), to: URL(fileURLWithPath: knownHostsPath), mode: 0o644)
+        } catch {
+            throw ConnectError(message: "Không ghi được known_hosts: \(error.localizedDescription)")
+        }
+    }
+
+    /// Mẫu của dòng `@cert-authority` hiện có trong known_hosts; nil nếu không có file hoặc dòng không đúng dạng.
+    public func knownHostsPattern() -> String? {
+        guard let s = try? String(contentsOfFile: knownHostsPath, encoding: .utf8),
+              let first = s.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first else { return nil }
+        let f = first.split(separator: " ")
+        guard f.count >= 3, f[0] == "@cert-authority" else { return nil }
+        return String(f[1])
     }
 
     public var hasKnownHosts: Bool { FileManager.default.fileExists(atPath: knownHostsPath) }

@@ -60,12 +60,22 @@ public struct AppSettings: Equatable, Sendable {
         public var errorDescription: String? { message }
     }
 
-    /// Địa chỉ CA phải là http(s) có host.
+    /// Máy được phép dùng http (không mã hóa): loopback, như `TransportPolicy` của iOS (bản Debug). Chỉ là chính sách
+    /// của app; mọi máy khác phải dùng https.
+    static let plainHTTPHosts: Set<String> = ["localhost", "127.0.0.1", "::1"]
+
+    /// Địa chỉ CA phải là https (hoặc http tới loopback), có host, không có user:pass. Ném lỗi tiếng Việt.
+    /// Đây là chốt duy nhất: `validate` (khi lưu) và `AppModel.start` (khi dựng backend) đều đi qua đây.
     public func caBaseURL() throws -> URL {
         let t = caURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let u = URL(string: t), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = u.host, !host.isEmpty else {
-            throw Invalid(message: "Địa chỉ CA phải là địa chỉ http(s) hợp lệ, ví dụ \(Self.defaultCAURL)")
+              let host = u.host, !host.isEmpty, u.user == nil, u.password == nil else {
+            throw Invalid(message: "Địa chỉ CA phải là địa chỉ https hợp lệ, ví dụ https://ca.corp.example (không chứa user:pass)")
+        }
+        // URL.host giữ ngoặc vuông cho IPv6 ("[::1]"): bỏ đi trước khi so.
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if scheme == "http", !Self.plainHTTPHosts.contains(h) {
+            throw Invalid(message: "Địa chỉ CA dùng http không mã hóa tới \(host): chỉ cho phép http tới localhost, 127.0.0.1 hoặc ::1. Máy khác phải dùng https.")
         }
         return u
     }
@@ -73,12 +83,5 @@ public struct AppSettings: Equatable, Sendable {
     /// Kiểm tra cấu hình; ném lỗi tiếng Việt.
     public func validate() throws {
         _ = try normalized().caBaseURL()
-    }
-
-    /// true khi dùng http không mã hóa tới máy không phải local (cảnh báo trong UI).
-    public var isInsecureRemote: Bool {
-        guard let u = URL(string: caURL.trimmingCharacters(in: .whitespacesAndNewlines)),
-              u.scheme?.lowercased() == "http", let h = u.host?.lowercased() else { return false }
-        return !(h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "keycloak" || !h.contains("."))
     }
 }

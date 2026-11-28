@@ -11,7 +11,7 @@ final class ConnectorTests: XCTestCase {
 
     func connector(_ at: Date? = nil) -> Connector {
         let t = at ?? fixtureNow
-        return Connector(backend: be, dir: dir, now: { t })
+        return Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, now: { t })
     }
 
     let twoAccounts = srv(accounts: [acct("root"), acct("deploy")])
@@ -71,6 +71,36 @@ final class ConnectorTests: XCTestCase {
         do { _ = try await connector().prepare(server: srv(), account: "deploy", deviceID: "d"); XCTFail() }
         catch let e as CAError { XCTAssertEqual(e.code, "device_not_active") }
         catch { XCTFail("\(error)") }
+    }
+
+    /// Mẫu rỗng/`*` (CA cũ hoặc host_allow chưa cấu hình): từ chối trước mọi lời gọi CA, không xin chứng chỉ.
+    func testRefusesEmptyOrBroadHostPatternBeforeAnyNetwork() async {
+        for bad in ["", "*", "!web1"] {
+            let c = Connector(backend: be, dir: dir, hostPattern: bad, now: { fixtureNow })
+            do { _ = try await c.prepare(server: srv(), account: "deploy", deviceID: "d"); XCTFail(bad) }
+            catch let e as ConnectError { XCTAssertFalse(e.message.isEmpty) } catch { XCTFail("\(error)") }
+            XCTAssertTrue(be.signCalls.isEmpty, bad)
+            XCTAssertFalse(dir.hasKnownHosts, bad)
+        }
+    }
+
+    /// known_hosts còn mẫu `*` từ bản cũ: không dùng lại chứng chỉ, xin lại và ghi đè bằng mẫu cụ thể.
+    func testStaleStarKnownHostsForcesReissueWithSpecificPattern() async throws {
+        try FileIO.writeAtomic(Data("@cert-authority * \(fixtureHostCA)".utf8), to: URL(fileURLWithPath: dir.knownHostsPath), mode: 0o644)
+        try dir.storeCert(authorizedKey: fixtureCert, cert: try SSHCertificate(authorizedKey: fixtureCert))
+        let p = try await connector().prepare(server: srv(), account: "deploy", deviceID: "d")
+        XCTAssertTrue(p.issuedNewCert, "cert còn hạn nhưng known_hosts sai mẫu thì phải xin lại")
+        XCTAssertEqual(be.signCalls.count, 1)
+        XCTAssertEqual(dir.knownHostsPattern(), fixtureHostPattern)
+    }
+
+    /// Host CA không phải khóa ECDSA hợp lệ: không ghi known_hosts và không lưu chứng chỉ.
+    func testInvalidHostCAStoresNoCert() async {
+        be.hostCAValue = "ecdsa-sha2-nistp256 AAAA"
+        do { _ = try await connector().prepare(server: srv(), account: "deploy", deviceID: "d"); XCTFail() }
+        catch let e as ConnectError { XCTAssertTrue(e.message.contains("host CA")) } catch { XCTFail("\(error)") }
+        XCTAssertNil(dir.readCert(server: "web1", account: "deploy"))
+        XCTAssertFalse(dir.hasKnownHosts)
     }
 
     func testConnectWritesSelfDeletingScript() async throws {

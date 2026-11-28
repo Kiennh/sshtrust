@@ -17,7 +17,8 @@ final class AppModelTests: XCTestCase {
 
     func model() -> AppModel {
         let b = be!
-        return AppModel(makeBackend: { _ in b }, dir: dir, launcher: launcher, defaults: defaults, now: { fixtureNow })
+        return AppModel(makeBackend: { _ in b }, dir: dir, launcher: launcher, defaults: defaults,
+                        hostPattern: { _ in fixtureHostPattern }, now: { fixtureNow })
     }
 
     func testOnboardingFlow() async {
@@ -257,5 +258,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(be.loggedOut)
         XCTAssertEqual(m.settings.deviceID, "")
         XCTAssertEqual(AppSettings.load(defaults).caURL, "https://ca.example")
+    }
+
+    /// L2: CA http tới máy ngoài (đã có trong UserDefaults/config.json cũ) không dựng được backend, báo lỗi rõ.
+    func testStartRefusesPlainHTTPRemoteCA() async {
+        defaults.set("http://ca.evg.example", forKey: "sshtrust.caURL")
+        let m = model()
+        await m.start(runLoop: false)
+        XCTAssertEqual(m.banner?.kind, .error)
+        XCTAssertTrue(m.banner?.text.contains("https") ?? false, m.banner?.text ?? "nil")
+        XCTAssertNil(m.servers.first)
     }
 }

@@ -33,14 +33,13 @@ final class StateTests: XCTestCase {
         var s = AppSettings.load(d)
         XCTAssertEqual(s.caURL, "http://localhost:8443")
         XCTAssertNoThrow(try s.validate())
-        XCTAssertFalse(s.isInsecureRemote)
         s.caURL = "https://ca.evg.example"; s.deviceID = "d9"
         s.save(d)
         XCTAssertEqual(AppSettings.load(d).caURL, "https://ca.evg.example")
         XCTAssertEqual(AppSettings.load(d).deviceID, "d9")
         s.caURL = "ca.example"; XCTAssertThrowsError(try s.validate())
         s.caURL = "ftp://x"; XCTAssertThrowsError(try s.validate())
-        s.caURL = "http://ca.evg.example"; XCTAssertTrue(s.isInsecureRemote)
+        s.caURL = "http://ca.evg.example"; XCTAssertThrowsError(try s.validate(), "http tới máy ngoài bị chặn khi lưu")
     }
 
     func testCertFilesAndKnownHosts() throws {
@@ -53,8 +52,15 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(dir.allCerts().count, 2)
         XCTAssertThrowsError(try dir.certPath(server: "../etc", account: "x"))
         XCTAssertThrowsError(try dir.certPath(server: "a", account: "A/b"))
-        try dir.writeKnownHosts(hostCA: "ecdsa-sha2-nistp256 AAAA\n")
-        XCTAssertEqual(try String(contentsOfFile: dir.knownHostsPath, encoding: .utf8), "@cert-authority * ecdsa-sha2-nistp256 AAAA\n")
+        let b64 = String(fixtureHostCA.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")[1])
+        try dir.writeKnownHosts(hostCA: fixtureHostCA, pattern: fixtureHostPattern)
+        XCTAssertEqual(try String(contentsOfFile: dir.knownHostsPath, encoding: .utf8),
+                       "@cert-authority \(fixtureHostPattern) ecdsa-sha2-nistp256 \(b64)\n")
+        XCTAssertEqual(dir.knownHostsPattern(), fixtureHostPattern)
+        // Không có mặc định `*`: mẫu quá rộng hoặc host CA lỗi thì ném lỗi và giữ file cũ.
+        XCTAssertThrowsError(try dir.writeKnownHosts(hostCA: fixtureHostCA, pattern: "*"))
+        XCTAssertThrowsError(try dir.writeKnownHosts(hostCA: "ecdsa-sha2-nistp256 AAAA", pattern: fixtureHostPattern))
+        XCTAssertEqual(dir.knownHostsPattern(), fixtureHostPattern, "lỗi không được ghi đè file cũ")
         try dir.writeKey("KEY")
         let attrs = try FileManager.default.attributesOfItem(atPath: dir.keyPath)
         XCTAssertEqual(attrs[.posixPermissions] as? Int, 0o600)

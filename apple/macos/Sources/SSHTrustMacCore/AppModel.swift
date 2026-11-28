@@ -33,14 +33,19 @@ public final class AppModel: ObservableObject {
     private let settingsIO: SettingsIO
     private let now: @Sendable () -> Date
     private let agent: AgentService?
+    /// Nguồn `host_pattern` của CA (mặc định: `GET /v1/client-config`). Test thay bằng hằng số.
+    private let hostPatternSource: @Sendable (AppSettings) async throws -> String
     private var backend: Backend?
     private var loop: Task<Void, Never>?
 
     /// `agent`: ssh-agent của app cho khóa Secure Enclave (nil = không có, ví dụ trong test).
+    /// `hostPattern`: nil = lấy từ CA (`CADiscovery`).
     public init(makeBackend: @escaping (AppSettings) throws -> Backend, dir: StateDir, launcher: TerminalLauncher,
                 agent: AgentService? = nil, defaults: UserDefaults = .standard, settingsIO: SettingsIO? = nil,
+                hostPattern: (@Sendable (AppSettings) async throws -> String)? = nil,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.makeBackend = makeBackend; self.dir = dir; self.launcher = launcher; self.agent = agent
+        self.hostPatternSource = hostPattern ?? { s in try await CADiscovery.hostPattern(caBaseURL: try s.caBaseURL()) }
         let io = settingsIO ?? .defaults(defaults)
         self.settingsIO = io; self.now = now
         self.settings = io.load()
@@ -52,7 +57,8 @@ public final class AppModel: ObservableObject {
 
     public func start(runLoop: Bool = true) async {
         if let c = dir.loadServerCache(caURL: settings.caURL) { servers = c.servers; lastFetch = c.fetchedAt }
-        do { installBackend(try makeBackend(settings)) } catch {
+        // Cấu hình không hợp lệ (ví dụ http tới máy ngoài trong config.json cũ) không được dùng để tạo backend.
+        do { try settings.validate(); installBackend(try makeBackend(settings)) } catch {
             backend = nil; fail(error); return
         }
         await refreshStatus()
@@ -217,8 +223,8 @@ public final class AppModel: ObservableObject {
             } catch { fail(error) }
             return
         }
-        let c = Connector(backend: b, dir: dir, agent: agent, now: now)
         do {
+            let c = Connector(backend: b, dir: dir, hostPattern: try await hostPatternSource(settings), agent: agent, now: now)
             let plan = try await c.connect(server: server, account: account, deviceID: settings.deviceID, launcher: launcher)
             banner = nil
             if plan.issuedNewCert { recomputeTray() }
@@ -241,8 +247,8 @@ public final class AppModel: ObservableObject {
             banner = nil
             return argv.map(SSHCommand.shellQuote).joined(separator: " ")
         }
-        let c = Connector(backend: b, dir: dir, agent: agent, now: now)
         do {
+            let c = Connector(backend: b, dir: dir, hostPattern: try await hostPatternSource(settings), agent: agent, now: now)
             let plan = try await c.prepare(server: server, account: account, deviceID: settings.deviceID)
             banner = nil
             if plan.issuedNewCert { recomputeTray() }

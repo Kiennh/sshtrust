@@ -54,7 +54,9 @@ public struct Connector: Sendable {
     /// Agent của app; chỉ cần với khóa Secure Enclave.
     public let agent: AgentService?
 
-    public init(backend: Backend, dir: StateDir, hostPattern: String = "*", agent: AgentService? = nil,
+    /// `hostPattern`: mẫu host CA công bố (`host_pattern` của `/v1/client-config`). Không có mặc định `*`:
+    /// mẫu rỗng hoặc quá rộng thì `prepare` từ chối trước khi gọi CA.
+    public init(backend: Backend, dir: StateDir, hostPattern: String, agent: AgentService? = nil,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.backend = backend; self.dir = dir; self.hostPattern = hostPattern; self.agent = agent; self.now = now
     }
@@ -76,6 +78,10 @@ public struct Connector: Sendable {
         do { try SSHCommand.validate(server) } catch {
             throw ConnectError(message: "CA trả dữ liệu server không an toàn, từ chối kết nối: \(error.localizedDescription)")
         }
+        // Trước mọi lời gọi mạng: không có mẫu host đủ cụ thể thì không xác minh được host key, không kết nối.
+        guard HostPatternRules.isAcceptable(hostPattern) else {
+            throw ConnectError(message: HostPatternRules.refusal(for: hostPattern))
+        }
         let acc = try resolveAccount(server: server, want: want)
         let principal = SSHCommand.principal(server: server.name, account: acc.account)
         let certPath = try dir.certPath(server: server.name, account: acc.account)
@@ -83,18 +89,22 @@ public struct Connector: Sendable {
 
         var issued = false
         var cert = dir.readCert(server: server.name, account: acc.account)
-        if cert?.covers(key: pub, principal: principal, now: now(), minLeft: SSHCommand.minCertLife) != true {
+        // Dùng lại chứng chỉ chỉ khi known_hosts đã ghi đúng mẫu hiện tại (file cũ ghi `*` thì xin lại và ghi đè).
+        let reusable = cert?.covers(key: pub, principal: principal, now: now(), minLeft: SSHCommand.minCertLife) == true
+            && dir.knownHostsPattern() == hostPattern
+        if !reusable {
             guard !deviceID.isEmpty else { throw ConnectError(message: "Thiết bị chưa đăng ký.") }
             let r = try await backend.sign(deviceID: deviceID, principal: principal)
             guard r.cert.principals.contains(principal) else {
                 throw ConnectError(message: "CA không cấp principal \(principal) (chỉ cấp: \(SSHCommand.clean(r.cert.principals.joined(separator: ", ")))). Quyền có thể vừa thay đổi, hoặc server prod không cấp cho khóa phần mềm.")
             }
+            // Ghi known_hosts TRƯỚC khi lưu chứng chỉ: host CA lỗi thì không để lại chứng chỉ dùng được.
+            try dir.writeKnownHosts(hostCA: r.hostCA, pattern: hostPattern)
             do {
                 try dir.storeCert(authorizedKey: r.authorizedKey, cert: r.cert)
             } catch {
                 throw ConnectError(message: "Không lưu được chứng chỉ: \(error.localizedDescription)")
             }
-            try? dir.writeKnownHosts(hostCA: r.hostCA, pattern: hostPattern) // best effort như CLI
             cert = r.cert
             issued = true
         }

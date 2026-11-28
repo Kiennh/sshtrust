@@ -420,6 +420,11 @@ struct SettingsTab: View {
     @State private var error: String?
     @State private var saved = false
 
+    /// Lý do địa chỉ CA đang nhập không dùng được (http tới máy ngoài, sai định dạng...); nil = hợp lệ.
+    private var caProblem: String? {
+        do { try draft.validate(); return nil } catch { return AppModel.message(for: error) }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -435,8 +440,8 @@ struct SettingsTab: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text(model.keyStatus.attestationLine(attested: model.currentDeviceAttested)).font(.caption).foregroundStyle(.secondary)
             } header: { Text("Khóa") }
-            if draft.isInsecureRemote {
-                Text("Cảnh báo: đang dùng http không mã hóa tới máy ngoài. Chỉ dùng cho dev.").foregroundStyle(.orange)
+            if let problem = caProblem {
+                Text(problem).foregroundStyle(.orange)
             }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {

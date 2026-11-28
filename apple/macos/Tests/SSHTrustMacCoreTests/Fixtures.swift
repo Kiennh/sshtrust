@@ -8,6 +8,11 @@ import SSHTrustMacCore
 let fixtureCert = "ecdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgmpnMaUP240oBeOA3M3spD3fm+ygqyg733EvpdYiAssQAAAAIbmlzdHAyNTYAAABBBBpTOouxCJYrERVemNLsPQo8QH/nXOIMS6+uNNB/lScebQ5/QDlZuyGaJWdrRD79WrOk+NigRmMWbjpX/8QcIgYAAAAAAAAQkgAAAAEAAAALa2llbkBkLTdmM2EAAAAcAAAAC3dlYjE6ZGVwbG95AAAACXdlYjE6cm9vdAAAAABpVbkAAAAAAGlVxxAAAAAAAAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1mb3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJtaXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQT9P7D+77DMR92or0ky27VcLPFhrHF5e3VFGHyWXPO/Swb+3qdcOhaRurbRV2KGIDKSj2GloxbzI3G9YE/6jHzAAAAZAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAASQAAACAizOZppOTMeW1lfqCDVBGq0xVkr2l4QE50/02npujpLwAAACEA03xo7bXJpim9UjSmrallhjtBAJ93wpAK7dYeYWkAix0= kien@host"
 let fixtureNow = Date(timeIntervalSince1970: 1767225600 + 600)
 
+/// Host CA hợp lệ (khóa ECDSA P-256 thật, sinh lúc chạy test) để dựng dòng `@cert-authority`.
+let fixtureHostCA = SSHPublicKey(P256.Signing.PrivateKey().publicKey).authorizedKey
+/// Mẫu host CA của test: đủ cụ thể (không phải `*`).
+let fixtureHostPattern = "*.corp.example"
+
 func srv(_ name: String = "web1", host: String = "10.0.0.5", port: Int = 22, env: String = "dev",
          accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {
     MyServer(id: "id-" + name, name: name, hostname: host, port: port, env: env, description: "", accounts: accounts)
@@ -44,6 +49,8 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var logoutError: Error?
     var devicesError: Error?
     var cert: String = fixtureCert
+    /// Host CA trả kèm chứng chỉ; mặc định là khóa hợp lệ `fixtureHostCA`.
+    var hostCAValue: String? = fixtureHostCA
     var issuedPrincipals: [String]?
     var loggedOut = false, keysDeleted = false, enrolled = 0
     var revoked: [String] = []
@@ -71,7 +78,7 @@ final class FakeBackend: Backend, @unchecked Sendable {
         signCalls.append(principal)
         if let e = signError { throw e }
         let c = try SSHCertificate(authorizedKey: cert)
-        return IssuedCert(authorizedKey: cert, cert: c, hostCA: "ecdsa-sha2-nistp256 AAAAHOSTCA")
+        return IssuedCert(authorizedKey: cert, cert: c, hostCA: hostCAValue)
     }
     func audit(_ q: AuditQuery) async throws -> AuditPage { try JSONDecoder.api.decode(AuditPage.self, from: Data(#"{"events":[],"next_cursor":null}"#.utf8)) }
     func userPublicKey() throws -> SSHPublicKey { pub }
