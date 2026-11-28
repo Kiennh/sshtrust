@@ -690,7 +690,7 @@ func TestSSHWritesResolvedHostPatternToKnownHosts(t *testing.T) {
 		t.Fatalf("exit %d\nout: %s\nerr: %s", code, e.out, e.errw)
 	}
 	b, err := os.ReadFile(filepath.Join(e.a.dir, "known_hosts"))
-	if err != nil || !strings.HasPrefix(string(b), "@cert-authority *.prod.evg.internal,localhost ecdsa-sha2-") {
+	if err != nil || !strings.HasPrefix(string(b), "@cert-authority *.prod.evg.internal,[*.prod.evg.internal]:*,localhost,[localhost]:* ecdsa-sha2-") {
 		t.Fatalf("known_hosts = %q %v", b, err)
 	}
 }

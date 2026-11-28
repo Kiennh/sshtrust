@@ -213,7 +213,7 @@ func TestWriteKnownHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p)
-	if string(b) != "@cert-authority *.evg.internal ecdsa-sha2-nistp256 AAAA\n" {
+	if string(b) != "@cert-authority *.evg.internal,[*.evg.internal]:* ecdsa-sha2-nistp256 AAAA\n" {
 		t.Fatalf("known_hosts = %q", b)
 	}
 }

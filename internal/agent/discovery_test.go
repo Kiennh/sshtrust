@@ -312,7 +312,7 @@ func TestWriteKnownHostsRefusesInjection(t *testing.T) {
 	// A trailing newline of the key (authorized_keys form) is normal.
 	p, err := WriteKnownHosts(dir, "*", "ecdsa-sha2-nistp256 AAAA\n")
 	b, _ := os.ReadFile(p)
-	if err != nil || string(b) != "@cert-authority * ecdsa-sha2-nistp256 AAAA\n" {
+	if err != nil || string(b) != "@cert-authority *,[*]:* ecdsa-sha2-nistp256 AAAA\n" {
 		t.Fatalf("%q %v", b, err)
 	}
 }

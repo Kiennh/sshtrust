@@ -9,9 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -165,74 +163,6 @@ func InstallCert(keyPath string, raw any, cert *ssh.Certificate) (agentLoaded bo
 // dialAgentFn is dialAgent; a variable so tests can simulate an untrusted
 // pipe server on every platform.
 var dialAgentFn = dialAgent
-
-// WriteKnownHosts stores the host CA so clients trust host certificates.
-//
-// Both values end up in one line "@cert-authority <pattern> <key>": a pattern
-// or key with a newline or control character could add lines of its own (e.g.
-// trust another key for every host), so such values are refused.
-func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
-	if hostCA == "" {
-		return "", nil
-	}
-	hostCA = strings.TrimSpace(hostCA)
-	if err := ValidateHostPattern(hostPattern); err != nil {
-		return "", err
-	}
-	for i := 0; i < len(hostCA); i++ {
-		if c := hostCA[i]; c < ' ' || c == 0x7f {
-			return "", errors.New("khóa host CA chứa xuống dòng hoặc ký tự điều khiển")
-		}
-	}
-	path := filepath.Join(dir, "known_hosts")
-	line := fmt.Sprintf("@cert-authority %s %s\n", hostPattern, hostCA)
-	return path, os.WriteFile(path, []byte(line), 0o644)
-}
-
-// SyncKnownHosts brings <dir>/known_hosts in line with the host_pattern the CA
-// published. The client never substitutes a pattern of its own: "*" would make
-// the Host CA trusted for every host (docs/keys.md mục 9).
-//
-//   - hostPattern "" (the CA publishes none): the file is removed, so no Host
-//     CA is trusted. A file left by an older version, which fell back to "*",
-//     is removed too.
-//   - hostCA "": the stored key is kept; only a stale pattern is corrected. A
-//     file whose content is not the single @cert-authority line is removed.
-//   - otherwise the file is written with hostPattern and hostCA.
-//
-// It returns the path when a known_hosts file remains, "" otherwise.
-func SyncKnownHosts(dir, hostPattern, hostCA string) (string, error) {
-	path := filepath.Join(dir, "known_hosts")
-	if hostPattern == "" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
-		return "", nil
-	}
-	if hostCA == "" {
-		b, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		// Exactly one line "@cert-authority <pattern> <type> <base64> [comment]".
-		line := strings.TrimSpace(string(b))
-		f := strings.Fields(line)
-		if strings.ContainsAny(line, "\r\n") || len(f) < 4 || f[0] != "@cert-authority" {
-			if err := os.Remove(path); err != nil {
-				return "", err
-			}
-			return "", nil
-		}
-		if f[1] == hostPattern {
-			return path, nil
-		}
-		hostCA = strings.Join(f[2:], " ")
-	}
-	return WriteKnownHosts(dir, hostPattern, hostCA)
-}
 
 func platform() string {
 	switch runtime.GOOS {

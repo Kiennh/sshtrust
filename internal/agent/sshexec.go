@@ -151,14 +151,17 @@ func SplitSSHArgs(extra []string) (opts, cmd []string) {
 }
 
 // sshValue quotes a path for use inside `-o Key=value`: ssh_config tokenizing
-// splits on spaces, and '%' starts a token expansion.
+// splits on spaces, and '%' starts a token expansion. '$' is refused: OpenSSH
+// 8.4 and later expand ${VAR} in UserKnownHostsFile, RevokedHostKeys,
+// IdentityFile, CertificateFile and IdentityAgent, so a path with '$' would not
+// name the file sshtrust wrote.
 func sshValue(p string) (string, error) {
 	if runtime.GOOS == "windows" {
 		p = filepath.ToSlash(p)
 	}
 	for _, r := range p {
-		if r == '"' || unicode.IsControl(r) {
-			return "", fmt.Errorf("đường dẫn chứa ký tự không an toàn: %q", p)
+		if r == '"' || r == '$' || unicode.IsControl(r) {
+			return "", fmt.Errorf("đường dẫn chứa ký tự không an toàn (\", $ hoặc ký tự điều khiển): %q", p)
 		}
 	}
 	p = strings.ReplaceAll(p, "%", "%%")
@@ -202,10 +205,7 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		"-l", p.Account,
 	}
 	if p.AgentSock != "" {
-		if strings.Contains(p.AgentSock, "$") { // ssh expands ${VAR} in IdentityAgent
-			return nil, fmt.Errorf("đường dẫn agent chứa ký tự không an toàn: %q", p.AgentSock)
-		}
-		sock, err := sshValue(p.AgentSock)
+		sock, err := sshValue(p.AgentSock) // also refuses '$': ssh expands ${VAR}
 		if err != nil {
 			return nil, err
 		}
@@ -252,9 +252,10 @@ func SSHArgs(p SSHParams) ([]string, error) {
 // HostCertified reports whether host matches the CA's host_pattern, i.e. the
 // host CA is expected to certify it. The pattern uses known_hosts syntax:
 // comma-separated patterns with * and ?, a leading ! excludes. An empty
-// pattern certifies nothing, and patterns with a port ([host]:port) never
-// match (those hosts keep the default behaviour, which is the safe direction:
-// no forced strict checking).
+// pattern certifies nothing. The port does not matter here: the known_hosts
+// line written for the pattern also covers "[host]:port" (see
+// knownHostsPattern), so a certified host on any port is verified by the Host
+// CA and StrictHostKeyChecking=yes is correct for it.
 func HostCertified(host, pattern string) bool {
 	if host == "" || pattern == "" {
 		return false

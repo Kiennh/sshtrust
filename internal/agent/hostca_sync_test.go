@@ -55,7 +55,7 @@ func TestSyncKnownHostsWritesPatternAndKey(t *testing.T) {
 		t.Fatalf("path=%q err=%v", p, err)
 	}
 	got, _ := readKnownHosts(t, dir)
-	if got != "@cert-authority *.prod.evg.internal "+testHostCA+"\n" {
+	if got != "@cert-authority *.prod.evg.internal,[*.prod.evg.internal]:* "+testHostCA+"\n" {
 		t.Fatalf("known_hosts = %q", got)
 	}
 }
@@ -72,7 +72,7 @@ func TestSyncKnownHostsKeepsStoredKeyWhenPatternUnchanged(t *testing.T) {
 		t.Fatalf("path=%q err=%v: stored Host CA dropped", p, err)
 	}
 	got, _ := readKnownHosts(t, dir)
-	if got != "@cert-authority db1.prod.example.com "+testHostCA+"\n" {
+	if got != "@cert-authority db1.prod.example.com,[db1.prod.example.com]:* "+testHostCA+"\n" {
 		t.Fatalf("known_hosts changed: %q", got)
 	}
 }
@@ -88,7 +88,7 @@ func TestSyncKnownHostsCorrectsStalePattern(t *testing.T) {
 		t.Fatalf("path=%q err=%v", p, err)
 	}
 	got, _ := readKnownHosts(t, dir)
-	if got != "@cert-authority *.prod.evg.internal "+testHostCA+"\n" {
+	if got != "@cert-authority *.prod.evg.internal,[*.prod.evg.internal]:* "+testHostCA+"\n" {
 		t.Fatalf("known_hosts = %q", got)
 	}
 }

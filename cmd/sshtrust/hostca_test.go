@@ -67,7 +67,8 @@ func TestSSHWithHostPatternKeepsHostCA(t *testing.T) {
 		t.Fatalf("exit %d\nout: %s\nerr: %s", code, e.out, e.errw)
 	}
 	b, err := os.ReadFile(filepath.Join(e.a.dir, "known_hosts"))
-	if err != nil || !strings.HasPrefix(string(b), "@cert-authority "+harnessHostPattern+" ecdsa-sha2-") {
+	// Each element also covers "[host]:port" (see agent knownHostsPattern).
+	if err != nil || !strings.HasPrefix(string(b), "@cert-authority *.example.com,[*.example.com]:*,10.0.0.5,[10.0.0.5]:*,10.0.0.6,[10.0.0.6]:* ecdsa-sha2-") {
 		t.Fatalf("known_hosts = %q %v", b, err)
 	}
 	if strings.Contains(e.errw.String(), "không tin Host CA") {
