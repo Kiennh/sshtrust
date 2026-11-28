@@ -7,6 +7,9 @@
 # Sau Cloudflare Tunnel: SSHTRUST_SITE=:80, SSHTRUST_HTTP_BIND=127.0.0.1, tunnel trỏ tới http://caddy:80.
 # Khóa CA nằm ở Vault (signer.type: vault, service `vault` trong file này hoặc Vault ngoài), KHÔNG mount khóa vào container.
 # Vault prod cần init/unseal thủ công lần đầu và sau mỗi lần restart: xem deploy/vault/README.md.
+# BẮT BUỘC: ca.yaml phải có `http: { trusted_proxies: ["198.18.250.2/32"] }` (IP CỐ ĐỊNH của Caddy trong mạng `proxy`).
+# Thiếu thì CA không đọc X-Forwarded-For: rate limit thành một ngân sách chung và audit chỉ ghi IP của Caddy.
+# Sửa IP ở đây thì sửa cả ca.yaml. Chi tiết: deploy/README-prod.md mục 6.
 name: sshtrust-prod
 
 services:
@@ -54,6 +57,11 @@ services:
 
   ca:
     image: ${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY}/sshtrust-ca:${SSHTRUST_TAG:-latest}
+    # default: postgres, vault, egress tới Keycloak. proxy: nhận request từ Caddy (IP cố định, xem networks bên dưới).
+    networks:
+      default: {}
+      proxy:
+        ipv4_address: 198.18.250.3
     depends_on:
       postgres: { condition: service_healthy }
     environment:
@@ -76,6 +84,8 @@ services:
 
   admin:
     image: ${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY}/sshtrust-admin:${SSHTRUST_TAG:-latest}
+    # Chỉ mạng portal (Caddy -> admin). KHÔNG vào mạng proxy: admin không thuộc dải CA tin cậy.
+    networks: [portal]
     depends_on: [ca]
     read_only: true
     tmpfs: [/tmp]
@@ -86,6 +96,12 @@ services:
   # Cổng vào duy nhất: /v1, /healthz, /install.sh, /i, /dl -> ca; còn lại -> admin (deploy/prod/Caddyfile).
   caddy:
     image: caddy:2.10-alpine
+    # proxy: tới ca, IP CỐ ĐỊNH 198.18.250.2 (đây là IP duy nhất CA tin: http.trusted_proxies = 198.18.250.2/32);
+    # portal: tới admin. Caddy ghi đè X-Forwarded-For bằng IP peer (mặc định reverse_proxy).
+    networks:
+      proxy:
+        ipv4_address: 198.18.250.2
+      portal: {}
     depends_on: [ca, admin]
     environment:
       SSHTRUST_SITE: "${SSHTRUST_SITE:?Thiếu SSHTRUST_SITE (hostname công khai hoặc :80 sau tunnel/LB)}"
@@ -102,6 +118,20 @@ services:
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+
+networks:
+  # Subnet CỐ ĐỊNH giữa Caddy và CA (chỉ hai container này, IP ghim: caddy .2, ca .3). ca.yaml tin đúng 198.18.250.2/32
+  # (Caddy), KHÔNG tin cả dải: gateway host 198.18.250.1 và mọi IP khác trong dải không nằm trong danh sách tin cậy.
+  # Dải 198.18.0.0/15 (RFC 2544) để không đụng pool mặc định của Docker. Đụng dải khác: đổi ở đây VÀ ở ca.yaml.
+  proxy:
+    ipam:
+      config:
+        - subnet: 198.18.250.0/28
+  # Caddy <-> admin portal. Tách khỏi proxy để admin không nằm trong dải CA tin.
+  portal:
+    ipam:
+      config:
+        - subnet: 198.18.251.0/28
 
 volumes:
   pgdata:

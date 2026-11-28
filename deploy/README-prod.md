@@ -63,3 +63,34 @@ khi xác minh được SHA từ repo chính thức.
   `deploy/admin/Dockerfile`).
 - TODO `govulncheck`: chưa thêm vì không có module `golang.org/x/vuln` trong `go.mod` và không xác minh được phiên bản để ghim.
   Khi chọn được phiên bản, thêm bước `go run golang.org/x/vuln/cmd/govulncheck@<phiên bản> ./...` (hoặc đưa vào `tools`).
+
+## 6. Sau reverse proxy: `http.trusted_proxies` (M2) — BẮT BUỘC
+
+CA đứng sau Caddy. Mặc định CA không tin `X-Forwarded-For`, nên mọi request tới CA mang IP của container Caddy. Hậu quả nếu quên khai khối này:
+
+- Giới hạn tần suất theo IP (`/dl/*`, `/install.sh`, `/i/*`, `/v1/client-config`, `/v1/krl*`) thành **một ngân sách chung** cho cả Internet: một người ngoài vài chục request/phút làm mọi node và client nhận 429.
+- Cột `remote_addr` của audit và `issued_certs` chỉ ghi IP của Caddy: mất dấu vết ai đã làm gì.
+
+**Cách làm (người vận hành tự tạo `deploy/prod/ca.yaml`, không có script sinh file này):**
+
+1. `cp configs/ca.prod.example.yaml deploy/prod/ca.yaml`.
+2. Trong `ca.yaml`, bỏ comment khối `http:` và khai ĐÚNG IP cố định của Caddy trong mạng `proxy` (compose ghim `198.18.250.2`):
+
+   ```yaml
+   http:
+     trusted_proxies: ["198.18.250.2/32"]
+   ```
+
+   Chỉ `/32` của Caddy, **không** khai cả dải `198.18.250.0/28`: gateway host `198.18.250.1` và IP CA `198.18.250.3` không được tin. Dòng comment trong mẫu ghi `172.18.0.0/16` chỉ là ví dụ chung; **không** dùng nó cho compose này. Giá trị được viết thẳng, không đọc từ biến môi trường (`expandEnv` không áp cho khóa này).
+3. Kiểm sau khi `up`: `docker network inspect sshtrust-prod_proxy` phải có `Subnet` = `198.18.250.0/28`, và container `caddy` có IP `198.18.250.2`, `ca` có IP `198.18.250.3` (IP ghim trong compose, không đổi khi restart). Mạng `proxy` chỉ có Caddy và CA; không thêm service khác vào đó.
+4. Kiểm hiệu lực: sau một thao tác có audit từ máy ngoài (đăng nhập admin portal), `remote_addr` trong audit phải là IP công khai của máy đó, không phải `198.18.250.x`.
+
+**Phía Caddy:** không đặt `trusted_proxies` cho Caddy khi không có CDN hay tunnel. Khi đó `reverse_proxy` ghi đè `X-Forwarded-For` của client bằng IP peer mà Caddy thấy (đúng điều CA cần).
+
+**Cảnh báo:**
+
+- **Chỉ khai `/32` của Caddy.** Không dùng `/0`, không dùng cả dải `198.18.250.0/28`, không dùng cả mạng công ty hay VPC: mọi IP được tin sẽ đặt được `X-Forwarded-For` tùy ý mà proxy không ghi đè. Nếu đổi IP Caddy trong compose thì đổi cả `trusted_proxies` trong `ca.yaml`, không thì CA rơi về ngân sách chung.
+- **CA không được truy cập trực tiếp từ ngoài mạng proxy.** Compose không publish cổng của `ca`; không thêm `ports:` cho `ca`, không đưa IP của CA ra mạng công ty hay LB khác. Gateway phía host (`198.18.250.1`) không được tin, nhưng tiến trình trên host vẫn có thể kết nối thẳng tới `198.18.250.3:8443` và tự khai `X-Forwarded-For` (CA chỉ tin peer `198.18.250.2`, nên request từ gateway bị coi là client của chính nó, không giả được IP Caddy). Vẫn giữ host chỉ có người vận hành tin cậy truy cập được.
+- **Sau Cloudflare Tunnel hoặc CDN:** nguồn mà Caddy thấy là tunnel/CDN, không phải client. Cần cả hai: Caddy tin dải đó (khối `servers { trusted_proxies static ... }` trong `deploy/prod/Caddyfile`) **và** dải đó nằm trong `http.trusted_proxies` của CA. Cách này làm CA tin thêm nguồn ngoài, nên phải viết lại `/32` thành dải cụ thể. Chưa kiểm chứng cấu hình này trong repo (không chạy Caddy thật); đo `remote_addr` và log Caddy trước khi tin.
+
+**Chưa kiểm chứng:** lượt này không chạy Docker, nên subnet, mạng compose và hành vi X-Forwarded-For của Caddy chỉ kiểm bằng đọc cấu hình. Cần `docker compose config` và bước kiểm mục 3-4 trên môi trường thật.
