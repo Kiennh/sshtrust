@@ -6,8 +6,11 @@ When /srv/expect_secret exists, POST /token only succeeds for exactly that clien
 otherwise): this proves which secret the node really used.
 POST /v1/hosts/sign signs the node's host key with /srv/host_ca (ssh-keygen -s), like the real CA
 (one certificate, principals = the requested hostnames, 30 days); /srv/hostsign_deny makes it answer
-403 (no policy.hosts entry), /srv/hostsign_fail 500. Every request is logged to /srv/hostsign_hits
-(one line: the hostnames). The proof is not checked here (internal/node tests do that)."""
+403 (with the CA's reason text, like the real CA), /srv/hostsign_fail 500. Every request is logged to /srv/hostsign_hits
+(one line: the hostnames). The proof is not checked here (internal/node tests do that).
+GET /v1/node/principals answers like a CA older than 0.7.0 (server db1, no "hostname") unless
+/srv/principals_hostname exists: then servers[0].hostname is its content (the server's hostname in the
+CA registry, CA >= 0.7.0). The node asks for exactly that name when SSHTRUST_HOST_NAMES is not set."""
 import json, os, subprocess, sys, tempfile
 from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -50,7 +53,7 @@ class H(BaseHTTPRequestHandler):
         with open('/srv/hostsign_hits', 'a') as f:
             f.write(','.join(names) + '\n')
         if os.path.exists('/srv/hostsign_deny'):
-            return self._send(403, json.dumps({'error': 'host not allowed'}).encode(), 'application/json')
+            return self._send(403, json.dumps({'error': 'policy: hostname của server nằm ngoài policy.host_allow của CA: ' + names[0]}).encode(), 'application/json')
         if os.path.exists('/srv/hostsign_fail') or not os.path.exists('/srv/host_ca'):
             return self._send(500, b'{"error":"internal"}', 'application/json')
         with tempfile.TemporaryDirectory() as d:
@@ -78,7 +81,10 @@ class H(BaseHTTPRequestHandler):
         elif p == '/v1/krl':
             return self._send(200, open('/srv/krl', 'rb').read())
         elif p == '/v1/node/principals':
-            return self._send(200, json.dumps({'servers': [{'name': 'db1', 'accounts': {'alice': ['db1:alice']}}]}).encode(), 'application/json')
+            sv = {'name': 'db1', 'accounts': {'alice': ['db1:alice']}}
+            if os.path.exists('/srv/principals_hostname'):
+                sv['hostname'] = open('/srv/principals_hostname').read().strip()
+            return self._send(200, json.dumps({'servers': [sv]}).encode(), 'application/json')
         self._send(404, b'not found', 'text/plain')
 
 HTTPServer(('127.0.0.1', 8080), H).serve_forever()

@@ -23,7 +23,7 @@ Ghi chú:
   thiếu 3 thì không ai đăng nhập được bằng chứng chỉ trừ khi bạn tự quản file principals.
 - Lỗi mạng, CA hoặc Keycloak sập: node giữ nguyên mọi file hiện có, không xóa KRL hay principals, và thử lại ở chu kỳ sau.
   Việc gửi log chạy tách biệt, không bao giờ chặn sshd hay các đồng bộ trên.
-- Host certificate (nhiệm vụ 5) chạy tách biệt với các đồng bộ trên: CA từ chối (403: chưa có `policy.hosts`) hoặc sập thì User CA, KRL, principals vẫn đồng bộ bình thường, node giữ chứng chỉ cũ (còn hạn tới ngày hết hạn) và thử lại với backoff.
+- Host certificate (nhiệm vụ 5) chạy tách biệt với các đồng bộ trên: CA từ chối (403: hostname của server chưa khớp, xem "Host certificate") hoặc sập thì User CA, KRL, principals vẫn đồng bộ bình thường, node giữ chứng chỉ cũ (còn hạn tới ngày hết hạn) và thử lại với backoff.
 - Node **không giữ khóa CA** và không ký gì; mọi quyết định cấp hay thu hồi nằm ở CA.
 
 ## Luồng cài một server mới
@@ -161,8 +161,8 @@ Biến môi trường (đặt sau `sudo`; **không** nên đặt secret ở đâ
 | `SSHTRUST_SHIP_LOGINS` | `1` | `0` để không gửi log đăng nhập về CA |
 | `SSHTRUST_NODE_SHA256` | | Ghim sha256 của binary (ưu tiên hơn `SHA256SUMS`) |
 | `SSHTRUST_HARDEN` | `0` | `1` = thêm `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `AuthorizedKeysFile none` |
-| `SSHTRUST_HOST_CERT` | `1` | `1` = cấp và tự gia hạn host certificate P-256 (app iOS cần), `0` = tắt (hành vi cũ, không đụng khóa host, không thêm `HostCertificate`). Cần mục `policy.hosts` trong CA, xem "Host certificate" |
-| `SSHTRUST_HOST_NAMES` | hostname máy (`uname -n`) | Tên host để chứng nhận (principals của host certificate), ngăn bằng dấu phẩy, ví dụ `db1.prod.evg.internal,10.20.0.11`. **Phải khớp đúng** mục `policy.hosts` của CA; hostname máy thường là tên ngắn (`db1`) nên thường phải đặt. Chỉ `A-Za-z0-9 . , : -`, không wildcard |
+| `SSHTRUST_HOST_CERT` | `1` | `1` = cấp và tự gia hạn host certificate P-256 (app iOS cần), `0` = tắt (hành vi cũ, không đụng khóa host, không thêm `HostCertificate`). CA chỉ cấp cho hostname của server trong registry (trong `policy.host_allow` của CA; CA cũ: mục `policy.hosts`), xem "Host certificate" |
+| `SSHTRUST_HOST_NAMES` | hostname của server trong CA | Tên host để chứng nhận (principals của host certificate), ngăn bằng dấu phẩy. **Thường không cần đặt**: node tự lấy hostname của server từ CA (`GET /v1/node/principals`, `servers[].hostname`; với CA cũ không trả trường này thì dùng hostname máy `uname -n` kèm cảnh báo). Đặt khi tên bạn muốn xin khác; với CA mới phải **đúng bằng** hostname của server trong CA (một tên, không alias), với CA cũ phải khớp mục `policy.hosts`. Chỉ `A-Za-z0-9 . , : -`, không wildcard |
 | `SSHTRUST_HOST_CA_FINGERPRINT` | | Ghim host CA (`ssh-keygen -l -f host_ca.pub`); nhiều vân tay ngăn bằng dấu phẩy khi xoay khóa. Không đặt = chỉ cảnh báo "host CA chưa ghim" |
 | `SSHTRUST_NO_DEPS` | `0` | `1` = không tự cài `curl`/`ssh-keygen`/... thiếu bằng `apt-get`/`dnf` (thiếu thì dừng) |
 | `SSHTRUST_VERBOSE` | `0` | `1` = in chi tiết từng bước (mặc định mỗi bước một dòng, chi tiết khi lỗi) |
@@ -232,28 +232,39 @@ systemctl daemon-reload && systemctl enable --now sshtrust-node
 
 App iOS chỉ kết nối tới máy trình chứng chỉ host `ecdsa-sha2-nistp256-cert-v01@openssh.com` do host CA ký; server cài mà không có `HostCertificate` thì app báo "máy chủ không có chứng chỉ host P-256". Node tự cấp và gia hạn chứng chỉ đó (nhiệm vụ 5), installer bật sẵn toàn bộ luồng (`SSHTRUST_HOST_CERT=1` mặc định).
 
-**Luồng.** Node đọc khóa host riêng `-host-key` (mặc định `/etc/ssh/ssh_host_ecdsa_key`; **chỉ ECDSA P-256**, khóa khác bị từ chối với thông báo rõ; nội dung khóa không bao giờ vào log) và gọi `POST /v1/hosts/sign` bằng token service account: thân JSON có `host_public_key`, `hostnames`, `timestamp` và `proof` là chữ ký SSH của chính khóa host trên `HostSignMessage` (chứng minh node giữ khóa; **không** chứng minh node sở hữu hostname, nên hostname do `policy.hosts` của CA khống chế). Chứng chỉ CA trả về được **xác minh trước khi ghi** (fail-closed): là host certificate, đúng khóa host, `ValidPrincipals` đúng bằng tên đã xin (không thừa), không có critical option, hạn hữu hạn và còn hiệu lực, chữ ký CA hợp lệ, và (nếu ghim) khóa CA khớp một vân tay trong `-host-ca-fingerprint`. Sai một điều là từ chối, **không ghi gì**, giữ chứng chỉ cũ. Ghi atomic vào `<dir>/ssh_host_ecdsa_key-cert.pub` (`0644`; node chỉ ghi được trong `/etc/ssh/sshtrust`). Khi file đổi thật: `sshd -t` (`-host-cert-check-cmd`) rồi `systemctl reload ssh|sshd` (`-host-cert-reload-cmd`, argv không qua shell; `none` = không reload). Lỗi reload chỉ log ERROR và thử lại ở các chu kỳ sau, **không bao giờ xóa chứng chỉ** (chứng chỉ cũ còn hợp lệ tới hạn). Trạng thái "cần reload" nằm trong bộ nhớ, nên **mỗi lần node khởi động**, ở lần kiểm tra đầu tiên, nếu chứng chỉ trong file hợp lệ thì node reload sshd một lần (sau `sshd -t`; idempotent): bảo đảm sshd không trình chứng chỉ cũ chỉ vì tiến trình trước chết giữa lúc ghi và reload. Chứng chỉ bị từ chối nếu có extension (host cert không có), nếu ký bằng chính khóa host, hoặc có critical option. Không có endpoint CA nào trả host CA pub cho node, nên vân tay host CA phải do admin cấp (`ssh-keygen -l -f host_ca.pub` từ khóa host CA của CA) qua `SSHTRUST_HOST_CA_FINGERPRINT`; không đặt thì node chỉ cảnh báo "host CA not pinned".
+**Luồng.** Node đọc khóa host riêng `-host-key` (mặc định `/etc/ssh/ssh_host_ecdsa_key`; **chỉ ECDSA P-256**, khóa khác bị từ chối với thông báo rõ; nội dung khóa không bao giờ vào log) và gọi `POST /v1/hosts/sign` bằng token service account: thân JSON có `host_public_key`, `hostnames`, `timestamp` và `proof` là chữ ký SSH của chính khóa host trên `HostSignMessage` (chứng minh node giữ khóa; **không** chứng minh node sở hữu hostname, nên hostname do phía CA khống chế: hostname của server trong registry + `policy.host_allow`, hoặc `policy.hosts`). Chứng chỉ CA trả về được **xác minh trước khi ghi** (fail-closed): là host certificate, đúng khóa host, `ValidPrincipals` đúng bằng tên đã xin (không thừa), không có critical option, hạn hữu hạn và còn hiệu lực, chữ ký CA hợp lệ, và (nếu ghim) khóa CA khớp một vân tay trong `-host-ca-fingerprint`. Sai một điều là từ chối, **không ghi gì**, giữ chứng chỉ cũ. Ghi atomic vào `<dir>/ssh_host_ecdsa_key-cert.pub` (`0644`; node chỉ ghi được trong `/etc/ssh/sshtrust`). Khi file đổi thật: `sshd -t` (`-host-cert-check-cmd`) rồi `systemctl reload ssh|sshd` (`-host-cert-reload-cmd`, argv không qua shell; `none` = không reload). Lỗi reload chỉ log ERROR và thử lại ở các chu kỳ sau, **không bao giờ xóa chứng chỉ** (chứng chỉ cũ còn hợp lệ tới hạn). Trạng thái "cần reload" nằm trong bộ nhớ, nên **mỗi lần node khởi động**, ở lần kiểm tra đầu tiên, nếu chứng chỉ trong file hợp lệ thì node reload sshd một lần (sau `sshd -t`; idempotent): bảo đảm sshd không trình chứng chỉ cũ chỉ vì tiến trình trước chết giữa lúc ghi và reload. Chứng chỉ bị từ chối nếu có extension (host cert không có), nếu ký bằng chính khóa host, hoặc có critical option. Không có endpoint CA nào trả host CA pub cho node, nên vân tay host CA phải do admin cấp (`ssh-keygen -l -f host_ca.pub` từ khóa host CA của CA) qua `SSHTRUST_HOST_CA_FINGERPRINT`; không đặt thì node chỉ cảnh báo "host CA not pinned".
 
 **Khi nào xin chứng chỉ mới.** Kiểm tra mỗi chu kỳ đồng bộ (mặc định 1 phút) và xin mới khi: chưa có file; chứng chỉ hết hạn, hỏng, ký bởi CA không còn được ghim, hoặc không khớp khóa host hay danh sách tên đã cấu hình; hoặc phần đời còn lại `< 1/3` tổng đời (`ValidBefore - ValidAfter`; với `host_ttl: 720h` nghĩa là còn dưới ~10 ngày). Lỗi CA không chặn User CA/KRL/principals; sau lỗi node chờ backoff 1, 2, 4, 8 rồi 15 phút giữa các lần xin (CA giới hạn `hosts.sign` 10 lần/phút/sub). Với `-once` chỉ cấp một lần.
 
-**Điều kiện phía CA: mục `policy.hosts`.** CA chỉ cấp khi cấu hình có mục cho client của node với hostname **khớp**; không có mục nào hoặc sai tên thì trả **403** (`ErrUnknownNode`/`ErrHostNotAllowed`). Production: mỗi node một client, hostname chính xác, ghim `subject` (xem `configs/ca.prod.example.yaml`):
+**Điều kiện phía CA (CA >= 0.7.0): `policy.host_allow` + hostname của server.** Admin CA cấu hình **một lần** danh sách mẫu hostname được phép dùng chung (không cần mục riêng cho từng server):
 
 ```yaml
 policy:
   host_ttl: 720h
+  host_allow: ["*.prod.evg.internal"]   # tên chính xác hoặc glob theo nhãn; rỗng = tắt cách này
+```
+
+Node của một server (server có `node_client` = client của node, tạo trong admin portal) được cấp host certificate cho **đúng một tên: hostname của server đó trong registry**, nếu hostname khớp `host_allow`. Chứng chỉ chỉ mang đúng tên đó (không thêm tên ngắn hay alias). CA đọc registry ở mỗi yêu cầu: **thêm/sửa/xóa server, đổi hostname hay `node_client` có hiệu lực ngay, không cần khởi động lại CA**; chỉ đổi `host_allow` mới cần khởi động lại CA (một lần). Server do CA tự tạo client (`provision_node_client`) được ghim `sub` của service account, nên node bị chiếm chỉ xin được cert cho hostname của server của chính nó. Chi tiết và mô hình đe dọa: `configs/ca.prod.example.yaml`.
+
+**Tên host node xin.** Nếu không đặt `SSHTRUST_HOST_NAMES`, node lấy hostname của server từ `GET /v1/node/principals` (`servers[].hostname`; `SSHTRUST_SERVER` chọn server nếu CA liệt kê nhiều) ở **mỗi** lần kiểm tra (nên đổi tên server trong portal làm node tự xin lại chứng chỉ cho tên mới, không cần khởi động lại node). CA cũ không trả `hostname`, hoặc không có server nào gắn client này: node dùng `os.Hostname()` như trước và log **WARN** rõ lý do (chỉ một lần mỗi lần đổi nguồn). CA hoặc mạng lỗi lúc lấy tên là lỗi, không rơi âm thầm sang `os.Hostname()`: node giữ chứng chỉ cũ và thử lại với backoff. Tên được chuẩn hóa (chữ thường, bỏ dấu chấm cuối, IP dạng chuẩn); wildcard bị từ chối. Hostname của server trong portal phải là **tên máy khách dùng để kết nối** (host certificate chỉ có hiệu lực với tên nằm trong principals).
+
+**403 từ CA.** Node log lý do CA nêu (`CA answered 403 Forbidden: "..."`). Kiểm theo thứ tự: (1) trong admin portal server của máy này có `node_client` = `SSHTRUST_CLIENT_ID` và hostname **bằng** tên node xin (trùng tên dùng để ssh tới); (2) hostname đó khớp `policy.host_allow` của CA (admin portal cũng từ chối sai ngay khi lưu); (3) CA đã bật `host_allow` (rỗng thì node gắn server chưa xin được); (4) hai server có node khác nhau không được trùng hostname; (5) với client CA tự tạo, token phải có đúng `sub` đã ghim. Cách khác: đặt `SSHTRUST_HOST_NAMES` đúng bằng hostname của server trong CA.
+
+**CA cũ / mục `policy.hosts` tĩnh.** Vẫn dùng được song song (mỗi nguồn tự kiểm đủ điều kiện): mục cho client của node với hostname khớp (production: mỗi node một client, hostname chính xác, ghim `subject`), sửa xong phải khởi động lại CA:
+
+```yaml
+policy:
   hosts:
     - client: sshtrust-node-db1-prod            # = SSHTRUST_CLIENT_ID của node
       subject: "<sub-service-account-sshtrust-node-db1-prod>"
-      hostnames: ["db1.prod.evg.internal"]      # = SSHTRUST_HOST_NAMES (hoặc hostname máy nếu không đặt)
+      hostnames: ["db1.prod.evg.internal"]      # = SSHTRUST_HOST_NAMES (hoặc hostname máy nếu CA cũ không trả hostname)
 ```
-
-Sau khi thêm mục phải khởi động lại CA. **Tên host** mà node xin là `SSHTRUST_HOST_NAMES`; không đặt thì là `os.Hostname()` (thường tên ngắn như `db1`, không phải FQDN) và log nói rõ tên đang dùng. Hãy đặt đúng tên mà máy khách dùng để kết nối (host certificate chỉ có hiệu lực với tên nằm trong principals). Tên được chuẩn hóa (chữ thường, bỏ dấu chấm cuối, IP dạng chuẩn); wildcard bị từ chối.
 
 **Installer.** Bước "Cấp host certificate" (trước khi sshd được cấu hình): (1) bảo đảm khóa host P-256 như mô tả ở "Cài đặt"; (2) chạy node `-once` xin chứng chỉ; (3) chỉ khi xin được mới thêm vào drop-in/khối inline của sshd `HostCertificate /etc/ssh/sshtrust/ssh_host_ecdsa_key-cert.pub`, kiểm bằng `sshd -t` và `sshd -T`; (4) đặt `SSHTRUST_HOST_CERT=1` (kèm `SSHTRUST_HOST_NAMES`, `SSHTRUST_HOST_CA_FINGERPRINT` nếu có) vào cấu hình dịch vụ để node tự gia hạn. Lưu ý:
 
 - **`HostKey` chỉ được thêm khi cần.** Một dòng `HostKey` làm sshd ngừng nạp các khóa host mặc định (RSA, Ed25519) và máy khách sẽ thấy khóa host đổi. Vì vậy installer chỉ thêm `HostKey /etc/ssh/ssh_host_ecdsa_key` khi `sshd_config` đã liệt kê `HostKey` tường minh mà không có khóa ECDSA; mặc định không thêm gì (sshd tự nạp khóa ECDSA mặc định). Sau khi ghi, `sshd -T` phải cho thấy `hostcertificate` và mọi khóa host trước đó vẫn còn, nếu không thì khôi phục và cài tiếp không có host certificate.
 - **`sshd -t` lỗi khi có `HostCertificate`** (file chứng chỉ hỏng, quirk của sshd): installer khôi phục cấu hình, cảnh báo và cài tiếp không có `HostCertificate`/`HostKey`; đồng thời gỡ `SSHTRUST_HOST_CERT` khỏi `10-config.conf` của dịch vụ và restart node (node không xin chứng chỉ vô ích). Nếu `sshd -t` vẫn lỗi khi đã bỏ phần này thì dừng như thường lệ (lỗi nằm ở cấu hình sshd có sẵn).
-- **CA từ chối (403) hoặc lỗi:** installer **vẫn cài xong**, không bật `HostCertificate`, in cảnh báo kèm mẫu `policy.hosts` (client, hostname chính xác) và ghi vào "Việc cần làm tiếp". Admin thêm mục `policy.hosts`, khởi động lại CA rồi **chạy lại installer** (an toàn). Đặt `SSHTRUST_HOST_NAMES=<tên1,tên2>` nếu tên trong CA khác hostname máy.
+- **CA từ chối (403) hoặc lỗi:** installer **vẫn cài xong**, không bật `HostCertificate`, in cảnh báo (kèm lý do CA nêu và tên node đã xin) cùng hướng dẫn: hostname của server trong portal phải bằng tên đó và nằm trong `policy.host_allow` của CA (không cần khởi động lại CA khi sửa server; chỉ đổi `host_allow` mới cần), hoặc chạy lại với `SSHTRUST_HOST_NAMES=<hostname của server trong CA>`; với CA cũ in thêm mẫu `policy.hosts`. Sau đó **chạy lại installer** (an toàn), ghi vào "Việc cần làm tiếp".
 - **sshd đã có `HostCertificate` khác** (của bạn): installer bỏ qua tính năng này và cảnh báo (hai chứng chỉ cho một khóa host làm sshd không đoán được).
 - **Khóa host có sẵn không phải P-256** (`ssh_host_ecdsa_key` là P-384/P-521): installer **dừng ngay từ đầu, chưa đổi gì**. Chạy lại với `SSHTRUST_HOST_CERT=0`, hoặc tự thay khóa bằng P-256 sau khi sao lưu khóa cũ (máy khách đã lưu khóa cũ sẽ báo đổi khóa host). Installer không bao giờ ghi đè hay xóa khóa host.
 - sshd **bỏ qua** `HostCertificate` trỏ tới file chưa có (đã kiểm chứng với OpenSSH 9.x: `sshd -t` thoát 0 và chỉ in `Could not load host certificate`; sshd vẫn chạy, nhưng không trình chứng chỉ); installer vẫn chỉ bật sau khi đã có file.
@@ -280,7 +291,7 @@ Máy khách tin host CA bằng một dòng `known_hosts`: `@cert-authority <tên
 
 | Log / triệu chứng | Nguyên nhân | Cách xử lý |
 | --- | --- | --- |
-| `requesting host certificate: CA answered 403 Forbidden (the CA's policy.hosts ...)` | CA không có mục `policy.hosts` cho client này, hostname không khớp, hoặc `subject` sai | Thêm/sửa mục `policy.hosts` (client, hostname **chính xác**, subject), khởi động lại CA; kiểm tra `SSHTRUST_HOST_NAMES` |
+| `requesting host certificate: CA answered 403 Forbidden: "..." (the CA certifies only the hostname of this node's server ...)` | Hostname của server trong CA khác tên node xin, nằm ngoài `policy.host_allow`, `host_allow` chưa cấu hình, trùng hostname server khác, hoặc `sub` ghim sai; CA cũ: thiếu mục `policy.hosts` | Xem "403 từ CA" ở mục Host certificate: sửa hostname server trong portal (có hiệu lực ngay), hoặc đặt `SSHTRUST_HOST_NAMES` đúng hostname đó; chỉ đổi `host_allow` mới cần khởi động lại CA |
 | `requesting host certificate: CA answered 429` | Vượt hạn mức `hosts.sign` | Node tự backoff; đừng chạy `-once` liên tục |
 | `host key ... is ..., not ECDSA P-256` | Khóa host không phải P-256 | Xem trên; đặt `-host-key` trỏ tới khóa P-256 |
 | `rejecting the CA's host certificate (nothing written): ...` | Chứng chỉ trả về sai (principals khác tên đã xin, sai khóa, loại user, hết hạn, chữ ký sai) hoặc ký bởi khóa không có trong `SSHTRUST_HOST_CA_FINGERPRINT` | Kiểm tra cấu hình host CA ở CA; khi xoay host CA thì ghim cả vân tay cũ và mới |
@@ -313,7 +324,7 @@ Máy khách tin host CA bằng một dòng `known_hosts`: `@cert-authority <tên
 | `SSHTRUST_INSECURE_DEV` | `-insecure-dev` | CHỈ DEV: cho phép `http://` |
 | `SSHTRUST_HOST_CERT` | `-host-cert` | `1` = cấp và gia hạn host certificate (mặc định tắt; installer đặt `1`). Bắt buộc có cấu hình client |
 | `SSHTRUST_HOST_KEY` | `-host-key` | Khóa host riêng ECDSA P-256 (mặc định `/etc/ssh/ssh_host_ecdsa_key`) |
-| `SSHTRUST_HOST_NAMES` | `-host-names` | Tên host cần chứng nhận, ngăn bằng dấu phẩy; mặc định `os.Hostname()` (log nói rõ). Phải khớp `policy.hosts` |
+| `SSHTRUST_HOST_NAMES` | `-host-names` | Tên host cần chứng nhận, ngăn bằng dấu phẩy; mặc định hostname của server trong CA (`GET /v1/node/principals`), CA cũ không trả thì `os.Hostname()` kèm WARN. Phải đúng bằng hostname của server trong CA (hoặc khớp `policy.hosts` với CA cũ) |
 | `SSHTRUST_HOST_CERT_FILE` | `-host-cert-file` | Nơi ghi chứng chỉ (mặc định `<dir>/ssh_host_ecdsa_key-cert.pub`; sshd trỏ vào đây bằng `HostCertificate`) |
 | `SSHTRUST_HOST_CA_FINGERPRINT` | `-host-ca-fingerprint` | Ghim host CA: chữ ký chứng chỉ phải do khóa có vân tay `SHA256:...` này (nhiều vân tay ngăn bằng dấu phẩy/khoảng trắng); không đặt = cảnh báo |
 | `SSHTRUST_HOST_CERT_RELOAD_CMD` | `-host-cert-reload-cmd` | Lệnh reload sshd sau khi file đổi (argv, không qua shell); mặc định `systemctl reload <SSHTRUST_JOURNAL_UNIT>`; `none` = không reload |
@@ -325,8 +336,8 @@ Máy khách tin host CA bằng một dòng `known_hosts`: `@cert-authority <tên
 ## Service account Keycloak
 
 Mỗi node một client riêng: confidential, chỉ bật **Service accounts** (tắt Standard flow và Direct access grants), có mapper
-audience `sshtrust-ca`. Trong CA: server có `node_client` = client ID này (API `/v1/admin/servers`), và (khuyến nghị)
-mục `policy.hosts` (client + hostname chính xác + `subject`; **bắt buộc nếu muốn có host certificate**, xem mục "Host certificate"). Node nhận principal từ `GET /v1/node/principals`, gửi sự kiện tới `POST /v1/node/events` và xin host certificate ở `POST /v1/hosts/sign`.
+audience `sshtrust-ca`. Trong CA: server có `node_client` = client ID này (API `/v1/admin/servers`), và, để có host certificate,
+hostname của server nằm trong `policy.host_allow` của CA (không cần mục `policy.hosts` riêng cho từng node; CA tự tạo client thì đã ghim `sub`; xem mục "Host certificate"). Node nhận principal từ `GET /v1/node/principals`, gửi sự kiện tới `POST /v1/node/events` và xin host certificate ở `POST /v1/hosts/sign`.
 
 ## Keycloak Admin API bằng token của admin (tùy chọn)
 

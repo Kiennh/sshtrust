@@ -29,11 +29,14 @@ Environment=SSHTRUST_CA_URL=https://sshtrust.evgcorp.net
 
 # --- Host certificate P-256 cho sshd (app iOS cần; tùy chọn) ---
 # Node xin chứng chỉ ở POST /v1/hosts/sign bằng service account ở trên, xác minh rồi ghi
-# /etc/ssh/sshtrust/ssh_host_ecdsa_key-cert.pub và reload sshd; tự gia hạn khi còn dưới 1/3 đời. Cần mục
-# policy.hosts trong cấu hình CA (client + hostname chính xác + subject) và HostCertificate trong sshd_config
-# (deploy/sshd/sshtrust.conf). install-node.sh bật sẵn; chi tiết: deploy/README-node.md, mục "Host certificate".
+# /etc/ssh/sshtrust/ssh_host_ecdsa_key-cert.pub và reload sshd; tự gia hạn khi còn dưới 1/3 đời. CA chỉ cấp
+# cho ĐÚNG hostname của server trong registry (server có node_client = client ở trên, hostname nằm trong
+# policy.host_allow của CA; không cần sửa cấu hình CA mỗi khi thêm server; CA cũ: mục policy.hosts). Sshd cần
+# HostCertificate trong sshd_config (deploy/sshd/sshtrust.conf). install-node.sh bật sẵn; chi tiết: deploy/README-node.md, mục "Host certificate".
 #Environment=SSHTRUST_HOST_CERT=1
-# Tên host cần chứng nhận, ngăn bằng dấu phẩy; mặc định os.Hostname() (thường tên ngắn). Phải khớp policy.hosts.
+# Tên host cần chứng nhận, ngăn bằng dấu phẩy. Mặc định: hostname của server trong CA (lấy từ
+# GET /v1/node/principals; -server/SSHTRUST_SERVER chọn server nếu CA liệt kê nhiều), CA cũ không trả thì
+# os.Hostname() kèm cảnh báo. Chỉ đặt khi cần; phải đúng bằng hostname của server trong CA.
 #Environment=SSHTRUST_HOST_NAMES=db1.prod.evg.internal
 # Ghim host CA (ssh-keygen -l -f host_ca.pub); nhiều vân tay ngăn bằng dấu phẩy khi xoay khóa. Không đặt = chỉ cảnh báo.
 #Environment=SSHTRUST_HOST_CA_FINGERPRINT=SHA256:...

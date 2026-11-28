@@ -21,7 +21,8 @@
 #
 # Host certificate (SSHTRUST_HOST_CERT, default 1): the installer makes sure the server has an ECDSA P-256
 # host key, asks the CA for a host certificate once (node -once) and only then adds HostCertificate to
-# sshd; a CA that refuses (policy.hosts missing) leaves sshd exactly as without the feature.
+# sshd; a CA that refuses (the server's hostname in the CA is not what this host asks for, or is outside
+# policy.host_allow; on an older CA no policy.hosts entry) leaves sshd exactly as without the feature.
 #
 # Full documentation: deploy/README-node.md ("Cài nhanh bằng một lệnh").
 set -euo pipefail
@@ -564,8 +565,8 @@ EOF
     HOST_CERT=${SSHTRUST_HOST_CERT:-1}
     case $HOST_CERT in 0 | 1) ;; *) die "SSHTRUST_HOST_CERT chỉ nhận 0 hoặc 1." ;; esac
     HOST_NAMES=${SSHTRUST_HOST_NAMES:-}
-    # Comma separated DNS names / IP literals; the node normalizes them and the CA matches them against
-    # policy.hosts. Goes into a systemd unit: only characters that cannot inject lines or variables.
+    # Comma separated DNS names / IP literals; the node normalizes them. Unset: the node uses the hostname
+    # of its server in the CA registry (GET /v1/node/principals), else os.Hostname(). Goes into a systemd unit: only characters that cannot inject lines or variables.
     case $HOST_NAMES in *[!A-Za-z0-9.,:-]*) die "SSHTRUST_HOST_NAMES chỉ được chứa A-Za-z0-9 . , : - (danh sách tên host ngăn bằng dấu phẩy, không khoảng trắng, không wildcard)." "đặt ví dụ SSHTRUST_HOST_NAMES=db1.prod.evg.internal,10.20.0.11" ;; esac
     case $HOST_NAMES in ,* | *, | *,,*) die "SSHTRUST_HOST_NAMES có phần tử rỗng (dấu phẩy thừa)." "sửa danh sách, ví dụ db1.prod.evg.internal,10.20.0.11" ;; esac
     HOST_CA_PINS=''
@@ -626,7 +627,7 @@ EOF
     say "Client ID: $CLIENT_ID${SERVER:+, server: $SERVER}"
     say "Gửi log đăng nhập: $([ "$SHIP" = 1 ] && echo bật || echo tắt); cứng hóa sshd: $([ "$HARDEN" = 1 ] && echo BẬT || echo tắt)"
     if [ "$HOST_CERT" = 1 ]; then
-      say "Host certificate: bật (tên host: ${HOST_NAMES:-$(uname -n) [mặc định: hostname máy]}); host CA $([ -n "$HOST_CA_PINS" ] && echo "ghim $HOST_CA_PINS" || echo 'CHƯA ghim (đặt SSHTRUST_HOST_CA_FINGERPRINT)')"
+      say "Host certificate: bật (tên host: ${HOST_NAMES:-hostname của server trong CA [CA không trả thì hostname máy: $(uname -n)]}); host CA $([ -n "$HOST_CA_PINS" ] && echo "ghim $HOST_CA_PINS" || echo 'CHƯA ghim (đặt SSHTRUST_HOST_CA_FINGERPRINT)')"
     else
       say "Host certificate: tắt (SSHTRUST_HOST_CERT=0)."
     fi
@@ -990,7 +991,7 @@ EOF
   }
 
   # obtain_host_cert: make sure the ECDSA host key exists, then ask the CA for the certificate once
-  # (node -once with SSHTRUST_HOST_CERT=1). Best effort: a refusal (403: no policy.hosts entry), an
+  # (node -once with SSHTRUST_HOST_CERT=1). Best effort: a refusal (403: hostname not allowed), an
   # unreachable CA or a failing sshd -t never fail the install; they only leave HostCertificate out
   # of sshd (HOST_CERT_OK stays 0) and print what the admin must do. The node is told not to reload
   # sshd (RELOAD_CMD=none): the installer reloads it itself once the sshd config is written.
@@ -1005,7 +1006,7 @@ EOF
     fi
     if [ "$DRY" = 1 ]; then
       plan "bảo đảm có khóa host ECDSA P-256 $HOST_KEY (chưa có thì ssh-keygen -q -t ecdsa -b 256 -N ''; không bao giờ ghi đè khóa có sẵn)"
-      plan "$BIN -once với SSHTRUST_HOST_CERT=1 (tên host: ${HOST_NAMES:-$(uname -n)}) để xin chứng chỉ từ CA, ghi $HOST_CERT_FILE"
+      plan "$BIN -once với SSHTRUST_HOST_CERT=1 (tên host: ${HOST_NAMES:-hostname của server trong CA, CA cũ không trả thì $(uname -n)}) để xin chứng chỉ từ CA, ghi $HOST_CERT_FILE"
       plan "chỉ khi xin được: thêm HostCertificate $HOST_CERT_FILE vào sshd$([ "$HK_LINE" = 1 ] && echo " (kèm HostKey $HOST_KEY vì sshd đang liệt kê HostKey tường minh không có khóa ECDSA)"); CA từ chối (403) thì KHÔNG bật HostCertificate, sshd giữ nguyên"
       HOST_CERT_OK=1
       HC_ENV=1
@@ -1049,13 +1050,17 @@ EOF
       return 0
     fi
     # Not obtained: sshd stays as it is (no HostCertificate), the install goes on.
-    local names=${HOST_NAMES:-$(uname -n)}
+    # The names the node really asked for (it logs them), else what the installer knows.
+    local names
+    names=$(sed -n 's/.*"msg":"requesting host certificate".*"hostnames":\[\([^]]*\)\].*/\1/p' "$WORK/hostcert.log" | tail -n 1 | tr -d '"')
+    names=${names:-${HOST_NAMES:-$(uname -n)}}
     names=${names,,}
     if grep -q 'CA answered 403' "$WORK/hostcert.log"; then
       HC_STATE=denied
       HC_DETAIL="CA từ chối cấp host certificate (403)"
       warn "CA TỪ CHỐI cấp host certificate cho '$names' (HTTP 403). Cài đặt vẫn tiếp tục và sshd KHÔNG bị bật HostCertificate (đăng nhập bằng chứng chỉ người dùng vẫn bình thường), nhưng app iOS chỉ kết nối tới máy trình chứng chỉ host P-256 nên sẽ báo \"máy chủ không có chứng chỉ host P-256\" tới khi xử lý xong."
-      printf '    Admin CA phải thêm mục policy.hosts (rồi khởi động lại CA), với tên host CHÍNH XÁC của máy này, ví dụ:\n      policy:\n        hosts:\n          - client: %s\n            subject: "<sub của service account %s>"   # khuyến nghị\n            hostnames: ["%s"]\n    Tên host lấy từ SSHTRUST_HOST_NAMES, mặc định hostname máy (%s); nếu CA dùng tên khác (FQDN, IP) hãy chạy lại với SSHTRUST_HOST_NAMES=<tên1,tên2>. Xong chạy lại installer (cài lại an toàn).\n' "$CLIENT_ID" "$CLIENT_ID" "${names//,/\", \"}" "$(uname -n)" >&2
+      close_line; grep 'host certificate renewal failed' "$WORK/hostcert.log" | tail -n 1 | sed 's/^/    | /' >&2 || true
+      printf '    CA chỉ cấp cho máy này ĐÚNG hostname của server trong registry của CA, nên kiểm tra theo thứ tự:\n      1. Trong admin portal, server của máy này (%s) có node_client = %s và hostname BẰNG tên máy này xin (%s) — tên dùng để ssh tới. Sửa hostname trong portal có hiệu lực ngay, không cần khởi động lại CA.\n      2. Hostname đó nằm trong policy.host_allow của CA (mẫu cấu hình MỘT LẦN cho mọi server, ví dụ host_allow: ["*.prod.evg.internal"]). Chỉ khi đổi host_allow mới cần khởi động lại CA (một lần).\n      3. Hoặc chạy lại installer với SSHTRUST_HOST_NAMES=<hostname của server trong CA> nếu tên máy này xin khác tên đó (chỉ một tên, không alias).\n    CA cũ (chưa có host_allow) dùng mục policy.hosts trong cấu hình CA, rồi khởi động lại CA:\n      policy:\n        hosts:\n          - client: %s\n            subject: "<sub của service account %s>"   # khuyến nghị\n            hostnames: ["%s"]\n    Xong chạy lại installer (cài lại an toàn).\n' "${SERVER:-<tên server>}" "$CLIENT_ID" "$names" "$CLIENT_ID" "$CLIENT_ID" "${names//,/\", \"}" >&2
     else
       HC_STATE=failed
       HC_DETAIL="không xin được host certificate"
@@ -1814,7 +1819,7 @@ MSG
     if [ -n "$SELINUX_NOTE" ]; then todo=$((todo + 1)); printf '  %s. Xử lý các AVC của SELinux đã nêu ở trên.\n' "$todo"; fi
     if [ "$HARDEN" = 1 ]; then todo=$((todo + 1)); printf '  %s. Đã bật cứng hóa (mật khẩu/authorized_keys bị tắt): thử đăng nhập bằng chứng chỉ ở phiên MỚI trước khi đóng phiên này.\n' "$todo"; fi
     case $HC_STATE in
-      denied) todo=$((todo + 1)); printf '  %s. Host certificate: admin CA thêm mục policy.hosts (client %s, hostname chính xác %s) rồi chạy lại installer.\n' "$todo" "$CLIENT_ID" "${HOST_NAMES:-$(uname -n)}" ;;
+      denied) todo=$((todo + 1)); printf '  %s. Host certificate: trong admin portal, hostname của server (node_client %s) phải bằng tên xin được và nằm trong policy.host_allow của CA (hoặc đặt SSHTRUST_HOST_NAMES đúng hostname đó), rồi chạy lại installer.\n' "$todo" "$CLIENT_ID" ;;
       failed | nokey | foreign) todo=$((todo + 1)); printf '  %s. Host certificate: xử lý nguyên nhân nêu ở trên (%s) rồi chạy lại installer.\n' "$todo" "$HC_DETAIL" ;;
     esac
     todo=$((todo + 1))
@@ -1897,8 +1902,11 @@ Biến môi trường:
   SSHTRUST_NODE_SHA256          ghim sha256 của binary (lấy qua kênh khác)
   SSHTRUST_HARDEN               1 = tắt mật khẩu/authorized_keys (mặc định 0)
   SSHTRUST_HOST_CERT            1 (mặc định) cấp và tự gia hạn host certificate P-256 (app iOS cần); 0 để tắt.
-                                Cần mục policy.hosts trong cấu hình CA; CA từ chối thì sshd KHÔNG bị bật HostCertificate
-  SSHTRUST_HOST_NAMES           tên host để chứng nhận, ngăn bằng dấu phẩy (mặc định: hostname máy); phải khớp policy.hosts của CA
+                                CA chỉ cấp cho hostname của server trong registry (nằm trong policy.host_allow của CA; CA cũ: mục
+                                policy.hosts); CA từ chối thì sshd KHÔNG bị bật HostCertificate
+  SSHTRUST_HOST_NAMES           tên host để chứng nhận, ngăn bằng dấu phẩy. Mặc định: hostname của server trong CA (node tự lấy
+                                từ CA), CA cũ không trả thì hostname máy. Đặt khi CA dùng tên khác; phải đúng bằng hostname của
+                                server trong CA
   SSHTRUST_HOST_CA_FINGERPRINT  ghim host CA (SHA256:..., nhiều vân tay ngăn bằng dấu phẩy khi xoay khóa); không đặt = chỉ cảnh báo
   SSHTRUST_FORCE                1 = bỏ qua chặn an toàn (sshd có RevokedKeys/TrustedUserCAKeys sẵn; sshd -t lỗi khi --uninstall)
   SSHTRUST_NO_DEPS              1 = không tự cài curl/ssh-keygen/... thiếu bằng apt/dnf (thiếu thì dừng)

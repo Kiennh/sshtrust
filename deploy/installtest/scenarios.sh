@@ -1006,8 +1006,11 @@ s_hostcert_denied() {
   expect "success banner" has /tmp/out '✔ CÀI XONG: db1'
   expect "the CA was asked once" test "$(hits)" = 1
   expect "warns that the CA refused (403)" has /tmp/out 'CA TỪ CHỐI cấp host certificate'
-  expect "tells the admin to add policy.hosts with the exact name" has /tmp/out 'policy.hosts'
-  expect "shows the client and the exact host name" grep -q "hostnames: \[\"$HCN\"\]" /tmp/out
+  expect "tells the admin to fix the server hostname / policy.host_allow (no policy.hosts entry required)" has /tmp/out 'policy.host_allow'
+  expect "says no CA restart is needed for server edits" has /tmp/out 'không cần khởi động lại CA'
+  expect "offers SSHTRUST_HOST_NAMES as the alternative" has /tmp/out 'SSHTRUST_HOST_NAMES=<hostname của server trong CA>'
+  expect "still prints the policy.hosts template for an older CA, with the exact name" grep -q "hostnames: \[\"$HCN\"\]" /tmp/out
+  expect "shows the CA's own reason" has /tmp/out 'nằm ngoài policy.host_allow của CA'
   expect "no certificate file" test ! -e $HC
   expect "drop-in has NO HostCertificate" hasnt $DROPIN 'HostCertificate'
   expect "service is not told to renew" hasnt $UNITCFG 'SSHTRUST_HOST_CERT'
@@ -1015,8 +1018,36 @@ s_hostcert_denied() {
   expect "sshd -T has no HostCertificate" sh -c "! sshd -T | grep -qi '^hostcertificate'"
   expect "user CA still effective" sh -c "sshd -T | grep -qix 'trustedusercakeys /etc/ssh/sshtrust/user_ca.pub'"
   expect "summary says the host certificate is not on" has /tmp/out '! host certificate CHƯA bật'
-  expect "summary asks for the policy.hosts entry" has /tmp/out 'Host certificate: admin CA thêm mục policy.hosts'
+  expect "summary asks for a matching server hostname within policy.host_allow" has /tmp/out 'Host certificate: trong admin portal, hostname của server'
   expect "no host certificate renewal noise in the service check" hasnt /tmp/out '✘ LỖI'
+}
+s_hostcert_denied_ca_name() {
+  # CA >= 0.7.0: no SSHTRUST_HOST_NAMES; the node asks for the server's hostname from the CA and the
+  # refusal message names exactly that name (not the machine's hostname).
+  printf 'DB1.From-CA.Internal.\n' >/srv/principals_hostname
+  touch /srv/hostsign_deny
+  install_env >/tmp/out 2>&1; local rc=$?
+  expect "install still succeeds" test $rc = 0
+  expect "the CA was asked once, for the name from the CA (normalized)" test "$(hits)" = 1 -a "$(cat /srv/hostsign_hits)" = db1.from-ca.internal
+  expect "warning names the name the node asked for" has /tmp/out "CA TỪ CHỐI cấp host certificate cho 'db1.from-ca.internal'"
+  expect "guidance asks to compare the server hostname with that name" has /tmp/out 'hostname BẰNG tên máy này xin (db1.from-ca.internal)'
+  expect "no HostCertificate" hasnt $DROPIN 'HostCertificate'
+  expect "service not told to renew" hasnt $UNITCFG 'SSHTRUST_HOST_CERT'
+}
+s_hostcert_name_from_ca() {
+  # CA >= 0.7.0 reports the server's hostname: the node asks for exactly it without SSHTRUST_HOST_NAMES.
+  printf 'DB1.From-CA.Internal.\n' >/srv/principals_hostname
+  install_env SSHTRUST_HOST_CA_FINGERPRINT="$HFP" >/tmp/out 2>&1; local rc=$?
+  expect "exit 0" test $rc = 0
+  expect "success banner" has /tmp/out '✔ CÀI XONG: db1'
+  expect "one request, for the CA's hostname (normalized), not the machine's" test "$(hits)" = 1 -a "$(cat /srv/hostsign_hits)" = db1.from-ca.internal
+  ssh-keygen -L -f $HC >/tmp/cert.txt
+  expect "principal is exactly the CA's hostname" grep -qE '^ +db1\.from-ca\.internal$' /tmp/cert.txt
+  expect "no other principal" test "$(sed -n '/Principals:/,/Critical Options:/p' /tmp/cert.txt | grep -cE '^ +[a-z0-9.-]+$')" = 1
+  expect "drop-in has HostCertificate" has $DROPIN "HostCertificate $HC"
+  expect "service config does not pin the names (the node follows the CA)" hasnt $UNITCFG 'SSHTRUST_HOST_NAMES'
+  expect "service config enables the renewal" has $UNITCFG 'SSHTRUST_HOST_CERT=1'
+  expect "summary line" has /tmp/out '✔ host certificate P-256 đã cấp và bật trong sshd'
 }
 s_hostcert_ca_fail() {
   touch /srv/hostsign_fail
@@ -1151,7 +1182,8 @@ s_hostcert_default_name_and_pin_warning() {
   install_env >/tmp/out 2>&1; local rc=$?
   expect "exit 0" test $rc = 0
   expect "unpinned host CA is warned about" has /tmp/out 'Host CA CHƯA ghim'
-  expect "the CA was asked for the machine's hostname" test "$(cat /srv/hostsign_hits)" = "$(uname -n | tr 'A-Z' 'a-z')"
+  # The fake CA answers like a CA older than 0.7.0 here (no servers[].hostname): fallback to os.Hostname().
+  expect "the CA was asked for the machine's hostname (fallback: the CA reported none)" test "$(cat /srv/hostsign_hits)" = "$(uname -n | tr 'A-Z' 'a-z')"
   expect "service config does not invent host names" hasnt $UNITCFG 'SSHTRUST_HOST_NAMES'
 }
 s_hostcert_inline() {

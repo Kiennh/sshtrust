@@ -21,7 +21,7 @@ all=(baseline dryrun m1_conflict m1_force m1_postcheck_rollback m2_tmp_secret m2
   m1q_quoted_match m1q_quoted_value_and_key m1q_quote_inside_keyword m1q_include_depth m1q_include_with_spaces
   l3_env_o_blocks l3_exec_o_blocks l3_exec_f_blocks l3_env_harmless_o_warns
   l4_trial_rollback l4_fresh_fail l5_prev_cases l5_backup_failure_dies
-  hostcert_ok hostcert_denied hostcert_ca_fail hostcert_pin_mismatch hostcert_creates_key hostcert_wrong_key
+  hostcert_ok hostcert_denied hostcert_denied_ca_name hostcert_name_from_ca hostcert_ca_fail hostcert_pin_mismatch hostcert_creates_key hostcert_wrong_key
   hostcert_explicit_hostkeys hostcert_explicit_has_ecdsa hostcert_foreign hostcert_rerun hostcert_uninstall hostcert_dry
   hostcert_bad_names hostcert_default_name_and_pin_warning hostcert_inline hostcert_sshd_t_fails)
 # Scenarios that make sense on a sshd without Include (Rocky 8): the generic ones plus the new
