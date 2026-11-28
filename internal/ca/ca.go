@@ -2,13 +2,16 @@
 package ca
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -50,6 +53,46 @@ func DefaultUserExtensions() map[string]string {
 	}
 }
 
+// UserExtensions returns the extensions of a user certificate. A certificate
+// carrying a sensitive principal (prod, root, policy.sensitive) has no
+// permit-agent-forwarding: a forwarded agent would let anyone with root on
+// that server sign as the user for as long as the session lasts
+// (docs/keys.md 3.4). permit-port-forwarding is kept.
+func UserExtensions(sensitive bool) map[string]string {
+	ext := DefaultUserExtensions()
+	if sensitive {
+		delete(ext, "permit-agent-forwarding")
+	}
+	return ext
+}
+
+// checkNames refuses principals/hostnames the signers must never join into one
+// comma-separated list (Vault's valid_principals): empty names, a ',' (which
+// Vault would split into two principals), whitespace and control characters.
+// Defence in depth behind policy.ValidLegacyPrincipal and the server/host
+// name rules.
+func checkNames(kind string, names []string) error {
+	for _, n := range names {
+		if n == "" {
+			return fmt.Errorf("ca: %s rỗng", kind)
+		}
+		if strings.Contains(n, ",") {
+			return fmt.Errorf("ca: %s %q chứa dấu ','", kind, n)
+		}
+		if strings.IndexFunc(n, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return fmt.Errorf("ca: %s %q chứa khoảng trắng hoặc ký tự điều khiển", kind, n)
+		}
+	}
+	return nil
+}
+
+// errSharedCAKey: one key must not be both the user CA and the host CA.
+var errSharedCAKey = errors.New("ca: khóa User CA và Host CA là cùng một khóa; hai khóa phải tách biệt")
+
+func sameKey(a, b ssh.PublicKey) bool {
+	return a != nil && b != nil && bytes.Equal(a.Marshal(), b.Marshal())
+}
+
 // LocalIssuer signs with private keys loaded from disk. Use only for development:
 // production keeps the CA key in Vault (see VaultIssuer).
 type LocalIssuer struct {
@@ -67,6 +110,9 @@ func NewLocalIssuer(userKeyPath, hostKeyPath string) (*LocalIssuer, error) {
 	h, err := loadSigner(hostKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("host CA key: %w", err)
+	}
+	if sameKey(u.PublicKey(), h.PublicKey()) {
+		return nil, errSharedCAKey
 	}
 	return &LocalIssuer{user: u, host: h, now: time.Now}, nil
 }
@@ -97,6 +143,9 @@ func (l *LocalIssuer) IssueUser(_ context.Context, r UserCertRequest) (*ssh.Cert
 	if r.PublicKey == nil || r.KeyID == "" || len(r.Principals) == 0 || r.TTL <= 0 {
 		return nil, errors.New("ca: incomplete user cert request")
 	}
+	if err := checkNames("principal", r.Principals); err != nil {
+		return nil, err
+	}
 	now := l.now()
 	ext := r.Extensions
 	if ext == nil {
@@ -125,6 +174,9 @@ func (l *LocalIssuer) IssueUser(_ context.Context, r UserCertRequest) (*ssh.Cert
 func (l *LocalIssuer) IssueHost(_ context.Context, r HostCertRequest) (*ssh.Certificate, error) {
 	if r.PublicKey == nil || len(r.Hostnames) == 0 || r.TTL <= 0 {
 		return nil, errors.New("ca: incomplete host cert request")
+	}
+	if err := checkNames("hostname", r.Hostnames); err != nil {
+		return nil, err
 	}
 	now := l.now()
 	cert := &ssh.Certificate{

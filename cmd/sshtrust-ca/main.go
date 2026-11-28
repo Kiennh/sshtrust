@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -56,13 +57,17 @@ func main() {
 		// process: failures are logged and retried.
 		go v.RunTokenRenewal(ctx)
 		issuer = v
-	default:
+	case "local":
 		log.Warn("using local CA key files — development only")
 		l, err := ca.NewLocalIssuer(cfg.Signer.Local.UserCAKey, cfg.Signer.Local.HostCAKey)
 		if err != nil {
 			fatal(log, "local signer", err)
 		}
 		issuer = l
+	default:
+		// config.Validate rejects it earlier; never fall back to a signer
+		// the operator did not ask for.
+		fatal(log, "config", fmt.Errorf("signer.type %q không hợp lệ (local | vault)", cfg.Signer.Type))
 	}
 
 	var store registry.Store
@@ -90,6 +95,7 @@ func main() {
 			InstallPerMinute:      cfg.RateLimits.InstallPerMinute,
 			ClientConfigPerMinute: cfg.RateLimits.ClientConfigPerMinute,
 			BinaryPerMinute:       cfg.RateLimits.NodeBinaryPerMinute,
+			KRLPerMinute:          cfg.RateLimits.KRLPerMinute,
 		},
 	}
 	// Returned in SignResponse.host_ca so clients can pin @cert-authority.
@@ -132,7 +138,7 @@ func main() {
 	go server.RunAuditRetention(ctx, store, cfg.AuditRetention(), time.Hour, log)
 	// Expired install sessions lose their sealed secret within 10 minutes.
 	go server.RunInstallSessionCleanup(ctx, store, server.InstallSessionCleanupInterval, time.Now, log)
-	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := newHTTPServer(cfg.Listen, srv.Handler())
 
 	go func() {
 		<-ctx.Done()
@@ -151,6 +157,21 @@ func main() {
 	if err != nil && err != http.ErrServerClosed {
 		fatal(log, "http", err)
 	}
+}
+
+// HTTP server timeouts. No WriteTimeout on purpose: /dl/{name} streams
+// multi-megabyte binaries and admin exports can be large, and a fixed write
+// deadline would cut slow downloads; ReadTimeout bounds slow request bodies
+// (all bodies are small JSON, at most 1 MiB), IdleTimeout reaps idle
+// keep-alive connections.
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	idleTimeout       = 120 * time.Second
+)
+
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout, IdleTimeout: idleTimeout}
 }
 
 func fatal(log *slog.Logger, msg string, err error) {

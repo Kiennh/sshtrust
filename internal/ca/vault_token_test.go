@@ -566,10 +566,14 @@ func TestVaultSignRejectedConcurrentLogLimit(t *testing.T) {
 func TestVaultSignStillWorks(t *testing.T) {
 	caSigner := newSigner(t)
 	f := &tokenVault{}
-	v, _, _ := newTokenIssuer(t, f)
+	v, clk, _ := newTokenIssuer(t, f)
+	v.userCA = caSigner.PublicKey() // as Init would have loaded it
 	f.sign = func() (int, string) {
+		now := clk.now()
 		cert := &ssh.Certificate{Key: caSigner.PublicKey(), CertType: ssh.UserCert, KeyId: "alice@dev1",
-			ValidPrincipals: []string{"alice"}, ValidBefore: ssh.CertTimeInfinity}
+			ValidPrincipals: []string{"alice"}, ValidAfter: uint64(now.Add(-30 * time.Second).Unix()),
+			ValidBefore: uint64(now.Add(time.Hour).Unix()),
+			Permissions: ssh.Permissions{Extensions: DefaultUserExtensions()}}
 		if err := cert.SignCert(rand.Reader, caSigner); err != nil {
 			return 500, `{"errors":["test"]}`
 		}

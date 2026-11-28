@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +86,9 @@ func (v *VaultIssuer) Init(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("host CA: %w", err)
 		}
+		if sameKey(v.userCA, hk) {
+			return errSharedCAKey
+		}
 		v.hostCA = hk
 	}
 	return nil
@@ -123,6 +128,12 @@ func (v *VaultIssuer) UserCAPublicKey() ssh.PublicKey { return v.userCA }
 func (v *VaultIssuer) HostCAPublicKey() ssh.PublicKey { return v.hostCA }
 
 func (v *VaultIssuer) IssueUser(ctx context.Context, r UserCertRequest) (*ssh.Certificate, error) {
+	if r.PublicKey == nil || r.KeyID == "" || len(r.Principals) == 0 || r.TTL <= 0 {
+		return nil, errors.New("ca: incomplete user cert request")
+	}
+	if err := checkNames("principal", r.Principals); err != nil {
+		return nil, err
+	}
 	ext := r.Extensions
 	if ext == nil {
 		ext = DefaultUserExtensions()
@@ -135,23 +146,34 @@ func (v *VaultIssuer) IssueUser(ctx context.Context, r UserCertRequest) (*ssh.Ce
 		"key_id":           r.KeyID,
 		"extensions":       ext,
 	}
+	want := certExpect{key: r.PublicKey, certType: ssh.UserCert, keyID: r.KeyID, principals: r.Principals,
+		ttl: r.TTL, ca: v.userCA, extensions: ext}
 	if r.SourceAddress != "" {
 		body["critical_options"] = map[string]string{"source-address": r.SourceAddress}
+		want.criticalOptions = map[string]string{"source-address": r.SourceAddress}
 	}
-	return v.sign(ctx, v.UserMount, v.UserRole, body)
+	return v.sign(ctx, v.UserMount, v.UserRole, body, want)
 }
 
 func (v *VaultIssuer) IssueHost(ctx context.Context, r HostCertRequest) (*ssh.Certificate, error) {
+	if r.PublicKey == nil || len(r.Hostnames) == 0 || r.TTL <= 0 {
+		return nil, errors.New("ca: incomplete host cert request")
+	}
+	if err := checkNames("hostname", r.Hostnames); err != nil {
+		return nil, err
+	}
 	body := map[string]any{
 		"public_key":       string(ssh.MarshalAuthorizedKey(r.PublicKey)),
 		"cert_type":        "host",
 		"valid_principals": strings.Join(r.Hostnames, ","),
 		"ttl":              r.TTL.String(),
 	}
-	return v.sign(ctx, v.HostMount, v.HostRole, body)
+	// Vault chooses the key ID of a host certificate; it is not pinned.
+	want := certExpect{key: r.PublicKey, certType: ssh.HostCert, principals: r.Hostnames, ttl: r.TTL, ca: v.hostCA}
+	return v.sign(ctx, v.HostMount, v.HostRole, body, want)
 }
 
-func (v *VaultIssuer) sign(ctx context.Context, mount, role string, body map[string]any) (*ssh.Certificate, error) {
+func (v *VaultIssuer) sign(ctx context.Context, mount, role string, body map[string]any, want certExpect) (*ssh.Certificate, error) {
 	b, _ := json.Marshal(body)
 	status, raw, err := v.do(ctx, http.MethodPost, fmt.Sprintf("%s/sign/%s", mount, role), b)
 	if err != nil {
@@ -183,7 +205,92 @@ func (v *VaultIssuer) sign(ctx context.Context, mount, role string, body map[str
 	if !ok {
 		return nil, errors.New("vault returned a non-certificate key")
 	}
+	// Never hand out what Vault returned without checking it is what was asked
+	// for (a misconfigured role or a wrong mount must not widen a certificate).
+	if err := v.verifyCert(cert, want); err != nil {
+		v.logger().Error("vault returned a certificate that does not match the request; refused",
+			"path", mount+"/sign/"+role, "err", err)
+		return nil, fmt.Errorf("vault trả chứng chỉ không khớp yêu cầu, CA từ chối: %w", err)
+	}
 	return cert, nil
+}
+
+// certExpect is what a Vault-signed certificate must contain.
+type certExpect struct {
+	key             ssh.PublicKey
+	certType        uint32
+	keyID           string // "" = not pinned
+	principals      []string
+	ttl             time.Duration
+	ca              ssh.PublicKey // key that must have signed it
+	criticalOptions map[string]string
+	extensions      map[string]string
+}
+
+// certTimeSlack is the clock difference tolerated between this CA and Vault
+// when checking the validity window of a signed certificate.
+const certTimeSlack = 2 * time.Minute
+
+// verifyCert checks cert against want (docs/keys.md section 8): key, type, key
+// ID, exact principal set, signing key and signature, validity window (never
+// longer than the requested TTL plus slack), critical options and extensions.
+func (v *VaultIssuer) verifyCert(cert *ssh.Certificate, want certExpect) error {
+	if want.ca == nil {
+		return errors.New("chưa có khóa công khai của CA (Init chưa chạy hoặc thiếu mount) để kiểm chữ ký")
+	}
+	if cert.CertType != want.certType {
+		return fmt.Errorf("sai loại chứng chỉ (%d, cần %d)", cert.CertType, want.certType)
+	}
+	if cert.Key == nil || !sameKey(cert.Key, want.key) {
+		return errors.New("khóa công khai trong chứng chỉ khác khóa đã yêu cầu")
+	}
+	if want.keyID != "" && cert.KeyId != want.keyID {
+		return fmt.Errorf("key id %q khác yêu cầu %q", cert.KeyId, want.keyID)
+	}
+	if !sameSet(cert.ValidPrincipals, want.principals) {
+		return fmt.Errorf("principals %q khác yêu cầu %q", cert.ValidPrincipals, want.principals)
+	}
+	if !sameKey(cert.SignatureKey, want.ca) {
+		return errors.New("chứng chỉ không do khóa CA đã nạp ký")
+	}
+	now := v.now()
+	// ValidBefore as uint64: CertTimeInfinity and huge values fail this.
+	if limit := uint64(now.Add(want.ttl + certTimeSlack).Unix()); cert.ValidBefore > limit {
+		return fmt.Errorf("hạn dùng vượt TTL yêu cầu (%s)", want.ttl)
+	}
+	if cert.ValidBefore <= uint64(now.Unix()) {
+		return errors.New("chứng chỉ đã hết hạn")
+	}
+	if cert.ValidAfter > uint64(now.Add(certTimeSlack).Unix()) || cert.ValidAfter >= cert.ValidBefore {
+		return errors.New("khoảng hiệu lực không hợp lệ")
+	}
+	if !maps.Equal(cert.CriticalOptions, want.criticalOptions) {
+		return fmt.Errorf("critical options %v khác yêu cầu %v", cert.CriticalOptions, want.criticalOptions)
+	}
+	if !maps.Equal(cert.Extensions, want.extensions) {
+		return fmt.Errorf("extensions %v khác yêu cầu %v", cert.Extensions, want.extensions)
+	}
+	// Signature: the time of the check is the cert's own ValidAfter, because the
+	// window was checked above with explicit slack.
+	checker := ssh.CertChecker{
+		SupportedCriticalOptions: slices.Collect(maps.Keys(want.criticalOptions)),
+		Clock:                    func() time.Time { return time.Unix(int64(cert.ValidAfter), 0) },
+	}
+	if err := checker.CheckCert(want.principals[0], cert); err != nil {
+		return fmt.Errorf("chữ ký không hợp lệ: %w", err)
+	}
+	return nil
+}
+
+// sameSet reports whether a and b hold the same strings, ignoring order and
+// duplicates.
+func sameSet(a, b []string) bool {
+	norm := func(x []string) []string {
+		c := slices.Clone(x)
+		slices.Sort(c)
+		return slices.Compact(c)
+	}
+	return slices.Equal(norm(a), norm(b))
 }
 
 // logTokenRejected logs at most once per authRejectLogWindow. Vault's error

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -12,7 +13,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
@@ -125,6 +125,18 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("policy.require_attestation phải là off | record | enforce, nhận %q", c.RequireAttestation)
 	}
+	for _, t := range []struct {
+		name string
+		d    time.Duration
+	}{
+		{"policy.default_ttl", c.DefaultTTL},
+		{"policy.sensitive_ttl", c.SensitiveTTL},
+		{"policy.software_key_ttl", c.SoftwareKeyTTL},
+	} {
+		if err := checkUserTTL(t.name, t.d); err != nil {
+			return err
+		}
+	}
 	if c.AdminAttestation && c.RequireAttestation == "enforce" {
 		return fmt.Errorf("policy.admin_attestation: true không dùng được với require_attestation: enforce — enforce chỉ nhận " +
 			"attestation thật của nền tảng, thiết bị do quản trị viên xác nhận vẫn bị từ chối; tắt admin_attestation hoặc dùng record")
@@ -132,10 +144,30 @@ func (c *Config) Validate() error {
 	return c.validateHosts()
 }
 
+// User certificate lifetimes configurable in policy are bounded: a typo such
+// as "8760h" must not silently turn short-lived certificates into long-lived
+// ones.
+const (
+	MinUserTTL = time.Minute
+	MaxUserTTL = 24 * time.Hour
+)
+
+// checkUserTTL: 0 means "not set" (Defaults fills it in).
+func checkUserTTL(name string, d time.Duration) error {
+	if d != 0 && (d < MinUserTTL || d > MaxUserTTL) {
+		return fmt.Errorf("%s phải trong khoảng %s..%s (chứng chỉ người dùng là chứng chỉ ngắn hạn), nhận %s", name, MinUserTTL, MaxUserTTL, d)
+	}
+	return nil
+}
+
 // Decision is what the CA will sign.
 type Decision struct {
 	Principals []string
 	TTL        time.Duration
+	// Sensitive: at least one granted principal is sensitive (step-up MFA was
+	// required). The server then issues the certificate without
+	// permit-agent-forwarding (docs/keys.md 3.4).
+	Sensitive bool
 	// Sources explains Principals for the audit trail, one entry per
 	// principal in the same order. Not part of the authorisation decision.
 	Sources []PrincipalSource
@@ -213,7 +245,10 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	var cands []candidate
 	groups := c.Roles(id)
 	for _, p := range c.principalsFor(id) {
-		cands = append(cands, candidate{principal: p, sensitive: matches(p, c.Sensitive), hwOnly: matches(p, c.SoftwareKeyDenied),
+		// The root principal is sensitive and hardware-only whatever the
+		// patterns say (docs/keys.md 3.3), like the root account of a server.
+		root := p == RootAccount
+		cands = append(cands, candidate{principal: p, sensitive: root || matches(p, c.Sensitive), hwOnly: root || matches(p, c.SoftwareKeyDenied),
 			src: legacySource(p, groups, id.SSHPrincipals)})
 	}
 	// d is id's active device here (checked above).
@@ -268,7 +303,7 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	if ttl <= 0 {
 		return nil, ErrNoPrincipals
 	}
-	return &Decision{Principals: principals, TTL: ttl, Sources: sources}, nil
+	return &Decision{Principals: principals, TTL: ttl, Sensitive: sensitive, Sources: sources}, nil
 }
 
 // legacySource explains legacy principal p: a group under GroupPrefix wins
@@ -288,10 +323,21 @@ func legacySource(p string, groups, claim []string) PrincipalSource {
 	return src
 }
 
+// legacyPrincipalRe is the only shape of a legacy principal. It has no ',',
+// ':' , whitespace or glob characters: the CA joins principals with ',' for
+// Vault (a name "dev,prod-web" would become two principals) and the
+// sensitive/software_key_denied rules match a principal as one whole string.
+var legacyPrincipalRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// ValidLegacyPrincipal reports whether name may be a legacy principal
+// (Keycloak group under GroupPrefix, or ssh_principals claim value).
+func ValidLegacyPrincipal(name string) bool { return legacyPrincipalRe.MatchString(name) }
+
 // principalsFor returns legacy principals: groups directly under GroupPrefix
-// and the optional ssh_principals claim. Names containing ':' are dropped:
-// that namespace is reserved for "<server>:<account>" principals, which only
-// grants may confer (a Keycloak group named "db1:root" must not bypass them).
+// and the optional ssh_principals claim, that satisfy ValidLegacyPrincipal.
+// Other names are dropped silently. This also excludes ':', the namespace
+// reserved for "<server>:<account>" principals, which only grants may confer
+// (a Keycloak group named "db1:root" must not bypass them).
 func (c *Config) principalsFor(id *authn.Identity) []string {
 	set := map[string]bool{}
 	for _, r := range c.Roles(id) {
@@ -302,7 +348,7 @@ func (c *Config) principalsFor(id *authn.Identity) []string {
 	}
 	out := make([]string, 0, len(set))
 	for p := range set {
-		if p != "" && !strings.Contains(p, api.PrincipalSeparator) {
+		if ValidLegacyPrincipal(p) {
 			out = append(out, p)
 		}
 	}

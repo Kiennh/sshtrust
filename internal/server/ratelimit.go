@@ -56,6 +56,9 @@ type Limits struct {
 	// BinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (several MB
 	// each); far lower so one IP cannot drain bandwidth.
 	BinaryPerMinute int
+	// KRLPerMinute: GET /v1/krl and /v1/krl/host together (public; a node
+	// polls them every few minutes, and many nodes may share one NAT address).
+	KRLPerMinute int
 }
 
 const (
@@ -72,6 +75,7 @@ const (
 	defaultInstallPerMinute    = 120
 	defaultClientConfigPerMin  = 120
 	defaultBinaryPerMinute     = 10
+	defaultKRLPerMinute        = 120
 
 	// defaultMaxKeys caps the buckets held by one limiter. Authenticated
 	// limiters are keyed by Keycloak sub / node client, so real deployments
@@ -104,6 +108,7 @@ func (l *Limits) applyDefaults() {
 	set(&l.InstallPerMinute, defaultInstallPerMinute)
 	set(&l.ClientConfigPerMinute, defaultClientConfigPerMin)
 	set(&l.BinaryPerMinute, defaultBinaryPerMinute)
+	set(&l.KRLPerMinute, defaultKRLPerMinute)
 }
 
 // windowLimiter is a fixed-window counter per key, holding at most maxKeys
@@ -231,6 +236,8 @@ type limiters struct {
 	// /dl/sshtrust-node-*; clientConfig: /v1/client-config (own budget).
 	// Keyed by ipKey, capped at publicMaxKeys.
 	install, binary, clientConfig *windowLimiter
+	// krl: GET /v1/krl and /v1/krl/host, keyed by ipKey, own budget.
+	krl *windowLimiter
 	// node event budgets: [0] ssh.login, [1] ssh.login_failed
 	nodeMinute, nodeHour [2]*windowLimiter
 }
@@ -266,6 +273,7 @@ func newLimiters(l Limits) *limiters {
 		install:      newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
 		binary:       newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
 		clientConfig: newWindowLimiterCap(l.ClientConfigPerMinute, time.Minute, publicMaxKeys),
+		krl:          newWindowLimiterCap(l.KRLPerMinute, time.Minute, publicMaxKeys),
 		nodeMinute:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
 		nodeHour:     [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}

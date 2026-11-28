@@ -130,6 +130,8 @@ type CA struct {
 		ClientConfigPerMinute int `yaml:"client_config_per_minute"`
 		// NodeBinaryPerMinute: GET /dl/sshtrust-node-linux-{amd64,arm64} (default 10).
 		NodeBinaryPerMinute int `yaml:"node_binary_per_minute"`
+		// KRLPerMinute: GET /v1/krl and /v1/krl/host together (default 120).
+		KRLPerMinute int `yaml:"krl_per_minute"`
 	} `yaml:"rate_limits"`
 
 	// ExposeHostPattern: whether GET /v1/client-config (public, no token)
@@ -267,6 +269,10 @@ func (c *CA) AuditRetention() time.Duration {
 // Warnings lists risky but permitted settings; the CA logs them at startup.
 func (c *CA) Warnings() []string {
 	w := c.Policy.Warnings()
+	if c.AutoApprove {
+		w = append(w, "auto_approve: true — thiết bị đăng ký xong là active ngay, không cần admin duyệt: bất kỳ ai đăng nhập Keycloak "+
+			"đều có thiết bị dùng được để xin chứng chỉ (nhận mọi grant của mình); chỉ dùng ở dev, production phải để false")
+	}
 	// admin_portal_client is always required (Validate); admin_elevated_client
 	// only with admin_api.
 	if c.Keycloak.AdminElevatedClient == "" {
@@ -287,6 +293,9 @@ func (c *CA) Warnings() []string {
 		w = append(w, "expose_host_pattern: false: /v1/client-config bỏ host_pattern; CLI sẽ dùng \"*\" còn app iOS KHÔNG xác minh được host key bằng host cert (từ chối \"*\") nên không kết nối được")
 	} else if len(c.Policy.HostAllow) == 0 && !c.hasPolicyHostnames() {
 		w = append(w, "policy.host_allow và policy.hosts đều rỗng: /v1/client-config không có host_pattern (trừ khi admin thêm mẫu qua /v1/admin/host-allow), app iOS sẽ không xác minh được host key")
+	}
+	if c.RateLimits.KRLPerMinute < 0 {
+		w = append(w, "rate_limits.krl_per_minute: đã tắt giới hạn tần suất của /v1/krl và /v1/krl/host (công khai, mỗi lần dựng chạy ssh-keygen; có cache 5 giây) — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
 	}
 	if c.RateLimits.ClientConfigPerMinute < 0 {
 		w = append(w, "rate_limits.client_config_per_minute: đã tắt giới hạn tần suất của /v1/client-config (công khai) — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
@@ -387,6 +396,27 @@ func (c *CA) validateClientID() error {
 				return fmt.Errorf("%s (%s) không được trùng %s: client đăng nhập của CLI/app là client công khai, token của nó không bao giờ được coi là token admin hay audience của CA", f.name, f.v, o.name)
 			}
 		}
+	}
+	return nil
+}
+
+// validateSigner checks signer.type (an unknown value must not fall back to
+// the local dev signer) and that the user CA and host CA are different keys
+// (separate Vault mounts / key files).
+func (c *CA) validateSigner() error {
+	switch c.Signer.Type {
+	case "", "local":
+		l := c.Signer.Local
+		if l.UserCAKey != "" && l.HostCAKey != "" && filepath.Clean(l.UserCAKey) == filepath.Clean(l.HostCAKey) {
+			return fmt.Errorf("signer.local.user_ca_key và host_ca_key trỏ cùng một file (%s): User CA và Host CA phải là hai khóa khác nhau", l.UserCAKey)
+		}
+	case "vault":
+		v := c.Signer.Vault
+		if v.UserMount != "" && strings.Trim(v.UserMount, "/") == strings.Trim(v.HostMount, "/") {
+			return fmt.Errorf("signer.vault.user_mount và host_mount trùng nhau (%s): User CA và Host CA phải ở hai mount (hai khóa) khác nhau", v.UserMount)
+		}
+	default:
+		return fmt.Errorf("signer.type phải là local | vault, nhận %q", c.Signer.Type)
 	}
 	return nil
 }
@@ -499,6 +529,9 @@ func (c *CA) Validate() error {
 		return fmt.Errorf("audit.retention_days phải là 0 (giữ vĩnh viễn) hoặc trong khoảng %d..%d, nhận %d",
 			MinAuditRetentionDays, MaxAuditRetentionDays, d)
 	}
+	if err := c.validateSigner(); err != nil {
+		return err
+	}
 	if err := c.Policy.ValidateRequiredACR(); err != nil {
 		return err
 	}
@@ -537,6 +570,7 @@ func (c *CA) Validate() error {
 		{"rate_limits.install_per_minute", c.RateLimits.InstallPerMinute},
 		{"rate_limits.client_config_per_minute", c.RateLimits.ClientConfigPerMinute},
 		{"rate_limits.node_binary_per_minute", c.RateLimits.NodeBinaryPerMinute},
+		{"rate_limits.krl_per_minute", c.RateLimits.KRLPerMinute},
 	} {
 		if l.v > MaxRateLimitPerMinute {
 			return fmt.Errorf("%s phải ≤ %d (0 = mặc định, số âm = tắt giới hạn), nhận %d", l.name, MaxRateLimitPerMinute, l.v)
