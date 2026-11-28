@@ -52,6 +52,8 @@ const BADGE_CLASS: Record<string, string> = {
   ok: 'bg-green-lt',
   warn: 'bg-yellow-lt',
   bad: 'bg-red-lt',
+  // Xác nhận phần cứng thủ công: cam (cần chú ý), cố ý KHÔNG dùng xanh lá như "đã xác minh".
+  'attest-admin': 'bg-orange-lt',
   'env-prod': 'bg-red-lt',
   'env-staging': 'bg-yellow-lt',
   'env-dev': 'bg-blue-lt',

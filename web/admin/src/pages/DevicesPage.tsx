@@ -2,9 +2,13 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Device, DeviceStatus } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
+import { useFeatures } from '../auth/useFeatures';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { AttestDeviceDialog, UnattestDeviceDialog } from '../components/DeviceAttestation';
+import { DeviceKeyCell } from '../components/DeviceKeyCell';
 import { DevicePendingGrants } from '../components/DevicePendingGrants';
-import { Alert, Badge, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
+import { Alert, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, StatusBadge, TABLE_CLASS, TableWrap } from '../components/ui';
+import { attestActions, keyAssurance } from '../lib/deviceAttest';
 import { fmtTime, shorten } from '../lib/format';
 import { useAsync } from '../lib/useAsync';
 
@@ -17,6 +21,7 @@ export function DevicesPage() {
   const status = (STATUSES as string[]).includes(statusParam ?? '') ? (statusParam as DeviceStatus) : '';
   const owner = sp.get('owner') ?? '';
   const [ownerDraft, setOwnerDraft] = useState(owner);
+  const { features } = useFeatures();
   const devices = useAsync(() => api.listDevices({ status, owner: owner || undefined }), [api, status, owner]);
 
   const update = (next: { status?: string; owner?: string }) => {
@@ -84,8 +89,7 @@ export function DevicesPage() {
                   </td>
                   <td>{d.platform}</td>
                   <td>
-                    {d.key_protection} {d.attested && <Badge kind="ok">attested</Badge>}
-                    {d.key_protection === 'software' && <Badge kind="warn">khóa phần mềm</Badge>}
+                    <DeviceKeyCell device={d} adminAttestationEnabled={features?.admin_attestation} />
                   </td>
                   <td>
                     <StatusBadge status={d.status} />
@@ -109,15 +113,39 @@ export function DevicesPage() {
 }
 
 export function DeviceActions({ device, onChanged }: { device: Device; onChanged: () => void }) {
-  const { api } = useAuth();
-  const [mode, setMode] = useState<'approve' | 'revoke' | null>(null);
+  const { api, username } = useAuth();
+  const { features } = useFeatures();
+  const [mode, setMode] = useState<'approve' | 'revoke' | 'attest' | 'unattest' | null>(null);
+  const { showAttest, attestDisabledReason: selfReason, showUnattest } = attestActions(device, features, username);
   const label = `${device.name} (${device.owner_username ?? 'không rõ chủ'}, ${device.platform})`;
   return (
     <>
-      <div className="btn-list flex-nowrap">
+      <div className="btn-list">
         {device.status === 'pending' && (
           <button className="btn btn-sm btn-primary" onClick={() => setMode('approve')}>
             Duyệt
+          </button>
+        )}
+        {showAttest && (
+          <span title={selfReason ?? undefined}>
+            <button
+              className="btn btn-sm btn-outline-warning"
+              disabled={selfReason !== null}
+              aria-describedby={selfReason ? `self-attest-${device.id}` : undefined}
+              onClick={() => setMode('attest')}
+            >
+              {keyAssurance(device) === 'admin' ? 'Xác nhận lại phần cứng' : 'Xác nhận phần cứng'}
+            </button>
+            {selfReason && (
+              <span id={`self-attest-${device.id}`} className="d-block text-secondary small" style={{ maxWidth: '16rem' }}>
+                {selfReason}
+              </span>
+            )}
+          </span>
+        )}
+        {showUnattest && (
+          <button className="btn btn-sm btn-outline-secondary" onClick={() => setMode('unattest')}>
+            Gỡ xác nhận
           </button>
         )}
         {device.status !== 'revoked' && (
@@ -126,6 +154,24 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
           </button>
         )}
       </div>
+      {mode === 'attest' && (
+        <AttestDeviceDialog
+          device={device}
+          onClose={(done) => {
+            setMode(null);
+            if (done) onChanged();
+          }}
+        />
+      )}
+      {mode === 'unattest' && (
+        <UnattestDeviceDialog
+          device={device}
+          onClose={(done) => {
+            setMode(null);
+            if (done) onChanged();
+          }}
+        />
+      )}
       {mode === 'approve' && (
         <ConfirmDialog
           title="Duyệt thiết bị"
@@ -148,7 +194,9 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
           {device.key_protection === 'software' && (
             <Alert kind="warn">Thiết bị dùng khóa phần mềm: không được cấp cert vào server prod.</Alert>
           )}
-          {!device.attested && <p className="text-secondary small">Thiết bị chưa có attestation.</p>}
+          {keyAssurance(device) === 'declared' && (
+            <p className="text-secondary small">Thiết bị khai báo phần cứng nhưng chưa được xác nhận: CA xử lý như khóa phần mềm.</p>
+          )}
         </ConfirmDialog>
       )}
       {mode === 'revoke' && (

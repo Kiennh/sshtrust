@@ -5,6 +5,7 @@ import { chooseToken, routeKey, shouldRetryWithElevated } from '../lib/tokenChoi
 import { CSV_MAX_ROWS, countCsvRecords } from '../lib/csv';
 import type {
   ApiErrorBody,
+  AttestRequest,
   AuditFilter,
   AuditPage,
   CertFilter,
@@ -99,6 +100,13 @@ export const CODE_PORTAL_TOKEN_OVERPRIVILEGED = 'portal_token_overprivileged';
 export const CODE_DEVICE_NOT_FOUND = 'device_not_found';
 /** POST /v1/admin/grants (subject_type=device): 409, thiết bị đã bị thu hồi. */
 export const CODE_DEVICE_REVOKED = 'device_revoked';
+/** Xác nhận/gỡ xác nhận phần cứng thủ công (0.5.0): 403 cờ tắt, 403 thiết bị của chính admin, 409 các trường hợp còn lại. */
+export const CODE_ADMIN_ATTESTATION_DISABLED = 'admin_attestation_disabled';
+export const CODE_SELF_ATTEST = 'self_attest';
+export const CODE_DEVICE_NOT_ACTIVE = 'device_not_active';
+export const CODE_SOFTWARE_KEY = 'software_key';
+export const CODE_PLATFORM_ATTESTED = 'platform_attested';
+export const CODE_NOT_ADMIN_ATTESTED = 'not_admin_attested';
 
 /** Ba mã 403 là lỗi cấu hình/quyền Keycloak của tài khoản admin: hiển thị `error` của CA, không đăng nhập lại. */
 function isKeycloakAccessCode(code: string | undefined): boolean {
@@ -309,6 +317,13 @@ export function createApi(opts: ClientOptions) {
       json<Device[]>('GET', '/v1/admin/devices' + buildQuery({ ...f })),
     approveDevice: (id: string) => none('POST', `/v1/admin/devices/${enc(id)}/approve`),
     revokeDevice: (id: string) => none('POST', `/v1/devices/${enc(id)}/revoke`),
+    /**
+     * Xác nhận phần cứng thủ công (0.5.0): thao tác nguy hiểm (token nâng quyền / 401 reauth_required). `note` đã được
+     * cắt khoảng trắng và kiểm ở nơi gọi (`validateAttestNote`); CA kiểm lại. Trả thiết bị dạng admin sau khi xác nhận.
+     */
+    attestDevice: (id: string, note: string) => json<Device>('POST', `/v1/admin/devices/${enc(id)}/attest`, { note } satisfies AttestRequest),
+    /** Gỡ xác nhận thủ công: thu hồi mọi cert còn hạn của thiết bị. Không cần đăng nhập lại; dùng được cả khi cờ tắt. */
+    unattestDevice: (id: string) => json<Device>('DELETE', `/v1/admin/devices/${enc(id)}/attest`),
 
     // certs
     listCerts: (f: CertFilter = {}, cursor?: string, limit = 100) =>

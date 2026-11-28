@@ -7,6 +7,8 @@ import { fmtTime, shorten } from '../lib/format';
 import { viaLabel } from '../lib/grantSubject';
 import { useAsync } from '../lib/useAsync';
 import type { Device } from '../api/types';
+import { DeviceKeyCell } from '../components/DeviceKeyCell';
+import { useFeatures } from '../auth/useFeatures';
 import { DeviceActions } from './DevicesPage';
 
 export function UsersPage() {
@@ -236,6 +238,7 @@ export function UserDetailPage() {
 }
 
 function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () => void }) {
+  const { features } = useFeatures();
   return (
     <TableWrap>
       <table className={TABLE_CLASS}>
@@ -262,7 +265,7 @@ function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () 
               </td>
               <td>{d.platform}</td>
               <td>
-                {d.key_protection} {d.attested && <Badge kind="ok">attested</Badge>}
+                <DeviceKeyCell device={d} adminAttestationEnabled={features?.admin_attestation} />
               </td>
               <td>
                 <StatusBadge status={d.status} />

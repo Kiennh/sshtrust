@@ -104,4 +104,10 @@ describe('nhãn action audit', () => {
     expect(ACTION_LABELS['node_client.rotate_secret']).toBe('Tạo lại secret của node');
     expect(ACTION_GROUPS.some((g) => g.prefix === 'node_client.')).toBe(true);
   });
+  it('có nhãn cho xác nhận/gỡ xác nhận phần cứng thủ công, nằm trong nhóm lọc Thiết bị', () => {
+    expect(ACTION_LABELS['device.attest']).toBe('Xác nhận phần cứng thủ công');
+    expect(ACTION_LABELS['device.unattest']).toBe('Gỡ xác nhận phần cứng thủ công');
+    expect(ACTION_LABELS['device.attest_revoked_policy']).toBeTruthy();
+    expect(ACTION_GROUPS.some((g) => g.prefix === 'device.')).toBe(true);
+  });
 });

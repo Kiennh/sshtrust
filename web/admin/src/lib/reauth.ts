@@ -45,7 +45,7 @@ export function formatMaxAge(seconds: number): string {
   return `${Math.ceil(s / 60)} phút`;
 }
 
-export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'grant';
+export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'device-attest' | 'grant';
 
 /** Lý do tiếng Việt vì sao thao tác cần xác thực lại. */
 const REASONS: Record<ReauthPurpose, string> = {
@@ -54,6 +54,7 @@ const REASONS: Record<ReauthPurpose, string> = {
   'install-session': 'Lệnh cài chứa thông tin xác thực của node và chạy bằng quyền root trên server',
   'node-secret-rotate': 'Tạo lại secret làm secret cũ của node mất hiệu lực ngay và hủy các lệnh cài chưa dùng',
   'device-approve': 'Duyệt thiết bị cho phép thiết bị đó xin chứng chỉ SSH theo quyền của chủ sở hữu',
+  'device-attest': 'Xác nhận phần cứng thủ công khiến CA coi thiết bị là khóa phần cứng (có thể được cấp principal prod nếu có quyền)',
   grant: 'Cấp quyền thay đổi ai được đăng nhập SSH vào server',
 };
 

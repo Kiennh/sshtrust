@@ -1,4 +1,4 @@
-// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.4.x). Đổi hợp đồng API => sửa ở đây.
+// Kiểu dữ liệu viết tay bám theo api/openapi.yaml (0.5.x). Đổi hợp đồng API => sửa ở đây.
 
 export type Env = 'dev' | 'staging' | 'prod';
 export type DeviceStatus = 'pending' | 'active' | 'revoked';
@@ -10,7 +10,9 @@ export interface ApiErrorBody {
   /**
    * Mã máy đọc được của CA: `reauth_required` (401, kèm max_age_seconds), `keycloak_forbidden` và
    * `auth_time_missing` và `portal_token_overprivileged` (403); `device_not_found` (400) / `device_revoked` (409) khi
-   * tạo grant device. Không dựa vào header WWW-Authenticate (CORS không expose).
+   * tạo grant device; `admin_attestation_disabled`, `self_attest` (403), `device_not_active`, `software_key`,
+   * `platform_attested`, `not_admin_attested` (409) khi xác nhận/gỡ xác nhận phần cứng thủ công (0.5.0).
+   * Không dựa vào header WWW-Authenticate (CORS không expose).
    */
   code?: string;
   max_age_seconds?: number;
@@ -21,15 +23,40 @@ export interface ApiErrorBody {
   elevated?: boolean;
 }
 
+/** Vì sao thiết bị `attested` (0.5.0): `platform` = bằng chứng nền tảng đã xác minh; `admin` = quản trị viên xác nhận thủ công. */
+export type AttestationMethod = 'none' | 'platform' | 'admin';
+
+/** Thân của POST /v1/admin/devices/{id}/attest. */
+export interface AttestRequest {
+  /** 10..500 ký tự sau khi cắt khoảng trắng, một dòng, không ký tự điều khiển/định dạng ẩn (CA kiểm lại, 400). */
+  note: string;
+}
+
 export interface Device {
   id: string;
   name: string;
   platform: string;
   key_protection: string;
+  /**
+   * Giá trị HIỆU LỰC lúc trả lời (0.5.0): true khi method=platform, hoặc method=admin VÀ CA đang bật
+   * policy.admin_attestation. method=admin mà attested=false => CA đang tắt xác nhận thủ công (xác nhận bị bỏ qua).
+   */
   attested: boolean;
+  /** 0.5.0; CA cũ không trả (khi đó chỉ đọc `attested`). */
+  attestation_method?: AttestationMethod;
+  /** Chỉ khi attestation_method=admin: sub Keycloak của quản trị viên xác nhận. */
+  attested_by?: string;
+  /** Chỉ khi attestation_method=admin. */
+  attested_at?: string;
+  /** Chỉ endpoint admin, chỉ khi attestation_method=admin; không bao giờ trả cho chủ thiết bị. */
+  attestation_note?: string;
   status: DeviceStatus;
   created_at: string;
   last_seen_at?: string;
+  /** Chỉ endpoint admin: vân tay SHA-256 của khóa thiết bị (`SHA256:...`), để đối chiếu trước khi xác nhận. */
+  device_fingerprint?: string;
+  /** Chỉ endpoint admin, khi thiết bị khai lúc enroll: serial do client khai, CA KHÔNG kiểm chứng. */
+  serial?: string;
   owner_username?: string;
   owner_sub?: string;
 }
@@ -88,6 +115,11 @@ export interface Features {
    * Vắng/0: portal không kiểm tra trước (CA vẫn quyết định).
    */
   reauth_max_age_seconds?: number;
+  /**
+   * 0.5.0 (CA cũ không trả => coi là false): policy.admin_attestation bật. false => ẩn nút xác nhận phần cứng thủ công
+   * (POST trả 403 admin_attestation_disabled); vẫn cho gỡ (DELETE luôn dùng được).
+   */
+  admin_attestation?: boolean;
 }
 
 /** GET /v1/admin/directory/users: người dùng Keycloak đang bật (Keycloak, bằng chính token của admin đang đăng nhập). */

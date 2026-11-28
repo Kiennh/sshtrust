@@ -27,18 +27,22 @@ interface Props {
   reauth?: ReauthPurpose;
   /** Thao tác gọi Keycloak qua CA: 403 keycloak_forbidden nêu rõ quyền cần có. */
   keycloak?: KeycloakAccess;
+  /** Vô hiệu nút xác nhận (vd. form trong hộp thoại chưa hợp lệ). */
+  confirmDisabled?: boolean;
+  /** Diễn giải lỗi riêng của thao tác; trả null/undefined => dùng thông điệp chuẩn. */
+  describeError?: (e: unknown) => string | null | undefined;
   /** done = true khi hành động đã thành công => nơi gọi làm mới dữ liệu. */
   onClose: (done: boolean) => void;
 }
 
-export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, reauth, keycloak = 'clients', run, onClose }: Props) {
+export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, confirmDisabled, describeError, reauth, keycloak = 'clients', run, onClose }: Props) {
   const dangerous = useDangerous(reauth);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ShownError | undefined>();
   const [result, setResult] = useState<{ node: ReactNode; kind: 'ok' | 'warn' } | null>(null);
   const [typed, setTyped] = useState('');
 
-  const canConfirm = !busy && (!confirmText || typed === confirmText);
+  const canConfirm = !busy && !confirmDisabled && (!confirmText || typed === confirmText);
 
   async function go() {
     setError(undefined);
@@ -49,7 +53,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
       if (node === CANCELLED) return;
       setResult(isOutcome(node) ? { node: node.node, kind: node.kind } : { node: node ?? null, kind: 'ok' });
     } catch (e) {
-      setError(toShownError(e, describeApiError(e, keycloak)));
+      setError(toShownError(e, describeError?.(e) ?? describeApiError(e, keycloak)));
     } finally {
       setBusy(false);
     }

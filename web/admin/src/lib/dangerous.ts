@@ -1,6 +1,6 @@
 import type { Server, ServerRequest } from '../api/types';
 
-// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 8 thao tác). Thao tác nguy hiểm gửi token
+// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 9 thao tác). Thao tác nguy hiểm gửi token
 // NÂNG QUYỀN (client `VITE_OIDC_ELEVATED_CLIENT_ID`, auth_time mới) khi đã cấu hình; mọi endpoint khác dùng token thường.
 //  1. POST   /v1/admin/servers                          khi provision_node_client=true   (có điều kiện)
 //  2. PUT    /v1/admin/servers/{id}                     khi node_client đổi              (có điều kiện)
@@ -10,6 +10,7 @@ import type { Server, ServerRequest } from '../api/types';
 //  6. POST   /v1/admin/grants
 //  7. POST   /v1/admin/servers/{id}/node-client/rotate-secret
 //  8. POST   /v1/admin/devices/{id}/approve
+//  9. POST   /v1/admin/devices/{id}/attest   (DELETE cùng đường dẫn chỉ rút quyền: KHÔNG nguy hiểm)
 
 export type DangerRule = 'always' | 'conditional';
 
@@ -21,6 +22,7 @@ const RULES: { method: string; path: RegExp; rule: DangerRule }[] = [
   { method: 'POST', path: /^\/v1\/admin\/grants$/, rule: 'always' },
   { method: 'POST', path: /^\/v1\/admin\/servers\/[^/]+\/node-client\/rotate-secret$/, rule: 'always' },
   { method: 'POST', path: /^\/v1\/admin\/devices\/[^/]+\/approve$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/devices\/[^/]+\/attest$/, rule: 'always' },
 ];
 
 /** null => không phải thao tác nguy hiểm. `conditional` phụ thuộc nội dung request (nơi gọi quyết định). */
