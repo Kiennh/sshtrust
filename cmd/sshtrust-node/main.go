@@ -6,10 +6,11 @@
 // Optional, enabled by configuring the node's Keycloak service account
 // (client credentials): sync of AuthorizedPrincipalsFile content from
 // GET /v1/node/principals, and shipping of sshd login events to
-// POST /v1/node/events (-ship-logins).
-//
-// TODO(phase 1): host certificate renewal (POST /v1/hosts/sign) as an
-// additional step using the same token source.
+// POST /v1/node/events (-ship-logins), and issuing/renewing the sshd host
+// certificate (-host-cert, POST /v1/hosts/sign): the node proves possession of
+// the P-256 host key, verifies the certificate the CA returns, writes it to
+// <dir>/ssh_host_ecdsa_key-cert.pub and reloads sshd. The node never holds a CA
+// key.
 package main
 
 import (
@@ -51,6 +52,17 @@ func main() {
 	authLog := flag.String("auth-log", os.Getenv("SSHTRUST_AUTH_LOG"), "read login events from this syslog file, e.g. /var/log/auth.log (env SSHTRUST_AUTH_LOG); default: journald")
 	journalUnit := flag.String("journal-unit", envDefault("SSHTRUST_JOURNAL_UNIT", "ssh"), "systemd unit of sshd for journald (ssh on Debian/Ubuntu, sshd on RHEL; env SSHTRUST_JOURNAL_UNIT)")
 	shipState := flag.String("ship-state", "", "file remembering how far the log was shipped (default <dir>/ship.state)")
+
+	hostCert := flag.Bool("host-cert", envBool("SSHTRUST_HOST_CERT"), "issue and renew the sshd host certificate through POST /v1/hosts/sign (env SSHTRUST_HOST_CERT=1); needs the client credentials and an entry in the CA's policy.hosts")
+	hostKey := flag.String("host-key", envDefault("SSHTRUST_HOST_KEY", node.DefaultHostKeyPath), "private ECDSA P-256 host key used to prove possession (env SSHTRUST_HOST_KEY)")
+	hostNames := flag.String("host-names", os.Getenv("SSHTRUST_HOST_NAMES"), "comma separated host names to certify (env SSHTRUST_HOST_NAMES); default: os.Hostname(), which must then match the CA's policy.hosts exactly")
+	hostCertFile := flag.String("host-cert-file", os.Getenv("SSHTRUST_HOST_CERT_FILE"), "where the host certificate is written (default <dir>/"+node.HostCertFileName+"; env SSHTRUST_HOST_CERT_FILE)")
+	hostCAPin := flag.String("host-ca-fingerprint", os.Getenv("SSHTRUST_HOST_CA_FINGERPRINT"),
+		"pin: the certificate must be signed by a host CA with one of these SHA256:... fingerprints (comma/space separated, several for CA rotation; env SSHTRUST_HOST_CA_FINGERPRINT)")
+	hostReload := flag.String("host-cert-reload-cmd", os.Getenv("SSHTRUST_HOST_CERT_RELOAD_CMD"),
+		"command (argv, no shell) run after the certificate file changed so sshd re-reads HostCertificate; default 'systemctl reload <-journal-unit>', 'none' = never reload (env SSHTRUST_HOST_CERT_RELOAD_CMD)")
+	hostCheck := flag.String("host-cert-check-cmd", os.Getenv("SSHTRUST_HOST_CERT_CHECK_CMD"),
+		"command (argv, no shell) that must succeed before the reload; default 'sshd -t', 'none' = skip (env SSHTRUST_HOST_CERT_CHECK_CMD)")
 	flag.Parse()
 	if *principalsDir == "" {
 		*principalsDir = filepath.Join(*dir, "principals")
@@ -135,9 +147,21 @@ func main() {
 		log.Error("-ship-logins needs the client credentials (-token-url, -client-id, secret)")
 		os.Exit(2)
 	}
+	if *hostCert && ca == nil {
+		log.Error("-host-cert needs the client credentials (-token-url, -client-id, secret)")
+		os.Exit(2)
+	}
 	var ps *node.PrincipalsSyncer
 	if ca != nil {
 		ps = &node.PrincipalsSyncer{CA: ca, Log: log, URL: strings.TrimRight(*caURL, "/") + "/v1/node/principals", Dir: *principalsDir, Server: *server}
+	}
+	var hc *node.HostCertRenewer
+	if *hostCert {
+		hc = newHostCertRenewer(log, ca, strings.TrimRight(*caURL, "/")+"/v1/hosts/sign", *dir, *hostKey, *hostNames, *hostCertFile, *hostCAPin, *hostReload, *hostCheck, *journalUnit)
+		if err := os.MkdirAll(filepath.Dir(hc.CertPath), 0o755); err != nil {
+			log.Error("cannot create directory", "path", filepath.Dir(hc.CertPath), "err", err)
+			os.Exit(2)
+		}
 	}
 	runAll := func() (failed int) {
 		failed = s.Run(ctx)
@@ -145,6 +169,14 @@ func main() {
 			if err := ps.Run(ctx); err != nil {
 				// Existing principals files stay as they are.
 				log.Error("principals sync failed", "err", err)
+				failed++
+			}
+		}
+		if hc != nil {
+			// A CA refusal or outage never blocks the user CA, KRL or principals
+			// above; the current certificate stays in place.
+			if err := hc.Run(ctx); err != nil {
+				log.Error("host certificate renewal failed", "err", err)
 				failed++
 			}
 		}
@@ -174,6 +206,54 @@ func main() {
 			runAll()
 		}
 	}
+}
+
+// newHostCertRenewer builds the renewer from the flags; invalid configuration
+// exits with status 2 (like the other flags: no half-running node).
+func newHostCertRenewer(log *slog.Logger, ca *node.CAClient, url, dir, key, names, certFile, pin, reload, check, unit string) *node.HostCertRenewer {
+	fail := func(msg string, err error) {
+		log.Error(msg, "err", err)
+		os.Exit(2)
+	}
+	hostnames := node.ParseHostNames(names)
+	if len(hostnames) == 0 {
+		h, err := os.Hostname()
+		if err != nil || h == "" {
+			fail("no -host-names / SSHTRUST_HOST_NAMES and os.Hostname() failed", err)
+		}
+		hostnames = []string{h}
+		log.Warn("host names not set: using os.Hostname(); the CA's policy.hosts must list exactly this name, otherwise set -host-names / SSHTRUST_HOST_NAMES", "hostnames", hostnames)
+	}
+	norm, err := node.NormalizeHostnames(hostnames)
+	if err != nil {
+		fail("invalid -host-names", err)
+	}
+	if certFile == "" {
+		certFile = filepath.Join(dir, node.HostCertFileName)
+	}
+	r := &node.HostCertRenewer{CA: ca, Log: log, URL: url, KeyPath: key, CertPath: certFile, Hostnames: norm}
+	if pin != "" {
+		if r.Pins, err = node.ParseFingerprints(pin); err != nil {
+			fail("invalid -host-ca-fingerprint", err)
+		}
+		log.Info("host CA pinned", "fingerprints", r.Pins)
+	} else {
+		log.Warn("host CA not pinned: accepting a host certificate from whatever CA key the CA signs with; set -host-ca-fingerprint SHA256:... (ssh-keygen -l -f host_ca.pub)")
+	}
+	if strings.TrimSpace(reload) == "" {
+		reload = "systemctl reload " + unit
+	}
+	if r.ReloadCmd, err = node.ParseCommand(reload); err != nil {
+		fail("invalid -host-cert-reload-cmd", err)
+	}
+	if strings.TrimSpace(check) == "" {
+		check = "sshd -t"
+	}
+	if r.CheckCmd, err = node.ParseCommand(check); err != nil {
+		fail("invalid -host-cert-check-cmd", err)
+	}
+	log.Info("host certificate enabled", "key", key, "cert", certFile, "hostnames", norm, "reload", r.ReloadCmd, "check", r.CheckCmd)
+	return r
 }
 
 // runShipper delivers sshd login events. It is independent of the sync loop:
