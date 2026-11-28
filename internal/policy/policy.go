@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/registry"
@@ -34,8 +36,15 @@ type Config struct {
 	SoftwareKeyTTL time.Duration `yaml:"software_key_ttl"`
 	// SoftwareKeyDenied: principals never granted to software-key devices.
 	SoftwareKeyDenied []string `yaml:"software_key_denied"`
-	// RequireAttestation: "off" | "record" | "enforce".
+	// RequireAttestation: "off" | "record" | "enforce". "enforce" accepts
+	// only platform attestation (PlatformAttested), never an admin one.
 	RequireAttestation string `yaml:"require_attestation"`
+	// AdminAttestation (default false): administrators may attest devices
+	// as hardware-backed out of band (POST /v1/admin/devices/{id}/attest,
+	// docs/keys.md 3.1), i.e. trust in the administrator replaces hardware
+	// evidence. It is also the kill switch: while false, existing admin
+	// attestations are ignored (the device is a software key again).
+	AdminAttestation bool `yaml:"admin_attestation"`
 
 	// HostTTL is the lifetime of host certificates (default 30 days).
 	HostTTL time.Duration `yaml:"host_ttl"`
@@ -91,6 +100,11 @@ func (c *Config) Warnings() []string {
 		w = append(w, "policy.required_acr: \"none\" — ĐÃ TẮT step-up MFA: principal nhạy cảm (prod, root, policy.sensitive) "+
 			"được cấp mà không cần MFA; chỉ dùng ở dev, production phải đặt acr của MFA (vd \"2\")")
 	}
+	if c.AdminAttestation {
+		w = append(w, "policy.admin_attestation: true — quản trị viên được tự xác nhận thiết bị là khóa phần cứng mà CA không có "+
+			"bằng chứng phần cứng nào (tin quản trị viên thay cho attestation): thiết bị đã xác nhận nhận được principal prod và "+
+			"software_key_denied; một tài khoản admin bị chiếm có thể mở prod cho thiết bị của người khác. Tắt ngay khi có verifier attestation thật")
+	}
 	return append(w, c.HostWarnings()...)
 }
 
@@ -101,6 +115,10 @@ func (c *Config) Validate() error {
 	case "off", "record", "enforce":
 	default:
 		return fmt.Errorf("policy.require_attestation phải là off | record | enforce, nhận %q", c.RequireAttestation)
+	}
+	if c.AdminAttestation && c.RequireAttestation == "enforce" {
+		return fmt.Errorf("policy.admin_attestation: true không dùng được với require_attestation: enforce — enforce chỉ nhận " +
+			"attestation thật của nền tảng, thiết bị do quản trị viên xác nhận vẫn bị từ chối; tắt admin_attestation hoặc dùng record")
 	}
 	return c.validateHosts()
 }
@@ -151,9 +169,12 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	if d.Status != registry.StatusActive {
 		return nil, ErrDeviceInactive
 	}
-	if c.RequireAttestation == "enforce" && !d.Attested {
+	// enforce is about hardware evidence: an admin attestation never
+	// satisfies it (it must not make enforce weaker).
+	if c.RequireAttestation == "enforce" && !PlatformAttested(d) {
 		return nil, ErrNotAttested
 	}
+	d = c.effectiveDevice(d)
 
 	var cands []candidate
 	for _, p := range c.principalsFor(id) {
@@ -234,12 +255,58 @@ func (c *Config) principalsFor(id *authn.Identity) []string {
 
 // HardwareBacked reports whether the device key may be treated as
 // hardware-protected. The client-declared KeyProtection is only a claim: it
-// counts solely when the CA verified attestation evidence at enrollment
-// (d.Attested). Every other device is treated as a software key (TTL capped
+// counts solely when d.Attested. Callers pass the device as the policy sees
+// it (effectiveDevice: platform attestation, or admin attestation while
+// AdminAttestation is on); a stored registry.Device has Attested only for
+// platform attestation. Every other device is treated as a software key (TTL capped
 // at SoftwareKeyTTL, SoftwareKeyDenied and prod principals refused),
 // whatever it declared.
 func HardwareBacked(d *registry.Device) bool {
 	return d.Attested && d.KeyProtection != registry.KeySoftware && registry.ValidKeyProtection(d.KeyProtection)
+}
+
+// PlatformAttested reports whether d has platform attestation (evidence
+// checked by the CA's verifier): the stored Attested flag, never set by an
+// admin attestation. Rows without a method (before migration 0010, or
+// built in tests) count as platform when attested; an inconsistent row
+// claiming both admin and attested does not.
+func PlatformAttested(d *registry.Device) bool {
+	return d.Attested && d.AttestationMethod != registry.AttestAdmin
+}
+
+// AdminAttested reports whether an administrator attested d (docs/keys.md
+// 3.1), whether or not this policy honours it.
+func AdminAttested(d *registry.Device) bool {
+	return d.AttestationMethod == registry.AttestAdmin
+}
+
+// EffectiveAttested reports whether this policy treats d as attested:
+// platform attestation, or admin attestation while AdminAttestation is on.
+// It is DeviceResponse.attested.
+func (c *Config) EffectiveAttested(d *registry.Device) bool {
+	if AdminAttested(d) {
+		return c.AdminAttestation
+	}
+	return PlatformAttested(d)
+}
+
+// effectiveDevice is d as this policy sees it: a copy whose Attested is
+// EffectiveAttested (d itself when unchanged).
+func (c *Config) effectiveDevice(d *registry.Device) *registry.Device {
+	if eff := c.EffectiveAttested(d); eff != d.Attested {
+		cp := *d
+		cp.Attested = eff
+		return &cp
+	}
+	return d
+}
+
+// HardwareBackedCert reports whether a certificate for certKey on d gets
+// hardware-key treatment under this policy: HardwareBackedKey on d as the
+// policy sees it (admin attestation ignored while AdminAttestation is off).
+// For audit and display; DecideCert is the decision.
+func (c *Config) HardwareBackedCert(d *registry.Device, certKey ssh.PublicKey) bool {
+	return HardwareBackedKey(c.effectiveDevice(d), certKey)
 }
 
 func matches(p string, patterns []string) bool {

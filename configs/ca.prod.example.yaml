@@ -84,6 +84,15 @@ policy:
   # khóa phần mềm: TTL tối đa software_key_ttl, không nhận software_key_denied và
   # principal của server prod. "enforce" lúc này = từ chối mọi thiết bị.
   require_attestation: record
+  # Xác nhận phần cứng thủ công bởi quản trị viên (docs/keys.md 3.1): khi true, admin dùng
+  # POST /v1/admin/devices/{id}/attest (kèm ghi chú đã kiểm bằng cách nào) để CA coi một thiết bị khai
+  # tpm/secure_enclave/... là khóa phần cứng, mở principal prod và software_key_denied cho chứng chỉ trên
+  # đúng khóa thiết bị đó. RỦI RO: CA KHÔNG có bằng chứng khóa nằm trong chip — tin quản trị viên thay cho
+  # attestation. Admin xác nhận nhầm (hoặc tài khoản admin bị chiếm) là thiết bị khóa phần mềm vào được prod.
+  # Admin không xác nhận được thiết bị của chính mình; mọi lần xác nhận/gỡ đều có audit (device.attest,
+  # device.unattest). Đặt lại false thì mọi xác nhận thủ công đã có bị bỏ qua ngay (công tắc ngắt).
+  # Giữ false cho tới khi chủ hệ thống chủ động chấp nhận rủi ro; không dùng cùng require_attestation: enforce.
+  admin_attestation: false
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
   host_ttl: 720h                  # 30 ngày; tối đa 2160h (90 ngày)
