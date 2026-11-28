@@ -1,0 +1,266 @@
+package ca
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+)
+
+// Token renewal. The CA authenticates to Vault with one long-lived token
+// (normally orphan + periodic, policies "default" and "sshtrust-ca"). A
+// periodic token dies unless renewed within each period; once dead every
+// signing call gets 403 while the CA itself looks healthy. RunTokenRenewal
+// renews it with auth/token/renew-self, which every token may call through
+// Vault's "default" policy (as are lookup-self and revoke-self).
+//
+// Schedule: renew when about half of the token's full TTL (period, else
+// creation TTL) is left; after each renewal the next one is due after half of
+// the returned lease_duration. No "increment" is sent: periodic tokens ignore
+// it and Vault then grants the full period.
+//
+// The process never exits because of a renewal failure: failures are retried
+// with backoff (tokenRetryMin doubling to tokenRetryMax, but never more than
+// half of the token's remaining lifetime) and logged at ERROR
+// with the estimated time the token has left. Every replica renews the same
+// token independently; concurrent renewals are harmless.
+
+const (
+	tokenRetryMin = 30 * time.Second
+	tokenRetryMax = 5 * time.Minute
+	// tokenRetryFloor: shortest renewal retry delay when the token is close
+	// to expiry.
+	tokenRetryFloor = 5 * time.Second
+	// tokenMaxTTLWarn: warn when the token's hard maximum (explicit_max_ttl)
+	// is closer than this.
+	tokenMaxTTLWarn = 7 * 24 * time.Hour
+	// tokenCapTolerance: a renewal granting less than the full TTL by more
+	// than this means the token hit its maximum TTL.
+	tokenCapTolerance = time.Minute
+)
+
+// vaultTokenInfo is the subset of auth/token/lookup-self "data" we use. The
+// response also carries the token itself ("id"); it is deliberately not
+// decoded.
+type vaultTokenInfo struct {
+	TTL            int64    `json:"ttl"`
+	Renewable      bool     `json:"renewable"`
+	Period         int64    `json:"period"`
+	ExplicitMaxTTL int64    `json:"explicit_max_ttl"`
+	CreationTTL    int64    `json:"creation_ttl"`
+	IssueTime      string   `json:"issue_time"`
+	Policies       []string `json:"policies"`
+	DisplayName    string   `json:"display_name"`
+}
+
+// RunTokenRenewal keeps v.Token alive until ctx is cancelled. Call it in its
+// own goroutine after Init. It returns early, after a WARN, when the token
+// cannot or need not be renewed (root token, ttl 0, renewable=false, or
+// maximum TTL reached).
+func (v *VaultIssuer) RunTokenRenewal(ctx context.Context) {
+	log := v.logger()
+	var info *vaultTokenInfo
+	for attempt := 1; ; attempt++ {
+		i, err := v.lookupSelf(ctx)
+		if err == nil {
+			info = i
+			break
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		d := retryDelay(attempt)
+		log.Error("vault token lookup-self failed; token renewal not started yet, retrying "+
+			"(403: token expired/revoked or created with -no-default-policy)",
+			"err", err, "attempt", attempt, "retry_in", d.String())
+		if !v.wait(ctx, d) {
+			return
+		}
+	}
+
+	now := v.now()
+	ttl := seconds(info.TTL)
+	expires := now.Add(ttl)
+	switch {
+	case slices.Contains(info.Policies, "root"):
+		log.Warn("vault token is a root token: not renewing it; do not run the CA with a root token, "+
+			"create an orphan periodic token with policy sshtrust-ca (deploy/vault/README.md)",
+			"ttl", ttl.String())
+		return
+	case info.TTL <= 0:
+		log.Warn("vault token never expires (ttl 0): token renewal disabled; prefer an orphan periodic token with policy sshtrust-ca",
+			"policies", info.Policies)
+		return
+	case !info.Renewable:
+		log.Warn("vault token is not renewable: token renewal disabled; signing will fail once it expires, "+
+			"rotate SSHTRUST_VAULT_TOKEN before then",
+			"expires_at", expires.UTC().Format(time.RFC3339), "ttl", ttl.String())
+		return
+	}
+
+	full := seconds(info.Period)
+	if full <= 0 {
+		full = seconds(info.CreationTTL)
+	}
+	if full <= 0 {
+		full = ttl
+	}
+	var maxExpires time.Time
+	if info.ExplicitMaxTTL > 0 {
+		if it, err := time.Parse(time.RFC3339Nano, info.IssueTime); err == nil {
+			maxExpires = it.Add(seconds(info.ExplicitMaxTTL))
+		}
+	}
+	next := expires.Add(-full / 2)
+	attrs := []any{"display_name", info.DisplayName, "periodic", info.Period > 0, "full_ttl", full.String(),
+		"ttl", ttl.String(), "expires_at", expires.UTC().Format(time.RFC3339), "next_renewal_at", next.UTC().Format(time.RFC3339)}
+	if !maxExpires.IsZero() {
+		attrs = append(attrs, "max_expires_at", maxExpires.UTC().Format(time.RFC3339))
+	}
+	log.Info("vault token renewal enabled", attrs...)
+	v.warnNearMax(maxExpires, now)
+
+	for {
+		if !v.wait(ctx, next.Sub(v.now())) {
+			return
+		}
+		var lease time.Duration
+		for attempt := 1; ; attempt++ {
+			l, err := v.renewSelf(ctx)
+			if err == nil {
+				lease = l
+				if attempt > 1 {
+					log.Info("vault token renewal recovered", "failed_attempts", attempt-1)
+				}
+				break
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			left := expires.Sub(v.now())
+			d := retryDelay(attempt)
+			if left > 0 {
+				// Never back off past the token's death: retry within
+				// half of what is left (at least tokenRetryFloor).
+				d = min(d, max(left/2, tokenRetryFloor))
+			}
+			log.Error("vault token renewal failed; retrying (signing fails once the token expires)",
+				"err", err, "attempt", attempt, "retry_in", d.Round(time.Second).String(),
+				"token_remaining_estimate", max(left, 0).Round(time.Second).String(),
+				"token_expires_at", expires.UTC().Format(time.RFC3339))
+			if !v.wait(ctx, d) {
+				return
+			}
+		}
+		now = v.now()
+		expires = now.Add(lease)
+		capped := lease <= 0 || lease < full-tokenCapTolerance ||
+			(!maxExpires.IsZero() && !expires.Before(maxExpires.Add(-tokenCapTolerance)))
+		if capped {
+			log.Warn("vault token reached its maximum TTL: renewal can no longer extend it; token renewal stops, "+
+				"rotate SSHTRUST_VAULT_TOKEN before it expires",
+				"expires_at", expires.UTC().Format(time.RFC3339), "lease", lease.String())
+			return
+		}
+		next = now.Add(lease / 2)
+		log.Info("vault token renewed", "lease", lease.String(),
+			"expires_at", expires.UTC().Format(time.RFC3339), "next_renewal_at", next.UTC().Format(time.RFC3339))
+		v.warnNearMax(maxExpires, now)
+	}
+}
+
+func (v *VaultIssuer) warnNearMax(maxExpires, now time.Time) {
+	if maxExpires.IsZero() || maxExpires.Sub(now) >= tokenMaxTTLWarn {
+		return
+	}
+	v.logger().Warn("vault token approaches its explicit max TTL and cannot be renewed past it; rotate SSHTRUST_VAULT_TOKEN",
+		"max_expires_at", maxExpires.UTC().Format(time.RFC3339),
+		"remaining", max(maxExpires.Sub(now), 0).Round(time.Second).String())
+}
+
+func (v *VaultIssuer) lookupSelf(ctx context.Context) (*vaultTokenInfo, error) {
+	status, raw, err := v.do(ctx, http.MethodGet, "auth/token/lookup-self", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Data   *vaultTokenInfo `json:"data"`
+		Errors []string        `json:"errors"`
+	}
+	decErr := json.Unmarshal(raw, &out)
+	if status != http.StatusOK {
+		return nil, vaultStatusErr("auth/token/lookup-self", status, out.Errors)
+	}
+	if decErr != nil {
+		return nil, fmt.Errorf("vault auth/token/lookup-self: decode: %w", decErr)
+	}
+	if out.Data == nil {
+		return nil, errors.New("vault auth/token/lookup-self: no data")
+	}
+	return out.Data, nil
+}
+
+// renewSelf returns the granted lease duration.
+func (v *VaultIssuer) renewSelf(ctx context.Context) (time.Duration, error) {
+	status, raw, err := v.do(ctx, http.MethodPost, "auth/token/renew-self", []byte("{}"))
+	if err != nil {
+		return 0, err
+	}
+	var out struct {
+		Auth *struct {
+			LeaseDuration int64 `json:"lease_duration"`
+		} `json:"auth"`
+		Errors []string `json:"errors"`
+	}
+	decErr := json.Unmarshal(raw, &out)
+	if status != http.StatusOK {
+		return 0, vaultStatusErr("auth/token/renew-self", status, out.Errors)
+	}
+	if decErr != nil {
+		return 0, fmt.Errorf("vault auth/token/renew-self: decode: %w", decErr)
+	}
+	if out.Auth == nil {
+		return 0, errors.New("vault auth/token/renew-self: no auth in response")
+	}
+	return seconds(out.Auth.LeaseDuration), nil
+}
+
+func vaultStatusErr(path string, status int, vaultErrors []string) error {
+	err := fmt.Errorf("vault %s: HTTP %d %v", path, status, vaultErrors)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return fmt.Errorf("%w: %w", ErrVaultTokenRejected, err)
+	}
+	return err
+}
+
+func retryDelay(attempt int) time.Duration {
+	d := tokenRetryMin
+	for i := 1; i < attempt && d < tokenRetryMax; i++ {
+		d *= 2
+	}
+	return min(d, tokenRetryMax)
+}
+
+func seconds(s int64) time.Duration { return time.Duration(s) * time.Second }
+
+// wait sleeps d (returning at once when d <= 0) and reports whether ctx is
+// still live.
+func (v *VaultIssuer) wait(ctx context.Context, d time.Duration) bool {
+	if v.sleep != nil {
+		return v.sleep(ctx, d)
+	}
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}

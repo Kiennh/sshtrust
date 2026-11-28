@@ -47,10 +47,14 @@ func main() {
 			Addr: cfg.Signer.Vault.Addr, Token: os.Getenv("SSHTRUST_VAULT_TOKEN"),
 			UserMount: cfg.Signer.Vault.UserMount, UserRole: cfg.Signer.Vault.UserRole,
 			HostMount: cfg.Signer.Vault.HostMount, HostRole: cfg.Signer.Vault.HostRole,
+			Log: log,
 		}
 		if err := v.Init(ctx); err != nil {
 			fatal(log, "vault", err)
 		}
+		// Keeps the (periodic) token alive; stops with ctx. Never exits the
+		// process: failures are logged and retried.
+		go v.RunTokenRenewal(ctx)
 		issuer = v
 	default:
 		log.Warn("using local CA key files — development only")

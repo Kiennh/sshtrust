@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -23,18 +25,44 @@ import (
 //
 //	<mount>/sign/<userRole>   -> user certificates
 //	<mount>/sign/<hostRole>   -> host certificates (separate mount recommended)
+//
+// Token lifetime: RunTokenRenewal keeps a periodic token alive with
+// auth/token/renew-self (see vault_token.go).
 type VaultIssuer struct {
-	Addr      string // https://vault.evg.internal:8200
-	Token     string // short-lived token from AppRole/Kubernetes auth
+	Addr string // https://vault.evg.internal:8200
+	// Token is the CA's Vault token (env SSHTRUST_VAULT_TOKEN, read once at
+	// start): normally an orphan periodic token with policies "default" (for
+	// lookup-self/renew-self) and "sshtrust-ca", renewed by RunTokenRenewal.
+	// It is sent only in the X-Vault-Token header and must never be logged
+	// or put in an error.
+	Token     string
 	UserMount string // e.g. "ssh-user"
 	UserRole  string // e.g. "sshtrust-user"
 	HostMount string // e.g. "ssh-host"
 	HostRole  string // e.g. "sshtrust-host"
 	HTTP      *http.Client
+	// Log receives token renewal and token rejection messages; nil means
+	// slog.Default().
+	Log *slog.Logger
 
 	userCA ssh.PublicKey
 	hostCA ssh.PublicKey
+
+	// Injected by tests; nil means the real clock / timer.
+	clock func() time.Time
+	sleep func(ctx context.Context, d time.Duration) bool
+
+	authLogMu    sync.Mutex
+	authLoggedAt time.Time // last "token rejected" ERROR from sign
 }
+
+// ErrVaultTokenRejected: Vault answered 401/403 to a request made with the
+// CA token (expired, revoked, or missing a policy).
+var ErrVaultTokenRejected = errors.New("vault từ chối token của CA")
+
+// authRejectLogWindow: sign logs a rejected token at most once per window,
+// so a dead token does not produce one ERROR per request.
+const authRejectLogWindow = time.Minute
 
 // Init fetches the user CA public key, and the host CA public key when a host
 // mount is configured, from Vault. A configured host mount whose public key
@@ -119,25 +147,27 @@ func (v *VaultIssuer) IssueHost(ctx context.Context, r HostCertRequest) (*ssh.Ce
 
 func (v *VaultIssuer) sign(ctx context.Context, mount, role string, body map[string]any) (*ssh.Certificate, error) {
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/v1/%s/sign/%s", v.Addr, mount, role), bytes.NewReader(b))
-	req.Header.Set("X-Vault-Token", v.Token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := v.HTTP.Do(req)
+	status, raw, err := v.do(ctx, http.MethodPost, fmt.Sprintf("%s/sign/%s", mount, role), b)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	var out struct {
 		Data struct {
 			SignedKey string `json:"signed_key"`
 		} `json:"data"`
 		Errors []string `json:"errors"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
+	decErr := json.Unmarshal(raw, &out)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		v.logTokenRejected(mount, role, status, out.Errors)
+		return nil, fmt.Errorf("%w (HTTP %d khi ký qua %s/sign/%s): token có thể đã hết hạn, bị thu hồi hoặc thiếu policy sshtrust-ca; "+
+			"tạo token mới, đặt vào SSHTRUST_VAULT_TOKEN rồi khởi động lại CA", ErrVaultTokenRejected, status, mount, role)
 	}
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("vault sign: %s %v", resp.Status, out.Errors)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("vault sign: HTTP %d %v", status, out.Errors)
+	}
+	if decErr != nil {
+		return nil, decErr
 	}
 	pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(out.Data.SignedKey))
 	if err != nil {
@@ -148,4 +178,62 @@ func (v *VaultIssuer) sign(ctx context.Context, mount, role string, body map[str
 		return nil, errors.New("vault returned a non-certificate key")
 	}
 	return cert, nil
+}
+
+// logTokenRejected logs at most once per authRejectLogWindow. Vault's error
+// strings ("permission denied") never contain the token.
+func (v *VaultIssuer) logTokenRejected(mount, role string, status int, vaultErrors []string) {
+	now := v.now()
+	v.authLogMu.Lock()
+	if !v.authLoggedAt.IsZero() && now.Sub(v.authLoggedAt) < authRejectLogWindow {
+		v.authLogMu.Unlock()
+		return
+	}
+	v.authLoggedAt = now
+	v.authLogMu.Unlock()
+	v.logger().Error("vault rejected the CA token: certificate signing is failing; the token is likely expired or revoked "+
+		"(or lacks policy sshtrust-ca); rotate SSHTRUST_VAULT_TOKEN and restart the CA",
+		"status", status, "path", mount+"/sign/"+role, "vault_errors", vaultErrors,
+		"log_suppressed_for", authRejectLogWindow.String())
+}
+
+// do sends an authenticated request to /v1/<path> and returns the status and
+// body (bounded). The token goes only into the header.
+func (v *VaultIssuer) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, v.Addr+"/v1/"+path, rd)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("X-Vault-Token", v.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := v.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, raw, nil
+}
+
+func (v *VaultIssuer) logger() *slog.Logger {
+	if v.Log != nil {
+		return v.Log
+	}
+	return slog.Default()
+}
+
+func (v *VaultIssuer) now() time.Time {
+	if v.clock != nil {
+		return v.clock()
+	}
+	return time.Now()
 }
