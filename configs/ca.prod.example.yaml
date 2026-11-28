@@ -83,8 +83,11 @@ cors_origins: []
 # KHÔNG thuộc danh sách làm client (phần bên trái do client tự ghi, bị bỏ qua); header hỏng thì dùng địa chỉ peer.
 # Không dùng /0. Caddy phải GHI ĐÈ X-Forwarded-For của client (mặc định của Caddy khi không đặt trusted_proxies cho nó)
 # và CA không được truy cập được trực tiếp từ ngoài mạng proxy (xem docs/keys.md mục 11).
-# http:
-#   trusted_proxies: ["198.18.250.2/32"]   # CHỈ IP của proxy (Caddy) — không khai cả subnet; với compose prod của repo là IP ghim của Caddy (deploy/README-prod.md mục 6)
+# Mẫu này bật sẵn với 198.18.250.2/32 = IP ghim của Caddy trong deploy/docker-compose.prod.yml của repo (deploy/README-prod.md
+# mục 6). ĐỔI nếu triển khai khác (proxy/mạng khác). CHỈ IP của proxy, không khai cả subnet. Để rỗng khi có proxy phía trước
+# là sai cấu hình: CA ghi WARN lúc khởi động (public_url là https mà CA không tự bật TLS).
+http:
+  trusted_proxies: ["198.18.250.2/32"]
 # Giới hạn tần suất mỗi IP (IPv6: mỗi /64), đếm riêng ở từng bản CA; 0/bỏ trống = mặc định, số âm = tắt.
 # Khóa theo địa chỉ TCP, hoặc theo client trong X-Forwarded-For khi peer thuộc http.trusted_proxies (ngay bên dưới):
 # sau proxy mà CHƯA đặt trusted_proxies thì mọi client dùng chung một ngân sách.

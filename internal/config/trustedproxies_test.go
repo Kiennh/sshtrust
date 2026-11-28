@@ -45,3 +45,52 @@ func TestTrustedProxiesRejectsInvalid(t *testing.T) {
 		}
 	}
 }
+
+// Behind a TLS-terminating proxy (public_url https, no tls block) an empty
+// http.trusted_proxies is warned about at startup: every request would carry
+// the proxy's address.
+func TestTrustedProxiesEmptyBehindProxyWarns(t *testing.T) {
+	const marker = "http.trusted_proxies rỗng"
+	has := func(c *CA) bool { return strings.Contains(strings.Join(c.Warnings(), "\n"), marker) }
+	mk := func(publicURL, tlsCert string, proxies ...string) *CA {
+		c := &CA{PublicURL: publicURL}
+		c.TLS.Cert = tlsCert
+		c.HTTP.TrustedProxies = proxies
+		return c
+	}
+	if c := mk("https://ca.example.test", ""); !has(c) {
+		t.Errorf("https public_url, plain-HTTP listener, no proxies: no warning in %q", c.Warnings())
+	}
+	if c := mk("HTTPS://ca.example.test", ""); !has(c) {
+		t.Errorf("scheme is case-insensitive: no warning in %q", c.Warnings())
+	}
+	for name, c := range map[string]*CA{
+		"proxy listed":      mk("https://ca.example.test", "", "198.18.250.2/32"),
+		"CA serves TLS":     mk("https://ca.example.test", "/etc/sshtrust/tls/tls.crt"),
+		"no public_url":     mk("", ""),
+		"http public_url":   mk("http://ca.example.test", ""),
+		"dev loopback http": mk("http://127.0.0.1:8443", ""),
+	} {
+		if has(c) {
+			t.Errorf("%s: unexpected warning in %q", name, c.Warnings())
+		}
+	}
+}
+
+// The prod example ships with the pinned Caddy address enabled (compose prod
+// marks it mandatory) and so does its copy under deploy/prod.
+func TestProdExampleTrustsPinnedCaddy(t *testing.T) {
+	t.Setenv("SSHTRUST_DB_DSN", "postgres://x")
+	for _, path := range []string{"../../configs/ca.prod.example.yaml", "../../deploy/prod/ca.prod.example.yaml"} {
+		c, err := Load(path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if len(c.HTTP.TrustedProxies) != 1 || c.HTTP.TrustedProxies[0] != "198.18.250.2/32" {
+			t.Errorf("%s: trusted_proxies = %v", path, c.HTTP.TrustedProxies)
+		}
+		if ps := c.TrustedProxyPrefixes(); len(ps) != 1 || ps[0].String() != "198.18.250.2/32" {
+			t.Errorf("%s: prefixes = %v", path, ps)
+		}
+	}
+}

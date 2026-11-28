@@ -359,6 +359,16 @@ func (c *CA) Warnings() []string {
 	} else if len(c.Policy.HostAllow) == 0 && !c.hasPolicyHostnames() {
 		w = append(w, "policy.host_allow và policy.hosts đều rỗng: /v1/client-config không có host_pattern (trừ khi admin thêm mẫu qua /v1/admin/host-allow), app iOS sẽ không xác minh được host key")
 	}
+	// A public https URL while the CA itself serves plain HTTP (no tls
+	// block) means a proxy terminates TLS in front of it. Without
+	// http.trusted_proxies every request then carries the proxy's address:
+	// the per-IP rate limits become one budget for the whole Internet and the
+	// audit/cert remote_addr records only the proxy (docs/keys.md section 10).
+	if len(c.HTTP.TrustedProxies) == 0 && c.TLS.Cert == "" && strings.HasPrefix(strings.ToLower(c.PublicURL), "https://") {
+		w = append(w, "http.trusted_proxies rỗng trong khi public_url là https và CA không tự bật TLS (có reverse proxy phía trước): "+
+			"CA không đọc X-Forwarded-For nên mọi request mang địa chỉ của proxy — giới hạn tần suất theo IP thành MỘT ngân sách chung cho cả Internet "+
+			"(một người ngoài làm mọi node/client nhận 429) và remote_addr trong audit/chứng chỉ chỉ ghi IP proxy; đặt http.trusted_proxies = IP của proxy (docs/keys.md mục 11)")
+	}
 	if c.RateLimits.KRLPerMinute < 0 {
 		w = append(w, "rate_limits.krl_per_minute: đã tắt giới hạn tần suất của /v1/krl và /v1/krl/host (công khai, mỗi lần dựng chạy ssh-keygen; có cache 5 giây) — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
 	}
