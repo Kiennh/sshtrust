@@ -63,6 +63,13 @@ describe('thông điệp', () => {
     expect(m).toContain('secret');
     expect(m).toContain('5 phút');
   });
+  it('lý do xóa server, rotate secret và host_allow nêu đúng việc thu hồi host certificate', () => {
+    expect(reauthMessage('server-delete', 300)).toContain('host certificate');
+    expect(reauthMessage('node-secret-rotate', 300)).toContain('thu hồi host certificate');
+    for (const p of ['host-allow-add', 'host-allow-remove', 'server-delete'] as const) {
+      expect(reauthMessage(p, 300), p).not.toContain('không thu hồi được');
+    }
+  });
   it('reauthMessage nêu lý do và thời hạn', () => {
     const m = reauthMessage('grant', 300);
     expect(m).toContain('Cấp quyền');

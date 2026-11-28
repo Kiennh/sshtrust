@@ -12,6 +12,7 @@ import { GrantSubject } from '../components/GrantSubject';
 import { ServerForm } from '../components/ServerForm';
 import { ServerTagsCard } from '../components/ServerTagsCard';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
+import { describeRevokedHostCerts } from '../lib/hostCerts';
 import { canRotateNodeSecret, describeCancelledSessions } from '../lib/nodeSecret';
 import { describeClientRemoval } from '../lib/provision';
 import { fmtTime } from '../lib/format';
@@ -228,10 +229,11 @@ export function ServerDetailPage() {
       {editing && (
         <ServerForm
           server={s}
-          onClose={(changed) => {
+          onClose={(changed, info) => {
             setEditing(false);
             if (changed) {
-              setNotice('Đã lưu thay đổi.');
+              const hostCerts = describeRevokedHostCerts(info?.revokedHosts);
+              setNotice(hostCerts ? `Đã lưu thay đổi. ${hostCerts}` : 'Đã lưu thay đổi.');
               srv.reload();
             }
           }}
@@ -286,6 +288,7 @@ export function ServerDetailPage() {
                   <p className="mb-2">
                     Đã tạo secret mới cho client <code>{r.node_client}</code>. Secret cũ đã mất hiệu lực. {describeCancelledSessions(r)}
                   </p>
+                  {describeRevokedHostCerts(r.revoked_host_certs) && <p className="mb-2">{describeRevokedHostCerts(r.revoked_host_certs)}</p>}
                   <p className="mb-2">
                     <strong>Secret chỉ hiện một lần</strong>: đóng hộp thoại này là mất, CA không lưu. Hãy cập nhật vào file secret
                     của node trên server (mặc định <code>/etc/sshtrust/node-client-secret</code>) rồi khởi động lại{' '}
@@ -312,6 +315,9 @@ export function ServerDetailPage() {
             </li>
             <li>Mọi lệnh cài chưa dùng của server này bị hủy.</li>
             <li>
+              Host certificate còn hạn do client này xin bị thu hồi ngay (đưa vào KRL của Host CA). Node xin cert mới ở lần gia hạn kế.
+            </li>
+            <li>
               Chỉ áp dụng cho client do SSHTrust tạo cho đúng server này; client tạo tay trên Keycloak sẽ bị CA từ chối. Cần quyền{' '}
               <code>manage-clients</code> trên Keycloak.
             </li>
@@ -334,7 +340,7 @@ export function ServerDetailPage() {
               kind: kc?.kind ?? 'ok',
               node: (
                 <>
-                  <RevokedCerts n={r.revoked_certs} prefix={`Đã xóa server ${s.name}.`} />
+                  <RevokedCerts n={r.revoked_certs} hosts={r.revoked_host_certs} prefix={`Đã xóa server ${s.name}.`} />
                   {kc && (
                     <div className="mt-2">
                       <strong>{kc.kind === 'warn' ? 'Client Keycloak chưa được xóa: ' : 'Client Keycloak: '}</strong>
@@ -357,6 +363,10 @@ export function ServerDetailPage() {
           <ul>
             <li>Toàn bộ quyền (grant) vào server này bị xóa ({grants.data ? grants.data.length : '?'} quyền hiện có).</li>
             <li>Mọi cert còn hạn mang principal <code>{s.name}:*</code> bị thu hồi (đưa vào KRL).</li>
+            <li>
+              Host certificate còn hạn mang hostname của server (<code>{s.hostname}</code>), hoặc do client node của nó xin, bị thu hồi ngay
+              (KRL của Host CA).
+            </li>
             {features?.node_client_provisioning && s.node_client && (
               <li>
                 Nếu client Keycloak <code>{s.node_client}</code> do SSHTrust tạo, nó cũng sẽ bị xóa theo (node trên server này mất quyền gọi CA).

@@ -12,6 +12,7 @@ import {
   isHostAllowServerError,
   literalLabels,
   normalizePatternInput,
+  REMOVE_NOTE,
   validateHostAllowPattern,
 } from './hostAllow';
 
@@ -77,6 +78,14 @@ describe('dòng của bảng', () => {
   });
   it('adminQuota', () => {
     expect(adminQuota(3, 200)).toBe('3/200');
+  });
+});
+
+describe('REMOVE_NOTE', () => {
+  it('gỡ mẫu không thu hồi cert: không được nói host certificate "không thu hồi được" một cách chung chung', () => {
+    expect(REMOVE_NOTE).not.toContain('không thu hồi được');
+    expect(REMOVE_NOTE).toContain('không host certificate nào bị thu hồi');
+    expect(REMOVE_NOTE).toMatch(/ngăn cấp mới/);
   });
 });
 

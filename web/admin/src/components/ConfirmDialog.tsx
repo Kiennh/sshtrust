@@ -116,12 +116,20 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
   );
 }
 
-/** Thông điệp chuẩn cho kết quả thu hồi cert. */
-export function RevokedCerts({ n, prefix }: { n: number; prefix?: string }) {
+/**
+ * Thông điệp chuẩn cho kết quả thu hồi cert. `hosts` là `revoked_host_certs` (0.13.0): chỉ hiện khi CA trả trường này.
+ */
+export function RevokedCerts({ n, hosts, prefix }: { n: number; hosts?: number; prefix?: string }) {
   return (
     <>
       {prefix ? `${prefix} ` : ''}
       Đã thu hồi <strong>{n}</strong> chứng chỉ đang chạy (đưa vào KRL).
+      {typeof hosts === 'number' && (
+        <>
+          {' '}
+          Đã thu hồi <strong>{hosts}</strong> host certificate (KRL của Host CA).
+        </>
+      )}
     </>
   );
 }

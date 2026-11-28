@@ -61,7 +61,7 @@ export function accountsAdded(current: readonly string[] | undefined, next: read
 }
 
 /** Chuẩn hóa hostname như CA để so sánh (chữ thường, bỏ khoảng trắng hai đầu và dấu '.' cuối). */
-function normHost(h: string | undefined): string {
+export function normHost(h: string | undefined): string {
   return (h ?? '').trim().toLowerCase().replace(/\.$/, '');
 }
 

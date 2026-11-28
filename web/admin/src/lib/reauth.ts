@@ -50,13 +50,13 @@ export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session
 /** Lý do tiếng Việt vì sao thao tác cần xác thực lại. */
 const REASONS: Record<ReauthPurpose, string> = {
   'server-client': 'Thao tác này tạo hoặc đổi client Keycloak của node, gắn client có sẵn hoặc đổi hostname khi host_allow bật (node xin được host certificate cho hostname của server), hoặc đổi môi trường (env) của server (ảnh hưởng quyền gọi CA và chính sách cấp quyền)',
-  'server-delete': 'Xóa server thu hồi cert, xóa quyền và có thể xóa client Keycloak của node',
+  'server-delete': 'Xóa server thu hồi cert người dùng và host certificate của server (KRL của Host CA), xóa quyền và có thể xóa client Keycloak của node',
   'install-session': 'Lệnh cài chứa thông tin xác thực của node và chạy bằng quyền root trên server',
-  'node-secret-rotate': 'Tạo lại secret làm secret cũ của node mất hiệu lực ngay và hủy các lệnh cài chưa dùng',
+  'node-secret-rotate': 'Tạo lại secret làm secret cũ của node mất hiệu lực ngay, hủy các lệnh cài chưa dùng và thu hồi host certificate mà client đó đã xin',
   'device-approve': 'Duyệt thiết bị cho phép thiết bị đó xin chứng chỉ SSH theo quyền của chủ sở hữu',
   'device-attest': 'Xác nhận phần cứng thủ công khiến CA coi thiết bị là khóa phần cứng (có thể được cấp principal prod nếu có quyền)',
   'device-delete': 'Xoá hẳn thiết bị thu hồi mọi chứng chỉ còn hạn, xoá quyền của thiết bị và loại vĩnh viễn khóa của thiết bị',
-  'host-allow-add': 'Thêm mẫu hostname mở rộng phạm vi hostname mà node của server được cấp host certificate (host certificate không thu hồi được)',
+  'host-allow-add': 'Thêm mẫu hostname mở rộng phạm vi hostname mà node của server được cấp host certificate',
   'host-allow-remove': 'Gỡ mẫu hostname chặn node của các server khớp mẫu xin host certificate mới',
   grant: 'Cấp quyền thay đổi ai được đăng nhập SSH vào server',
   'group-members': 'Thêm server vào nhóm cấp ngay cho server đó mọi quyền (grant) đang nhắm nhóm',

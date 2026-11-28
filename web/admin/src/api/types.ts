@@ -158,6 +158,8 @@ export interface ServerCreateResponse extends Server {
 
 export interface ServerDeleteResponse {
   revoked_certs: number;
+  /** (0.13.0) Host cert vừa đưa vào KRL của Host CA; vắng ở CA cũ. */
+  revoked_host_certs?: number;
   node_client_removed: boolean;
   node_client_note?: string;
 }
@@ -263,12 +265,16 @@ export interface NodeClientSecretResponse {
   node_client_secret: string;
   /** Số phiên cài chưa dùng bị hủy (chúng mang secret cũ). */
   cancelled_install_sessions: number;
+  /** (0.13.0) Số host cert của client này vừa đưa vào KRL của Host CA. */
+  revoked_host_certs?: number;
 }
 
 export interface ServerUpdateResponse {
   server: Server;
   removed_accounts: string[];
   revoked_certs: number;
+  /** (0.13.0) Host cert vừa đưa vào KRL của Host CA (hostname hoặc node_client đổi); vắng ở CA cũ. */
+  revoked_host_certs?: number;
 }
 
 export interface RevocationResponse {

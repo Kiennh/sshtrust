@@ -69,7 +69,7 @@ export function formatServer(s: Pick<HostAllowServer, 'name' | 'hostname'>): str
 
 /** Cảnh báo cố định khi gỡ: chỉ ngăn cấp MỚI. */
 export const REMOVE_NOTE =
-  'Gỡ mẫu chỉ ngăn cấp mới: các server không bị sửa và host certificate đã cấp vẫn hợp lệ cho tới khi hết hạn (host certificate không thu hồi được).';
+  'Gỡ mẫu chỉ ngăn cấp mới: các server không bị sửa, không host certificate nào bị thu hồi, và host certificate đã cấp vẫn hợp lệ cho tới khi hết hạn.';
 
 /** Câu mô tả số server bị ảnh hưởng khi gỡ (hiển thị trong hộp xác nhận và kết quả). */
 export function describeAffected(servers: readonly HostAllowServer[], tense: 'future' | 'past'): string {

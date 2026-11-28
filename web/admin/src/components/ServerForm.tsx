@@ -4,6 +4,7 @@ import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { runWithReauthOnDemand } from '../lib/reauthFlow';
 import { serverCreateIsDangerous, serverUpdateIsDangerous } from '../lib/dangerous';
 import { hostAllowActive, isHostAllowServerError } from '../lib/hostAllow';
+import { updateRevokesHostCerts } from '../lib/hostCerts';
 import { Link } from 'react-router-dom';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
@@ -18,7 +19,7 @@ interface Props {
   /** Có server => sửa (name khóa); không => tạo mới. */
   server?: Server;
   /** secret (nếu có) chỉ đi qua tham số này vào state của nơi gọi; không lưu ở đâu khác. */
-  onClose: (changed: Server | null, info?: { removed: string[]; revoked: number }, nodeClientSecret?: string) => void;
+  onClose: (changed: Server | null, info?: { removed: string[]; revoked: number; revokedHosts?: number }, nodeClientSecret?: string) => void;
 }
 
 export function ServerForm({ server, onClose }: Props) {
@@ -88,7 +89,7 @@ export function ServerForm({ server, onClose }: Props) {
       const call = async (retry = false) => {
         if (server) {
           const r = await api.updateServer(server.id, req, { dangerous: dangerousOp || retry });
-          return () => onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs });
+          return () => onClose(r.server, { removed: r.removed_accounts, revoked: r.revoked_certs, revokedHosts: r.revoked_host_certs });
         }
         const { node_client_secret, ...created } = await api.createServer(doProvision ? { ...req, provision_node_client: true } : req, {
           dangerous: dangerousOp,
@@ -162,6 +163,12 @@ export function ServerForm({ server, onClose }: Props) {
               </div>
             </Alert>
             {!creating && v.env !== server.env && <Alert kind="warn">{ENV_CHANGE_NOTE}</Alert>}
+            {!creating && updateRevokesHostCerts(server, { hostname: v.hostname, node_client: v.node_client }) && (
+              <Alert kind="warn">
+                Đổi hostname hoặc node client của server này thu hồi ngay host certificate đã cấp cho hostname/client cũ (đưa vào KRL của Host
+                CA). Node sẽ xin host certificate mới theo hostname/client mới.
+              </Alert>
+            )}
             <Field label="Mô tả" error={errors.description}>
               <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
             </Field>

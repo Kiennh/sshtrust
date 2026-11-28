@@ -65,7 +65,8 @@ export function HostAllowRemoveDialog({ entry, onClose }: { entry: HostAllowEntr
       )}
       <ul>
         <li>
-          <strong>Chỉ ngăn cấp mới.</strong> Chứng chỉ host đã cấp vẫn hợp lệ tới khi hết hạn (không thu hồi được); server không bị sửa.
+          <strong>Chỉ ngăn cấp mới.</strong> Host certificate đã cấp vẫn hợp lệ tới khi hết hạn: gỡ mẫu không đưa chúng vào KRL (không thu hồi); server không bị sửa.
+          Muốn thu hồi cert của một server thì phải xóa server, đổi hostname, đổi/bỏ node client hoặc xoay secret của node.
         </li>
         <li>
           Từ lúc gỡ, tạo/sửa server có <code>node_client</code> với hostname không khớp mẫu nào khác bị CA từ chối (400).
