@@ -1,25 +1,48 @@
 import Foundation
 
-/// Nguồn cấp token: OIDC issuer và client_id đã dùng để đăng nhập (M1, cùng quy tắc với CLI).
+/// Nguồn cấp token: OIDC issuer, client_id và `ca_url` đã dùng để đăng nhập (M1, L7; cùng quy tắc với CLI).
+/// `caURL` được chuẩn hóa khi tạo (xem `normalizeCAURL`) để so sánh ổn định; cùng issuer/client_id nhưng khác CA
+/// (MDM đổi `ca_url`) vẫn là nguồn khác, không được dùng lại token.
 public struct TokenBinding: Equatable, Sendable {
     public let issuer: String
     public let clientID: String
+    public let caURL: String
 
-    public init(issuer: String, clientID: String) {
+    public init(issuer: String, clientID: String, caURL: String) {
         self.issuer = issuer
         self.clientID = clientID
+        self.caURL = Self.normalizeCAURL(caURL)
+    }
+
+    /// Chuẩn hóa `ca_url` để so sánh: bỏ khoảng trắng đầu/cuối, scheme và host viết thường, bỏ cổng mặc định
+    /// (443/https, 80/http), bỏ dấu `/` cuối đường dẫn. Không phân giải DNS và không đổi nghĩa URL.
+    /// Chuỗi không parse được thì giữ nguyên (đã trim): khi đó chỉ khớp đúng chuỗi, an toàn hơn là bỏ qua.
+    public static func normalizeCAURL(_ raw: String) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var c = URLComponents(string: t), let scheme = c.scheme?.lowercased(), let host = c.host?.lowercased() else {
+            return t
+        }
+        c.scheme = scheme
+        c.host = host
+        if (scheme == "https" && c.port == 443) || (scheme == "http" && c.port == 80) { c.port = nil }
+        var p = c.path
+        while p.hasSuffix("/") { p.removeLast() }
+        c.path = p
+        return c.string ?? t
     }
 }
 
 /// Token gắn với `TokenBinding` lúc lưu. Khi đọc, nếu binding hiện hành khác bản đã lưu, hoặc token là bản cũ
 /// không có binding (không chứng minh được nguồn), thì token bị XÓA cục bộ và trả nil: refresh, revoke và
-/// `id_token_hint` không bao giờ được gửi tới issuer khác, người dùng phải đăng nhập lại.
+/// `id_token_hint` không bao giờ được gửi tới issuer hoặc CA khác, người dùng phải đăng nhập lại.
 ///
 /// Không log giá trị token. Dùng `SecretStorage` (Keychain thật hoặc bản test).
 public struct BoundTokenStore: TokenStore {
     private struct Envelope: Codable {
         var issuer: String
         var clientID: String
+        /// Bản ghi trước L7 không có trường này: decode lỗi/lệch nên bị coi là không chứng minh được nguồn.
+        var caURL: String
         var token: TokenSet
     }
 
@@ -38,16 +61,16 @@ public struct BoundTokenStore: TokenStore {
     public func load() throws -> TokenSet? {
         guard let d = try storage.read(service: service, account: account) else { return nil }
         if let env = try? JSONDecoder().decode(Envelope.self, from: d),
-           env.issuer == binding.issuer, env.clientID == binding.clientID {
+           env.issuer == binding.issuer, env.clientID == binding.clientID, env.caURL == binding.caURL {
             return env.token
         }
-        // Token của issuer/client khác, hoặc định dạng cũ: bỏ hẳn, không dùng lại.
+        // Token của issuer/client/CA khác, hoặc định dạng cũ: bỏ hẳn, không dùng lại.
         try? storage.delete(service: service, account: account)
         return nil
     }
 
     public func save(_ token: TokenSet) throws {
-        let env = Envelope(issuer: binding.issuer, clientID: binding.clientID, token: token)
+        let env = Envelope(issuer: binding.issuer, clientID: binding.clientID, caURL: binding.caURL, token: token)
         try storage.write(try JSONEncoder().encode(env), service: service, account: account)
     }
 
