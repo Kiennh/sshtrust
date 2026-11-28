@@ -185,7 +185,7 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertTrue(r.fromCache)
     }
 
-    /// M2: CA đang giới hạn tần suất (429) hoặc quá tải (503) là lỗi TẠM THỜI: đăng nhập vẫn dùng cache còn hợp lệ.
+    /// M2 (R2-02): CA đang giới hạn tần suất (429) hoặc quá tải (503) là lỗi TẠM THỜI: đăng nhập dùng cache CÒN TRONG TTL (12 giờ).
     func testForceLoginUsesCacheWhenCAIsRateLimitedOrUnavailable() async throws {
         for status in [429, 503] {
             let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
@@ -194,13 +194,14 @@ final class DiscoveryTests: XCTestCase {
             clock.advance(60)
             DiscoveryStub.setHandler { _ in reply("", status: status) }
             let r = try await disc.resolve(caURL: caURL, force: true)
-            XCTAssertTrue(r.fromCache, "HTTP \(status) với force: phải dùng cache")
+            XCTAssertTrue(r.fromCache, "HTTP \(status) với force, trong TTL: phải dùng cache")
             XCTAssertEqual(r.config.issuer, "https://sso.example.com/realms/evg")
             XCTAssertTrue(r.notice?.contains("dùng bản đã lưu") ?? false, "HTTP \(status)")
+            XCTAssertTrue(r.notice?.contains("tối đa 12 giờ") ?? false, "đăng nhập: thông báo phải nêu TTL 12 giờ")
         }
     }
 
-    /// Ranh giới M2: 429/503 cho phép cache khi đăng nhập, nhưng 500/502/504 và 404 thì vẫn không.
+    /// Ranh giới M2 (R2-02): 429/503 chỉ được coi là tạm thời khi còn trong TTL; 500/502/504 và 404 thì không dùng cache dù trong TTL.
     func testForceLoginStillRefusesCacheForOtherServerErrorsAnd404() async throws {
         for status in [500, 502, 504, 404] {
             let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
@@ -213,6 +214,71 @@ final class DiscoveryTests: XCTestCase {
                 XCTFail("HTTP \(status) với force: không được dùng cache")
             } catch {}
         }
+    }
+
+    /// R2-02: quá 12 giờ, đăng nhập, CA trả 429/503 → báo lỗi rõ ràng, KHÔNG dùng bản cũ (issuer cũ có thể đã bị chiếm).
+    func testForceLoginRefusesCacheOlderThanTTLWhenCAIsRateLimitedOrUnavailable() async throws {
+        for status in [429, 503] {
+            let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
+            DiscoveryStub.setHandler { _ in reply(goodJSON) }
+            _ = try await disc.resolve(caURL: caURL, force: false)
+            clock.advance(12 * 3600 + 60)
+            DiscoveryStub.setHandler { _ in reply("", status: status) }
+            do {
+                let r = try await disc.resolve(caURL: caURL, force: true)
+                XCTFail("HTTP \(status), cache quá 12 giờ, đăng nhập: không được dùng cache (\(r))")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("CA đang giới hạn/quá tải, thử lại sau"),
+                              "HTTP \(status): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// R2-02: ranh giới TTL khi đăng nhập. Cách 12 giờ trừ 1 giây vẫn dùng được; đúng 12 giờ thì không.
+    func testForceLoginTTLBoundary() async throws {
+        let clock = DiscoveryClock(t0); let d = freshDefaults(); let disc = discoverer(d, clock)
+        DiscoveryStub.setHandler { _ in reply(goodJSON) }
+        _ = try await disc.resolve(caURL: caURL, force: false)
+
+        clock.advance(12 * 3600 - 2)   // còn 1 giây trong TTL
+        DiscoveryStub.setHandler { _ in reply("", status: 429) }
+        let inside = try await disc.resolve(caURL: caURL, force: true)
+        XCTAssertTrue(inside.fromCache, "cách 12 giờ trừ 1 giây: còn trong TTL, phải dùng cache")
+
+        clock.advance(2)   // đúng 12 giờ: hết TTL
+        do {
+            _ = try await disc.resolve(caURL: caURL, force: true)
+            XCTFail("đúng 12 giờ là hết TTL: đăng nhập không được dùng cache khi CA 429")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("CA đang giới hạn/quá tải, thử lại sau"), error.localizedDescription)
+        }
+    }
+
+    /// R2-02: đăng nhập, quá 12 giờ, không kết nối được CA → không dùng cache (cùng luật TTL với 429/503).
+    func testForceLoginRefusesCacheOlderThanTTLWhenUnreachable() async throws {
+        let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
+        DiscoveryStub.setHandler { _ in reply(goodJSON) }
+        _ = try await disc.resolve(caURL: caURL, force: false)
+        clock.advance(13 * 3600)
+        DiscoveryStub.setHandler { _ in DiscoveryStub.Reply(error: .notConnectedToInternet) }
+        do {
+            _ = try await disc.resolve(caURL: caURL, force: true)
+            XCTFail("đăng nhập không dùng cache quá 12 giờ")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("12 giờ"), error.localizedDescription)
+        }
+    }
+
+    /// R2-02 không đổi làm mới nền: không đăng nhập, CA 429 vẫn dùng cache tới 7 ngày (TTL 12 giờ chỉ áp cho đăng nhập).
+    func testBackgroundRefreshStillUsesCacheUpToSevenDaysWhenRateLimited() async throws {
+        let clock = DiscoveryClock(t0); let disc = discoverer(freshDefaults(), clock)
+        DiscoveryStub.setHandler { _ in reply(goodJSON) }
+        _ = try await disc.resolve(caURL: caURL, force: false)
+        clock.advance(3 * 86_400)
+        DiscoveryStub.setHandler { _ in reply("", status: 429) }
+        let r = try await disc.resolve(caURL: caURL, force: false)
+        XCTAssertTrue(r.fromCache)
+        XCTAssertTrue(r.notice?.contains("tối đa 7 ngày") ?? false, r.notice ?? "")
     }
 
     /// 429 không có cache (lần đầu) thì báo lỗi, không bịa cấu hình.

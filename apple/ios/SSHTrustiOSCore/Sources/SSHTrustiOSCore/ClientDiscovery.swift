@@ -137,7 +137,9 @@ public struct DiscoveryResult: Equatable, Sendable {
 
 /// Lấy cấu hình từ CA qua cache. Luật (giống CLI): cache còn hạn 12 giờ thì dùng luôn (trừ khi `force`, tức đăng nhập/đổi CA);
 /// cache cũ chỉ được dùng khi CA KHÔNG trả lời được (lỗi mạng, HTTP 5xx, hoặc 429/503 do giới hạn tần suất/quá tải), tối đa 7 ngày.
-/// Với `force`: chỉ khi lỗi mạng hoặc 429/503 (CA tạm thời không phục vụ được); 500/502/504 thì không dùng cache.
+/// Với `force` (đăng nhập): chỉ dùng cache còn trong TTL 12 giờ, và chỉ khi lỗi mạng hoặc 429/503; 500/502/504 thì không dùng cache.
+/// Lý do: rate limit dùng chung (NAT) có thể làm CA trả 429 cho mọi người; bản cũ hơn 12 giờ không được phép quyết định
+/// issuer mà người dùng sẽ gõ mật khẩu vào. Quá 12 giờ mà CA đang 429/503 thì báo lỗi "CA đang giới hạn/quá tải, thử lại sau".
 /// 404, payload bị từ chối, redirect bị từ chối: không bao giờ dùng cache.
 public final class ClientDiscoverer: @unchecked Sendable {
     public static let ttl: TimeInterval = 12 * 3600
@@ -195,28 +197,43 @@ public final class ClientDiscoverer: @unchecked Sendable {
         } catch {
             guard let c = cache, !Task.isCancelled else { throw error }
             let kind = Self.transience(error)
+            if kind == .notTransient { throw error }
             let age = t.timeIntervalSince(c.fetchedAt)
-            let maxDays = Int(Self.maxStale / 86_400)
-            switch kind {
-            case .notTransient:
-                throw error
-            case _ where age < -60 || age > Self.maxStale:
-                throw ClientDiscoveryError.noFallback("\(error.localizedDescription); bản cấu hình đã lưu quá cũ (tối đa \(maxDays) ngày) nên không dùng.")
-            case .server where force:
-                throw ClientDiscoveryError.noFallback("\(error.localizedDescription); đăng nhập không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được hoặc CA đang giới hạn tần suất/quá tải).")
-            default:
-                let mins = max(0, Int(age / 60))
-                return DiscoveryResult(config: c.config,
-                                       notice: "không làm mới được cấu hình từ CA (\(error.localizedDescription)); dùng bản đã lưu cách đây \(mins) phút (tối đa \(maxDays) ngày).",
-                                       fromCache: true)
+            let ttlHours = Int(Self.ttl / 3600)
+            if force {
+                // Đăng nhập (đổi issuer/client_id có thể xảy ra): chỉ dùng bản còn trong TTL, không dùng bản quá 12 giờ.
+                if kind == .server {
+                    throw ClientDiscoveryError.noFallback("\(error.localizedDescription); đăng nhập không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được hoặc CA đang giới hạn tần suất/quá tải).")
+                }
+                guard Self.isFresh(c.fetchedAt, now: t) else {
+                    if kind == .throttled {
+                        throw ClientDiscoveryError.noFallback("CA đang giới hạn/quá tải, thử lại sau. Không dùng bản cấu hình đã lưu khi đăng nhập (chỉ dùng trong \(ttlHours) giờ).")
+                    }
+                    throw ClientDiscoveryError.noFallback("\(error.localizedDescription); bản cấu hình đã lưu không còn trong \(ttlHours) giờ nên không dùng khi đăng nhập.")
+                }
+                return Self.fallback(c, error: error, age: age, force: true)
             }
+            // Làm mới nền / không đăng nhập: bản đã lưu được dùng tới 7 ngày khi CA không trả lời được.
+            guard age >= -60, age <= Self.maxStale else {
+                let maxDays = Int(Self.maxStale / 86_400)
+                throw ClientDiscoveryError.noFallback("\(error.localizedDescription); bản cấu hình đã lưu quá cũ (tối đa \(maxDays) ngày) nên không dùng.")
+            }
+            return Self.fallback(c, error: error, age: age, force: false)
         }
+    }
+
+    static func fallback(_ c: DiscoveryCacheEntry, error: Error, age: TimeInterval, force: Bool) -> DiscoveryResult {
+        let mins = max(0, Int(age / 60))
+        let limit = force ? "\(Int(ttl / 3600)) giờ" : "\(Int(maxStale / 86_400)) ngày"
+        return DiscoveryResult(config: c.config,
+                               notice: "không làm mới được cấu hình từ CA (\(error.localizedDescription)); dùng bản đã lưu cách đây \(mins) phút (tối đa \(limit)).",
+                               fromCache: true)
     }
 
     // MARK: Mạng
 
     /// `throttled`: 429 (giới hạn tần suất) và 503 (quá tải/bảo trì) là CA TẠM THỜI không phục vụ được.
-    /// Khác `server` (500/502/504), loại này vẫn được dùng cache còn hợp lệ kể cả khi đăng nhập (`force`).
+    /// Khác `server` (500/502/504), loại này vẫn được dùng cache còn trong TTL (12 giờ) khi đăng nhập (`force`).
     enum Transience { case notTransient, server, throttled, network }
 
     static func transience(_ e: Error) -> Transience {
