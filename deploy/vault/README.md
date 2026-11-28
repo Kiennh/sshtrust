@@ -68,13 +68,31 @@ bash deploy/vault/setup.sh
 
 Sửa `allowed_domains` của role `sshtrust-host` trong `setup.sh` cho đúng miền của bạn *trước khi* chạy.
 
+**Chạy lại trên Vault đã có** (ví dụ để áp role đã thu hẹp, M3): `setup.sh` giờ idempotent. Mount đã có thì bỏ qua,
+`config/ca` chỉ được ghi khi CA chưa có khóa (không bao giờ thay khóa CA), role và policy được ghi lại. Vẫn chạy
+`export VAULT_ADDR=...; VAULT_TOKEN=<token có quyền>` trước; với container, dùng lệnh `exec -T ... vault sh -s < deploy/vault/setup.sh`
+ở mục 4.
+
+**Role nào cho phép gì** (đối chiếu với những gì CA gửi, xem chú thích đầu `setup.sh`):
+
+- `sshtrust-user`: extension cho phép = `permit-pty,permit-agent-forwarding,permit-port-forwarding` (đúng `DefaultUserExtensions`
+  của CA, không có X11); `max_ttl` = 8h khớp `policy.default_ttl`; `allow_user_key_ids` bắt buộc vì CA đặt `KeyID`
+  (`<username>@<device-id>`, sshd log dựa vào định dạng này). Vault không ràng buộc được key id theo mẫu.
+  `allowed_users "*"` còn lại vì principal có cả dạng `<server>:<account>` lẫn tên nhóm trần; kiểm soát principal nằm ở policy CA.
+- `allowed_critical_options: source-address` được giữ có chủ đích: CA hiện không gửi critical option nào, nhưng theo tài liệu
+  Vault giá trị rỗng nghĩa là cho phép mọi critical option. Khi nâng Vault, kiểm lại hành vi này.
+- `sshtrust-host`: `max_ttl` = 720h khớp mặc định `host_ttl`. Thu hẹp thêm theo hostname thật: liệt kê FQDN đúng trong
+  `allowed_domains` và đặt `allow_subdomains=false` (chỉ khi mọi `policy.hosts`/`host_allow` là tên chính xác; mẫu glob cần `allow_subdomains`).
+
+Nâng `policy.default_ttl` hoặc `policy.host_ttl` thì nâng `max_ttl` tương ứng cùng lúc; nếu không, Vault giới hạn TTL theo `max_ttl`.
+
 ## 5. Bật audit device
 
 ```sh
 vault audit enable file file_path=/vault/logs/audit.log
 ```
 
-Log nằm trong volume `vault_logs`. Ghi lại mọi request tới Vault (giá trị nhạy cảm được băm HMAC). Nếu audit device không ghi được (đầy đĩa), Vault **từ chối request**, nên theo dõi dung lượng volume và xoay log (vd `logrotate` trên volume, rồi `kill -HUP` Vault: `docker compose ... kill -s HUP vault`).
+Kiểm tra trước khi cấp chứng chỉ đầu tiên: `vault audit list` phải có `file/`. Log nằm trong volume `vault_logs`. Ghi lại mọi request tới Vault (giá trị nhạy cảm được băm HMAC). Nếu audit device không ghi được (đầy đĩa), Vault **từ chối request**, nên theo dõi dung lượng volume và xoay log (vd `logrotate` trên volume, rồi `kill -HUP` Vault: `docker compose ... kill -s HUP vault`).
 Xem log: `docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml exec vault tail -n 50 /vault/logs/audit.log`.
 
 ## 6. Lấy public key CA và token cho CA
@@ -114,6 +132,17 @@ vault token create -orphan -policy=sshtrust-ca -period=768h -display-name=sshtru
 - mọi dòng WARN có `vault token`.
 
 Kiểm tra tay: `VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=<token CA> vault token lookup` (xem `ttl`; sau lần gia hạn đầu `ttl` quay về 768h).
+
+**Thay token env bằng file hoặc AppRole (hướng dẫn; CA hiện chưa hỗ trợ):** CA hiện đọc token CHỈ từ biến môi trường
+`SSHTRUST_VAULT_TOKEN` (`cmd/sshtrust-ca/main.go`), nên `.env` vẫn là nơi chứa token. Để giảm rủi ro lộ qua `.env`/`docker inspect`:
+
+- Ngắn hạn, không đổi code: đưa token vào file có quyền 600 ngoài repo, rồi trong compose dùng `secrets:` mount tại `/run/secrets/`
+  và đặt `entrypoint` là `sh -c 'SSHTRUST_VAULT_TOKEN=$(cat /run/secrets/vault_token) exec sshtrust-ca -config /etc/sshtrust/ca.yaml'`.
+  Cách này CHƯA kiểm chứng trong repo (cần thử trên môi trường thật trước khi dùng).
+- Bền vững: AppRole (`role_id` + `secret_id` đọc từ file, CA tự đăng nhập và gia hạn). Cần ca-backend thêm đường đăng nhập
+  AppRole vào `internal/ca`/`cmd/sshtrust-ca`; việc này chưa có. Khi làm, policy `sshtrust-ca` và cấu hình periodic giữ nguyên.
+
+Dù dùng cách nào, bật audit device (mục 5) và thu hồi token cũ khi đổi.
 
 **Xoay token** (cách không đổi): tạo token mới như trên, cập nhật `.env`, rồi `docker compose ... up -d ca` (tạo lại container CA để nạp env mới; CA đọc token lúc khởi động) và `vault token revoke <token cũ>`.
 
