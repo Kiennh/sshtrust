@@ -651,9 +651,7 @@ func (s *Server) adminListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]api.DeviceResponse, 0, len(ds))
 	for _, d := range ds {
-		resp := toDeviceResponse(d)
-		resp.OwnerUsername, resp.OwnerSub = d.OwnerUsername, d.OwnerSub
-		out = append(out, resp)
+		out = append(out, s.adminDeviceResponse(d))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

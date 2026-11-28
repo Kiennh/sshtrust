@@ -22,8 +22,9 @@ import (
 // slipped past the CA's check would succeed there: only the CA blocks it.
 type reauthFixture struct {
 	*sessFixture
-	prov    api.ServerCreateResponse // server with a CA-created node client
-	pending string                   // a pending device of kien
+	prov       api.ServerCreateResponse // server with a CA-created node client
+	pending    string                   // a pending device of kien
+	attestable string                   // an active tpm device of kien (admin attestation)
 }
 
 func newReauthFixture(t *testing.T) *reauthFixture {
@@ -53,12 +54,20 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 	if err := f.store.CreateDevice(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID}
+	f.srv.Policy.AdminAttestation = true
+	hw := signer(t)
+	a := &registry.Device{ID: registry.DeviceID(hw.PublicKey()), OwnerSub: "u1", OwnerUsername: "kien", Name: "mac",
+		Platform: registry.MacOS, PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hw.PublicKey()))),
+		KeyProtection: registry.KeyTPM, Status: registry.StatusActive, CreatedAt: f.now, LastSeenAt: f.now}
+	if err := f.store.CreateDevice(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID}
 }
 
 type state struct {
 	servers, grants, sessions, kcReq, kcClients, rotations int
-	nodeClient, env, pendingStatus                         string
+	nodeClient, env, pendingStatus, attestation            string
 }
 
 func (f *reauthFixture) state(t *testing.T) state {
@@ -71,6 +80,9 @@ func (f *reauthFixture) state(t *testing.T) state {
 	}
 	if d, err := f.store.GetDevice(context.Background(), f.pending); err == nil {
 		st.pendingStatus = string(d.Status)
+	}
+	if d, err := f.store.GetDevice(context.Background(), f.attestable); err == nil {
+		st.attestation = string(d.AttestationMethod)
 	}
 	return st
 }
@@ -93,6 +105,7 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 		{opCreateGrant, "POST", "/v1/admin/grants", api.GrantRequest{ServerID: f.prov.ID, Account: "deploy", SubjectType: "group", Subject: "dev-team"}, http.StatusCreated},
 		{opRotateNodeClientSecret, "POST", "/v1/admin/servers/" + f.prov.ID + "/node-client/rotate-secret", nil, http.StatusOK},
 		{opApproveDevice, "POST", "/v1/admin/devices/" + f.pending + "/approve", nil, http.StatusNoContent},
+		{opAttestDevice, "POST", "/v1/admin/devices/" + f.attestable + "/attest", api.AttestRequest{Note: "đã xem trực tiếp máy"}, http.StatusOK},
 		{opChangeServerEnv, "PUT", "/v1/admin/servers/" + f.prov.ID, env, http.StatusOK},
 		{opChangeNodeClient, "PUT", "/v1/admin/servers/" + f.prov.ID, upd, http.StatusOK},
 		{opDeleteServer, "DELETE", "/v1/admin/servers/" + f.prov.ID, nil, http.StatusOK},

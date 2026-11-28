@@ -107,6 +107,12 @@ func main() {
 	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
 		fatal(log, "seed", err)
 	}
+	// policy.admin_attestation off is a kill switch: certificates issued
+	// under an admin attestation must not outlive it (idempotent, every
+	// replica may run it). Fail closed: no serving if it cannot run.
+	if _, _, err := srv.RevokeAdminAttestedCerts(ctx); err != nil {
+		fatal(log, "revoke certs of admin-attested devices", err)
+	}
 	// Every replica runs it; each run is a time-bounded DELETE, so overlap is harmless.
 	go server.RunAuditRetention(ctx, store, cfg.AuditRetention(), time.Hour, log)
 	// Expired install sessions lose their sealed secret within 10 minutes.

@@ -34,6 +34,7 @@ import (
 //	opRotateNodeClientSecret POST /v1/admin/servers/{id}/node-client/rotate-secret  always             (route, s.fresh)
 //	opApproveDevice        POST   /v1/admin/devices/{id}/approve     always                            (route, s.fresh)
 //	opChangeServerEnv      PUT    /v1/admin/servers/{id}             when env changes                  (adminUpdateServer)
+//	opAttestDevice         POST   /v1/admin/devices/{id}/attest      always                            (route, s.fresh)
 //
 // DELETE server is on the list on purpose (it can cut every user off a
 // server and deletes its node client): a stale session must not be enough.
@@ -41,7 +42,8 @@ import (
 // permissions, though (removeNodeClient is best-effort).
 //
 // Everything else (reads, user directory search, device revoke, user
-// revoke, grant delete, server create without provisioning, server update
+// revoke, withdrawing an admin attestation (DELETE .../attest), grant
+// delete, server create without provisioning, server update
 // keeping node_client and env) does not need a recent login: revocations
 // must never be slowed down, and reads change nothing.
 type reauthOp string
@@ -55,13 +57,14 @@ const (
 	opRotateNodeClientSecret reauthOp = "node_client.rotate_secret"
 	opApproveDevice          reauthOp = "device.approve"
 	opChangeServerEnv        reauthOp = "server.update.env"
+	opAttestDevice           reauthOp = "device.attest"
 )
 
 // AdminReauthOps lists every operation that requires a recent login, for
 // tests and documentation.
 var AdminReauthOps = []reauthOp{
 	opProvisionNodeClient, opChangeNodeClient, opDeleteServer, opCreateInstallSession, opCreateGrant,
-	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv,
+	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice,
 }
 
 const (

@@ -46,6 +46,7 @@ func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
 		InstallSessions:        s.installSessionsEnabled(),
 		UserDirectory:          s.Directory != nil,
 		ReauthMaxAgeSeconds:    int(s.reauthMaxAge() / time.Second),
+		AdminAttestation:       s.Policy != nil && s.Policy.AdminAttestation,
 	})
 }
 

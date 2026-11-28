@@ -166,6 +166,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/audit/me", s.auth(s.human(s.myAudit)))
 
 	mux.Handle("POST /v1/admin/devices/{id}/approve", s.auth(s.admin(s.fresh(opApproveDevice, s.approveDevice))))
+	// Manual hardware attestation (attest.go): refusals by the admin chain
+	// are audited too (auditedAdmin). DELETE only takes privilege away.
+	mux.Handle("POST /v1/admin/devices/{id}/attest", s.auth(s.auditedAdmin(api.ActionDeviceAttest,
+		s.admin(s.fresh(opAttestDevice, s.reached(s.attestDevice))))))
+	mux.Handle("DELETE /v1/admin/devices/{id}/attest", s.auth(s.auditedAdmin(api.ActionDeviceUnattest,
+		s.admin(s.reached(s.unattestDevice)))))
 	mux.Handle("POST /v1/admin/users/{sub}/revoke", s.auth(s.admin(s.revokeUser)))
 	mux.Handle("GET /v1/admin/devices", s.auth(s.admin(s.adminListDevices)))
 	mux.Handle("GET /v1/admin/users", s.auth(s.admin(s.adminListUsers)))
@@ -423,11 +429,18 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	if s.AutoApprove {
 		status = registry.StatusActive
 	}
+	method := registry.AttestNone
+	if attested {
+		method = registry.AttestPlatform
+	}
+	// A new device is never admin-attested: re-enrolling the same key is
+	// refused (ErrExists, 409) and a new key is a new device ID, so an admin
+	// attestation can never carry over to another key or declaration.
 	d := &registry.Device{
 		ID: registry.DeviceID(pub), OwnerSub: id.Subject, OwnerUsername: id.PreferredUsername,
 		Name: req.Name, Platform: platform, OSVersion: req.OSVersion, Serial: req.Serial,
 		PublicKey:     strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))),
-		KeyProtection: keyProt, Attested: attested,
+		KeyProtection: keyProt, Attested: attested, AttestationMethod: method,
 		Status: status, CreatedAt: s.Now(), LastSeenAt: s.Now(),
 	}
 	if err := s.Store.CreateDeviceLimited(r.Context(), d, maxPendingDevicesPerOwner); err != nil {
@@ -452,8 +465,8 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionDeviceEnroll, TargetType: "device", TargetID: d.ID, DeviceID: d.ID,
 		User: id.PreferredUsername, UserSub: id.Subject, Detail: map[string]any{"name": d.Name, "platform": d.Platform,
-			"key_protection": d.KeyProtection, "attested": d.Attested, "status": d.Status}})
-	writeJSON(w, http.StatusCreated, toDeviceResponse(d))
+			"key_protection": d.KeyProtection, "attested": d.Attested, "attestation_method": d.AttestationMethod, "status": d.Status}})
+	writeJSON(w, http.StatusCreated, s.deviceResponse(d))
 }
 
 func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
@@ -465,7 +478,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]api.DeviceResponse, 0, len(ds))
 	for _, d := range ds {
-		out = append(out, toDeviceResponse(d))
+		out = append(out, s.deviceResponse(d))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -682,8 +695,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	keyIsDevice := policy.KeyIsDeviceKey(d, sshPub)
 	dec, err := s.Policy.DecideCert(id, d, sshPub, req.Principals, grants, now)
 	if err != nil {
-		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": d.Attested,
-			"key_is_device_key": keyIsDevice, "acr": id.ACR})
+		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": s.Policy.EffectiveAttested(d),
+			"attestation_method": attestationMethod(d), "key_is_device_key": keyIsDevice, "acr": id.ACR})
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -734,8 +747,9 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
 		User: id.PreferredUsername, UserSub: id.Subject, DeviceID: d.ID,
 		Detail: map[string]any{"key_id": keyID, "principals": dec.Principals, "ttl": dec.TTL.String(),
-			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": d.Attested, "key_is_device_key": keyIsDevice,
-			"hardware_backed": policy.HardwareBackedKey(d, sshPub), "acr": id.ACR}}); err != nil {
+			"valid_until": validUntil, "key_protection": d.KeyProtection, "attested": s.Policy.EffectiveAttested(d),
+			"attestation_method": attestationMethod(d), "key_is_device_key": keyIsDevice,
+			"hardware_backed": s.Policy.HardwareBackedCert(d, sshPub), "acr": id.ACR}}); err != nil {
 		if rerr := s.Store.RevokeSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
 			s.Log.Error("revoke unaudited cert failed", "serial", cert.Serial, "err", rerr)
 		}
@@ -886,11 +900,24 @@ func (s *Server) recheckIssuance(ctx context.Context, id *authn.Identity, device
 
 func validPlatform(p registry.Platform) bool { return registry.ValidPlatform(p) }
 
-func toDeviceResponse(d *registry.Device) api.DeviceResponse {
-	return api.DeviceResponse{
+// deviceResponse is the device as its owner sees it (and the base of the
+// admin view, adminDeviceResponse): never the attestation note. Attested is
+// the effective value under the current policy (platform attestation, or
+// admin attestation while policy.admin_attestation is on).
+func (s *Server) deviceResponse(d *registry.Device) api.DeviceResponse {
+	resp := api.DeviceResponse{
 		ID: d.ID, Name: d.Name, Platform: string(d.Platform), KeyProtection: string(d.KeyProtection),
-		Attested: d.Attested, Status: string(d.Status), CreatedAt: d.CreatedAt, LastSeenAt: d.LastSeenAt,
+		Attested: s.Policy.EffectiveAttested(d), Status: string(d.Status), CreatedAt: d.CreatedAt, LastSeenAt: d.LastSeenAt,
+		AttestationMethod: attestationMethod(d),
 	}
+	if d.AttestationMethod == registry.AttestAdmin {
+		resp.AttestedBy = d.AttestedBy
+		if !d.AttestedAt.IsZero() {
+			at := d.AttestedAt
+			resp.AttestedAt = &at
+		}
+	}
+	return resp
 }
 
 // maxTokenErrLog caps the logged verification error: parts of it (issuer,

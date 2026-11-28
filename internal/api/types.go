@@ -39,7 +39,47 @@ type DeviceResponse struct {
 	// Owner fields are only filled by GET /v1/admin/devices.
 	OwnerUsername string `json:"owner_username,omitempty"`
 	OwnerSub      string `json:"owner_sub,omitempty"`
+	// AttestationMethod (0.5.0): AttestationPlatform (verified platform
+	// evidence), AttestationAdmin (an administrator vouched for it,
+	// docs/keys.md 3.1) or AttestationNone. Absent from CAs older than 0.5.0:
+	// clients then read Attested alone. Attested is the effective value at
+	// response time: true for platform, and for admin only while
+	// policy.admin_attestation is on.
+	AttestationMethod string `json:"attestation_method,omitempty"`
+	// AttestedBy / AttestedAt: admin attestation only (Keycloak sub of the
+	// administrator, and when).
+	AttestedBy string     `json:"attested_by,omitempty"`
+	AttestedAt *time.Time `json:"attested_at,omitempty"`
+	// AttestationNote: the administrator's note; admin endpoints only
+	// (GET /v1/admin/devices and the attest/unattest responses).
+	AttestationNote string `json:"attestation_note,omitempty"`
+	// DeviceFingerprint ("SHA256:..." of the device public key, as in the
+	// device.attest audit) and Serial (as declared at enrollment): admin
+	// endpoints only, so the administrator can compare before attesting.
+	DeviceFingerprint string `json:"device_fingerprint,omitempty"`
+	Serial            string `json:"serial,omitempty"`
 }
+
+// DeviceResponse.AttestationMethod values.
+const (
+	AttestationNone     = "none"
+	AttestationPlatform = "platform"
+	AttestationAdmin    = "admin"
+)
+
+// AttestRequest is the body of POST /v1/admin/devices/{id}/attest. Note is
+// required: how the administrator checked that the key is hardware-backed;
+// after trimming spaces AttestationNoteMin..AttestationNoteMax characters
+// (Unicode code points), no control or invisible format characters.
+type AttestRequest struct {
+	Note string `json:"note"`
+}
+
+// Limits of AttestRequest.Note (characters, after trimming spaces).
+const (
+	AttestationNoteMin = 10
+	AttestationNoteMax = 500
+)
 
 type SignRequest struct {
 	DeviceID     string   `json:"device_id"`
@@ -234,6 +274,11 @@ type FeaturesResponse struct {
 	// the portal asks Keycloak for a fresh login (max_age / prompt=login)
 	// before them.
 	ReauthMaxAgeSeconds int `json:"reauth_max_age_seconds"`
+	// AdminAttestation: policy.admin_attestation is on, so
+	// POST /v1/admin/devices/{id}/attest works (and existing admin
+	// attestations count). false: POST answers 403 and admin attestations
+	// are ignored by policy; DELETE still works.
+	AdminAttestation bool `json:"admin_attestation"`
 }
 
 // NodeClientSecretResponse is the 200 body of
@@ -429,21 +474,31 @@ type NodeServer struct {
 
 // Audit actions. Node-reported events use ActionSSHLogin/ActionSSHLoginFailed.
 const (
-	ActionDeviceEnroll   = "device.enroll"
-	ActionDeviceApprove  = "device.approve"
-	ActionDeviceRevoke   = "device.revoke"
-	ActionCertIssue      = "cert.issue"
-	ActionCertDeny       = "cert.deny"
-	ActionHostCertIssue  = "host_cert.issue"
-	ActionHostCertDeny   = "host_cert.deny"
-	ActionServerCreate   = "server.create"
-	ActionServerUpdate   = "server.update"
-	ActionServerDelete   = "server.delete"
-	ActionGrantCreate    = "grant.create"
-	ActionGrantDelete    = "grant.delete"
-	ActionUserRevoke     = "user.revoke"
-	ActionSSHLogin       = "ssh.login"
-	ActionSSHLoginFailed = "ssh.login_failed"
+	ActionDeviceEnroll  = "device.enroll"
+	ActionDeviceApprove = "device.approve"
+	ActionDeviceRevoke  = "device.revoke"
+	// ActionDeviceAttest / ActionDeviceUnattest: an administrator marked a
+	// device as hardware-backed (docs/keys.md 3.1) or withdrew it. Denials
+	// are recorded too (result denied, detail.reason).
+	ActionDeviceAttest   = "device.attest"
+	ActionDeviceUnattest = "device.unattest"
+	// ActionDeviceAttestRevokedPolicy: at startup with
+	// policy.admin_attestation off, the CA revoked every live cert of
+	// admin-attested devices (one summary event, source "ca", no actor;
+	// detail devices, revoked_certs). Not written when nothing was live.
+	ActionDeviceAttestRevokedPolicy = "device.attest_revoked_policy"
+	ActionCertIssue                 = "cert.issue"
+	ActionCertDeny                  = "cert.deny"
+	ActionHostCertIssue             = "host_cert.issue"
+	ActionHostCertDeny              = "host_cert.deny"
+	ActionServerCreate              = "server.create"
+	ActionServerUpdate              = "server.update"
+	ActionServerDelete              = "server.delete"
+	ActionGrantCreate               = "grant.create"
+	ActionGrantDelete               = "grant.delete"
+	ActionUserRevoke                = "user.revoke"
+	ActionSSHLogin                  = "ssh.login"
+	ActionSSHLoginFailed            = "ssh.login_failed"
 
 	// Install sessions: create (admin) and consume (GET /i/{token}, public).
 	ActionInstallSessionCreate  = "install_session.create"
@@ -559,7 +614,7 @@ const (
 	// POST /v1/admin/servers/{id}/install-sessions; POST /v1/admin/grants;
 	// POST /v1/admin/servers/{id}/node-client/rotate-secret;
 	// POST /v1/admin/devices/{id}/approve; PUT /v1/admin/servers/{id}
-	// changing env. With keycloak.admin_elevated_client set they also need
+	// changing env; POST /v1/admin/devices/{id}/attest. With keycloak.admin_elevated_client set they also need
 	// a token of that client (Elevated = true when that is what is missing).
 	ErrCodeReauthRequired = "reauth_required"
 	// ErrCodeAuthTimeMissing (HTTP 403): the admin's token has no auth_time
@@ -583,6 +638,25 @@ const (
 	// ErrCodeDeviceRevoked (HTTP 409): POST /v1/admin/grants with
 	// subject_type=device names a revoked device.
 	ErrCodeDeviceRevoked = "device_revoked"
+	// Refusals of POST/DELETE /v1/admin/devices/{id}/attest (docs/keys.md
+	// 3.1); nothing changed.
+	// ErrCodeAdminAttestationDisabled (HTTP 403): policy.admin_attestation
+	// is off (POST only).
+	ErrCodeAdminAttestationDisabled = "admin_attestation_disabled"
+	// ErrCodeSelfAttest (HTTP 403): the device belongs to the calling
+	// administrator (separation of duties).
+	ErrCodeSelfAttest = "self_attest"
+	// ErrCodeDeviceNotActive (HTTP 409): the device is pending or revoked.
+	ErrCodeDeviceNotActive = "device_not_active"
+	// ErrCodeSoftwareKey (HTTP 409): the device declares key_protection
+	// software.
+	ErrCodeSoftwareKey = "software_key"
+	// ErrCodePlatformAttested (HTTP 409): the device already has platform
+	// attestation, which an admin attestation never overrides.
+	ErrCodePlatformAttested = "platform_attested"
+	// ErrCodeNotAdminAttested (HTTP 409): DELETE on a device without an
+	// admin attestation.
+	ErrCodeNotAdminAttested = "not_admin_attested"
 )
 
 // MaxClockSkew bounds how old a proof timestamp may be.

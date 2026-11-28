@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.4.1
+  version: 0.5.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -34,6 +34,18 @@ info:
     `ssh_public_key` CHÍNH LÀ khóa thiết bị đã attested (`device_public_key`, so khớp nguyên dạng wire). Khóa khác — kể
     cả khi proof của thiết bị attested hợp lệ — luôn bị xử lý như khóa phần mềm. Client muốn quyền prod phải xin cert
     cho chính khóa thiết bị (Secure Enclave/TPM), không cho khóa người dùng sinh riêng.
+
+    **Xác nhận phần cứng thủ công (0.5.0, `policy.admin_attestation`, docs/keys.md mục 3.1).** Khi chưa có bộ xác minh
+    attestation thật, quản trị viên có thể đánh dấu một thiết bị là khóa phần cứng sau khi tự kiểm ngoài hệ thống
+    (`POST /v1/admin/devices/{id}/attest`, gỡ bằng `DELETE`). Đây là tin quản trị viên thay cho bằng chứng phần cứng.
+    Thiết bị ghi `attestation_method=admin`, `attested_by`, `attested_at` (trong DB cột `attested` vẫn chỉ nghĩa là
+    attestation của nền tảng, nên CA bản cũ không bao giờ coi xác nhận thủ công là khóa phần cứng); ưu đãi khóa phần cứng
+    vẫn chỉ áp dụng cho chứng chỉ trên CHÍNH khóa thiết bị. Mặc định tắt (`features.admin_attestation`); khi tắt, POST ⇒
+    403 `code: admin_attestation_disabled`, mọi xác nhận thủ công đã có bị policy BỎ QUA (thiết bị lại là khóa phần mềm)
+    và lúc khởi động CA thu hồi mọi chứng chỉ còn hạn của các thiết bị đó (audit `device.attest_revoked_policy`).
+    `require_attestation: enforce` chỉ nhận attestation thật của nền tảng, không bao giờ nhận xác nhận thủ công.
+    Trong phản hồi, `Device.attested` là giá trị HIỆU LỰC lúc trả lời (platform, hoặc admin khi cờ đang bật); client cũ
+    chỉ đọc `attested` vẫn đúng nghĩa "CA đang coi là đã attested", client mới đọc thêm `attestation_method`.
 
     **Thu hồi.** Xóa grant / xóa server / bớt account khỏi server ⇒ CA đưa serial của mọi cert còn hạn
     mang principal bị ảnh hưởng vào KRL (`GET /v1/krl`); grant user chỉ ảnh hưởng cert của user đó,
@@ -70,19 +82,19 @@ info:
     Token thường của portal (chỉ view-users) dùng cho mọi thao tác KHÔNG nguy hiểm, kể cả tra cứu thư mục người dùng;
     quyền `manage-clients` chỉ nằm trong token ngắn hạn của client nâng quyền, lấy qua đăng nhập lại.
 
-    **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1).** Tám thao tác sau cần claim `auth_time` của token
+    **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0).** Chín thao tác sau cần claim `auth_time` của token
     admin không cũ hơn `admin_reauth_max_age` (features.reauth_max_age_seconds, mặc định 300 giây) và, khi đặt
     `admin_elevated_client`, token phải có `azp` = client nâng quyền; kiểm tra TRƯỚC mọi thay đổi và mọi lời gọi Keycloak:
     (1) POST /v1/admin/servers với provision_node_client=true; (2) PUT /v1/admin/servers/{id} khi node_client đổi;
     (3) PUT /v1/admin/servers/{id} khi env đổi; (4) DELETE /v1/admin/servers/{id};
     (5) POST /v1/admin/servers/{id}/install-sessions; (6) POST /v1/admin/servers/{id}/node-client/rotate-secret;
-    (7) POST /v1/admin/grants; (8) POST /v1/admin/devices/{id}/approve.
+    (7) POST /v1/admin/grants; (8) POST /v1/admin/devices/{id}/approve; (9) POST /v1/admin/devices/{id}/attest.
     Sai client (token portal thường), quá hạn, hoặc auth_time ở tương lai quá 30 giây ⇒ 401 `code: reauth_required`,
     `max_age_seconds`, `elevated: true` (khi đặt admin_elevated_client: phải đăng nhập lại bằng client nâng quyền), header
     `WWW-Authenticate: Bearer error="insufficient_user_authentication", error_description="...", max_age="<giây>"`
     (RFC 9470; được expose qua CORS): portal đăng nhập lại với `max_age`/`prompt=login` rồi gửi lại. Token (đúng client)
     không có `auth_time` ⇒ 403 `code: auth_time_missing` (cấu hình Keycloak, đăng nhập lại không giúp được).
-    Thao tác khác (đọc, tìm người dùng, thu hồi thiết bị, thu hồi user, xóa grant, tạo server không provision, sửa
+    Thao tác khác (đọc, tìm người dùng, thu hồi thiết bị, thu hồi user, gỡ xác nhận phần cứng thủ công, xóa grant, tạo server không provision, sửa
     server giữ nguyên node_client và env) không cần đăng nhập lại. Xóa server cần đăng nhập lại là có chủ đích; việc
     thu hồi cert khi xóa không phụ thuộc quyền Keycloak.
 
@@ -115,7 +127,8 @@ components:
         error: { type: string, description: Thông điệp tiếng Việt cho người dùng }
         code:
           type: string
-          enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked]
+          enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked,
+                 admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested, not_admin_attested]
           description: >
             Lý do máy đọc được (chỉ có ở một số lỗi). reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
             auth_time_missing (403): token admin không có claim auth_time — sửa cấu hình Keycloak (client scope "basic").
@@ -123,7 +136,11 @@ components:
             (manage-clients hoặc view-users). portal_token_overprivileged (403): token thường của admin portal
             (azp = admin_portal_client) mang realm-management/manage-clients — Keycloak cấu hình sai, mọi request admin
             bằng token đó bị từ chối tới khi sửa. device_not_found (400) / device_revoked (409): POST /v1/admin/grants
-            với subject_type=device chỉ tới thiết bị không có / đã bị thu hồi.
+            với subject_type=device chỉ tới thiết bị không có / đã bị thu hồi. Xác nhận phần cứng thủ công (0.5.0,
+            /v1/admin/devices/{id}/attest): admin_attestation_disabled (403, policy.admin_attestation tắt; chỉ POST),
+            self_attest (403, thiết bị của chính admin), device_not_active (409, thiết bị pending/revoked),
+            software_key (409, thiết bị khai key_protection software), platform_attested (409, đã có attestation thật),
+            not_admin_attested (409, DELETE khi không có xác nhận thủ công).
         max_age_seconds: { type: integer, description: "Chỉ với code=reauth_required: tuổi tối đa của lần đăng nhập (admin_reauth_max_age)" }
         elevated: { type: boolean, description: "Chỉ với code=reauth_required: true ⇒ phải đăng nhập lại bằng client nâng quyền (keycloak.admin_elevated_client); token portal thường không dùng được" }
     EnrollRequest:
@@ -146,12 +163,50 @@ components:
         name: { type: string }
         platform: { type: string }
         key_protection: { type: string }
-        attested: { type: boolean }
+        attested:
+          type: boolean
+          description: >
+            Giá trị hiệu lực lúc trả lời (0.5.0): true khi attestation_method=platform, hoặc attestation_method=admin VÀ
+            policy.admin_attestation đang bật; ngược lại false (kể cả thiết bị admin đã xác nhận khi cờ tắt). Policy chỉ coi
+            là khóa phần cứng khi attested VÀ key_protection ≠ software, và chỉ cho chứng chỉ trên chính khóa thiết bị.
+        attestation_method:
+          type: string
+          enum: [none, platform, admin]
+          description: >
+            (0.5.0; CA cũ không trả, khi đó chỉ đọc attested) Vì sao attested: platform = bộ xác minh attestation của CA đã
+            kiểm bằng chứng của nền tảng lúc enroll ("đã xác minh"); admin = quản trị viên xác nhận thủ công (docs/keys.md 3.1,
+            "xác nhận thủ công" — portal phải hiển thị khác "đã xác minh"; khi cờ tắt thì attested=false dù method vẫn là
+            admin); none = chưa attested.
+        attested_by: { type: string, description: "(0.5.0) Chỉ khi attestation_method=admin: sub Keycloak của quản trị viên đã xác nhận" }
+        attested_at: { type: string, format: date-time, description: "(0.5.0) Chỉ khi attestation_method=admin: thời điểm xác nhận" }
+        attestation_note:
+          type: string
+          description: >
+            (0.5.0) Ghi chú của quản trị viên khi xác nhận (đã kiểm bằng cách nào). Chỉ có trong endpoint admin
+            (GET /v1/admin/devices và phản hồi của POST/DELETE /v1/admin/devices/{id}/attest), không bao giờ trả cho chủ thiết bị.
         status: { type: string, enum: [pending, active, revoked] }
         created_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
-        owner_username: { type: string, description: "Chỉ có trong GET /v1/admin/devices" }
-        owner_sub: { type: string, description: "Chỉ có trong GET /v1/admin/devices" }
+        device_fingerprint: { type: string, example: "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", description: "(0.5.0) Chỉ có trong endpoint admin: vân tay SHA-256 của device_public_key (cùng dạng detail.device_fingerprint của audit), để quản trị viên đối chiếu trước khi xác nhận" }
+        serial: { type: string, description: "(0.5.0) Chỉ có trong endpoint admin, khi thiết bị khai lúc enroll: serial do client khai (không được CA kiểm chứng)" }
+        owner_username: { type: string, description: "Chỉ có trong endpoint admin (GET /v1/admin/devices, POST/DELETE /v1/admin/devices/{id}/attest)" }
+        owner_sub: { type: string, description: "Chỉ có trong endpoint admin (GET /v1/admin/devices, POST/DELETE /v1/admin/devices/{id}/attest)" }
+    AttestRequest:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: >
+            Bắt buộc: quản trị viên đã kiểm khóa phần cứng của thiết bị bằng cách nào (vd xem trực tiếp máy, đối chiếu
+            inventory MDM). CA cắt khoảng trắng hai đầu rồi đòi 10..500 ký tự (điểm mã Unicode), trong đó tối thiểu 10 chữ
+            cái hoặc chữ số (Unicode L/N; không tính ký tự lấp đầy Hangul U+115F, U+1160, U+3164, U+FFA0, dấu kết hợp, ký
+            hiệu như U+2800), một dòng, không ký tự điều khiển (kể cả xuống dòng, tab) và không ký tự định dạng ẩn (Unicode
+            Cf: bidi, zero-width) ⇒ ngược lại 400.
+            Lưu bản đã cắt; ghi vào audit.
     SignRequest:
       type: object
       required: [device_id, ssh_public_key, timestamp, proof]
@@ -310,6 +365,13 @@ components:
           description: >-
             admin_reauth_max_age tính bằng giây (60..3600, mặc định 300): thao tác nguy hiểm cần auth_time không cũ hơn
             giá trị này. Portal yêu cầu Keycloak đăng nhập lại (max_age) trước các thao tác đó.
+        admin_attestation:
+          type: boolean
+          description: >-
+            (0.5.0; CA cũ không trả ⇒ coi là false) policy.admin_attestation bật: POST /v1/admin/devices/{id}/attest dùng
+            được và xác nhận thủ công đã có được policy tính. false ⇒ portal ẩn nút xác nhận (POST trả 403
+            admin_attestation_disabled) nhưng vẫn cho gỡ (DELETE luôn dùng được); xác nhận thủ công đã có không còn hiệu lực và
+            chứng chỉ còn hạn của các thiết bị đó bị thu hồi lúc CA khởi động.
     DirectoryUser:
       type: object
       required: [username]
@@ -514,7 +576,8 @@ components:
           type: string
           enum: [device.enroll, device.approve, device.revoke, cert.issue, cert.deny, host_cert.issue, host_cert.deny,
                  server.create, server.update, server.delete, grant.create, grant.delete, user.revoke, ssh.login, ssh.login_failed,
-                 install_session.create, install_session.consume, node_client.rotate_secret]
+                 install_session.create, install_session.consume, node_client.rotate_secret, device.attest, device.unattest,
+                 device.attest_revoked_policy]
         result: { type: string, enum: [ok, denied, error] }
         actor_sub: { type: string, description: "Người/service account thực hiện; với node event là service account của node" }
         actor_username: { type: string }
@@ -548,8 +611,17 @@ components:
             expires_at, superseded (số phiên chưa dùng bị thay); result=error kèm reason/error. node_client.rotate_secret
             (target_type server): node_client, cancelled_install_sessions; result=error kèm error. install_session.consume (target_type server, không có actor,
             remote_addr = IP máy lấy script): session_id, node_client; result=error kèm reason/error khi thất bại.
+            device.attest / device.unattest (0.5.0, target_type device, user/user_sub = chủ thiết bị, actor = quản trị viên):
+            device_fingerprint (SHA256:... của khóa thiết bị), key_protection, attestation_method (sau thao tác);
+            attest: note, previous_attestation_method, previous_attested_by (khi thay xác nhận của admin khác);
+            unattest: previous_attested_by, previous_attested_at, previous_attestation_note, revoked_certs. Bị từ chối
+            (result denied): reason (admin authorization failed, admin attestation disabled, invalid body, invalid note
+            kèm note_bytes, device not found, own device, device not active, software key, platform attested,
+            not admin attested), kèm note khi ghi chú hợp lệ và vân tay khi biết thiết bị. device.attest_revoked_policy
+            (source ca, không có actor, target_id rỗng; ghi lúc CA khởi động với policy.admin_attestation tắt và có chứng chỉ
+            bị thu hồi): reason, devices (số thiết bị), revoked_certs.
             Không bao giờ chứa token phiên hay client secret. Kích thước JSON tối đa 8 KiB; vượt thì thay bằng {truncated, size, keys}.
-            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
+            Sự kiện từ chối (cert.deny, host_cert.deny, device.enroll/attest/unattest denied) ghi tối đa 20/phút mỗi sub, phần còn lại chỉ log.
             Sự kiện tạo bởi seed có source "seed".
     AuditPage:
       type: object
@@ -796,6 +868,46 @@ paths:
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "Thiết bị không ở trạng thái pending (đã active hoặc đã bị thu hồi)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /v1/admin/devices/{id}/attest:
+    post:
+      summary: Xác nhận phần cứng thủ công cho một thiết bị (admin, docs/keys.md 3.1)
+      description: >
+        Quản trị viên xác nhận (sau khi tự kiểm ngoài hệ thống) rằng khóa thiết bị nằm trong phần cứng: thiết bị thành
+        attested=true, attestation_method=admin, attested_by = sub của admin, attested_at, attestation_note = note. Chỉ chứng
+        chỉ trên CHÍNH khóa thiết bị được hưởng ưu đãi khóa phần cứng (principal prod, software_key_denied, TTL trên
+        software_key_ttl); quyền vào prod vẫn theo grant, step-up MFA và sensitive_ttl. Cần policy.admin_attestation
+        (features.admin_attestation), tắt ⇒ 403 admin_attestation_disabled. Điều kiện, quyết định NGUYÊN TỬ (một câu
+        lệnh có điều kiện): thiết bị active (409 device_not_active), key_protection ≠ software (409 software_key), chưa có
+        attestation thật (409 platform_attested), không thuộc chính admin đang gọi (403 self_attest, tách nhiệm vụ).
+        Thiết bị đã có xác nhận thủ công thì xác nhận mới thay thế (audit ghi previous_attested_by). Thao tác nguy hiểm:
+        cần đăng nhập gần đây (và token client nâng quyền nếu cấu hình). Mọi lần thành công và từ chối (kể cả không phải
+        admin) ghi audit device.attest. Enroll lại bằng khóa mới là thiết bị mới, không mang theo xác nhận.
+      security: [{ keycloak: [] }]
+      parameters: [{ $ref: "#/components/parameters/PathID" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AttestRequest" } } } }
+      responses:
+        "200": { description: "Thiết bị sau khi xác nhận (dạng admin: có owner_*, attestation_note)", content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
+        "400": { description: "JSON sai/trường lạ, note thiếu, ngắn hơn 10 hoặc dài hơn 500 ký tự sau khi cắt khoảng trắng, hoặc chứa ký tự điều khiển/định dạng ẩn", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { description: "Như AdminForbidden, hoặc code=admin_attestation_disabled, hoặc code=self_attest. Chưa có gì bị thay đổi.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "code=device_not_active | software_key | platform_attested. Chưa có gì bị thay đổi.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      summary: Gỡ xác nhận phần cứng thủ công (admin)
+      description: >
+        Chỉ khi attestation_method=admin (ngược lại 409 not_admin_attested), nguyên tử: thiết bị về attested=false,
+        attestation_method=none, xóa attested_by/attested_at/attestation_note, và trong cùng giao dịch đưa MỌI chứng chỉ còn
+        hạn của thiết bị vào KRL (có thể mang principal prod chỉ cấp cho khóa phần cứng; người dùng xin cert mới).
+        Dùng được cả khi policy.admin_attestation tắt. Không cần đăng nhập lại (chỉ rút quyền). Không đổi trạng thái thiết
+        bị: muốn cắt mọi quyền thì thu hồi thiết bị. Audit device.unattest (cả khi bị từ chối).
+      security: [{ keycloak: [] }]
+      parameters: [{ $ref: "#/components/parameters/PathID" }]
+      responses:
+        "200": { description: "Thiết bị sau khi gỡ (dạng admin)", content: { application/json: { schema: { $ref: "#/components/schemas/Device" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "code=not_admin_attested: thiết bị không có xác nhận thủ công", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/users/{sub}/revoke:
     post:
       summary: Revoke all devices and certs of a user (Keycloak event listener)
