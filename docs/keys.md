@@ -31,16 +31,17 @@ Khóa phần mềm vẫn có chỗ dùng chính đáng, luôn với quyền hạ
 
 Đã thử trên máy thật (Apple M1): `SecureEnclave.P256.Signing.PrivateKey` của CryptoKit tạo, ký và nạp lại khóa được từ binary ký ad-hoc, **không cần entitlement**, miễn là blob `dataRepresentation` (mờ, chỉ dùng được trên đúng chip này) do ứng dụng tự lưu, không đi qua Keychain dữ liệu bảo vệ. Vì vậy:
 
-- **Lưu blob:** file `0600` trong thư mục trạng thái (`device_se`, `id_se`), không dùng Keychain (chữ ký ad-hoc đổi mỗi lần build nên Keychain hỏi lại quyền, mất blob là mất khóa).
+- **Một khóa cho cả thiết bị và SSH:** CA chỉ ưu đãi phần cứng cho chứng chỉ trên **chính khóa thiết bị** (`policy.HardwareBackedKey`, mục 3), nên với `secure_enclave` khóa được chứng nhận là `device_se`, không còn khóa `id_se` riêng. Thiết bị đã enroll bằng bản cũ có `id_se` thì khóa SSH tự đổi sang `device_se` ở lần xin chứng chỉ kế tiếp (CA không quan tâm khóa người dùng đổi); blob `id_se` cũ được xóa khi "Quên thiết bị". Khóa này ký hai miền thông điệp khác hẳn nhau: proof-of-possession (`sshtrust-enroll-v1\n…`/`sshtrust-sign-v1\n…`) và yêu cầu userauth của ssh (bắt đầu bằng độ dài 4 byte của session id); helper và agent từ chối mọi thứ ngoài hai miền đó.
+- **Lưu blob:** file `0600` trong thư mục trạng thái (`device_se`), không dùng Keychain (chữ ký ad-hoc đổi mỗi lần build nên Keychain hỏi lại quyền, mất blob là mất khóa).
 - **Điều kiện ký:** `biometryCurrentSet` nếu Mac có Touch ID, ngược lại `userPresence` (mật khẩu đăng nhập). Mỗi lần ký hiện một hộp xác thực: một lần cho proof-of-possession khi xin chứng chỉ, một lần cho mỗi kết nối ssh. `none` chỉ có trong bản debug để test.
 - **Khóa không xuất được** nên `ssh -i` không dùng được; ssh lấy chữ ký qua **ssh-agent do chính SSHTrust phục vụ**: app GUI mở socket trong thư mục trạng thái, CLI mở socket tạm trong lúc chạy `ssh` (CLI chạy ssh như tiến trình con thay vì `exec`). Chứng chỉ vẫn ghi ra đĩa như cũ.
 - **CLI Go không gọi được CryptoKit** nên dùng binary phụ `sshtrust-se` (Swift, dựng từ `apple/macos`), đặt cạnh `sshtrust`. Giao thức (stdin/stdout, không shell): `sshtrust-se available` (exit 0/1), `pubkey --dir D --role device|user` (in dòng authorized_keys, tạo nếu chưa có), `sign --dir D --role device|user` (đọc thông điệp thô từ stdin, in base64 của r‖s 64 byte), `delete --dir D`. Thiếu binary hoặc máy không có Secure Enclave thì CLI rơi về khóa phần mềm và báo rõ.
 - **Dạng đối số ssh** (đã thử với OpenSSH 10.3): `-o IdentityAgent=<sock> -o IdentitiesOnly=yes -o IdentityFile=<file chứng chỉ *-cert.pub>`, **không** có `CertificateFile`. Dạng `IdentityFile=<.pub>` + `CertificateFile` bị ssh từ chối ("bad permissions", đòi khóa riêng trên đĩa) khi agent giữ blob chứng chỉ. Agent chỉ liệt kê và ký theo blob chứng chỉ, nên cũng không ghi file `.pub` của khóa người dùng. CLI thêm `ForwardAgent=no`; đường dẫn socket không được chứa `$` (ssh mở rộng `${VAR}` trong `IdentityAgent`).
 - **Không tự đổi loại khóa** của thiết bị đã enroll (khóa thiết bị là định danh ở CA): muốn đổi phải "Quên thiết bị" (app) hoặc `sshtrust logout --forget-device` (CLI) rồi enroll lại. `logout` thường giữ khóa. CLI chọn loại khóa lúc enroll theo `SSHTRUST_KEY_PROTECTION` (`software` tắt Secure Enclave, `secure_enclave` ép dùng và không rơi về); `SSHTRUST_SE_HELPER` (đường dẫn tuyệt đối) ghi đè nơi tìm `sshtrust-se`, chỉ để test hoặc triển khai tùy biến.
-- Chưa có attestation nên CA vẫn ghi `attested=false` và đối xử như khóa phần mềm (mục 5): nối Secure Enclave **không** mở được prod.
+- Chưa có attestation thật nên CA ghi `attested=false` và đối xử như khóa phần mềm (mục 5): chỉ nối Secure Enclave thì **không** mở được prod. Muốn mở prod trước khi có verifier thì quản trị viên xác nhận thủ công (mục 3.1).
 - **Rủi ro còn lại** (đã rà soát, chấp nhận ở giai đoạn này; kẻ tấn công chạy mã cùng UID nhưng không chạm được cảm biến):
   - Blob `device_se`/`id_se` dùng được từ mọi binary CryptoKit cùng UID, nên `sshtrust-se` không phải ranh giới bảo mật. Chốt chặn thật là hộp xác thực khi ký. Vì vậy helper chỉ ký thông điệp đúng miền của từng role (PoP cho `device`, userauth cho `user`) và hộp xác thực nêu rõ thao tác, nhưng kẻ cùng UID vẫn có thể gọi thẳng CryptoKit và dựa vào việc người dùng bấm duyệt nhầm.
-  - Kẻ cùng UID có thể thay `id_se` bằng khóa Secure Enclave tạo với `[.privateKeyUsage]` (không đòi xác thực); CryptoKit không cho kiểm access control của blob. Cùng UID thường cũng thay được chính binary `sshtrust`, nên chưa có biện pháp riêng.
+  - Kẻ cùng UID có thể thay `device_se` bằng khóa Secure Enclave tạo với `[.privateKeyUsage]` (không đòi xác thực); CryptoKit không cho kiểm access control của blob. Khi thiết bị đã được xác nhận phần cứng, khóa mới có public key khác nên không trùng khóa đã xác nhận và CA coi là khóa phần mềm: rủi ro này chỉ còn với thiết bị chưa xác nhận. Cùng UID thường cũng thay được chính binary `sshtrust`, nên chưa có biện pháp riêng.
   - Agent của CLI và của app chỉ kiểm UID của peer, không kiểm PID: kiểm PID làm hỏng `ssh -J`, `ssh -f` và ControlMaster. Trong lúc agent chạy, tiến trình cùng UID có thể xin ký một yêu cầu userauth hợp lệ cho chứng chỉ đang nạp (hộp xác thực vẫn hiện). Agent chỉ ký userauth cho đúng chứng chỉ đã nạp, có giới hạn gói, timeout và số kết nối.
   - CLI luôn thêm `ForwardAgent=no`, app cũng vậy: agent ký bằng khóa cần xác thực không được chuyển tiếp sang server.
 
@@ -52,7 +53,7 @@ Khóa phần mềm vẫn có chỗ dùng chính đáng, luôn với quyền hạ
 attested = true  VÀ  key_protection ≠ software  VÀ  key_protection hợp lệ
 ```
 
-(`policy.HardwareBacked`, `internal/policy/policy.go`). Mọi thiết bị khác là **khóa phần mềm**, dù đã khai `tpm` hay `secure_enclave`.
+(`policy.HardwareBacked`, `internal/policy/policy.go`). Mọi thiết bị khác là **khóa phần mềm**, dù đã khai `tpm` hay `secure_enclave`. `attested` đến từ bộ xác minh attestation (`attestation_method=platform`) hoặc, khi `policy.admin_attestation` bật, từ quản trị viên (`attestation_method=admin`, mục 3.1). Ngoài ra chỉ chứng chỉ trên **chính khóa thiết bị** mới được hưởng (`policy.HardwareBackedKey`).
 
 | | Khóa phần cứng (đã attested) | Khóa phần mềm |
 | --- | --- | --- |
@@ -70,6 +71,25 @@ Nếu mọi principal được yêu cầu đều bị loại, CA trả `ErrNoPri
 | `off` | không bắt buộc | không bắt buộc |
 | `record` (mặc định) | ghi nhận kết quả, vẫn cho đăng ký | thiết bị chưa attested đi theo luật khóa phần mềm |
 | `enforce` | attestation lỗi → 403 | thiết bị chưa attested bị từ chối (`ErrNotAttested`) |
+
+### 3.1. Xác nhận phần cứng thủ công bởi quản trị viên
+
+Khi chưa có verifier attestation thật, quản trị viên có thể đánh dấu một thiết bị là khóa phần cứng sau khi tự kiểm bằng cách ngoài hệ thống (ví dụ xem trực tiếp máy, hoặc đối chiếu inventory MDM). Đây là **tin quản trị viên thay cho bằng chứng phần cứng**: CA không chứng minh được khóa nằm trong chip.
+
+- **Mặc định tắt:** `policy.admin_attestation: false`; `configs/ca.prod.example.yaml` giữ `false` cho tới khi chủ hệ thống chủ động bật. Tắt thì endpoint trả 403.
+- **Endpoint:** `POST /v1/admin/devices/{id}/attest` với `{"note": "..."}` và `DELETE /v1/admin/devices/{id}/attest` để rút lại (cần vai trò admin, như `approve`).
+- **Điều kiện:** thiết bị đang `active`; `key_protection` ≠ `software` (không xác nhận được thiết bị khai khóa phần mềm); `note` bắt buộc, tối thiểu 10 ký tự (nói rõ đã kiểm bằng cách nào); **quản trị viên không được xác nhận thiết bị của chính mình** (tách nhiệm vụ).
+- **Lưu và audit:** thiết bị ghi `attested=true`, `attestation_method=admin`, `attested_by`, `attested_at`, `attestation_note`. Audit `device.attest` và `device.unattest` ghi admin, thiết bị, vân tay khóa thiết bị và ghi chú. Thu hồi thiết bị (`device.revoke`) vẫn là cách cắt quyền nhanh nhất.
+- **Gắn với khóa:** chỉ chứng chỉ trên chính khóa thiết bị mới được hưởng (`HardwareBackedKey`). Thiết bị enroll lại bằng khóa mới là thiết bị mới, mất xác nhận.
+- **Không ghi đè bằng chứng thật:** thiết bị đã `attestation_method=platform` thì thao tác này bị từ chối; về sau verifier thật thay thế cách này. Admin portal hiển thị "xác nhận thủ công" khác với "đã xác minh".
+- **Lưu trữ tách khỏi `attested`:** cột `attested` chỉ có nghĩa "attestation của nền tảng" (`platform`); xác nhận admin chỉ ghi `attestation_method=admin` (+ `attested_by/at/note`) và **không** bật `attested`, nên một bản CA cũ (không biết cờ) khi rollback vẫn đọc thiết bị đó là khóa phần mềm. Policy suy ra trạng thái hiệu lực (`EffectiveAttested`: `platform`, hoặc `admin` khi cờ bật). `DeviceResponse.attested` trả giá trị hiệu lực này, `attestation_method` cho biết nguồn. `device_fingerprint` (SHA-256 khóa thiết bị) và `serial` chỉ có ở dạng admin để quản trị viên đối chiếu trước khi xác nhận.
+- **Công tắc ngắt:** `admin_attestation: false` thì policy **bỏ qua mọi xác nhận admin đã có** (thiết bị lại là khóa phần mềm), không chỉ chặn endpoint; `DELETE` vẫn dùng được khi cờ tắt. Khi cờ bật CA ghi cảnh báo lúc khởi động. Khi CA **khởi động với cờ tắt**, nó thu hồi mọi chứng chỉ còn hạn của thiết bị xác nhận thủ công (xác nhận vẫn được giữ; audit `device.attest_revoked_policy`, hỏng thì CA dừng); các bản CA chạy chồng nhau chỉ cắt xong sau khi từng bản khởi động lại.
+- **`enforce` không lỏng hơn:** `require_attestation: enforce` chỉ nhận `platform`; cấu hình vừa `enforce` vừa `admin_attestation: true` bị từ chối lúc khởi động.
+- **Gỡ xác nhận thu hồi chứng chỉ:** `DELETE` thu hồi mọi chứng chỉ còn hạn của thiết bị (có thể đang mang principal prod), trong cùng giao dịch. Admin khác xác nhận lại thì thay thế xác nhận cũ, audit ghi người trước.
+- **Ghi chú:** cắt khoảng trắng, 10 đến 500 ký tự Unicode, một dòng, không ký tự điều khiển hay ký tự định dạng (bidi, zero-width), và có tối thiểu 10 chữ cái hoặc chữ số (ký tự lấp đầy như U+3164, dấu kết hợp, ký hiệu không tính, để ghi chú không trông như trống). Luật chữ/số kiểm ở server và cả hai store; DB chỉ CHECK độ dài. `POST` cần đăng nhập gần đây như `approve`; `DELETE` thì không (chỉ rút quyền). Mã lỗi: `admin_attestation_disabled`, `self_attest`, `device_not_active`, `software_key`, `platform_attested`, `not_admin_attested`. Ghi chú chỉ có ở endpoint admin, chủ thiết bị không thấy.
+- Quyền vào prod vẫn theo `sensitive` (cần step-up MFA, TTL `sensitive_ttl`) và grant: xác nhận phần cứng chỉ gỡ luật "không cấp cho khóa phần mềm".
+- **Rủi ro còn lại:** một tài khoản admin bị chiếm có thể mở prod cho thiết bị khóa phần mềm của người khác (không cho thiết bị của chính mình). Tách nhiệm vụ dựa trên `sub` Keycloak: một người có hai tài khoản vẫn lách được. Giảm thiểu: đăng nhập lại, audit đủ trường (kể cả bị từ chối), công tắc ngắt, ưu đãi chỉ cho chứng chỉ trên đúng khóa thiết bị.
+- **Triển khai:** áp migration `0010` trước rồi mới chạy CA mới.
 
 ## 4. Khi nào dùng khóa phần mềm
 
@@ -101,6 +121,6 @@ Muốn mở prod cần, theo thứ tự:
 | `HardwareBacked`, quyết định cấp quyền, TTL | `internal/policy/policy.go` (`DecideAccess`) |
 | Principal cần khóa phần cứng, nhạy cảm | `internal/policy/access.go` (`ServerHardwareKeyRequired`, `ServerSensitive`) |
 | Đăng ký thiết bị, gọi bộ xác minh | `internal/server/server.go` |
-| Cấu hình | `policy.software_key_ttl`, `software_key_denied`, `require_attestation` trong `configs/ca.*.yaml` |
+| Cấu hình | `policy.software_key_ttl`, `software_key_denied`, `require_attestation`, `admin_attestation` trong `configs/ca.*.yaml` |
 | Keystore client | Go: `internal/agent/keystore.go`; Apple: `apple/` (`KeyStore.swift`, `SoftwareKeychainKeyStore.swift`, `SecureEnclaveKeyStore.swift`) |
 | Hợp đồng API | `api/openapi.yaml` (`key_protection`, `attestation`, `hardware_key_required`) |
