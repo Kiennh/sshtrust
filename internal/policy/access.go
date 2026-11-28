@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -20,13 +21,23 @@ type ServerAccess struct {
 	Server    registry.Server
 	Account   string
 	Principal string // api.ServerPrincipal(Server.Name, Account)
-	// Via: "user", "device" (granted to the requesting device),
-	// "group:<group>" or "role:<realm role>"; "user" wins, then "device",
-	// then the lexically first "group:…", then "role:…".
+	// Via is the winning grant source: its subject — "user", "device"
+	// (granted to the requesting device), "group:<group>", "role:<realm
+	// role>" or "everyone" — followed, for a grant that targets a server
+	// group or a tag rather than the server itself, by "@server-group:<name>"
+	// or "@tag:<tag>" (e.g. "role:ops@tag:web"). Ranking: subject first
+	// ("user", "device", "group:…", "role:…", "everyone"), then target
+	// (the server itself, then server groups, then tags), then lexical order.
 	Via string
-	// Subjects: every matched source of those grants ("user", "device",
-	// "group:…", "role:…"), deduplicated and sorted (audit).
+	// Subjects: every matched subject of those grants ("user", "device",
+	// "group:…", "role:…", "everyone"), deduplicated and sorted (audit).
 	Subjects []string
+	// Targets: every target of those grants ("server", "server-group:<name>",
+	// "tag:<tag>"), deduplicated and sorted (audit).
+	Targets []string
+	// ServerGroupIDs: IDs of the server groups targeted by those grants,
+	// sorted (audit: names can be reused after a rename).
+	ServerGroupIDs []string
 	// GrantIDs of every grant giving this access, sorted.
 	GrantIDs []string
 	// ExpiresAt is the latest expiry of those grants; nil = no expiry.
@@ -82,7 +93,50 @@ func (c *Config) GrantRoles(id *authn.Identity) []string {
 func (c *Config) AccessSubjects(id *authn.Identity, deviceID string) registry.AccessSubjects {
 	return registry.AccessSubjects{
 		Username: id.PreferredUsername, Groups: c.Roles(id), Roles: c.GrantRoles(id), DeviceID: deviceID,
+		Everyone: everyoneApplies(id),
 	}
+}
+
+// everyoneApplies reports whether "everyone" grants may match id: an
+// authenticated human user (sub and preferred_username present, not a
+// service account).
+func everyoneApplies(id *authn.Identity) bool {
+	return id != nil && id.Subject != "" && id.PreferredUsername != "" && !IsServiceAccount(id)
+}
+
+// ErrEveryoneSensitive: an "everyone" grant may never give a sensitive
+// principal (prod server, root account, policy.sensitive pattern).
+var ErrEveryoneSensitive = errors.New("policy: grant cho mọi người dùng (everyone) không được áp dụng cho principal nhạy cảm (server prod, account root, hoặc khớp policy.sensitive)")
+
+// EveryoneAllowed reports whether an "everyone" grant may give
+// '<s>:<account>': never a sensitive principal (ServerSensitive: prod
+// servers, the root account, legacy Sensitive patterns). ServerAccessOn
+// applies the same rule at evaluation time, so an env or pattern change
+// after the grant was created never widens it.
+func (c *Config) EveryoneAllowed(s *registry.Server, account string) error {
+	if account == RootAccount || c.ServerSensitive(s, account) {
+		return ErrEveryoneSensitive
+	}
+	return nil
+}
+
+// grantTarget returns the Via suffix / Targets entry of g's target: "" and
+// "server" for a server grant, "server-group:<name>" or "tag:<tag>"
+// otherwise.
+func grantTarget(g *registry.Grant) (suffix, target string) {
+	switch g.Target() {
+	case registry.TargetServerGroup:
+		name := g.GroupName
+		if name == "" {
+			name = g.GroupID
+		}
+		t := "server-group:" + name
+		return "@" + t, t
+	case registry.TargetTag:
+		t := "tag:" + g.Tag
+		return "@" + t, t
+	}
+	return "", "server"
 }
 
 // ServerSensitive reports whether the principal of (server, account) needs
@@ -116,35 +170,45 @@ func deviceGrantsApply(id *authn.Identity, d *registry.Device) bool {
 
 // ServerAccessOn evaluates grants for id at now, on device d (nil = no
 // device). Grants are re-checked here even though the store pre-filters
-// them: subject must match exactly (username, group, realm role, or d.ID,
-// no globbing),
-// the grant must not be expired, and the account must still exist on the
-// server. A device grant matches only d itself, only when d belongs to id
-// and is active; never another device of the same owner. Result is sorted
-// by server name, then account.
+// them: subject must match exactly (username, group, realm role, d.ID, or
+// any authenticated human user for "everyone"; no globbing), the grant must
+// not be expired, its target must cover the server (the server itself, a
+// group the server is a member of, or a tag the server carries), and the
+// account must exist on the server. A device grant matches only d itself,
+// only when d belongs to id and is active; never another device of the
+// same owner. An "everyone" grant never gives a sensitive principal
+// (EveryoneAllowed). Result is sorted by server name, then account.
 func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants []registry.Access, now time.Time) []ServerAccess {
 	groups, roles := c.Roles(id), c.GrantRoles(id)
 	onDevice := deviceGrantsApply(id, d)
+	everyone := everyoneApplies(id)
 	byPrincipal := map[string]*ServerAccess{}
 	for i := range grants {
 		g, s := &grants[i].Grant, &grants[i].Server
-		var via string
+		var subject string
 		switch {
 		case g.SubjectType == registry.SubjectUser && id.PreferredUsername != "" && g.Subject == id.PreferredUsername:
-			via = "user"
+			subject = "user"
 		case g.SubjectType == registry.SubjectDevice && onDevice && g.Subject == d.ID:
-			via = "device"
+			subject = "device"
 		case g.SubjectType == registry.SubjectGroup && slices.Contains(groups, g.Subject):
-			via = "group:" + g.Subject
+			subject = "group:" + g.Subject
 		case g.SubjectType == registry.SubjectRole && slices.Contains(roles, g.Subject):
-			via = "role:" + g.Subject
+			subject = "role:" + g.Subject
+		case g.SubjectType == registry.SubjectEveryone && everyone && g.Subject == registry.EveryoneSubject:
+			subject = "everyone"
 		default:
 			continue
 		}
-		if !g.ActiveAt(now) || g.ServerID != s.ID || !s.HasAccount(g.Account) ||
+		if !g.ActiveAt(now) || !g.Covers(s) || !s.HasAccount(g.Account) ||
 			!api.ServerNameRe.MatchString(s.Name) || !api.AccountRe.MatchString(g.Account) {
 			continue
 		}
+		if g.SubjectType == registry.SubjectEveryone && c.EveryoneAllowed(s, g.Account) != nil {
+			continue
+		}
+		suffix, target := grantTarget(g)
+		via := subject + suffix
 		p := api.ServerPrincipal(s.Name, g.Account)
 		a, ok := byPrincipal[p]
 		if !ok {
@@ -155,20 +219,30 @@ func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants [
 			}
 			byPrincipal[p] = a
 		} else {
-			if viaRank(via) < viaRank(a.Via) {
+			if viaLess(via, a.Via) {
 				a.Via = via
 			}
 			a.ExpiresAt = laterExpiry(a.ExpiresAt, g.ExpiresAt)
 		}
-		a.GrantIDs = append(a.GrantIDs, g.ID)
-		if !slices.Contains(a.Subjects, via) {
-			a.Subjects = append(a.Subjects, via)
+		if !slices.Contains(a.GrantIDs, g.ID) {
+			a.GrantIDs = append(a.GrantIDs, g.ID)
+		}
+		if !slices.Contains(a.Subjects, subject) {
+			a.Subjects = append(a.Subjects, subject)
+		}
+		if !slices.Contains(a.Targets, target) {
+			a.Targets = append(a.Targets, target)
+		}
+		if g.Target() == registry.TargetServerGroup && !slices.Contains(a.ServerGroupIDs, g.GroupID) {
+			a.ServerGroupIDs = append(a.ServerGroupIDs, g.GroupID)
 		}
 	}
 	out := make([]ServerAccess, 0, len(byPrincipal))
 	for _, a := range byPrincipal {
 		sort.Strings(a.GrantIDs)
 		sort.Strings(a.Subjects)
+		sort.Strings(a.Targets)
+		sort.Strings(a.ServerGroupIDs)
 		out = append(out, *a)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -180,14 +254,42 @@ func (c *Config) ServerAccessOn(id *authn.Identity, d *registry.Device, grants [
 	return out
 }
 
-// viaRank orders grant sources: "user" first, then "device" (lexically
-// before "group:"), then groups lexically, then roles ("role:" after
-// "group:").
-func viaRank(v string) string {
-	if v == "user" {
-		return ""
+// viaLess orders grant sources (see ServerAccess.Via): subject rank, then
+// target rank, then lexical order.
+func viaLess(a, b string) bool {
+	sa, ta, _ := strings.Cut(a, "@")
+	sb, tb, _ := strings.Cut(b, "@")
+	if ra, rb := subjectRank(sa), subjectRank(sb); ra != rb {
+		return ra < rb
 	}
-	return v
+	if ra, rb := targetRank(ta), targetRank(tb); ra != rb {
+		return ra < rb
+	}
+	return a < b
+}
+
+func subjectRank(s string) int {
+	switch {
+	case s == "user":
+		return 0
+	case s == "device":
+		return 1
+	case strings.HasPrefix(s, "group:"):
+		return 2
+	case strings.HasPrefix(s, "role:"):
+		return 3
+	}
+	return 4 // everyone
+}
+
+func targetRank(t string) int {
+	switch {
+	case t == "":
+		return 0
+	case strings.HasPrefix(t, "server-group:"):
+		return 1
+	}
+	return 2 // tag
 }
 
 func laterExpiry(a, b *time.Time) *time.Time {

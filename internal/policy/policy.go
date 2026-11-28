@@ -150,8 +150,14 @@ type PrincipalSource struct {
 	Via string
 	// Subjects are every source that matched, deduplicated and sorted:
 	// "user", "device", "group:<group>", "role:<realm role>" (groups under
-	// GroupPrefix and filtered realm roles only), or "legacy:claim".
+	// GroupPrefix and filtered realm roles only), "everyone", or
+	// "legacy:claim".
 	Subjects []string
+	// Targets of the grants giving this principal ("server",
+	// "server-group:<name>", "tag:<tag>"), sorted (none for legacy).
+	Targets []string
+	// ServerGroupIDs of the server groups among Targets, sorted.
+	ServerGroupIDs []string
 	// GrantIDs of the grants giving this principal, sorted (none for legacy).
 	GrantIDs []string
 }
@@ -213,7 +219,8 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	// d is id's active device here (checked above).
 	for _, a := range c.ServerAccessOn(id, d, grants, now) {
 		cands = append(cands, candidate{principal: a.Principal, sensitive: a.Sensitive, hwOnly: a.HardwareKeyRequired, expiresAt: a.ExpiresAt,
-			src: PrincipalSource{Principal: a.Principal, Via: a.Via, Subjects: slices.Clone(a.Subjects), GrantIDs: slices.Clone(a.GrantIDs)}})
+			src: PrincipalSource{Principal: a.Principal, Via: a.Via, Subjects: slices.Clone(a.Subjects),
+				Targets: slices.Clone(a.Targets), ServerGroupIDs: slices.Clone(a.ServerGroupIDs), GrantIDs: slices.Clone(a.GrantIDs)}})
 	}
 
 	software := !HardwareBacked(d)
