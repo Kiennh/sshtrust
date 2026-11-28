@@ -59,8 +59,10 @@ Chứng chỉ hết hạn thì chạy "sshtrust cert -s <server>"; "sshtrust ssh
 			Flags: []agent.FlagSpec{
 				{Name: "limit", Desc: "số dòng tối đa (mặc định 20, tối đa 500)", Takes: true, Meta: "N"},
 				{Name: "since", Desc: "chỉ lấy trong khoảng này, ví dụ 24h, 7d", Takes: true, Meta: "THỜI_LƯỢNG"},
+				{Name: "json", Desc: "xuất JSON (cho app/script)"},
 			}},
-		{Name: "status", Desc: "Xem thiết bị, chứng chỉ hiện tại và số server truy cập được"},
+		{Name: "status", Desc: "Xem thiết bị, chứng chỉ hiện tại và số server truy cập được",
+			Flags: []agent.FlagSpec{{Name: "json", Desc: "xuất JSON (không bao giờ hỏi đăng nhập; chưa đăng nhập thì logged_in=false)"}}},
 		{Name: "login", Desc: "Đăng nhập Keycloak",
 			Flags: []agent.FlagSpec{{Name: "device", Desc: "dùng Device Authorization Grant (máy không có trình duyệt)"}}},
 		{Name: "enroll", Desc: "Đăng ký thiết bị này với CA",
@@ -72,8 +74,22 @@ Với Secure Enclave, khóa thiết bị cũng là khóa của chứng chỉ SSH
 nhận khóa phần cứng và cấp server prod sau khi quản trị viên xác nhận thủ công thiết bị trên admin
 portal (hoặc khi có attestation thật); trước đó thiết bị bị xử lý như khóa phần mềm.
 Đặt SSHTRUST_KEY_PROTECTION=software để luôn dùng khóa phần mềm. Muốn đổi loại khóa: chạy
-"sshtrust logout --forget-device", nhờ quản trị viên thu hồi thiết bị cũ, rồi đăng ký lại.`,
-			Flags: []agent.FlagSpec{{Name: "name", Desc: "tên thiết bị (mặc định: hostname)", Takes: true, Meta: "TÊN"}}},
+"sshtrust unenroll" (tự thu hồi thiết bị cũ ở CA và xóa khóa), rồi "sshtrust enroll" lại.
+Thiết bị đăng ký lại là thiết bị mới (khóa mới) nên cần quản trị viên duyệt lại.`,
+			Flags: []agent.FlagSpec{
+				{Name: "name", Desc: "tên thiết bị (mặc định: hostname)", Takes: true, Meta: "TÊN"},
+				{Name: "json", Desc: "xuất thiết bị vừa đăng ký dạng JSON (cho app/script)"},
+			}},
+		{Name: "unenroll", Desc: "Hủy đăng ký thiết bị này: thu hồi ở CA rồi xóa khóa/chứng chỉ trên máy",
+			Long: `Ngược với "sshtrust enroll". Thu hồi thiết bị ở CA TRƯỚC (chứng chỉ còn hạn của thiết bị bị
+thu hồi), rồi xóa khóa (kể cả trong Secure Enclave), chứng chỉ và device_id trên máy này. Nếu CA lỗi
+(mạng, hết phiên đăng nhập) thì khóa cục bộ được giữ nguyên để thử lại. Thiết bị đã không còn trên
+CA (404) được coi là đã thu hồi. Cần đăng nhập ("sshtrust login") trừ khi dùng --local.
+Sau đó chạy "sshtrust enroll" để đăng ký lại (thiết bị mới cần quản trị viên duyệt).`,
+			Flags: []agent.FlagSpec{
+				{Name: "yes", Short: "y", Desc: "không hỏi xác nhận (bắt buộc khi không có terminal)"},
+				{Name: "local", Desc: "chỉ xóa cục bộ, không liên hệ CA (thiết bị vẫn còn trên CA cho tới khi bị thu hồi)"},
+			}},
 		{Name: "logout", Desc: "Đăng xuất Keycloak (thu hồi token, kết thúc phiên SSO) và xóa token/cache cục bộ",
 			Long: "Mở trình duyệt để kết thúc phiên SSO trên Keycloak, nên lần `sshtrust login` sau sẽ hỏi lại mật khẩu.\nLỗi mạng/Keycloak chỉ cảnh báo, token cục bộ luôn bị xóa.",
 			Flags: []agent.FlagSpec{

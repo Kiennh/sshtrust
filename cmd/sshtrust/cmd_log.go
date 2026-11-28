@@ -60,6 +60,12 @@ func (a *app) cmdLog(ctx context.Context, p *agent.Parsed) error {
 	if err != nil {
 		return err
 	}
+	if p.Bool("json") {
+		if page.Events == nil {
+			page.Events = []api.AuditEvent{}
+		}
+		return writeJSON(a.out, page)
+	}
 	if len(page.Events) == 0 {
 		fmt.Fprintln(a.out, "Không có sự kiện nào.")
 		return nil

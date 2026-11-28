@@ -18,6 +18,7 @@
 //
 //	sshtrust cert [-s server[:account]]... [-p principal]...   xin chứng chỉ và nạp vào ssh-agent
 //	sshtrust status                xem thiết bị, chứng chỉ, số server truy cập được
+//	sshtrust unenroll [--yes] [--local]            thu hồi thiết bị ở CA rồi xóa khóa/chứng chỉ cục bộ
 //	sshtrust logout [--local] [--forget-device]   --forget-device xóa luôn khóa (kể cả Secure Enclave) và device_id
 //
 // Quản trị (thiết bị, server, grant, audit) chỉ làm trên admin portal; CLI không còn lệnh `admin`.
@@ -244,10 +245,13 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 		if name == "" {
 			name = host
 		}
-		return a.cmdEnroll(ctx, name)
+		return a.cmdEnroll(ctx, name, p.Bool("json"))
 	case "cert":
 		return a.cmdCert(ctx, p)
 	case "status":
+		if p.Bool("json") {
+			return a.cmdStatusJSON(ctx)
+		}
 		return a.cmdStatus(ctx)
 	case "logout":
 		if err := a.login.Logout(ctx, p.Bool("local")); err != nil {
@@ -256,9 +260,11 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 		agent.RemoveCaches(a.dir)
 		fmt.Fprintln(a.out, "Đã đăng xuất.")
 		if p.Bool("forget-device") {
-			return a.forgetDevice(ctx)
+			return a.forgetDevice(ctx, false)
 		}
 		return nil
+	case "unenroll":
+		return a.cmdUnenroll(ctx, p)
 	case "servers":
 		return a.cmdServers(ctx, p)
 	case "ssh", "connect":
@@ -297,7 +303,7 @@ func (a *app) cmdLogin(ctx context.Context, device bool) error {
 	return nil
 }
 
-func (a *app) cmdEnroll(ctx context.Context, name string) error {
+func (a *app) cmdEnroll(ctx context.Context, name string, asJSON bool) error {
 	tok, err := a.token(ctx)
 	if err != nil {
 		return err
@@ -317,6 +323,12 @@ func (a *app) cmdEnroll(ctx context.Context, name string) error {
 	a.cfg.KeyProtection = a.ks.Protection()
 	if err := saveConfig(a.dir, a.cfg); err != nil {
 		return err
+	}
+	if asJSON {
+		// Machine-readable: the GUI wraps this CLI. Refresh the server cache
+		// first (it may now include device-only grants), then print the device.
+		a.refreshServersQuietWith(ctx, tok)
+		return writeJSON(a.out, d)
 	}
 	fmt.Fprintf(a.out, "Đã đăng ký thiết bị %s (%s), trạng thái: %s\n", d.Name, d.ID, d.Status)
 	if a.cfg.KeyProtection == agent.ProtectionSecureEnclave {
@@ -421,6 +433,61 @@ func (a *app) cmdStatus(ctx context.Context) error {
 	return nil
 }
 
+// statusJSON is the output of `status --json`, consumed by the macOS app.
+// Fields are stable: add, never rename.
+type statusJSON struct {
+	CAURL         string               `json:"ca_url"`
+	Issuer        string               `json:"issuer"`
+	DeviceID      string               `json:"device_id"`
+	KeyProtection string               `json:"key_protection"`
+	LoggedIn      bool                 `json:"logged_in"`
+	Cert          *statusCertJSON      `json:"cert,omitempty"`
+	Devices       []api.DeviceResponse `json:"devices"`
+}
+
+type statusCertJSON struct {
+	KeyID      string    `json:"key_id"`
+	Principals []string  `json:"principals"`
+	ValidUntil time.Time `json:"valid_until"`
+	Expired    bool      `json:"expired"`
+}
+
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// cmdStatusJSON never prompts: an expired or missing login is reported as
+// logged_in=false with exit 0, so the GUI can poll it. Other CA errors are
+// returned (exit 1) and the GUI keeps its previous state.
+func (a *app) cmdStatusJSON(ctx context.Context) error {
+	st := statusJSON{CAURL: a.cfg.CAURL, Issuer: a.cfg.Issuer, DeviceID: a.cfg.DeviceID, Devices: []api.DeviceResponse{}}
+	if a.cfg.DeviceID != "" {
+		st.KeyProtection = a.ks.Protection()
+	}
+	if c, err := agent.ReadCert(a.ks.UserKeyPath() + "-cert.pub"); err == nil {
+		until := time.Unix(int64(c.ValidBefore), 0)
+		st.Cert = &statusCertJSON{KeyID: c.KeyId, Principals: c.ValidPrincipals, ValidUntil: until, Expired: a.now().After(until)}
+	}
+	tok, err := a.token(ctx)
+	if err != nil {
+		if errors.Is(err, agent.ErrLoginRequired) {
+			return writeJSON(a.out, st)
+		}
+		return err
+	}
+	ds, err := a.ca.Devices(ctx, tok)
+	if err != nil {
+		return err
+	}
+	st.LoggedIn = true
+	if ds != nil {
+		st.Devices = ds
+	}
+	return writeJSON(a.out, st)
+}
+
 // ---- config ----
 
 func stateDir() string {
@@ -464,13 +531,15 @@ func saveConfig(dir string, cfg *clientConfig) error {
 
 // forgetDevice wipes this machine's device identity: the keys (for Secure
 // Enclave through the helper's `delete`), the per-server certificates and the
-// device_id/key_protection in config.json. The device stays registered at the
-// CA until an admin revokes it; enrolling again creates a new one.
-func (a *app) forgetDevice(ctx context.Context) error {
+// device_id/key_protection in config.json. revoked says the CA already revoked
+// the device (unenroll); otherwise it stays registered at the CA until the
+// owner or an admin revokes it, and enrolling again creates a new one.
+func (a *app) forgetDevice(ctx context.Context, revoked bool) error {
 	if a.cfg.DeviceID == "" && a.cfg.KeyProtection == "" {
 		fmt.Fprintln(a.out, "Máy này chưa đăng ký thiết bị, không có khóa nào để xóa.")
 		return nil
 	}
+	oldID := a.cfg.DeviceID
 	if err := a.ks.Forget(ctx); err != nil {
 		fmt.Fprintf(a.errw, "cảnh báo: không xóa hết được khóa: %v\n", err)
 	}
@@ -480,7 +549,15 @@ func (a *app) forgetDevice(ctx context.Context) error {
 		return err
 	}
 	a.ks = agent.KeyStoreFor(a.dir, "")
-	fmt.Fprintln(a.out, "Đã xóa khóa và thông tin thiết bị trên máy này. Thiết bị vẫn còn trên CA: nhờ quản trị viên thu hồi trên admin portal; chạy `sshtrust enroll` để đăng ký lại.")
+	if revoked {
+		fmt.Fprintln(a.out, "Đã thu hồi thiết bị trên CA và xóa khóa, chứng chỉ, thông tin thiết bị trên máy này. Chạy `sshtrust enroll` để đăng ký lại.")
+		return nil
+	}
+	fmt.Fprintln(a.out, "Đã xóa khóa và thông tin thiết bị trên máy này (chưa thu hồi trên CA).")
+	if oldID != "" {
+		fmt.Fprintf(a.out, "Thiết bị %s vẫn còn trên CA: thu hồi nó trên admin portal (hoặc nhờ quản trị viên). Lần sau dùng `sshtrust unenroll` để thu hồi rồi xóa khóa trong một bước.\n", oldID)
+	}
+	fmt.Fprintln(a.out, "Chạy `sshtrust enroll` để đăng ký lại.")
 	return nil
 }
 
