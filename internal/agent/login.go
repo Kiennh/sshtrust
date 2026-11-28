@@ -19,7 +19,9 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Login obtains Keycloak tokens for the public client `sshtrust-client`.
+// Login obtains Keycloak tokens for the public client ClientID at Issuer. Both
+// come from the CA's client configuration (see the CLI's discovery), never from
+// the user.
 type Login struct {
 	Issuer   string
 	ClientID string
@@ -30,16 +32,16 @@ type Login struct {
 	// OpenURL opens the login page; defaults to the OS browser.
 	OpenURL func(url string)
 
-	// Provenance of the effective values (zero value: set by the user). They
-	// only matter for tokens whose binding is incomplete, see checkBinding.
-	//
-	// IssuerFromCA: the issuer was published by the CA, not set by the user, so
-	// a token stored by an older version (no recorded issuer) is not sent to it.
-	IssuerFromCA bool
-	// ClientIDFallback: ClientID is the built-in default because neither the
-	// user nor the CA (unreachable, too old) provided one: it is not compared
-	// with, nor recorded over, the client_id the token was issued to.
-	ClientIDFallback bool
+	// AdoptLegacy: Issuer and ClientID are confirmed by a discovery answer that
+	// was already cached before this run, so a token stored by an older version
+	// (no recorded binding) may be recorded as obtained from them on its first
+	// use. Otherwise such a token is refused and deleted, see checkBinding.
+	AdoptLegacy bool
+
+	// LegacyIssuer is the issuer an older config.json named, when it differs from
+	// Issuer (nil: none named). A token without a record may come from that
+	// issuer, so it is refused whatever AdoptLegacy says, see checkBinding.
+	LegacyIssuer *string
 }
 
 func (l *Login) store() TokenStore {
@@ -50,10 +52,6 @@ func (l *Login) store() TokenStore {
 }
 
 func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, error) {
-	return l.oauthFor(ctx, redirect, l.ClientID)
-}
-
-func (l *Login) oauthFor(ctx context.Context, redirect, clientID string) (*oauth2.Config, error) {
 	p, err := oidc.NewProvider(ctx, l.Issuer)
 	if err != nil {
 		return nil, err
@@ -66,7 +64,7 @@ func (l *Login) oauthFor(ctx context.Context, redirect, clientID string) (*oauth
 	// real error (e.g. not_allowed for offline_access) into a bogus
 	// invalid_code.
 	ep.AuthStyle = oauth2.AuthStyleInParams
-	return &oauth2.Config{ClientID: clientID, Endpoint: ep, RedirectURL: redirect, Scopes: scopes}, nil
+	return &oauth2.Config{ClientID: l.ClientID, Endpoint: ep, RedirectURL: redirect, Scopes: scopes}, nil
 }
 
 // offlineHint is appended to login errors that look like Keycloak refusing the
@@ -191,8 +189,7 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if berr := l.checkBinding(tok); berr != nil {
 		return "", l.bindingFailure(berr)
 	}
-	boundIssuer, boundClient := bindingOf(tok)
-	cfg, err := l.oauthFor(ctx, "", l.clientFor(tok))
+	cfg, err := l.oauth(ctx, "")
 	if err != nil {
 		return "", err
 	}
@@ -205,20 +202,15 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if idTokenOf(fresh) == "" {
 		fresh = withIDToken(fresh, idTokenOf(tok))
 	}
-	if boundIssuer != "" {
-		// A refresh response does not carry the binding: keep the token's own.
-		fresh = withBinding(fresh, boundIssuer, boundClient)
-	}
-	if fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken || idTokenOf(fresh) != idTokenOf(tok) {
+	changed := fresh.AccessToken != tok.AccessToken || fresh.RefreshToken != tok.RefreshToken || idTokenOf(fresh) != idTokenOf(tok)
+	// Save also records the binding (a refresh response carries none). A token
+	// without a record gets it here, on its first successful use, so that a
+	// later change of issuer is detected.
+	if changed || !hasBinding(tok) {
 		if err := l.Save(fresh); err != nil {
 			// Still usable for this invocation; the next one will refresh again.
 			l.Out("cảnh báo: không lưu được token mới: %v\n", err)
 		}
-	} else if boundIssuer == "" {
-		// First successful use of a token stored by an older version with the
-		// issuer the user configured: record it so that a later change of the
-		// issuer is detected. Best effort.
-		_ = l.Save(tok)
 	}
 	return fresh.AccessToken, nil
 }
@@ -226,32 +218,30 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 // Save caches the token in the configured store (Keychain on macOS), recorded
 // as obtained from the current issuer and client_id.
 func (l *Login) Save(t *oauth2.Token) error {
-	client := l.ClientID
-	if l.ClientIDFallback {
-		// ClientID is only a guess: keep what the token says it was issued to.
-		if _, c := bindingOf(t); c != "" {
-			client = c
-		}
-	}
-	return l.store().Save(withBinding(t, l.Issuer, client))
+	return l.store().Save(withBinding(t, l.Issuer, l.ClientID))
 }
 
 // errBinding explains why a stored token must not be presented to the
-// effective issuer. changed: the token belongs to another issuer/client (it is
-// useless here and is deleted); otherwise the token has no recorded issuer and
-// the effective one cannot be confirmed.
+// effective issuer. field is "issuer" or "client_id" when the token was obtained
+// from another one; "" when the token has no record and AdoptLegacy does not
+// confirm the current values.
 type errBinding struct {
-	changed        bool
-	field          string // "issuer" or "client_id"
+	field          string
 	oldVal, newVal string
 }
 
 func (e *errBinding) Error() string {
-	if e.changed {
-		return fmt.Sprintf("%s đổi từ %s sang %s, chạy lại `sshtrust login`", e.field, clip(e.oldVal), clip(e.newVal))
+	if e.field == "" {
+		return fmt.Sprintf("token đã lưu (phiên bản cũ) chưa ghi nhận issuer/client_id và chưa xác nhận được với cấu hình CA hiện tại (%s), chạy lại `sshtrust login`", clip(e.newVal))
 	}
-	return fmt.Sprintf("token đã lưu (phiên bản cũ) chưa ghi nhận issuer và issuer hiện tại (%s) do CA công bố nên chưa được xác nhận; "+
-		"chạy lại `sshtrust login` (hoặc đặt issuer trong config.json nếu đúng là issuer đã cấp token)", clip(e.newVal))
+	return fmt.Sprintf("%s đổi từ %s sang %s, chạy lại `sshtrust login`", e.field, clip(e.oldVal), clip(e.newVal))
+}
+
+// hasBinding reports whether tok records both the issuer and the client_id it
+// was obtained from (tokens stored by older versions record neither).
+func hasBinding(tok *oauth2.Token) bool {
+	bi, bc := bindingOf(tok)
+	return bi != "" && bc != ""
 }
 
 // checkBinding decides whether tok may be sent to the effective issuer and
@@ -260,45 +250,37 @@ func (e *errBinding) Error() string {
 // refresh token or id_token_hint there would hand a credential to a third
 // party (a CA that starts publishing another issuer, a changed ca_url, a
 // compromised discovery answer). A token without a record (stored by an older
-// version) is accepted only when the user configured the issuer explicitly.
+// version) is accepted only when AdoptLegacy confirms the current values, and
+// never when LegacyIssuer (the issuer an older config.json named) differs.
 func (l *Login) checkBinding(tok *oauth2.Token) *errBinding {
-	bi, bc := bindingOf(tok)
-	switch {
-	case bi == "":
-		if l.IssuerFromCA {
-			return &errBinding{newVal: l.Issuer}
+	if !hasBinding(tok) {
+		if l.LegacyIssuer != nil && *l.LegacyIssuer != l.Issuer {
+			return &errBinding{field: "issuer", oldVal: *l.LegacyIssuer, newVal: l.Issuer}
 		}
-	case bi != l.Issuer:
-		return &errBinding{changed: true, field: "issuer", oldVal: bi, newVal: l.Issuer}
+		if l.AdoptLegacy {
+			return nil
+		}
+		return &errBinding{newVal: l.Issuer}
 	}
-	if bc != "" && !l.ClientIDFallback && bc != l.ClientID {
-		return &errBinding{changed: true, field: "client_id", oldVal: bc, newVal: l.ClientID}
+	bi, bc := bindingOf(tok)
+	if bi != l.Issuer {
+		return &errBinding{field: "issuer", oldVal: bi, newVal: l.Issuer}
+	}
+	if bc != l.ClientID {
+		return &errBinding{field: "client_id", oldVal: bc, newVal: l.ClientID}
 	}
 	return nil
 }
 
-// clientFor is the client_id to present for tok: the effective one, except
-// when that is only a fallback guess and the token says which client it is for.
-func (l *Login) clientFor(tok *oauth2.Token) string {
-	if l.ClientIDFallback {
-		if _, c := bindingOf(tok); c != "" {
-			return c
-		}
-	}
-	return l.ClientID
-}
-
-// bindingFailure turns a failed check into the error of Token(): a token of
-// another issuer/client is deleted locally; an unconfirmed one is kept (the
-// user may still fix the configuration) but not used.
+// bindingFailure turns a failed check into the error of Token(). The token is
+// deleted in every case: one from another issuer must never be sent anywhere,
+// and one that cannot be confirmed is of no use until the user logs in again.
 func (l *Login) bindingFailure(e *errBinding) error {
 	msg := e.Error()
-	if e.changed {
-		if err := l.store().Delete(); err != nil {
-			msg += fmt.Sprintf(" (không xóa được token cục bộ: %v)", err)
-		} else {
-			msg += " (đã xóa token cục bộ, không gửi tới issuer mới)"
-		}
+	if err := l.store().Delete(); err != nil {
+		msg += fmt.Sprintf(" (không xóa được token cục bộ: %v)", err)
+	} else {
+		msg += " (đã xóa token cục bộ; không gửi token tới issuer hiện tại)"
 	}
 	return &loginRequiredError{msg: msg, err: ErrLoginRequired}
 }
@@ -358,14 +340,14 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 	case meta.Revocation == "":
 		revokeErr = errors.New("Keycloak không công bố revocation_endpoint")
 	default:
-		revokeErr = l.revoke(ctx, meta.Revocation, l.clientFor(tok), tok.RefreshToken)
+		revokeErr = l.revoke(ctx, meta.Revocation, l.ClientID, tok.RefreshToken)
 		revoked = revokeErr == nil
 	}
 	if revokeErr != nil {
 		l.Out("cảnh báo: không thu hồi được refresh token trên Keycloak (%v)\n", revokeErr)
 	}
 
-	target, err := endSessionURL(meta.EndSession, l.clientFor(tok), idTokenOf(tok))
+	target, err := endSessionURL(meta.EndSession, l.ClientID, idTokenOf(tok))
 	if err != nil {
 		l.Out("cảnh báo: "+ssoWarning, err)
 		return

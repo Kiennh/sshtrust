@@ -79,6 +79,8 @@ func TestLogoutOldTokenWithoutIDToken(t *testing.T) {
 	l, _ := newLogin(t, f)
 	var opened []string
 	l.OpenURL = func(u string) { opened = append(opened, u) }
+	// The CA's answer is confirmed as the one the old token came from.
+	l.AdoptLegacy = true
 	// Token stored by an older version: plain oauth2.Token JSON.
 	old := `{"access_token":"a","token_type":"Bearer","refresh_token":"refresh-1","expiry":"2999-01-01T00:00:00Z"}`
 	if err := os.WriteFile(filepath.Join(l.Dir, "token.json"), []byte(old), 0o600); err != nil {

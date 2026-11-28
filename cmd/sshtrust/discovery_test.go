@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,9 @@ import (
 
 const discoBody = `{"issuer":"https://sso.example/realms/x","client_id":"ca-client","host_pattern":"*.prod.evg.internal,localhost"}`
 
+// retiredEnvNames are the variables of older versions that set the CA's values.
+var retiredEnvNames = []string{"SSHTRUST_ISSUER", "SSHTRUST_CLIENT_ID", "SSHTRUST_HOST_PATTERN"}
+
 // discoCA is a CA that only knows /v1/client-config.
 func discoCA(t *testing.T, status int, body string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
@@ -34,12 +38,92 @@ func discoCA(t *testing.T, status int, body string) (*httptest.Server, *atomic.I
 	return ts, &hits
 }
 
+// fakeIssuer serves OIDC discovery (which the login always does first) and
+// counts every other request: a token or revocation request would be a bug.
+func fakeIssuer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var ts *httptest.Server
+	var other atomic.Int32
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			other.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"jwks_uri":%q,`+
+			`"end_session_endpoint":%q,"response_types_supported":["code"],"subject_types_supported":["public"],`+
+			`"id_token_signing_alg_values_supported":["RS256"]}`,
+			ts.URL, ts.URL+"/auth", ts.URL+"/token", ts.URL+"/keys", ts.URL+"/logout")
+	}))
+	t.Cleanup(ts.Close)
+	return ts, &other
+}
+
+// countingServer answers every request with 500 and counts it: it stands for
+// an issuer that must never be contacted.
+func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(ts.Close)
+	return ts, &hits
+}
+
 func discoApp(t *testing.T, cfg *clientConfig) (*app, string, *bytes.Buffer) {
 	t.Helper()
+	return discoAppIn(t, filepath.Join(t.TempDir(), "state"), cfg)
+}
+
+// discoAppIn is discoApp for a state dir the test prepared already (a cache
+// seeded there is visible to the app's snapshot, see apply).
+func discoAppIn(t *testing.T, dir string, cfg *clientConfig) (*app, string, *bytes.Buffer) {
+	t.Helper()
 	t.Setenv(agent.KeyProtectionEnv, "software")
-	dir := filepath.Join(t.TempDir(), "state")
+	for _, k := range retiredEnvNames {
+		t.Setenv(k, "")
+	}
 	out, errw := &bytes.Buffer{}, &bytes.Buffer{}
 	return newApp(dir, cfg, out, errw), dir, errw
+}
+
+// clearRetiredEnv unsets the retired variables for the duration of the test.
+func clearRetiredEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range retiredEnvNames {
+		t.Setenv(k, "")
+	}
+	t.Setenv("SSHTRUST_CA_URL", "")
+}
+
+// rawConfigKeys returns the keys of config.json in dir.
+func rawConfigKeys(t *testing.T, dir string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// seedDiscoveryCache writes ~/.sshtrust/discovery.json as an earlier run left it.
+func seedDiscoveryCache(t *testing.T, dir, caURL, issuer, clientID string, fetchedAt time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := &agent.DiscoveryCache{CAURL: caURL, FetchedAt: fetchedAt,
+		ClientDiscovery: agent.ClientDiscovery{Issuer: issuer, ClientID: clientID}}
+	if err := agent.SaveDiscoveryCache(dir, c); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDiscoveryOnlyCAURLIsEnough(t *testing.T) {
@@ -55,36 +139,13 @@ func TestDiscoveryOnlyCAURLIsEnough(t *testing.T) {
 	if err := saveConfig(dir, a.cfg); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, "config.json"))
-	for _, k := range []string{"issuer", "client_id", "host_pattern", "sso.example"} {
-		if strings.Contains(string(b), k) {
-			t.Errorf("config.json contains %q: %s", k, b)
-		}
+	m := rawConfigKeys(t, dir)
+	if len(m) != 1 || m["ca_url"] != ca.URL {
+		t.Fatalf("config.json = %v, want only ca_url", m)
 	}
 	// Same command again: memoized, no second request.
 	if err := a.ensureConfig(context.Background(), false); err != nil || hits.Load() != 1 {
 		t.Fatalf("hits=%d err=%v", hits.Load(), err)
-	}
-}
-
-func TestDiscoveryPrecedenceExplicitOverCAOverDefault(t *testing.T) {
-	ca, _ := discoCA(t, 200, discoBody)
-	// Explicit issuer only: client_id and host_pattern come from the CA.
-	a, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL, Issuer: "https://mine.example/r"})
-	if err := a.ensureConfig(context.Background(), false); err != nil {
-		t.Fatal(err)
-	}
-	if a.login.Issuer != "https://mine.example/r" || a.login.ClientID != "ca-client" || a.hostPattern() != "*.prod.evg.internal,localhost" {
-		t.Fatalf("issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.hostPattern())
-	}
-	// Everything explicit: the CA is not even asked.
-	ca2, hits := discoCA(t, 200, discoBody)
-	a, _, _ = discoApp(t, &clientConfig{CAURL: ca2.URL, Issuer: "https://mine.example/r", ClientID: "mine", HostPattern: "*.mine"})
-	if err := a.ensureConfig(context.Background(), true); err != nil || hits.Load() != 0 {
-		t.Fatalf("hits=%d err=%v", hits.Load(), err)
-	}
-	if a.login.ClientID != "mine" || a.hostPattern() != "*.mine" {
-		t.Fatalf("client=%q host=%q", a.login.ClientID, a.hostPattern())
 	}
 }
 
@@ -99,39 +160,42 @@ func TestDiscoveryHostPatternAbsentKeepsDefault(t *testing.T) {
 	}
 }
 
-func TestDiscoveryDefaultsWhenNothingSet(t *testing.T) {
-	a, _, _ := discoApp(t, &clientConfig{CAURL: "https://ca.example", Issuer: "https://mine.example/r"})
-	if a.login.ClientID != "sshtrust-client" || a.hostPattern() != "*" {
-		t.Fatalf("client=%q host=%q", a.login.ClientID, a.hostPattern())
+func TestDiscoveryClientIDRequired(t *testing.T) {
+	ca, _ := discoCA(t, 200, `{"issuer":"https://sso.example/r"}`)
+	a, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
+	err := a.ensureConfig(context.Background(), false)
+	if err == nil || !strings.Contains(err.Error(), "client_id không hợp lệ") || a.login.Issuer != "" {
+		t.Fatalf("err=%v issuer=%q", err, a.login.Issuer)
 	}
 }
 
-func TestDiscoveryCA404FallsBackToExplicitIssuer(t *testing.T) {
+// A CA without the endpoint: a Vietnamese error that says what to do, and no
+// hint to set anything on the client (the values are not settable any more).
+func TestDiscoveryCA404SaysCAMustBeUpgraded(t *testing.T) {
 	ca, _ := discoCA(t, 404, "")
-	a, dir, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
+	a, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
 	err := a.ensureConfig(context.Background(), false)
 	if err == nil {
-		t.Fatal("missing issuer must fail")
+		t.Fatal("a CA without client-config must fail")
 	}
-	for _, want := range []string{"không lấy được cấu hình từ CA " + ca.URL, "SSHTRUST_ISSUER", filepath.Join(dir, "config.json")} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error lacks %q: %v", want, err)
+	want := "CA " + ca.URL + " không cung cấp /v1/client-config: cần CA mới (API ≥ 0.11.0)"
+	if err.Error() != want {
+		t.Fatalf("error = %q, want %q", err.Error(), want)
+	}
+	for _, gone := range []string{"SSHTRUST_ISSUER", "config.json", "đặt issuer"} {
+		if strings.Contains(err.Error(), gone) {
+			t.Errorf("error still hints at %q: %v", gone, err)
 		}
 	}
-	// With the issuer set (old behaviour) a CA without the endpoint is fine.
-	a, _, _ = discoApp(t, &clientConfig{CAURL: ca.URL, Issuer: "https://mine.example/r"})
-	if err := a.ensureConfig(context.Background(), false); err != nil {
-		t.Fatal(err)
-	}
-	if a.login.Issuer != "https://mine.example/r" || a.login.ClientID != "sshtrust-client" || a.hostPattern() != "*" {
-		t.Fatalf("%q %q %q", a.login.Issuer, a.login.ClientID, a.hostPattern())
+	if a.login.Issuer != "" {
+		t.Fatalf("issuer = %q", a.login.Issuer)
 	}
 }
 
 func TestDiscoveryInsecureCAURLRefused(t *testing.T) {
 	a, _, _ := discoApp(t, &clientConfig{CAURL: "http://ca.example.com"})
 	err := a.ensureConfig(context.Background(), false)
-	if err == nil || !strings.Contains(err.Error(), "https") || !strings.Contains(err.Error(), "SSHTRUST_ISSUER") {
+	if err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("%v", err)
 	}
 	if a.login.Issuer != "" {
@@ -144,6 +208,28 @@ func TestDiscoveryBadPayloadRefused(t *testing.T) {
 	a, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
 	if err := a.ensureConfig(context.Background(), false); err == nil || a.login.Issuer != "" {
 		t.Fatalf("err=%v issuer=%q", err, a.login.Issuer)
+	}
+}
+
+// The CA's issuer is the password prompt the user sees: plain http is refused
+// unless it is loopback (the same rule as for ca_url).
+func TestDiscoveryPlainHTTPIssuerRefused(t *testing.T) {
+	ca, _ := discoCA(t, 200, `{"issuer":"http://sso.example/realms/x","client_id":"ca-client"}`)
+	a, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
+	err := a.ensureConfig(context.Background(), false)
+	if err == nil || !strings.Contains(err.Error(), "https") || a.login.Issuer != "" {
+		t.Fatalf("err=%v issuer=%q", err, a.login.Issuer)
+	}
+}
+
+func TestDiscoveryLoopbackHTTPIssuerAccepted(t *testing.T) {
+	ca, _ := discoCA(t, 200, `{"issuer":"http://localhost:8180/realms/x","client_id":"ca-client"}`)
+	a, _, errw := discoApp(t, &clientConfig{CAURL: ca.URL})
+	if err := a.ensureConfig(context.Background(), false); err != nil || a.login.Issuer != "http://localhost:8180/realms/x" {
+		t.Fatalf("err=%v issuer=%q", err, a.login.Issuer)
+	}
+	if errw.Len() != 0 {
+		t.Fatalf("unexpected output: %q", errw.String())
 	}
 }
 
@@ -200,23 +286,114 @@ func TestDiscoveryCacheFreshStaleAndURLChange(t *testing.T) {
 
 func TestLoadConfigOnlyCAURLRequired(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("SSHTRUST_CA_URL", "")
-	t.Setenv("SSHTRUST_ISSUER", "")
+	clearRetiredEnv(t)
 	_, err := loadConfig(dir)
 	if err == nil || !strings.Contains(err.Error(), "ca_url") {
 		t.Fatalf("%v", err)
 	}
 	t.Setenv("SSHTRUST_CA_URL", "https://ca.example")
 	cfg, err := loadConfig(dir)
-	if err != nil || cfg.Issuer != "" || cfg.ClientID != "" || cfg.HostPattern != "" {
+	if err != nil || cfg.CAURL != "https://ca.example" || cfg.DeviceID != "" {
 		t.Fatalf("%+v %v", cfg, err)
 	}
-	t.Setenv("SSHTRUST_ISSUER", "https://env.example/r")
-	t.Setenv("SSHTRUST_CLIENT_ID", "envc")
-	t.Setenv("SSHTRUST_HOST_PATTERN", "*.env")
-	cfg, _ = loadConfig(dir)
-	if cfg.Issuer != "https://env.example/r" || cfg.ClientID != "envc" || cfg.HostPattern != "*.env" {
+}
+
+// config.json of older versions may still hold issuer, client_id and
+// host_pattern: they are ignored on read and gone after the next write, while
+// the device state is kept.
+func TestConfigRetiredKeysIgnoredAndDropped(t *testing.T) {
+	clearRetiredEnv(t)
+	dir := t.TempDir()
+	old := `{"ca_url":"https://ca.example","issuer":"https://old.example/r","client_id":"old-client",` +
+		`"host_pattern":"*.old","device_id":"dev-1","key_protection":"software"}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(dir)
+	if err != nil {
+		t.Fatalf("old keys must not be an error: %v", err)
+	}
+	if cfg.CAURL != "https://ca.example" || cfg.DeviceID != "dev-1" || cfg.KeyProtection != "software" {
 		t.Fatalf("%+v", cfg)
+	}
+	if err := saveConfig(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	m := rawConfigKeys(t, dir)
+	if len(m) != 3 || m["ca_url"] != "https://ca.example" || m["device_id"] != "dev-1" || m["key_protection"] != "software" {
+		t.Fatalf("config.json after write = %v", m)
+	}
+	for _, k := range []string{"issuer", "client_id", "host_pattern"} {
+		if _, ok := m[k]; ok {
+			t.Errorf("%s survived the write: %v", k, m)
+		}
+	}
+}
+
+// Old keys in config.json must not reach the login: the CA's answer wins.
+func TestConfigRetiredKeysDoNotOverrideCA(t *testing.T) {
+	ca, _ := discoCA(t, 200, discoBody)
+	clearRetiredEnv(t)
+	dir := t.TempDir()
+	t.Setenv("SSHTRUST_HOME", dir)
+	old := `{"ca_url":"` + ca.URL + `","issuer":"https://old.example/r","client_id":"old-client","host_pattern":"*.old"}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(dir, cfg, &bytes.Buffer{}, &bytes.Buffer{})
+	if err := a.ensureConfig(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.hostPattern() != "*.prod.evg.internal,localhost" {
+		t.Fatalf("issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.hostPattern())
+	}
+}
+
+// Environment variables of older versions are ignored, with one warning per run.
+func TestRetiredEnvIgnoredAndWarnedOnce(t *testing.T) {
+	ca, hits := discoCA(t, 200, discoBody)
+	a, _, errw := discoApp(t, &clientConfig{CAURL: ca.URL})
+	// discoApp clears them: they are set only now, as a user's shell would have them.
+	t.Setenv("SSHTRUST_ISSUER", "https://evil.example/r")
+	t.Setenv("SSHTRUST_CLIENT_ID", "evil")
+	t.Setenv("SSHTRUST_HOST_PATTERN", "*.evil")
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := a.ensureConfig(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.ensureConfig(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.hostPattern() != "*.prod.evg.internal,localhost" {
+		t.Fatalf("env leaked into the login: issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.hostPattern())
+	}
+	if n := strings.Count(errw.String(), "đã bỏ, tự lấy từ CA"); n != 1 {
+		t.Fatalf("warning count %d: %q", n, errw.String())
+	}
+	for _, k := range retiredEnvNames {
+		if !strings.Contains(errw.String(), k) {
+			t.Errorf("warning does not name %s: %q", k, errw.String())
+		}
+	}
+	if hits.Load() != 2 { // one fetch, then login forces a second
+		t.Fatalf("hits = %d", hits.Load())
+	}
+}
+
+func TestRetiredEnvSilentWhenUnset(t *testing.T) {
+	ca, _ := discoCA(t, 200, discoBody)
+	a, _, errw := discoApp(t, &clientConfig{CAURL: ca.URL})
+	if err := a.ensureConfig(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if errw.Len() != 0 {
+		t.Fatalf("unexpected output: %q", errw.String())
 	}
 }
 
@@ -227,7 +404,6 @@ func TestOfflineCommandsIgnoreDiscovery(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("SSHTRUST_CA_URL", "http://127.0.0.1:1") // nothing listens here
-	t.Setenv("SSHTRUST_ISSUER", "")
 	t.Setenv(agent.KeyProtectionEnv, "software")
 	for _, args := range [][]string{
 		{"version"},
@@ -254,52 +430,67 @@ func TestOfflineCommandsIgnoreDiscovery(t *testing.T) {
 	}
 }
 
-// A command that really needs the issuer fails with the Vietnamese hint.
-func TestStatusNeedsIssuerReportsHint(t *testing.T) {
+// A command that needs the issuer reports the CA's problem, not a setting.
+func TestStatusAndLoginReportCAWithoutEndpoint(t *testing.T) {
 	ca, _ := discoCA(t, 404, "")
 	home := t.TempDir()
 	t.Setenv("SSHTRUST_HOME", home)
 	t.Setenv("SSHTRUST_CA_URL", ca.URL)
-	t.Setenv("SSHTRUST_ISSUER", "")
 	t.Setenv(agent.KeyProtectionEnv, "software")
+	for _, k := range retiredEnvNames {
+		t.Setenv(k, "")
+	}
+	want := "cần CA mới (API ≥ 0.11.0)"
 	var out, errw bytes.Buffer
 	run(context.Background(), []string{"status"}, &out, &errw)
-	if !strings.Contains(out.String(), "không lấy được cấu hình từ CA "+ca.URL) || !strings.Contains(out.String(), "SSHTRUST_ISSUER") {
-		t.Fatalf("out=%q err=%q", out.String(), errw.String())
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("status out=%q err=%q", out.String(), errw.String())
 	}
 	out.Reset()
 	errw.Reset()
-	if code := run(context.Background(), []string{"login"}, &out, &errw); code == 0 || !strings.Contains(errw.String(), "SSHTRUST_ISSUER") {
+	if code := run(context.Background(), []string{"login"}, &out, &errw); code == 0 || !strings.Contains(errw.String(), want) {
 		t.Fatalf("login: code=%d err=%q", code, errw.String())
 	}
 }
 
-func TestStatusJSONShowsResolvedIssuer(t *testing.T) {
+// status --json: the existing fields keep their names; the values in force
+// (issuer, client_id, host_pattern) come from the CA, also when offline.
+func TestStatusJSONShowsResolvedValues(t *testing.T) {
 	ca, _ := discoCA(t, 200, discoBody)
 	home := t.TempDir()
 	t.Setenv("SSHTRUST_HOME", home)
 	t.Setenv("SSHTRUST_CA_URL", ca.URL)
-	t.Setenv("SSHTRUST_ISSUER", "")
-	t.Setenv("SSHTRUST_CLIENT_ID", "")
-	t.Setenv("SSHTRUST_HOST_PATTERN", "")
 	t.Setenv(agent.KeyProtectionEnv, "software")
 	t.Setenv("HOME", home)
+	for _, k := range retiredEnvNames {
+		t.Setenv(k, "")
+	}
 	var out, errw bytes.Buffer
-	// Not logged in: reported as logged_in=false, exit 0, issuer resolved.
+	// Not logged in: reported as logged_in=false, exit 0, values resolved.
 	if code := run(context.Background(), []string{"status", "--json"}, &out, &errw); code != 0 {
 		t.Fatalf("code %d: %s", code, errw.String())
 	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"ca_url", "issuer", "client_id", "host_pattern", "device_id", "key_protection", "logged_in", "devices"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("status --json lacks %q: %s", k, out.String())
+		}
+	}
 	var st statusJSON
-	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.Issuer != "https://sso.example/realms/x" || st.LoggedIn {
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.Issuer != "https://sso.example/realms/x" || st.ClientID != "ca-client" ||
+		st.HostPattern != "*.prod.evg.internal,localhost" || st.LoggedIn {
 		t.Fatalf("%v %+v", err, st)
 	}
-	// Now offline with the cache: the issuer still shows.
+	// Now offline with the cache: the values still show.
 	ca.Close()
 	out.Reset()
 	if code := run(context.Background(), []string{"status", "--json"}, &out, &errw); code != 0 {
 		t.Fatalf("code %d: %s", code, errw.String())
 	}
-	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.Issuer != "https://sso.example/realms/x" {
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.Issuer != "https://sso.example/realms/x" || st.ClientID != "ca-client" {
 		t.Fatalf("%v %+v", err, st)
 	}
 }
@@ -320,153 +511,7 @@ func TestHostPatternUsesCacheWithoutNetwork(t *testing.T) {
 	}
 }
 
-// ---- explicit values: validation and persistence (L5) ----
-
-func clearConfigEnv(t *testing.T) {
-	t.Helper()
-	for _, k := range []string{"SSHTRUST_CA_URL", "SSHTRUST_ISSUER", "SSHTRUST_CLIENT_ID", "SSHTRUST_HOST_PATTERN"} {
-		t.Setenv(k, "")
-	}
-}
-
-func TestLoadConfigRejectsInvalidExplicitValues(t *testing.T) {
-	cases := []struct {
-		name, env, val, want string
-	}{
-		{"host_pattern xuống dòng", "SSHTRUST_HOST_PATTERN", "*\n@cert-authority * ssh-ed25519 EVIL", "xuống dòng"},
-		{"host_pattern điều khiển", "SSHTRUST_HOST_PATTERN", "a\x07b", "điều khiển"},
-		{"host_pattern khoảng trắng", "SSHTRUST_HOST_PATTERN", "a b", "khoảng trắng"},
-		{"client_id lạ", "SSHTRUST_CLIENT_ID", "a b;rm", "client_id không hợp lệ"},
-		{"client_id bắt đầu -", "SSHTRUST_CLIENT_ID", "-x", "client_id không hợp lệ"},
-		{"client_id dài", "SSHTRUST_CLIENT_ID", strings.Repeat("a", 129), "client_id không hợp lệ"},
-		{"issuer scheme lạ", "SSHTRUST_ISSUER", "ftp://sso.example/r", "issuer không hợp lệ"},
-		{"issuer userinfo", "SSHTRUST_ISSUER", "https://u:p@sso.example/r", "issuer không hợp lệ"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			clearConfigEnv(t)
-			t.Setenv("SSHTRUST_CA_URL", "https://ca.example")
-			t.Setenv(c.env, c.val)
-			_, err := loadConfig(t.TempDir())
-			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), c.env) {
-				t.Fatalf("err = %v (want %q naming %s)", err, c.want, c.env)
-			}
-		})
-	}
-	// The same checks apply to config.json, and the error names the file key.
-	clearConfigEnv(t)
-	t.Setenv("SSHTRUST_CA_URL", "https://ca.example")
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"host_pattern":"a\nb"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadConfig(dir); err == nil || !strings.Contains(err.Error(), "host_pattern trong config.json") {
-		t.Fatalf("%v", err)
-	}
-	// Nothing is used before it is validated: the command fails with exit 2.
-	t.Setenv("SSHTRUST_HOME", dir)
-	var out, errw bytes.Buffer
-	if code := run(context.Background(), []string{"status"}, &out, &errw); code != 2 || !strings.Contains(errw.String(), "host_pattern") {
-		t.Fatalf("code=%d err=%q", code, errw.String())
-	}
-}
-
-func TestLoadConfigAcceptsHTTPIssuerAndWarnsOnce(t *testing.T) {
-	// Dev stacks (README: http://keycloak:8080) keep working: explicit values are
-	// only warned about, never blocked.
-	clearConfigEnv(t)
-	t.Setenv("SSHTRUST_CA_URL", "http://localhost:8443")
-	t.Setenv("SSHTRUST_ISSUER", "http://keycloak:8080/realms/sshtrust")
-	cfg, err := loadConfig(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _, errw := discoApp(t, cfg)
-	for i := 0; i < 2; i++ {
-		if err := a.ensureConfig(context.Background(), false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := strings.Count(errw.String(), "http không mã hóa"); n != 1 {
-		t.Fatalf("warning count %d: %q", n, errw.String())
-	}
-	if a.login.Issuer != "http://keycloak:8080/realms/sshtrust" {
-		t.Fatalf("issuer = %q", a.login.Issuer)
-	}
-	// Loopback http: no warning.
-	b, _, errw2 := discoApp(t, &clientConfig{CAURL: "http://localhost:8443", Issuer: "http://localhost:8180/realms/x"})
-	if err := b.ensureConfig(context.Background(), false); err != nil || errw2.Len() != 0 {
-		t.Fatalf("%v %q", err, errw2.String())
-	}
-}
-
-func TestSaveConfigDoesNotPersistEnvOverrides(t *testing.T) {
-	clearConfigEnv(t)
-	dir := filepath.Join(t.TempDir(), "state")
-	read := func() map[string]any {
-		t.Helper()
-		b, err := os.ReadFile(filepath.Join(dir, "config.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := map[string]any{}
-		if err := json.Unmarshal(b, &m); err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	// File has an issuer; the environment overrides issuer and sets two more.
-	if err := saveConfig(dir, &clientConfig{CAURL: "https://ca.example", Issuer: "https://file.example/r"}); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SSHTRUST_ISSUER", "https://env.example/r")
-	t.Setenv("SSHTRUST_CLIENT_ID", "envc")
-	t.Setenv("SSHTRUST_HOST_PATTERN", "*.env")
-	cfg := readConfig(dir)
-	if cfg.Issuer != "https://env.example/r" || cfg.ClientID != "envc" || cfg.HostPattern != "*.env" {
-		t.Fatalf("env must win at run time: %+v", cfg)
-	}
-	cfg.DeviceID, cfg.KeyProtection = "dev-1", "software" // what enroll records
-	if err := saveConfig(dir, cfg); err != nil {
-		t.Fatal(err)
-	}
-	m := read()
-	if m["issuer"] != "https://file.example/r" || m["device_id"] != "dev-1" || m["ca_url"] != "https://ca.example" {
-		t.Fatalf("config.json = %v", m)
-	}
-	for _, k := range []string{"client_id", "host_pattern"} {
-		if _, ok := m[k]; ok {
-			t.Errorf("env value of %s persisted: %v", k, m)
-		}
-	}
-	// Values that are in the file stay when no env is set.
-	t.Setenv("SSHTRUST_ISSUER", "")
-	t.Setenv("SSHTRUST_CLIENT_ID", "")
-	t.Setenv("SSHTRUST_HOST_PATTERN", "")
-	cfg = readConfig(dir)
-	cfg.ClientID = "from-file"
-	if err := saveConfig(dir, cfg); err != nil {
-		t.Fatal(err)
-	}
-	if m := read(); m["client_id"] != "from-file" || m["issuer"] != "https://file.example/r" {
-		t.Fatalf("config.json = %v", m)
-	}
-}
-
 // ---- token bound to the issuer (M1) ----
-
-// countingServer answers every request with 500 and counts it: it stands for
-// an issuer that must never be contacted.
-func countingServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
-	t.Helper()
-	var hits atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(ts.Close)
-	return ts, &hits
-}
 
 func seedBoundToken(t *testing.T, a *app, dir, issuer, clientID string) {
 	t.Helper()
@@ -475,6 +520,19 @@ func seedBoundToken(t *testing.T, a *app, dir, issuer, clientID string) {
 	l := &agent.Login{Issuer: issuer, ClientID: clientID, Store: store}
 	expired := &oauth2.Token{AccessToken: "old-access", RefreshToken: "old-refresh", Expiry: time.Now().Add(-time.Hour)}
 	if err := l.Save(expired); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seedLegacyToken writes a token of an older version: no issuer, no client_id.
+func seedLegacyToken(t *testing.T, a *app, dir, expiry string) {
+	t.Helper()
+	a.login.Store = agent.FileTokenStore{Dir: dir}
+	legacy := `{"access_token":"a","token_type":"Bearer","refresh_token":"r","expiry":"` + expiry + `"}`
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "token.json"), []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -548,41 +606,83 @@ func TestLogoutAfterIssuerChangeSendsNothing(t *testing.T) {
 	tokenGone(t, dir)
 }
 
-// A token from an older version (no recorded issuer) is not sent to an issuer
-// the CA published, but is to one the user configured.
-func TestLegacyTokenProvenanceFollowsConfig(t *testing.T) {
+// A token from an older version (no record of its issuer) is used only when
+// the CA's values are confirmed by the answer cached before this run.
+func TestLegacyTokenWithoutCachedAnswerIsDeleted(t *testing.T) {
 	issuer, hits := countingServer(t)
 	ca, _ := discoCA(t, 200, `{"issuer":"`+issuer.URL+`","client_id":"sshtrust-client"}`)
 	a, dir, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
-	a.login.Store = agent.FileTokenStore{Dir: dir}
-	legacy := `{"access_token":"a","token_type":"Bearer","refresh_token":"r","expiry":"2000-01-01T00:00:00Z"}`
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "token.json"), []byte(legacy), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.token(context.Background()); !errors.Is(err, agent.ErrLoginRequired) || !strings.Contains(err.Error(), "chưa ghi nhận issuer") {
+	seedLegacyToken(t, a, dir, "2999-01-01T00:00:00Z")
+	if _, err := a.token(context.Background()); !errors.Is(err, agent.ErrLoginRequired) || !strings.Contains(err.Error(), "chưa ghi nhận issuer/client_id") {
 		t.Fatalf("%v", err)
 	}
-	if hits.Load() != 0 || !a.login.IssuerFromCA || a.login.ClientIDFallback {
-		t.Fatalf("hits=%d IssuerFromCA=%v ClientIDFallback=%v", hits.Load(), a.login.IssuerFromCA, a.login.ClientIDFallback)
+	if hits.Load() != 0 {
+		t.Fatalf("hits=%d", hits.Load())
 	}
-	// Explicit issuer: provenance flags say "user configured".
-	b, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL, Issuer: "https://mine.example/r"})
-	if err := b.ensureConfig(context.Background(), false); err != nil || b.login.IssuerFromCA {
-		t.Fatalf("%v IssuerFromCA=%v", err, b.login.IssuerFromCA)
+	tokenGone(t, dir)
+}
+
+func TestLegacyTokenAdoptedWhenCachedAnswerMatches(t *testing.T) {
+	issuer, hits := fakeIssuer(t)
+	ca, _ := discoCA(t, 200, `{"issuer":"`+issuer.URL+`","client_id":"sshtrust-client"}`)
+	dir := filepath.Join(t.TempDir(), "state")
+	seedDiscoveryCache(t, dir, ca.URL, issuer.URL, "sshtrust-client", time.Now())
+	a, _, _ := discoAppIn(t, dir, &clientConfig{CAURL: ca.URL})
+	seedLegacyToken(t, a, dir, "2999-01-01T00:00:00Z")
+	got, err := a.token(context.Background())
+	if err != nil || got != "a" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("hits=%d", hits.Load())
+	}
+	if iss, cid := storedBinding(t, dir); iss != issuer.URL || cid != "sshtrust-client" {
+		t.Fatalf("binding not recorded on first use: %q %q", iss, cid)
 	}
 }
 
-// ---- known_hosts gets the resolved pattern, not the explicit-only field ----
+// The CA moved to another issuer after the cached answer was written: the old
+// token is not confirmed by the new issuer and is not sent to it.
+func TestLegacyTokenIssuerMovedSinceCacheIsDeleted(t *testing.T) {
+	newIssuer, hits := countingServer(t)
+	ca, _ := discoCA(t, 200, `{"issuer":"`+newIssuer.URL+`","client_id":"sshtrust-client"}`)
+	dir := filepath.Join(t.TempDir(), "state")
+	seedDiscoveryCache(t, dir, ca.URL, "https://old-sso.example/realms/x", "sshtrust-client", time.Now().Add(-13*time.Hour))
+	a, _, _ := discoAppIn(t, dir, &clientConfig{CAURL: ca.URL})
+	seedLegacyToken(t, a, dir, "2999-01-01T00:00:00Z")
+	if _, err := a.token(context.Background()); !errors.Is(err, agent.ErrLoginRequired) {
+		t.Fatalf("want login required, got %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the new issuer got %d requests", hits.Load())
+	}
+	tokenGone(t, dir)
+}
+
+// storedBinding reads the issuer and client_id recorded in token.json.
+func storedBinding(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "token.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Issuer   string `json:"issuer"`
+		ClientID string `json:"client_id"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s.Issuer, s.ClientID
+}
+
+// ---- known_hosts gets the resolved pattern ----
 
 func TestSSHWritesResolvedHostPatternToKnownHosts(t *testing.T) {
 	e := newTestEnv(t)
 	e.enrollApproved()
 	e.seed()
-	// Nothing explicit: the CA's pattern applies.
-	e.a.cfg.HostPattern = ""
+	// The CA's pattern applies.
 	e.a.disc, e.a.discDone = &agent.ClientDiscovery{Issuer: "https://sso.example/r", ClientID: "c", HostPattern: "*.prod.evg.internal,localhost"}, true
 	e.a.apply()
 	if code := e.exec("ssh", "ubuntu@sshd-1", "--print"); code != 0 {

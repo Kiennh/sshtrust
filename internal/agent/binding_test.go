@@ -45,7 +45,7 @@ func TestTokenIssuerChangedIsNeverSentToNewIssuer(t *testing.T) {
 			}
 			a.reqs.Store(0)
 
-			l.Issuer = b.URL // the effective issuer changed (new ca_url, CA moved, discovery TTL)
+			l.Issuer = b.URL // the CA now publishes another issuer
 			_, err := l.Token(context.Background())
 			if !errors.Is(err, ErrLoginRequired) {
 				t.Fatalf("want login required, got %v", err)
@@ -98,13 +98,15 @@ func writeLegacyToken(t *testing.T, l *Login, expiry string) {
 	}
 }
 
-// A token stored before bindings existed, with an issuer the user configured:
-// keeps working (no forced re-login) and the issuer is recorded on first use.
-func TestLegacyTokenExplicitIssuerIsAdopted(t *testing.T) {
+// A token stored before bindings existed, whose issuer and client_id the CA
+// confirms (AdoptLegacy): keeps working (no forced re-login) and the binding is
+// recorded on first use, so a later change of issuer is detected.
+func TestLegacyTokenAdoptedWhenConfirmed(t *testing.T) {
 	for name, expiry := range map[string]string{"hết hạn": "2000-01-01T00:00:00Z", "còn hạn": "2999-01-01T00:00:00Z"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeOIDC(t)
 			l, _ := newLogin(t, f)
+			l.AdoptLegacy = true
 			writeLegacyToken(t, l, expiry)
 			if _, err := l.Token(context.Background()); err != nil {
 				t.Fatal(err)
@@ -125,54 +127,24 @@ func TestLegacyTokenExplicitIssuerIsAdopted(t *testing.T) {
 	}
 }
 
-// A token without a recorded issuer is not sent to an issuer the CA published:
-// nothing confirms the CA's issuer issued it. It is kept (the user may set the
-// issuer explicitly) but not used.
-func TestLegacyTokenCAIssuerIsRefused(t *testing.T) {
+// A token without a record that the current values do not confirm is never
+// sent anywhere, and it is deleted: nothing says who issued it.
+func TestLegacyTokenUnconfirmedIsDeleted(t *testing.T) {
 	f := newFakeOIDC(t)
 	l, _ := newLogin(t, f)
-	l.IssuerFromCA = true
 	writeLegacyToken(t, l, "2000-01-01T00:00:00Z")
 	_, err := l.Token(context.Background())
-	if !errors.Is(err, ErrLoginRequired) || !strings.Contains(err.Error(), "chưa ghi nhận issuer") || !strings.Contains(err.Error(), "sshtrust login") {
+	if !errors.Is(err, ErrLoginRequired) || !strings.Contains(err.Error(), "chưa ghi nhận issuer/client_id") || !strings.Contains(err.Error(), "sshtrust login") {
 		t.Fatalf("%v", err)
 	}
 	requireUntouched(t, "issuer", f)
-	if _, err := l.store().Load(); err != nil {
-		t.Fatalf("unconfirmed token must be kept: %v", err)
+	if _, err := l.store().Load(); !errors.Is(err, ErrNoToken) {
+		t.Fatalf("unconfirmed token must be deleted: %v", err)
 	}
-	// A new login replaces it and everything works again.
+	// A new login works again.
 	loggedIn(t, l, "")
 	if got, err := l.Token(context.Background()); err != nil || got != "access-1" {
 		t.Fatalf("%q %v", got, err)
-	}
-}
-
-// ClientID is only the built-in default (CA unreachable): the token's own
-// client_id is used and kept, not compared with the guess.
-func TestClientIDFallbackUsesTokenClient(t *testing.T) {
-	f := newFakeOIDC(t)
-	l, _ := newLogin(t, f)
-	l.ClientID = "ca-client"
-	savedExpired(t, l)
-	l.ClientID, l.ClientIDFallback = "sshtrust-client", true
-	if _, err := l.Token(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	f.mu.Lock()
-	cid := f.tokenCalls[len(f.tokenCalls)-1].Get("client_id")
-	f.mu.Unlock()
-	if cid != "ca-client" {
-		t.Errorf("refresh used client_id %q", cid)
-	}
-	saved, _ := l.store().Load()
-	if _, c := bindingOf(saved); c != "ca-client" {
-		t.Errorf("fallback overwrote the recorded client_id: %q", c)
-	}
-	// Once the CA confirms another client_id, it is a real change.
-	l.ClientID, l.ClientIDFallback = "other", false
-	if _, err := l.Token(context.Background()); !errors.Is(err, ErrLoginRequired) {
-		t.Fatalf("%v", err)
 	}
 }
 
@@ -197,10 +169,9 @@ func TestLogoutIssuerChangedSendsNothingToNewIssuer(t *testing.T) {
 	mustGone(t, l)
 }
 
-func TestLogoutLegacyTokenCAIssuerSendsNothing(t *testing.T) {
+func TestLogoutLegacyUnconfirmedSendsNothing(t *testing.T) {
 	f := newFakeOIDC(t)
 	l, out := newLogin(t, f)
-	l.IssuerFromCA = true
 	opened := 0
 	l.OpenURL = func(string) { opened++ }
 	writeLegacyToken(t, l, "2999-01-01T00:00:00Z")
@@ -208,7 +179,7 @@ func TestLogoutLegacyTokenCAIssuerSendsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireUntouched(t, "issuer", f)
-	if opened != 0 || !strings.Contains(out.String(), "chưa ghi nhận issuer") {
+	if opened != 0 || !strings.Contains(out.String(), "chưa ghi nhận issuer/client_id") {
 		t.Errorf("opened=%d out=%q", opened, out)
 	}
 	mustGone(t, l)

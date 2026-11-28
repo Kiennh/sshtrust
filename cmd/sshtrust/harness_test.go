@@ -98,7 +98,7 @@ func newTestEnv(t *testing.T) *testEnv {
 
 	dir := t.TempDir() + "/state"
 	e := &testEnv{t: t, api: ts, store: store, pol: pol, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
-	cfg := &clientConfig{CAURL: ts.URL, Issuer: "http://issuer.invalid", ClientID: "sshtrust-client", HostPattern: "*"}
+	cfg := &clientConfig{CAURL: ts.URL}
 	a := newApp(dir, cfg, e.out, e.errw)
 	a.login.Store = agent.FileTokenStore{Dir: dir}
 	a.token = func(context.Context) (string, error) { return e.tok, nil }

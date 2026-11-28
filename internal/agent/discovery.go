@@ -22,9 +22,8 @@ import (
 // Trust: whoever can answer this request chooses the issuer the user will type
 // a password into. The CA URL therefore must be https (http only for loopback,
 // like public_url on the CA), redirects to another host are refused, and every
-// field is validated before it is used or cached. Anything the user sets
-// explicitly (config.json, SSHTRUST_ISSUER) always wins over what the CA says;
-// that precedence lives in the caller, not here.
+// field is validated before it is used or cached. The CA is the only source of
+// issuer, client_id and host_pattern: nothing can override them on the client.
 
 const (
 	discoveryFile = "discovery.json"
@@ -47,8 +46,8 @@ const (
 // CA's dependencies).
 var clientIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// ErrDiscoveryUnsupported means the CA has no /v1/client-config (older CA):
-// the caller falls back to the explicit configuration.
+// ErrDiscoveryUnsupported means the CA has no /v1/client-config (older CA): the
+// caller must ask for a CA that provides it.
 var ErrDiscoveryUnsupported = errors.New("CA không hỗ trợ /v1/client-config (CA cũ)")
 
 // errRedirectRefused marks a redirect the discovery client refused: an attacker
@@ -78,9 +77,7 @@ type ClientDiscovery struct {
 }
 
 // Validate checks every field; it is applied to network answers and to the
-// cache file alike, so it is the strict form (issuer must be https, or http on
-// loopback). Values the user sets explicitly use ValidateIssuer instead and
-// only get a warning for an insecure issuer (see IssuerIsInsecure).
+// cache file alike. The issuer must be https, or http on loopback.
 func (d *ClientDiscovery) Validate() error {
 	if err := ValidateIssuer(d.Issuer); err != nil {
 		return err
@@ -249,7 +246,7 @@ func FetchClientConfig(ctx context.Context, caURL string, hc *http.Client) (*Cli
 }
 
 // DiscoveryCache is ~/.sshtrust/discovery.json. It is separate from config.json
-// on purpose: discovered values must never turn into explicit overrides.
+// on purpose: the CA's answer is never written back as user configuration.
 type DiscoveryCache struct {
 	CAURL     string    `json:"ca_url"`
 	FetchedAt time.Time `json:"fetched_at"`

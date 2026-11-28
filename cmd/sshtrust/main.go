@@ -24,13 +24,12 @@
 // Quản trị (thiết bị, server, grant, audit) chỉ làm trên admin portal; CLI không còn lệnh `admin`.
 //
 // Cấu hình: chỉ cần ca_url (~/.sshtrust/config.json hoặc SSHTRUST_CA_URL). issuer, client_id, host_pattern
-// được lấy từ CA (GET /v1/client-config, cache ở ~/.sshtrust/discovery.json 12 giờ; `sshtrust login` luôn lấy mới).
-// Giá trị đặt tường minh (config.json hoặc SSHTRUST_ISSUER / SSHTRUST_CLIENT_ID / SSHTRUST_HOST_PATTERN) luôn thắng
-// giá trị của CA; CA cũ không có endpoint này thì phải đặt issuer. Giá trị từ CA phải qua kiểm tra (issuer https, hoặc http
-// với localhost; client_id và host_pattern đúng mẫu); giá trị tường minh cũng được kiểm tra nhưng issuer http chỉ bị cảnh báo.
-// Biến SSHTRUST_ISSUER / CLIENT_ID / HOST_PATTERN chỉ có hiệu lực trong tiến trình, không bao giờ ghi vào config.json.
-// Khi CA lỗi tạm thời (mạng, 5xx) bản cache cũ được dùng tối đa 7 ngày; CA cũ (404) hoặc phản hồi bị từ chối thì không.
-// Token đăng nhập gắn với issuer + client_id đã cấp nó: issuer đổi thì token bị xóa và phải `sshtrust login` lại.
+// chỉ lấy từ CA (GET /v1/client-config, cache ở ~/.sshtrust/discovery.json 12 giờ; `sshtrust login` luôn lấy mới).
+// Không có cách nào đặt tay các giá trị này ở phía client. CA phải cho https (hoặc http với localhost) và các
+// giá trị phải đúng mẫu. Khi CA lỗi tạm thời (mạng, 5xx) bản cache cũ được dùng tối đa 7 ngày; CA cũ (404) thì
+// phải nâng cấp. Token đăng nhập gắn với issuer + client_id đã cấp nó: issuer đổi thì token bị xóa và phải
+// `sshtrust login` lại. Các khóa issuer/client_id/host_pattern trong config.json và các biến SSHTRUST_ISSUER /
+// SSHTRUST_CLIENT_ID / SSHTRUST_HOST_PATTERN của bản cũ bị bỏ qua.
 // Thư mục trạng thái đổi bằng SSHTRUST_HOME; SSHTRUST_KEY_PROTECTION=software tắt khóa Secure Enclave lúc enroll (macOS);
 // SSHTRUST_SE_HELPER trỏ tới sshtrust-se ở chỗ khác (mặc định: cạnh sshtrust). Danh sách server được cache ở ~/.sshtrust/servers.json (0600).
 // Chứng chỉ theo từng <server>:<account> nằm ở ~/.sshtrust/certs/.
@@ -56,37 +55,28 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 )
 
-// clientConfig is config.json as the user wrote it. Issuer, ClientID and
-// HostPattern hold ONLY explicit values (empty = not set): defaults and what
-// the CA publishes are resolved at run time (see app.ensureConfig) and are
-// never written back, so they cannot turn into permanent overrides.
+// clientConfig is config.json. The user sets only ca_url; device_id and
+// key_protection are recorded by enroll. Keys written by older versions
+// (issuer, client_id, host_pattern) are not part of it: they are ignored on
+// read and dropped by the next write (see saveConfig).
 type clientConfig struct {
-	CAURL       string `json:"ca_url"`
-	Issuer      string `json:"issuer,omitempty"`
-	ClientID    string `json:"client_id,omitempty"`
-	HostPattern string `json:"host_pattern,omitempty"` // for @cert-authority, e.g. "*.evg.internal"
-	DeviceID    string `json:"device_id,omitempty"`
+	CAURL    string `json:"ca_url"`
+	DeviceID string `json:"device_id,omitempty"`
 	// KeyProtection is the key type the device was enrolled with (software,
 	// secure_enclave). Empty in state written by older versions means software.
 	// It never changes for an enrolled device: the device key is its identity.
 	KeyProtection string `json:"key_protection,omitempty"`
-
-	// Where the explicit values came from (set by readConfig; not serialized).
-	// An environment value is a per-process override: saveConfig must not turn
-	// it into a permanent one, so it writes back the value found in the file.
-	env  explicitSource
-	file struct{ issuer, clientID, hostPattern string }
+	// legacyIssuer is the issuer key of config.json written by an older version,
+	// read raw by readConfig only to check the token of that version against the
+	// CA's answer (see apply). nil: the key is absent. Never used as configuration
+	// and never written (unexported).
+	legacyIssuer *string
 }
-
-// explicitSource marks the explicit values that came from SSHTRUST_* variables.
-type explicitSource struct{ issuer, clientID, hostPattern bool }
 
 var version = "dev"
 
-const (
-	defaultClientID    = "sshtrust-client"
-	defaultHostPattern = "*"
-)
+// defaultHostPattern is the known_hosts pattern used when the CA publishes none.
+const defaultHostPattern = "*"
 
 const progName = "sshtrust"
 
@@ -115,14 +105,19 @@ type app struct {
 	chooseKS func(ctx context.Context) (agent.DesktopKeyStore, error)
 	sign     func(ctx context.Context, token string, principals []string) (*api.SignResponse, *ssh.Certificate, error)
 
-	// Client config discovery (explicit config > CA > default), resolved lazily
-	// so that commands that need no issuer work offline.
+	// The CA's client configuration (GET /v1/client-config), resolved lazily so
+	// that commands that need no issuer work offline.
 	discoverer *agent.Discoverer
 	discDone   bool
-	disc       *agent.ClientDiscovery
+	disc       *agent.ClientDiscovery // nil until resolved, or when it failed (see discErr)
 	discErr    error
-	hostPat    string // effective host pattern once resolved ("" = not yet)
-	warnedHTTP bool   // the insecure explicit issuer was already reported
+	// priorDisc is the cached answer as it was before this process asked the
+	// CA (nil: none for this ca_url). See apply.
+	priorDisc *agent.ClientDiscovery
+	// legacyIssuer is the issuer an older config.json named (nil: none), taken
+	// with priorDisc, before anything could rewrite config.json. See apply.
+	legacyIssuer *string
+	warnedEnv    bool // the retired variables were already reported
 }
 
 func main() {
@@ -153,16 +148,15 @@ type errUsage struct{ msg string }
 func (e errUsage) Error() string { return e.msg }
 
 func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
-	login := &agent.Login{Issuer: cfg.Issuer, ClientID: firstNonEmpty(cfg.ClientID, defaultClientID), Dir: dir, Store: agent.DefaultTokenStore(dir),
-		IssuerFromCA: cfg.Issuer == "", ClientIDFallback: cfg.ClientID == "",
-		Out: func(f string, a ...any) { fmt.Fprintf(out, f, a...) }}
+	caURL := strings.TrimRight(cfg.CAURL, "/")
 	a := &app{
-		dir: dir, cfg: cfg, login: login,
+		dir: dir, cfg: cfg,
+		login: &agent.Login{Dir: dir, Store: agent.DefaultTokenStore(dir),
+			Out: func(f string, a ...any) { fmt.Fprintf(out, f, a...) }},
 		ks:  agent.KeyStoreFor(dir, enrolledProtection(cfg)),
-		ca:  &agent.CAClient{BaseURL: strings.TrimRight(cfg.CAURL, "/")},
+		ca:  &agent.CAClient{BaseURL: caURL},
 		out: out, errw: errw, in: bufio.NewReader(os.Stdin), now: time.Now,
 		interactive: agent.IsInteractive,
-		hostPat:     cfg.HostPattern,
 		pick:        agent.PickInteractive,
 		execSSH:     execProgram,
 		findSSH:     agent.FindSSH,
@@ -171,14 +165,17 @@ func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
 	a.chooseKS = func(ctx context.Context) (agent.DesktopKeyStore, error) {
 		return agent.ChooseEnrollKeyStore(ctx, dir, func(msg string) { fmt.Fprintln(a.errw, msg) })
 	}
-	a.discoverer = &agent.Discoverer{Dir: dir, CAURL: strings.TrimRight(cfg.CAURL, "/"),
+	a.discoverer = &agent.Discoverer{Dir: dir, CAURL: caURL,
 		Now:  func() time.Time { return a.now() },
 		Warn: func(msg string) { fmt.Fprintln(a.errw, msg) }}
+	// Taken before anything asks the CA in this process (see apply).
+	a.priorDisc = a.discoverer.Cached()
+	a.legacyIssuer = cfg.legacyIssuer
 	a.token = func(ctx context.Context) (string, error) {
 		if err := a.ensureConfig(ctx, false); err != nil {
 			return "", err
 		}
-		return login.Token(ctx)
+		return a.login.Token(ctx)
 	}
 	a.sign = func(ctx context.Context, token string, principals []string) (*api.SignResponse, *ssh.Certificate, error) {
 		return a.ca.Sign(ctx, token, a.ks, a.cfg.DeviceID, principals)
@@ -195,70 +192,93 @@ func firstNonEmpty(v ...string) string {
 	return ""
 }
 
-// ensureConfig resolves issuer, client_id and host_pattern: a value the user
-// set explicitly wins over the CA's (GET /v1/client-config), which wins over the
-// default. The CA is asked only when something is not set explicitly, through
-// the 12h cache (force, used by `login`, skips the TTL). It fails only when the
-// issuer ends up unknown, because that is the one value without a default: a
-// CA that is down or too old is no problem for a user who set the issuer.
+// retiredEnv are the variables that set issuer, client_id and host_pattern
+// before the CA published them. They have no effect any more.
+var retiredEnv = []string{"SSHTRUST_ISSUER", "SSHTRUST_CLIENT_ID", "SSHTRUST_HOST_PATTERN"}
+
+// warnRetiredEnv reports (once per run, on stderr) retired variables that are
+// still set in the environment.
+func (a *app) warnRetiredEnv() {
+	if a.warnedEnv {
+		return
+	}
+	var set []string
+	for _, k := range retiredEnv {
+		if os.Getenv(k) != "" {
+			set = append(set, k)
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	a.warnedEnv = true
+	fmt.Fprintf(a.errw, "cảnh báo: biến %s đã bỏ, tự lấy từ CA (GET /v1/client-config); hãy xóa khỏi môi trường\n", strings.Join(set, ", "))
+}
+
+// ensureConfig resolves issuer, client_id and host_pattern from the CA's
+// client configuration, through the 12h cache (force, used by `login`, asks the
+// CA again). It fails when there is no answer and no cache that may stand in
+// for it: the issuer has no default, so nothing that needs a login can run.
 func (a *app) ensureConfig(ctx context.Context, force bool) error {
-	if a.cfg.Issuer != "" && !a.warnedHTTP && agent.IssuerIsInsecure(a.cfg.Issuer) {
-		// Explicit values are never blocked (dev stacks use http://keycloak:8080),
-		// but the user should know the password travels unencrypted.
-		a.warnedHTTP = true
-		fmt.Fprintf(a.errw, "cảnh báo: issuer %s dùng http không mã hóa (không phải localhost): mật khẩu và token có thể bị nghe lén; chỉ nên dùng cho môi trường dev\n", a.cfg.Issuer)
-	}
-	if a.cfg.Issuer != "" && a.cfg.ClientID != "" && a.cfg.HostPattern != "" {
-		return nil
-	}
+	a.warnRetiredEnv()
 	if !a.discDone || force {
 		a.disc, a.discErr = a.discoverer.Get(ctx, force)
 		a.discDone = true
 		a.apply()
 	}
-	if a.login.Issuer == "" {
-		return a.missingIssuerError()
+	if a.disc == nil {
+		return a.discoveryError()
 	}
 	return nil
 }
 
-// apply recomputes the effective values from cfg (explicit) and a.disc.
+// apply copies the CA's answer into the login, or clears it when there is none.
+//
+// A token stored by an older version has no recorded issuer/client_id. It may
+// be used only when the values in force were already known before this run:
+// the cached answer, as it was before this process asked the CA, has the same
+// issuer and client_id. If the CA changed since then, or nothing was cached,
+// such a token is refused and deleted, because nothing confirms who issued it.
+//
+// An older config.json may also name the issuer that issued the token (its
+// issuer key is ignored now, but still read). When it differs from the CA's
+// current issuer the token may come from that other issuer, even if the cache
+// (written by the older version) agrees with the CA: it is refused too.
 func (a *app) apply() {
-	var d agent.ClientDiscovery
-	if a.disc != nil {
-		d = *a.disc
+	a.login.Issuer, a.login.ClientID, a.login.AdoptLegacy, a.login.LegacyIssuer = "", "", false, nil
+	if a.disc == nil {
+		return
 	}
-	a.login.Issuer = firstNonEmpty(a.cfg.Issuer, d.Issuer)
-	a.login.ClientID = firstNonEmpty(a.cfg.ClientID, d.ClientID, defaultClientID)
-	// Tell Login where the values came from: a token without a recorded issuer
-	// is only sent to an issuer the user configured, and a defaulted client_id
-	// is not held against the client the token was issued to.
-	a.login.IssuerFromCA = a.cfg.Issuer == ""
-	a.login.ClientIDFallback = a.cfg.ClientID == "" && d.ClientID == ""
-	a.hostPat = firstNonEmpty(a.cfg.HostPattern, d.HostPattern, defaultHostPattern)
+	a.login.Issuer = a.disc.Issuer
+	a.login.ClientID = a.disc.ClientID
+	p := a.priorDisc
+	adopt := p != nil && p.Issuer == a.disc.Issuer && p.ClientID == a.disc.ClientID
+	if a.legacyIssuer != nil && *a.legacyIssuer != a.disc.Issuer {
+		adopt = false
+		a.login.LegacyIssuer = a.legacyIssuer
+	}
+	a.login.AdoptLegacy = adopt
 }
 
-func (a *app) missingIssuerError() error {
-	hint := fmt.Sprintf("đặt issuer trong %s hoặc SSHTRUST_ISSUER", filepath.Join(a.dir, "config.json"))
-	err := a.discErr
-	if err == nil {
-		err = errors.New("CA không công bố issuer")
+// discoveryError says why the CA's configuration is not available.
+func (a *app) discoveryError() error {
+	if errors.Is(a.discErr, agent.ErrDiscoveryUnsupported) {
+		return fmt.Errorf("CA %s không cung cấp /v1/client-config: cần CA mới (API ≥ 0.11.0)", a.cfg.CAURL)
 	}
-	return fmt.Errorf("không lấy được cấu hình từ CA %s: %v, %s", a.cfg.CAURL, err, hint)
+	return fmt.Errorf("không lấy được cấu hình từ CA %s: %v", a.cfg.CAURL, a.discErr)
 }
 
-// hostPattern is the effective host_pattern for known_hosts. It never touches
-// the network: explicit > what was resolved or cached > "*".
+// hostPattern is the host_pattern for known_hosts. It never touches the network:
+// the CA's answer when resolved, else the cached one, else "*".
 func (a *app) hostPattern() string {
-	if a.cfg.HostPattern != "" {
-		return a.cfg.HostPattern
-	}
+	d := a.disc
 	if !a.discDone {
-		if d := a.discoverer.Cached(); d != nil && d.HostPattern != "" {
-			return d.HostPattern
-		}
+		d = a.discoverer.Cached()
 	}
-	return firstNonEmpty(a.hostPat, defaultHostPattern)
+	if d != nil && d.HostPattern != "" {
+		return d.HostPattern
+	}
+	return defaultHostPattern
 }
 
 func run(ctx context.Context, args []string, out, errw io.Writer) int {
@@ -530,13 +550,9 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 }
 
 func (a *app) cmdStatus(ctx context.Context) error {
-	issuer := a.login.Issuer
-	if issuer == "" {
-		if d := a.discoverer.Cached(); d != nil {
-			issuer = d.Issuer
-		}
-	}
-	fmt.Fprintf(a.out, "CA: %s\nKeycloak: %s\nThiết bị: %s\n", a.cfg.CAURL, firstNonEmpty(issuer, "(chưa xác định)"), orNone(a.cfg.DeviceID))
+	// Its error, if any, is reported by a.token below.
+	_ = a.ensureConfig(ctx, false)
+	fmt.Fprintf(a.out, "CA: %s\nKeycloak: %s\nThiết bị: %s\n", a.cfg.CAURL, firstNonEmpty(a.login.Issuer, "(chưa xác định)"), orNone(a.cfg.DeviceID))
 	if a.cfg.DeviceID != "" {
 		fmt.Fprintf(a.out, "Loại khóa: %s\n", a.ks.Protection())
 	}
@@ -572,10 +588,13 @@ func (a *app) cmdStatus(ctx context.Context) error {
 }
 
 // statusJSON is the output of `status --json`, consumed by the macOS app.
-// Fields are stable: add, never rename.
+// Fields are stable: add, never rename. issuer, client_id and host_pattern are
+// the values in force, as resolved from the CA.
 type statusJSON struct {
 	CAURL         string               `json:"ca_url"`
 	Issuer        string               `json:"issuer"`
+	ClientID      string               `json:"client_id"`
+	HostPattern   string               `json:"host_pattern"`
 	DeviceID      string               `json:"device_id"`
 	KeyProtection string               `json:"key_protection"`
 	LoggedIn      bool                 `json:"logged_in"`
@@ -600,9 +619,10 @@ func writeJSON(w io.Writer, v any) error {
 // logged_in=false with exit 0, so the GUI can poll it. Other CA errors are
 // returned (exit 1) and the GUI keeps its previous state.
 func (a *app) cmdStatusJSON(ctx context.Context) error {
-	// Resolve the issuer for the output; failure is reported by a.token below.
+	// Resolve the CA's configuration for the output; failure is reported by a.token below.
 	_ = a.ensureConfig(ctx, false)
-	st := statusJSON{CAURL: a.cfg.CAURL, Issuer: a.login.Issuer, DeviceID: a.cfg.DeviceID, Devices: []api.DeviceResponse{}}
+	st := statusJSON{CAURL: a.cfg.CAURL, Issuer: a.login.Issuer, ClientID: a.login.ClientID, HostPattern: a.hostPattern(),
+		DeviceID: a.cfg.DeviceID, Devices: []api.DeviceResponse{}}
 	if a.cfg.DeviceID != "" {
 		st.KeyProtection = a.ks.Protection()
 	}
@@ -638,91 +658,55 @@ func stateDir() string {
 	return filepath.Join(h, ".sshtrust")
 }
 
-// readConfig loads config.json plus environment overrides without validating.
-// Only explicit values are returned (no defaults): see clientConfig. It also
-// records which values came from the environment (see saveConfig).
+// readConfig loads config.json and the SSHTRUST_CA_URL override. Unknown keys
+// (issuer, client_id, host_pattern from older versions) are ignored.
 func readConfig(dir string) *clientConfig {
 	cfg := &clientConfig{}
 	if b, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
 		_ = json.Unmarshal(b, cfg)
+		cfg.legacyIssuer = readLegacyIssuer(b)
 	}
-	cfg.file.issuer, cfg.file.clientID, cfg.file.hostPattern = cfg.Issuer, cfg.ClientID, cfg.HostPattern
 	if v := os.Getenv("SSHTRUST_CA_URL"); v != "" {
 		cfg.CAURL = v
-	}
-	if v := os.Getenv("SSHTRUST_ISSUER"); v != "" {
-		cfg.Issuer, cfg.env.issuer = v, true
-	}
-	if v := os.Getenv("SSHTRUST_CLIENT_ID"); v != "" {
-		cfg.ClientID, cfg.env.clientID = v, true
-	}
-	if v := os.Getenv("SSHTRUST_HOST_PATTERN"); v != "" {
-		cfg.HostPattern, cfg.env.hostPattern = v, true
 	}
 	return cfg
 }
 
-// validateExplicit checks the explicit issuer, client_id and host_pattern with
-// the same validators as the CA's answer, before they are used or written to
-// known_hosts. An issuer over plain http is not an error here (only a warning,
-// see ensureConfig): dev stacks may legitimately use it.
-func (c *clientConfig) validateExplicit() error {
-	src := func(fromEnv bool, env, key string) string {
-		if fromEnv {
-			return env
-		}
-		return key + " trong config.json"
+// readLegacyIssuer returns the value of the issuer key of config.json (raw
+// bytes b), nil when the key is absent or null. A value that is not a string is
+// kept as its JSON text, which never equals a valid issuer, so it is refused.
+func readLegacyIssuer(b []byte) *string {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) != nil {
+		return nil
 	}
-	if c.Issuer != "" {
-		if err := agent.ValidateIssuer(c.Issuer); err != nil {
-			return fmt.Errorf("cấu hình không hợp lệ (%s): %v", src(c.env.issuer, "SSHTRUST_ISSUER", "issuer"), err)
-		}
+	v, ok := raw["issuer"]
+	if !ok || string(v) == "null" {
+		return nil
 	}
-	if c.ClientID != "" {
-		if err := agent.ValidateClientID(c.ClientID); err != nil {
-			return fmt.Errorf("cấu hình không hợp lệ (%s): %v", src(c.env.clientID, "SSHTRUST_CLIENT_ID", "client_id"), err)
-		}
+	var s string
+	if err := json.Unmarshal(v, &s); err != nil {
+		s = string(v)
 	}
-	if c.HostPattern != "" {
-		if err := agent.ValidateHostPattern(c.HostPattern); err != nil {
-			return fmt.Errorf("cấu hình không hợp lệ (%s): %v", src(c.env.hostPattern, "SSHTRUST_HOST_PATTERN", "host_pattern"), err)
-		}
-	}
-	return nil
+	return &s
 }
 
 func loadConfig(dir string) (*clientConfig, error) {
 	cfg := readConfig(dir)
 	if cfg.CAURL == "" {
-		return nil, fmt.Errorf("Thiếu cấu hình: đặt ca_url trong %s (hoặc biến SSHTRUST_CA_URL); issuer và các thông số khác sẽ tự lấy từ CA", filepath.Join(dir, "config.json"))
-	}
-	if err := cfg.validateExplicit(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("Thiếu cấu hình: đặt ca_url trong %s (hoặc biến SSHTRUST_CA_URL); issuer, client_id và host_pattern tự lấy từ CA", filepath.Join(dir, "config.json"))
 	}
 	return cfg, nil
 }
 
-// saveConfig writes config.json. issuer, client_id and host_pattern that came
-// from SSHTRUST_ISSUER / SSHTRUST_CLIENT_ID / SSHTRUST_HOST_PATTERN are not
-// persisted (the value found in the file is kept), so a one-off environment
-// override cannot silently become permanent and win over the CA forever.
-//
-// (ca_url from SSHTRUST_CA_URL is still written, as before.)
+// saveConfig writes config.json with the keys this version owns. Keys left by
+// older versions are dropped here. SSHTRUST_CA_URL, if set, is written too, as
+// before.
 func saveConfig(dir string, cfg *clientConfig) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	out := *cfg
-	if cfg.env.issuer {
-		out.Issuer = cfg.file.issuer
-	}
-	if cfg.env.clientID {
-		out.ClientID = cfg.file.clientID
-	}
-	if cfg.env.hostPattern {
-		out.HostPattern = cfg.file.hostPattern
-	}
-	b, _ := json.MarshalIndent(&out, "", "  ")
+	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
 }
 

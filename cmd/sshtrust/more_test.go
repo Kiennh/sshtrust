@@ -193,7 +193,6 @@ func setupCompleteDir(t *testing.T, e *testEnv) (spawned *int) {
 	spawnRefresh = func(string) { n++ }
 	t.Cleanup(func() { spawnRefresh = old })
 	t.Setenv("SSHTRUST_CA_URL", e.a.cfg.CAURL)
-	t.Setenv("SSHTRUST_ISSUER", e.a.cfg.Issuer)
 	return &n
 }
 
@@ -245,7 +244,6 @@ func TestRunCompleteReadsCacheOnly(t *testing.T) {
 func TestRunCompleteNeverFailsLoudly(t *testing.T) {
 	dir := t.TempDir() // no config, no cache
 	t.Setenv("SSHTRUST_CA_URL", "")
-	t.Setenv("SSHTRUST_ISSUER", "")
 	old := spawnRefresh
 	spawnRefresh = func(string) { t.Fatal("no CA configured: nothing to refresh") }
 	defer func() { spawnRefresh = old }()
@@ -285,7 +283,6 @@ func TestRunDispatchAndHelp(t *testing.T) {
 	}
 	t.Setenv("SSHTRUST_HOME", t.TempDir())
 	t.Setenv("SSHTRUST_CA_URL", "")
-	t.Setenv("SSHTRUST_ISSUER", "")
 	errw.Reset()
 	if code := run(ctx, []string{"servers"}, &out, &errw); code != 2 || !strings.Contains(errw.String(), "Thiếu cấu hình") {
 		t.Fatalf("missing config: %d %s", code, errw.String())
@@ -297,7 +294,6 @@ func TestRunDispatchAndHelp(t *testing.T) {
 func TestAdminCommandRemoved(t *testing.T) {
 	t.Setenv("SSHTRUST_HOME", t.TempDir())
 	t.Setenv("SSHTRUST_CA_URL", "")
-	t.Setenv("SSHTRUST_ISSUER", "")
 	for _, args := range [][]string{{"admin"}, {"admin", "devices"}, {"admin", "grant", "add", "--server", "x"}, {"admin", "--help"}} {
 		var out, errw strings.Builder
 		if code := run(context.Background(), args, &out, &errw); code != 2 {
