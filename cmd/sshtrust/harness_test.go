@@ -52,6 +52,7 @@ type testEnv struct {
 	t        *testing.T
 	api      *httptest.Server
 	store    *registry.MemoryStore // what the admin portal would write to
+	pol      *policy.Config        // the CA policy (shared with the server: change it before a request)
 	a        *app
 	out      *bytes.Buffer
 	errw     *bytes.Buffer
@@ -96,7 +97,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Cleanup(ts.Close)
 
 	dir := t.TempDir() + "/state"
-	e := &testEnv{t: t, api: ts, store: store, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
+	e := &testEnv{t: t, api: ts, store: store, pol: pol, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
 	cfg := &clientConfig{CAURL: ts.URL, Issuer: "http://issuer.invalid", ClientID: "sshtrust-client", HostPattern: "*"}
 	a := newApp(dir, cfg, e.out, e.errw)
 	a.login.Store = agent.FileTokenStore{Dir: dir}

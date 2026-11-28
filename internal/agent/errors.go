@@ -106,7 +106,7 @@ func explainForbidden(he *HTTPError, detail string) string {
 	case strings.Contains(m, "another user"):
 		return "thiết bị thuộc người dùng khác" + detail
 	case strings.Contains(m, "no ssh principals"), strings.Contains(m, "no principals"):
-		return "không có quyền phù hợp để cấp chứng chỉ" + detail + "\n  nguyên nhân thường gặp: chưa được cấp quyền (grant) hoặc hết hạn; server prod không cấp cho thiết bị khóa phần mềm\n  bước tiếp: xem `sshtrust servers`, hoặc nhờ quản trị viên cấp quyền"
+		return "không có quyền phù hợp để cấp chứng chỉ" + detail + "\n  nguyên nhân thường gặp: chưa được cấp quyền (grant) hoặc hết hạn; server prod không cấp cho thiết bị khóa phần mềm hoặc khóa phần cứng chưa được quản trị viên xác nhận\n  bước tiếp: xem `sshtrust servers`, hoặc nhờ quản trị viên cấp quyền"
 	case strings.Contains(m, "proof"):
 		return "CA từ chối bằng chứng sở hữu khóa của thiết bị" + detail + "\n  gợi ý: kiểm tra đồng hồ máy (lệch tối đa ±2 phút)"
 	}

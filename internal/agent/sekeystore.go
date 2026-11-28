@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -56,10 +57,17 @@ func SetSEEligibleForTest(v bool) (restore func()) {
 	return func() { seEligibleOS = old }
 }
 
-// SecureEnclaveKeyStore keeps ECDSA P-256 keys inside the Secure Enclave via
-// the sshtrust-se helper. The keys cannot be exported, so UserKey returns a nil
-// raw key and ssh gets signatures from the in-process agent (see SEAgent).
-// The helper keeps its opaque key blobs as 0600 files in Dir (device_se, id_se).
+// SecureEnclaveKeyStore keeps an ECDSA P-256 key inside the Secure Enclave via
+// the sshtrust-se helper. The key cannot be exported, so UserKey returns a nil
+// raw key and ssh gets signatures from the in-process agent (see SEAgentServer).
+//
+// There is ONE key: the CA only grants hardware treatment to a certificate on
+// the device key itself (policy.HardwareBackedKey), so the key that gets
+// certified is the device key. The helper's `--role user` therefore returns the
+// same public key as `--role device`; the two roles differ only in which
+// messages the helper agrees to sign (proof-of-possession vs ssh userauth).
+// The opaque blob is a 0600 file in Dir (device_se). Older versions kept a
+// separate user key (id_se); it is no longer used and is removed by Forget.
 type SecureEnclaveKeyStore struct {
 	Dir string
 	// HelperPath is the sshtrust-se binary; empty = FindSEHelper at first use
@@ -77,8 +85,9 @@ var _ DesktopKeyStore = (*SecureEnclaveKeyStore)(nil)
 
 func (s *SecureEnclaveKeyStore) Protection() string { return ProtectionSecureEnclave }
 
-// UserKeyPath names the user key blob (never given to ssh; see IdentityFile).
-func (s *SecureEnclaveKeyStore) UserKeyPath() string { return filepath.Join(s.Dir, "id_se") }
+// UserKeyPath names the key blob; only used to place the certificate file
+// (<path>-cert.pub). ssh never reads it.
+func (s *SecureEnclaveKeyStore) UserKeyPath() string { return filepath.Join(s.Dir, "device_se") }
 
 func (s *SecureEnclaveKeyStore) helper() (seHelper, error) {
 	if s.h != nil {
@@ -144,10 +153,27 @@ func (s *SecureEnclaveKeyStore) DeviceKey() (ssh.Signer, error) {
 }
 
 // UserKey returns the Secure Enclave signer and a nil raw key.
+//
+// The public key must equal DeviceKey's: a helper that still has a separate user
+// key is out of step with this client and is refused rather than used silently
+// (the certificate would then not be on the device key and the CA would not
+// treat it as hardware-backed).
 func (s *SecureEnclaveKeyStore) UserKey() (ssh.Signer, any, error) {
+	dev, err := s.signer(&s.dev, "device")
+	if err != nil {
+		return nil, nil, err
+	}
 	sg, err := s.signer(&s.user, "user")
 	if err != nil {
 		return nil, nil, err
+	}
+	if !bytes.Equal(dev.PublicKey().Marshal(), sg.PublicKey().Marshal()) {
+		s.mu.Lock()
+		s.user = nil
+		s.mu.Unlock()
+		return nil, nil, fmt.Errorf("%s trả khóa người dùng khác khóa thiết bị: %s này lệch phiên bản với sshtrust "+
+			"(bản mới dùng chung một khóa Secure Enclave cho cả hai vai trò) — cập nhật %s cùng phiên bản với sshtrust",
+			seHelperName, seHelperName, seHelperName)
 	}
 	return sg, nil, nil
 }
@@ -167,7 +193,7 @@ func (s *SecureEnclaveKeyStore) Forget(ctx context.Context) error {
 	} else if err := h.delete(ctx, d); err != nil {
 		errs = append(errs, err)
 	}
-	for _, n := range []string{"device_se", "id_se", "id_se-cert.pub"} {
+	for _, n := range []string{"device_se", "device_se-cert.pub", "id_se", "id_se.pub", "id_se-cert.pub"} {
 		if err := os.Remove(filepath.Join(s.Dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}

@@ -68,6 +68,9 @@ Chứng chỉ hết hạn thì chạy "sshtrust cert -s <server>"; "sshtrust ssh
   macOS: khóa trong Secure Enclave nếu có binary "sshtrust-se" cạnh sshtrust và máy hỗ trợ
          (Touch ID hoặc mật khẩu đăng nhập); nếu không, dùng khóa phần mềm và báo rõ lý do.
   Linux, Windows: khóa phần mềm.
+Với Secure Enclave, khóa thiết bị cũng là khóa của chứng chỉ SSH (một khóa duy nhất). CA chỉ công
+nhận khóa phần cứng và cấp server prod sau khi quản trị viên xác nhận thủ công thiết bị trên admin
+portal (hoặc khi có attestation thật); trước đó thiết bị bị xử lý như khóa phần mềm.
 Đặt SSHTRUST_KEY_PROTECTION=software để luôn dùng khóa phần mềm. Muốn đổi loại khóa: chạy
 "sshtrust logout --forget-device", nhờ quản trị viên thu hồi thiết bị cũ, rồi đăng ký lại.`,
 			Flags: []agent.FlagSpec{{Name: "name", Desc: "tên thiết bị (mặc định: hostname)", Takes: true, Meta: "TÊN"}}},

@@ -3,6 +3,12 @@
 // under --dir and signs for real, so tests can run the whole chain (helper
 // client, in-process ssh-agent, ssh, sshd) without a Secure Enclave.
 //
+// It follows the current helper convention: ONE key (blob device_se) serves
+// both roles, `pubkey` prints the same key for device and user, and `sign`
+// checks the message domain per role: device = proof-of-possession messages
+// (sshtrust-enroll-v1 / sshtrust-sign-v1), user = ssh userauth requests for a
+// user certificate of that same key. Anything else exits 1.
+//
 // It is only imported from tests: a test binary calls Run from TestMain when
 // SSHTRUST_FAKE_SE=1 and is then pointed at via SSHTRUST_SE_HELPER.
 //
@@ -13,11 +19,13 @@
 //	SSHTRUST_FAKE_SE_FAIL=nosupport  every key command exits 3
 //	SSHTRUST_FAKE_SE_FAIL=other      every key command exits 1
 //	SSHTRUST_FAKE_SE_BAD=short|b64|sig|key  corrupt the answer of sign/pubkey
+//	SSHTRUST_FAKE_SE_LEGACY=1        behave like an old helper: role user has its own key (id_se)
 //	SSHTRUST_FAKE_SE_SLEEP=MS        sleep before answering `sign`
 //	SSHTRUST_FAKE_SE_LOG=FILE        append one line per invocation
 package sefake
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -73,7 +81,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch cmd {
 	case "delete":
-		for _, n := range []string{"device_se", "id_se"} {
+		for _, n := range []string{"device_se", "id_se"} { // id_se: left by old versions
 			_ = os.Remove(filepath.Join(dir, n))
 		}
 		return 0
@@ -86,7 +94,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "lệnh không hợp lệ")
 		return 1
 	}
-	key, err := loadOrCreate(dir, role)
+	keyRole := "device"
+	if role == "user" && os.Getenv("SSHTRUST_FAKE_SE_LEGACY") == "1" {
+		keyRole = "user"
+	}
+	key, err := loadOrCreate(dir, keyRole)
 	if err != nil {
 		fmt.Fprintln(stderr, "lỗi khóa:", err)
 		return 1
@@ -110,6 +122,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	msg, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
 	if err != nil {
 		fmt.Fprintln(stderr, "đọc stdin:", err)
+		return 1
+	}
+	if why := checkDomain(role, msg, &key.PublicKey); why != "" {
+		fmt.Fprintln(stderr, why)
 		return 1
 	}
 	h := sha256.Sum256(msg)
@@ -172,4 +188,78 @@ func loadOrCreate(dir, role string) (*ecdsa.PrivateKey, error) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// checkDomain returns "" when role may sign msg, else the refusal message.
+func checkDomain(role string, msg []byte, pub *ecdsa.PublicKey) string {
+	if role == "device" {
+		if bytes.HasPrefix(msg, []byte("sshtrust-enroll-v1\n")) || bytes.HasPrefix(msg, []byte("sshtrust-sign-v1\n")) {
+			return ""
+		}
+		return "Thông điệp không phải EnrollMessage/SignMessage của SSHTrust nên khóa thiết bị từ chối ký."
+	}
+	const refuse = "Thông điệp không phải yêu cầu xác thực SSH cho chứng chỉ ecdsa-sha2-nistp256 nên khóa người dùng từ chối ký."
+	blob, ok := userAuthCertBlob(msg)
+	if !ok {
+		return refuse
+	}
+	pk, err := ssh.ParsePublicKey(blob)
+	if err != nil {
+		return refuse
+	}
+	cert, ok := pk.(*ssh.Certificate)
+	if !ok || cert.CertType != ssh.UserCert || cert.Type() != ssh.CertAlgoECDSA256v01 {
+		return refuse
+	}
+	mine, _ := ssh.NewPublicKey(pub)
+	if !bytes.Equal(cert.Key.Marshal(), mine.Marshal()) {
+		return "Chứng chỉ trong yêu cầu không thuộc khóa người dùng của thiết bị này nên không ký."
+	}
+	return ""
+}
+
+func readString(b []byte) (s, rest []byte, ok bool) {
+	if len(b) < 4 {
+		return nil, nil, false
+	}
+	n := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+	if uint64(n) > uint64(len(b)-4) {
+		return nil, nil, false
+	}
+	return b[4 : 4+n], b[4+n:], true
+}
+
+// userAuthCertBlob extracts the public key blob from an ssh userauth request
+// (method publickey or publickey-hostbound-v00@openssh.com) whose algorithm is
+// the ecdsa certificate type.
+func userAuthCertBlob(m []byte) ([]byte, bool) {
+	_, rest, ok := readString(m) // session id
+	if !ok || len(rest) < 1 || rest[0] != 50 {
+		return nil, false
+	}
+	rest = rest[1:]
+	var method []byte
+	for i := 0; i < 3; i++ { // user, service, method
+		var s []byte
+		if s, rest, ok = readString(rest); !ok {
+			return nil, false
+		}
+		if i == 2 {
+			method = s
+		}
+	}
+	if string(method) != "publickey" && string(method) != "publickey-hostbound-v00@openssh.com" {
+		return nil, false
+	}
+	if len(rest) < 1 || rest[0] != 1 {
+		return nil, false
+	}
+	var alg, blob []byte
+	if alg, rest, ok = readString(rest[1:]); !ok || string(alg) != ssh.CertAlgoECDSA256v01 {
+		return nil, false
+	}
+	if blob, _, ok = readString(rest); !ok {
+		return nil, false
+	}
+	return blob, true
 }

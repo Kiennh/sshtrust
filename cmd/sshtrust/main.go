@@ -320,7 +320,8 @@ func (a *app) cmdEnroll(ctx context.Context, name string) error {
 	}
 	fmt.Fprintf(a.out, "Đã đăng ký thiết bị %s (%s), trạng thái: %s\n", d.Name, d.ID, d.Status)
 	if a.cfg.KeyProtection == agent.ProtectionSecureEnclave {
-		fmt.Fprintln(a.out, "Khóa thiết bị nằm trong Secure Enclave (không xuất được); mỗi lần xin chứng chỉ hoặc kết nối SSH sẽ hỏi Touch ID/mật khẩu.")
+		fmt.Fprintln(a.out, "Khóa thiết bị nằm trong Secure Enclave (không xuất được) và cũng là khóa của chứng chỉ SSH; mỗi lần xin chứng chỉ hoặc kết nối SSH sẽ hỏi Touch ID/mật khẩu.")
+		fmt.Fprintln(a.out, "CA chỉ công nhận khóa phần cứng (và cấp server prod) sau khi quản trị viên xác nhận thủ công thiết bị trên admin portal hoặc khi có attestation thật; trước đó thiết bị bị xử lý như khóa phần mềm.")
 	}
 	if d.Status == "pending" {
 		fmt.Fprintln(a.out, "Chờ quản trị viên duyệt trước khi xin chứng chỉ.")
@@ -407,7 +408,11 @@ func (a *app) cmdStatus(ctx context.Context) error {
 		return err
 	}
 	for _, d := range ds {
-		fmt.Fprintf(a.out, "  - %s  %-8s %-10s %-9s %s\n", d.ID, d.Platform, d.KeyProtection, d.Status, d.Name)
+		line := fmt.Sprintf("  - %s  %-8s %-10s %-9s %s", d.ID, d.Platform, d.KeyProtection, d.Status, d.Name)
+		if l := attestationLabel(d); l != "" {
+			line += "  [" + l + "]"
+		}
+		fmt.Fprintln(a.out, line)
 	}
 	if servers, err := a.fetchServers(ctx, tok, true); err == nil {
 		a.saveServers(servers)
@@ -477,6 +482,30 @@ func (a *app) forgetDevice(ctx context.Context) error {
 	a.ks = agent.KeyStoreFor(a.dir, "")
 	fmt.Fprintln(a.out, "Đã xóa khóa và thông tin thiết bị trên máy này. Thiết bị vẫn còn trên CA: nhờ quản trị viên thu hồi trên admin portal; chạy `sshtrust enroll` để đăng ký lại.")
 	return nil
+}
+
+// attestationLabel says whether the CA recognises a non-software key as
+// hardware-backed; empty for software keys, which have nothing to confirm.
+// DeviceResponse.Attested is the EFFECTIVE value at the time of the answer
+// (platform evidence, or an administrator's confirmation while the CA's
+// policy.admin_attestation is on), so an admin confirmation with attested=false
+// means the CA currently ignores it. A CA older than 0.5.0 sends no method:
+// attested alone is then read as "confirmed".
+func attestationLabel(d api.DeviceResponse) string {
+	if d.KeyProtection == "" || d.KeyProtection == agent.ProtectionSoftware {
+		return ""
+	}
+	switch {
+	case d.Attested && d.AttestationMethod == api.AttestationAdmin:
+		return "phần cứng: quản trị viên đã xác nhận"
+	case d.Attested && d.AttestationMethod == api.AttestationPlatform:
+		return "phần cứng: đã có attestation"
+	case d.Attested:
+		return "phần cứng: đã xác nhận"
+	case d.AttestationMethod == api.AttestationAdmin:
+		return "phần cứng: quản trị viên đã xác nhận nhưng CA đang tắt xác nhận thủ công, xử lý như khóa phần mềm"
+	}
+	return "phần cứng: chưa xác nhận, CA xử lý như khóa phần mềm"
 }
 
 func orNone(s string) string {

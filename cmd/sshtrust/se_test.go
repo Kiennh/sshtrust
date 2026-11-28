@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/agent/sefake"
+	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -82,6 +87,9 @@ func TestEnrollUsesSecureEnclaveWhenAvailable(t *testing.T) {
 	if !strings.Contains(e.out.String(), "Secure Enclave") {
 		t.Errorf("output should say where the key lives:\n%s", e.out)
 	}
+	if !strings.Contains(e.out.String(), "xác nhận") {
+		t.Errorf("output should say the CA treats it as hardware only after confirmation:\n%s", e.out)
+	}
 	// The CA recorded what the client really used.
 	devs, err := e.store.ListDevices(context.Background(), "u1")
 	if err != nil || len(devs) != 1 {
@@ -98,9 +106,84 @@ func TestEnrollUsesSecureEnclaveWhenAvailable(t *testing.T) {
 		t.Fatalf("enroll proof was not signed by the helper:\n%s", readLog(logf))
 	}
 	// No software key was created next to the hardware one.
-	for _, n := range []string{"device_ecdsa", "id_ecdsa"} {
+	for _, n := range []string{"device_ecdsa", "id_ecdsa", "id_se"} {
 		if _, err := os.Stat(filepath.Join(e.a.dir, n)); err == nil {
 			t.Errorf("%s must not exist for a Secure Enclave device", n)
+		}
+	}
+}
+
+// The certificate that ssh uses is on the device key itself (the only key the CA
+// treats as hardware-backed), not on a separate user key.
+func TestSecureEnclaveCertIsOnDeviceKey(t *testing.T) {
+	e, _ := newSEEnv(t)
+	e.seed()
+	e.enrollSE()
+	e.a.runSSHAgent = func(agent.SEAgentRun) (int, error) { return 0, nil }
+	if code := e.exec("ssh", "ubuntu@sshd-1"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	dev, err := e.a.ks.DeviceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.readServerCert("sshd-1", "ubuntu")
+	if string(c.Key.Marshal()) != string(dev.PublicKey().Marshal()) {
+		t.Fatal("certificate is not on the device key")
+	}
+}
+
+// Devices enrolled by an older version had a separate user key (id_se) and a
+// certificate on it. The next connection must notice that the certificate is
+// for another key, ask for a new one on the device key, and not reuse the old.
+func TestSecureEnclaveOldUserKeyCertIsReplaced(t *testing.T) {
+	e, _ := newSEEnv(t)
+	e.seed()
+	e.enrollSE()
+	e.a.runSSHAgent = func(agent.SEAgentRun) (int, error) { return 0, nil }
+	// Leave the cache an old version would have: a still-valid certificate for
+	// this principal on some other (old user) key.
+	oldKey := p256(t)
+	old := &ssh.Certificate{Key: oldKey.PublicKey(), CertType: ssh.UserCert, KeyId: "kien@old", ValidPrincipals: []string{"sshd-1:ubuntu"},
+		ValidAfter: uint64(time.Now().Add(-time.Minute).Unix()), ValidBefore: uint64(time.Now().Add(time.Hour).Unix())}
+	if err := old.SignCert(rand.Reader, p256(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.StoreServerCerts(e.a.dir, old); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.exec("ssh", "ubuntu@sshd-1"); code != 0 {
+		t.Fatalf("%d\n%s", code, e.errw)
+	}
+	if e.signs != 1 {
+		t.Fatalf("a new certificate must be requested (CA signs = %d)", e.signs)
+	}
+	dev, _ := e.a.ks.DeviceKey()
+	if c := e.readServerCert("sshd-1", "ubuntu"); string(c.Key.Marshal()) != string(dev.PublicKey().Marshal()) {
+		t.Fatal("the stale certificate is still in use")
+	}
+}
+
+// logout --forget-device also removes the blob of the old user key.
+func TestForgetDeviceRemovesLegacyUserBlob(t *testing.T) {
+	e, logf := newSEEnv(t)
+	e.enrollSE()
+	legacy := filepath.Join(e.a.dir, "id_se")
+	if err := os.WriteFile(legacy, []byte("blob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy+"-cert.pub", []byte("old cert"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.exec("logout", "--local", "--forget-device"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if !strings.Contains(readLog(logf), "delete --dir ") {
+		t.Fatal("helper delete not called")
+	}
+	for _, n := range []string{"device_se", "id_se", "id_se-cert.pub", "device_se-cert.pub"} {
+		if _, err := os.Stat(filepath.Join(e.a.dir, n)); err == nil {
+			t.Errorf("%s survived forget-device", n)
 		}
 	}
 }
@@ -213,7 +296,7 @@ func TestSecureEnclaveSSHUsesAgentNotExec(t *testing.T) {
 	if !strings.Contains(e.errw.String(), "Touch ID") {
 		t.Errorf("the user should be told to expect an authentication box:\n%s", e.errw)
 	}
-	if strings.Contains(line, "CertificateFile") || strings.Contains(line, "id_se") {
+	if strings.Contains(line, "CertificateFile") || strings.Contains(line, "device_se") {
 		t.Errorf("ssh must be given the certificate only: %s", line)
 	}
 }
@@ -326,7 +409,7 @@ func TestSecureEnclaveCertCommand(t *testing.T) {
 	if !strings.Contains(e.out.String(), "sshtrust ssh") {
 		t.Errorf("should point to `sshtrust ssh`:\n%s", e.out)
 	}
-	if _, err := os.Stat(filepath.Join(e.a.dir, "id_se-cert.pub")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.a.dir, "device_se-cert.pub")); err != nil {
 		t.Errorf("certificate next to the key: %v", err)
 	}
 	e.reset()
@@ -405,5 +488,79 @@ func TestSoftwareSSHStillExecs(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(e.execArgs, " "), "IdentityAgent") {
 		t.Errorf("software args changed: %v", e.execArgs)
+	}
+}
+
+// `status` tells a Secure Enclave device apart from a confirmed one: until an
+// administrator vouches for it the CA treats it as a software key.
+func TestStatusShowsHardwareConfirmation(t *testing.T) {
+	e, _ := newSEEnv(t)
+	e.seed()
+	e.enrollSE()
+	if code := e.exec("status"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if !strings.Contains(e.out.String(), "Loại khóa: secure_enclave") || !strings.Contains(e.out.String(), "chưa xác nhận, CA xử lý như khóa phần mềm") {
+		t.Fatalf("unconfirmed device:\n%s", e.out)
+	}
+	if _, err := e.store.AdminAttestDevice(context.Background(), e.a.cfg.DeviceID, "admin-sub", "đã kiểm tra máy tại văn phòng", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// An administrator's confirmation only counts while the CA has
+	// policy.admin_attestation on; attested in the answer is the effective value.
+	e.reset()
+	if code := e.exec("status"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if !strings.Contains(e.out.String(), "CA đang tắt xác nhận thủ công") || strings.Contains(e.out.String(), "chưa xác nhận,") {
+		t.Fatalf("confirmed by an admin but CA ignores it:\n%s", e.out)
+	}
+	e.pol.AdminAttestation = true
+	e.reset()
+	if code := e.exec("status"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if !strings.Contains(e.out.String(), "quản trị viên đã xác nhận]") || strings.Contains(e.out.String(), "chưa xác nhận") || strings.Contains(e.out.String(), "đang tắt") {
+		t.Fatalf("confirmed device:\n%s", e.out)
+	}
+}
+
+// Labels for every combination a CA can send (the CA is 0.5.0+ unless the
+// method is empty).
+func TestAttestationLabel(t *testing.T) {
+	for _, c := range []struct {
+		prot, method string
+		attested     bool
+		want         string // substring; "" = no label
+	}{
+		{"software", "", false, ""},
+		{"software", "admin", false, ""},
+		{"", "", false, ""},
+		{"secure_enclave", "none", false, "chưa xác nhận, CA xử lý như khóa phần mềm"},
+		{"secure_enclave", "", false, "chưa xác nhận, CA xử lý như khóa phần mềm"},
+		{"secure_enclave", "admin", true, "quản trị viên đã xác nhận"},
+		{"secure_enclave", "admin", false, "CA đang tắt xác nhận thủ công"},
+		{"tpm", "platform", true, "đã có attestation"},
+		{"secure_enclave", "", true, "phần cứng: đã xác nhận"}, // CA older than 0.5.0
+	} {
+		got := attestationLabel(api.DeviceResponse{KeyProtection: c.prot, AttestationMethod: c.method, Attested: c.attested})
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: label %q, want %q", c, got, c.want)
+		}
+	}
+	// "đang tắt" must not be confused with a confirmed state.
+	if l := attestationLabel(api.DeviceResponse{KeyProtection: "secure_enclave", AttestationMethod: "admin"}); strings.Contains(l, "quản trị viên đã xác nhận]") {
+		t.Errorf("ignored admin confirmation shown as effective: %q", l)
+	}
+}
+
+func TestStatusSoftwareDeviceHasNoConfirmationLabel(t *testing.T) {
+	e := newTestEnv(t)
+	e.enrollApproved()
+	if code := e.exec("status"); code != 0 {
+		t.Fatalf("%d %s", code, e.errw)
+	}
+	if strings.Contains(e.out.String(), "phần cứng:") {
+		t.Fatalf("software key needs no confirmation:\n%s", e.out)
 	}
 }

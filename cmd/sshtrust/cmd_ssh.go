@@ -251,7 +251,7 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string) 
 		return err
 	}
 	if !hasPrincipal(cert, principal) {
-		return fmt.Errorf("CA không cấp principal %s (chỉ cấp: %v) — quyền có thể vừa thay đổi hoặc server prod không cấp cho khóa phần mềm; chạy `sshtrust servers --refresh`", principal, cert.ValidPrincipals)
+		return fmt.Errorf("CA không cấp principal %s (chỉ cấp: %v) — quyền có thể vừa thay đổi, hoặc server prod chỉ cấp cho thiết bị được CA công nhận khóa phần cứng (khóa phần mềm, hay Secure Enclave chưa được quản trị viên xác nhận, không được cấp); chạy `sshtrust servers --refresh`", principal, cert.ValidPrincipals)
 	}
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
 		return fmt.Errorf("không lưu được chứng chỉ: %w", err)

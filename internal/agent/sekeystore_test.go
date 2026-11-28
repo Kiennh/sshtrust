@@ -15,6 +15,14 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 )
 
+// userAuthFor is a well-formed ssh userauth request presenting a certificate
+// for signer's key: the only thing the user role agrees to sign.
+func userAuthFor(t *testing.T, signer ssh.Signer) []byte {
+	t.Helper()
+	cert := seCert(t, signer, "s:a")
+	return userAuthData("publickey", cert.Type(), cert.Marshal(), false)
+}
+
 func newSEStore(t *testing.T) (*SecureEnclaveKeyStore, string) {
 	t.Helper()
 	logf := fakeSE(t)
@@ -42,8 +50,16 @@ func TestSecureEnclaveKeyStoreKeys(t *testing.T) {
 	if dev.PublicKey().Type() != ssh.KeyAlgoECDSA256 || user.PublicKey().Type() != ssh.KeyAlgoECDSA256 {
 		t.Fatalf("key types: %s %s", dev.PublicKey().Type(), user.PublicKey().Type())
 	}
-	if string(dev.PublicKey().Marshal()) == string(user.PublicKey().Marshal()) {
-		t.Fatal("device and user key must differ")
+	// One key for both roles: the CA only treats a certificate on the device
+	// key itself as hardware-backed.
+	if string(dev.PublicKey().Marshal()) != string(user.PublicKey().Marshal()) {
+		t.Fatal("user key must be the device key")
+	}
+	if ks.UserKeyPath() != filepath.Join(ks.Dir, "device_se") {
+		t.Fatalf("UserKeyPath = %q", ks.UserKeyPath())
+	}
+	if _, err := os.Stat(filepath.Join(ks.Dir, "id_se")); err == nil {
+		t.Fatal("no separate id_se key may be created")
 	}
 	// Same keys on every call and from a fresh store over the same directory
 	// (the helper persists them); the helper is not spawned again for a cached key.
@@ -106,14 +122,15 @@ func TestSecureEnclaveSignerAlgorithms(t *testing.T) {
 	if !ok {
 		t.Fatal("signer must implement ssh.AlgorithmSigner")
 	}
-	sig, err := as.SignWithAlgorithm(nil, []byte("x"), ssh.KeyAlgoECDSA256)
+	data := userAuthFor(t, sg)
+	sig, err := as.SignWithAlgorithm(nil, data, ssh.KeyAlgoECDSA256)
 	if err != nil || sig.Format != "ecdsa-sha2-nistp256" {
 		t.Fatalf("sig=%+v err=%v", sig, err)
 	}
-	if err := sg.PublicKey().Verify([]byte("x"), sig); err != nil {
+	if err := sg.PublicKey().Verify(data, sig); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := as.SignWithAlgorithm(nil, []byte("x"), ssh.KeyAlgoRSASHA256); err == nil {
+	if _, err := as.SignWithAlgorithm(nil, data, ssh.KeyAlgoRSASHA256); err == nil {
 		t.Fatal("non-ECDSA algorithm must be refused")
 	}
 }
@@ -146,7 +163,7 @@ func TestSecureEnclaveHelperErrors(t *testing.T) {
 				t.Setenv("SSHTRUST_FAKE_SE_FAIL", c.fail)
 				t.Setenv("SSHTRUST_FAKE_SE_BAD", c.bad)
 				var sig *ssh.Signature
-				sig, err = sg.Sign(nil, []byte("msg"))
+				sig, err = sg.Sign(nil, userAuthFor(t, sg))
 				if err != nil && sig != nil {
 					t.Fatal("a signature was returned together with an error")
 				}
@@ -170,15 +187,71 @@ func TestSecureEnclaveHelperErrors(t *testing.T) {
 // A helper that answers pubkey with another key than the one that signs must
 // never yield a signature that fails to verify later.
 func TestSecureEnclaveWrongPublicKey(t *testing.T) {
-	t.Setenv("SSHTRUST_FAKE_SE_BAD", "key")
 	ks, _ := newSEStore(t)
 	t.Setenv("SSHTRUST_FAKE_SE_BAD", "key")
-	sg, _, err := ks.UserKey()
+	dev, err := ks.DeviceKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sig, err := sg.Sign(nil, []byte("m")); err == nil || sig != nil {
+	if sig, err := dev.Sign(nil, api.EnrollMessage(time.Now().Unix(), dev.PublicKey())); err == nil || sig != nil {
 		t.Fatalf("sig=%v err=%v", sig, err)
+	}
+	// Here pubkey also answers a different key for each role, which UserKey
+	// refuses as a device/user mismatch.
+	if _, _, err := ks.UserKey(); err == nil {
+		t.Fatal("device/user key mismatch accepted")
+	}
+}
+
+// A helper that still has a separate user key (the old convention) is refused
+// with a clear message, not used silently; nothing is cached from the attempt.
+func TestSecureEnclaveUserKeyMustEqualDeviceKey(t *testing.T) {
+	ks, _ := newSEStore(t)
+	t.Setenv("SSHTRUST_FAKE_SE_LEGACY", "1")
+	_, _, err := ks.UserKey()
+	if err == nil || !strings.Contains(err.Error(), "lệch phiên bản") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, _, err := ks.UserKey(); err == nil { // still refused, not cached
+		t.Fatal("second call accepted the mismatching key")
+	}
+	t.Setenv("SSHTRUST_FAKE_SE_LEGACY", "")
+	ks2 := &SecureEnclaveKeyStore{Dir: filepath.Join(t.TempDir(), "state")}
+	if _, _, err := ks2.UserKey(); err != nil {
+		t.Fatalf("current convention refused: %v", err)
+	}
+}
+
+// Message domains per role, as the real helper enforces them: the device role
+// signs only PoP messages, the user role only userauth requests for a
+// certificate of the same key.
+func TestSecureEnclaveMessageDomains(t *testing.T) {
+	ks, _ := newSEStore(t)
+	dev, _ := ks.DeviceKey()
+	user, _, _ := ks.UserKey()
+	ts := time.Now().Unix()
+	pop := api.EnrollMessage(ts, dev.PublicKey())
+	ua := userAuthFor(t, user)
+
+	if _, err := dev.Sign(nil, pop); err != nil {
+		t.Errorf("device refused PoP: %v", err)
+	}
+	if _, err := dev.Sign(nil, api.SignMessage(ts, "dev-1", user.PublicKey())); err != nil {
+		t.Errorf("device refused SignMessage: %v", err)
+	}
+	if _, err := user.Sign(nil, ua); err != nil {
+		t.Errorf("user refused userauth: %v", err)
+	}
+	for name, f := range map[string]func() (*ssh.Signature, error){
+		"device/userauth":   func() (*ssh.Signature, error) { return dev.Sign(nil, ua) },
+		"device/arbitrary":  func() (*ssh.Signature, error) { return dev.Sign(nil, []byte("x")) },
+		"user/PoP":          func() (*ssh.Signature, error) { return user.Sign(nil, pop) },
+		"user/arbitrary":    func() (*ssh.Signature, error) { return user.Sign(nil, []byte("x")) },
+		"user/foreign cert": func() (*ssh.Signature, error) { return user.Sign(nil, userAuthFor(t, p256(t))) },
+	} {
+		if sig, err := f(); err == nil || sig != nil {
+			t.Errorf("%s: signed (err=%v)", name, err)
+		}
 	}
 }
 
@@ -193,7 +266,7 @@ func TestSecureEnclaveSignTimeout(t *testing.T) {
 	t.Cleanup(func() { seSignTimeout = old })
 	t.Setenv("SSHTRUST_FAKE_SE_SLEEP", "5000")
 	start := time.Now()
-	_, err = sg.Sign(nil, []byte("m"))
+	_, err = sg.Sign(nil, userAuthFor(t, sg))
 	if err == nil || !strings.Contains(err.Error(), "quá thời gian") {
 		t.Fatalf("err = %v", err)
 	}
