@@ -16,6 +16,41 @@ jobs:
       - run: make node-dist
       # TODO(L4): govulncheck chưa có: chưa có phiên bản x/vuln đã xác minh để ghim (xem deploy/README-prod.md, mục 5).
 
+  # Test Postgres của internal/registry (các *_test.go gọi stores() hoặc đặt SSHTRUST_TEST_PG_DSN). Trong `make test`
+  # cục bộ các test này tự skip khi thiếu DSN; job này đặt DSN để chúng chạy thật trên Postgres 17 (khớp
+  # deploy/docker-compose*.yml). Service là ephemeral, chỉ chứa DB test (test DROP SCHEMA public): mật khẩu cố định
+  # ở đây là chấp nhận được, KHÔNG phải secret; không đưa DSN này vào môi trường nào khác.
+  registry-pg:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # TODO(L4): ghim digest postgres:17 như các image khác (deploy/README-prod.md, mục 4).
+        image: postgres:17
+        env:
+          POSTGRES_USER: sshtrust_test
+          POSTGRES_PASSWORD: sshtrust_test
+          POSTGRES_DB: sshtrust_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sshtrust_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SSHTRUST_TEST_PG_DSN: postgres://sshtrust_test:sshtrust_test@localhost:5432/sshtrust_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      # Không được skip: nếu DSN không dùng được, test skip và job vẫn xanh. Chặn điều đó bằng cách kiểm log.
+      - name: go test ./internal/registry (Postgres thật)
+        run: |
+          go test -race -count=1 -v ./internal/registry/... | tee registry-test.log
+          if grep -q 'SSHTRUST_TEST_PG_DSN not set' registry-test.log; then
+            echo "Test Postgres bị skip: DSN không được đặt." >&2
+            exit 1
+          fi
+
   # Admin portal: không cần secret (VITE_* chỉ dùng khi chạy thật). Khớp Node của deploy/admin/Dockerfile.
   admin:
     runs-on: ubuntu-latest
