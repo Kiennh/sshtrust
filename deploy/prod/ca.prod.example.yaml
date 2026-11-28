@@ -1,0 +1,182 @@
+# sshtrust-ca — mẫu cấu hình production
+listen: ":8443"
+# TLS do Caddy đảm nhiệm (deploy/docker-compose.prod.yml: caddy -> ca:8443 qua HTTP nội bộ, healthcheck cũng gọi HTTP).
+# Chỉ bật khối tls dưới đây khi chạy CA ĐỘC LẬP, không qua Caddy, và đã mount cert/key vào container;
+# nếu bật mà file không tồn tại, CA báo "open .../tls.crt: no such file or directory".
+# tls:
+#   cert: /etc/sshtrust/tls/tls.crt
+#   key: /etc/sshtrust/tls/tls.key
+
+keycloak:
+  issuer: "https://sso.evgcorp.net/realms/<company-realm>"
+  audience: "sshtrust-ca"
+  # Tùy chọn: CA gọi Keycloak Admin API bằng CHÍNH access token của admin đang đăng nhập admin portal
+  # (không có service account, không có file secret nào trên CA). Bật = cả hai tính năng:
+  #   - tự tạo/xóa/xoay client Keycloak cho sshtrust-node (provision_node_client, phiên cài một lần):
+  #     tài khoản admin cần role realm-management/manage-clients;
+  #   - thư mục người dùng: tìm người dùng khi thêm quyền, và CA TỪ CHỐI grant cho username không có hoặc
+  #     bị vô hiệu hóa trên Keycloak (Keycloak lỗi ⇒ 502, không tạo grant): cần realm-management/view-users.
+  # Client admin (khác audience):
+  #   admin_portal_client: BẮT BUỘC ở mọi cấu hình (kể cả admin_api tắt; thiếu ⇒ CA từ chối khởi động). Client thường
+  #     của admin portal; token chỉ mang realm-management/view-users. Mọi /v1/admin/* chỉ nhận token có azp là client
+  #     này hoặc client nâng quyền; token client CLI (sshtrust-client) luôn bị 403. Client phải tồn tại trên Keycloak.
+  #   admin_elevated_client: bắt buộc khi admin_api: true, phải khác admin_portal_client. Client "nâng quyền", token ngắn
+  #     hạn mang manage-clients, chỉ lấy qua đăng nhập lại. Thao tác nguy hiểm đòi azp = client này VÀ auth_time gần đây
+  #     (thiếu ⇒ 401 reauth_required, elevated=true).
+  # Cả hai client phải đưa claim auth_time (client scope "basic") vào access token. Admin thiếu role ⇒ 403
+  # keycloak_forbidden. issuer phải dùng https. Khóa cũ keycloak.provisioner / keycloak.directory ⇒ CA từ chối khởi động.
+  admin_portal_client: "sshtrust-admin"
+  # admin_api: true
+  # admin_elevated_client: "sshtrust-admin-elevated"
+
+database:
+  dsn: "${SSHTRUST_DB_DSN}"
+
+signer:
+  type: vault
+  vault:
+    # Vault trong compose (service `vault`, deploy/vault/README.md): HTTP nội bộ, cổng chỉ ra loopback của host.
+    # Vault ngoài compose: dùng HTTPS với chứng chỉ CA công khai, vd "https://vault.evgcorp.net:8200".
+    addr: "http://vault:8200"
+    user_mount: ssh-user
+    user_role: sshtrust-user
+    host_mount: ssh-host
+    host_role: sshtrust-host
+  # token: env SSHTRUST_VAULT_TOKEN (periodic, policy sshtrust-ca; CA không tự gia hạn, xem deploy/vault/README.md)
+
+admin_group: "/sshtrust/admins"
+auto_approve: false
+# Thao tác admin nguy hiểm (tạo server kèm provision_node_client, đổi node_client hoặc env, xóa server, tạo phiên
+# cài một lần, xoay secret node, tạo grant, duyệt thiết bị) yêu cầu admin vừa đăng nhập (claim auth_time) trong
+# khoảng này; quá hạn ⇒ 401 reauth_required, portal bắt đăng nhập lại. Mặc định 5m, hợp lệ 1m..1h.
+admin_reauth_max_age: 5m
+
+# Origin chính xác của admin portal, không wildcard; rỗng = tắt CORS.
+# Ví dụ: ["https://sshtrust-admin.evgcorp.net"]
+cors_origins: []
+
+# Cài node bằng `curl -fsSL https://<ca>/install.sh | sudo bash`. Rỗng = tắt /install.sh, /i/* và /dl/* (404).
+# Có thêm keycloak.admin_api thì admin portal tạo được lệnh cài MỘT LẦN (<ca>/i/<token>, chứa sẵn client secret).
+# URL https công khai của CA (không '/' cuối, không ?, #, dấu nháy, khoảng trắng: được nhúng vào script).
+# Script chỉ dùng giá trị này, không dùng header Host/X-Forwarded-* của request.
+# Khi bật, keycloak.issuer cũng được nhúng vào script nên chỉ được chứa [A-Za-z0-9:/._+=-]
+# (thay <company-realm> ở trên bằng tên realm thật trước khi bỏ comment).
+# public_url: "https://ca.evgcorp.net"
+# Thư mục tuyệt đối chứa sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS (make node-dist).
+# node_dist_dir: /opt/sshtrust/dist
+# Giới hạn tần suất mỗi IP (IPv6: mỗi /64), đếm riêng ở từng bản CA; 0/bỏ trống = mặc định, số âm = tắt.
+# Khóa theo địa chỉ TCP (không tin X-Forwarded-For): sau proxy/tunnel không giữ IP thật thì mọi
+# client dùng chung một ngân sách — khi đó đặt giới hạn ở Cloudflare/LB.
+# rate_limits:
+#   install_per_minute: 120      # /install.sh, /i/<token> và /dl/SHA256SUMS
+#   node_binary_per_minute: 10   # /dl/sshtrust-node-linux-{amd64,arm64}
+# Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
+
+audit:
+  retention_days: 365    # 0 = giữ vĩnh viễn; khác 0 thì trong khoảng 90..36500 ngày
+
+policy:
+  # Grant (qua /v1/admin/grants) có subject_type user | group | role | device.
+  # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles,
+  # client của người dùng cần client scope "roles" và scope mapping role đó khi fullScopeAllowed=false).
+  # Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
+  group_prefix: "/ssh/"
+  default_ttl: 8h
+  sensitive: ["root", "prod-*"]
+  sensitive_ttl: 1h
+  required_acr: "2"
+  software_key_ttl: 1h
+  software_key_denied: ["prod-*", "root"]
+  # key_protection do client tự khai KHÔNG được tin: chỉ thiết bị đã qua xác minh
+  # attestation (attested=true) mới được coi là khóa phần cứng. Hiện CA CHƯA có
+  # attestation verifier thật (NoAttestation) nên MỌI thiết bị đều bị đối xử như
+  # khóa phần mềm: TTL tối đa software_key_ttl, không nhận software_key_denied và
+  # principal của server prod. "enforce" lúc này = từ chối mọi thiết bị.
+  require_attestation: record
+  # Xác nhận phần cứng thủ công bởi quản trị viên (docs/keys.md 3.1): khi true, admin dùng
+  # POST /v1/admin/devices/{id}/attest (kèm ghi chú đã kiểm bằng cách nào) để CA coi một thiết bị khai
+  # tpm/secure_enclave/... là khóa phần cứng, mở principal prod và software_key_denied cho chứng chỉ trên
+  # đúng khóa thiết bị đó. RỦI RO: CA KHÔNG có bằng chứng khóa nằm trong chip — tin quản trị viên thay cho
+  # attestation. Admin xác nhận nhầm (hoặc tài khoản admin bị chiếm) là thiết bị khóa phần mềm vào được prod.
+  # Admin không xác nhận được thiết bị của chính mình; mọi lần xác nhận/gỡ đều có audit (device.attest,
+  # device.unattest). Đặt lại false thì mọi xác nhận thủ công đã có bị bỏ qua ngay (công tắc ngắt).
+  # Giữ false cho tới khi chủ hệ thống chủ động chấp nhận rủi ro; không dùng cùng require_attestation: enforce.
+  admin_attestation: false
+
+  # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
+  # Host certificate KHÔNG thu hồi được (KRL chỉ dành cho User CA): cert đã cấp hợp lệ tới hết host_ttl
+  # dù server bị xóa, đổi hostname/node_client hay node bị chiếm. Cách duy nhất cắt sớm là đổi khóa Host CA
+  # (mọi client phải tin khóa mới). Vì vậy dùng TTL ngắn: 7 ngày (node tự gia hạn khi còn < 1/3 thời hạn).
+  host_ttl: 168h                  # 7 ngày; mặc định 720h (30 ngày), tối đa 2160h (90 ngày)
+  # Node xác thực bằng service account Keycloak (grant client_credentials).
+  #
+  # MÔ HÌNH KHUYẾN NGHỊ (0.7.0): host_allow + registry server. Cấu hình MỘT LẦN danh sách
+  # hostname được phép; mỗi server tạo trong admin portal có node_client riêng, và node của
+  # server đó xin được host certificate cho ĐÚNG MỘT tên: hostname của server (không thêm tên
+  # khác). Thêm/sửa/xóa server, đổi hostname hay node_client có hiệu lực ngay với việc CẤP MỚI,
+  # KHÔNG cần sửa file này hay khởi động lại CA.
+  # host_allow ở đây là SÀN CỐ ĐỊNH (nguồn "config", admin portal không gỡ được; đổi thì sửa file này rồi khởi
+  # động lại CA). Từ 0.8.0 admin thêm/gỡ mẫu BỔ SUNG ở mục host_allow của admin portal (/v1/admin/host-allow,
+  # tối đa 200 mẫu, cùng quy tắc kiểm tra như dưới đây, cần đăng nhập lại/token nâng quyền, có audit
+  # host_allow.add/host_allow.remove): có hiệu lực ngay trên mọi bản CA, KHÔNG cần khởi động lại. Danh sách hiệu
+  # lực = mẫu ở đây ∪ mẫu admin. Gỡ mẫu chỉ ngăn cấp mới (cert đã cấp vẫn hợp lệ tới hết host_ttl). Mẫu admin
+  # thêm mở rộng phạm vi hostname mà node được cấp cert: giữ sàn ở đây hẹp và rà audit host_allow.add.
+  # Cert ĐÃ cấp vẫn hợp lệ tới hết host_ttl (xem trên); lần ra bằng audit host_cert.issue
+  # (serial, server, node_client, hostnames, host_key).
+  #   - Một node bị chiếm (root đọc được client secret) chỉ xin được cert cho hostname của
+  #     server của chính nó, không cho server khác trong vùng.
+  #   - Admin tạo/sửa server là tác nhân TIN CẬY: hostname admin đặt cho server quyết định
+  #     node nào mạo danh được host nào. Vì vậy gắn node_client có sẵn và đổi hostname của
+  #     server có node là thao tác nguy hiểm (cần đăng nhập lại / token nâng quyền), CA từ
+  #     chối (400) hostname ngoài host_allow, từ chối (409) server trùng hostname với server
+  #     khác khi một trong hai có node_client, và từ chối cấp khi hostname trùng server có node
+  #     khác hoặc nằm trong mẫu hosts của client khác.
+  #   - subject ghim trong hosts cho một client cũng áp dụng khi client đó xin qua registry.
+  #   - Server có client do CA tự tạo (provision_node_client) được ghim sub của service
+  #     account: token phải có đúng sub đó. Client gắn tay không được ghim (audit host_cert
+  #     ghi subject_pinned=false) — nên dùng provision_node_client cho production. Server tạo
+  #     trước bản 0.7.0 (hoặc đổi node_client rồi đổi lại) được ghim khi xoay secret của client
+  #     (POST /v1/admin/servers/{id}/node-client/rotate-secret).
+  #   - Mẫu: tên chính xác (được phép một nhãn, vd "ads3") hoặc glob theo nhãn ('*' không
+  #     vượt dấu '.', cần ít nhất 2 nhãn cố định); CA ghi WARN với glob chỉ 2 nhãn cố định.
+  #     Thu hẹp tối đa: proof-of-possession KHÔNG chứng minh node sở hữu hostname, host_allow
+  #     là giới hạn cuối cùng nếu hostname của server bị đặt sai.
+  # Rỗng (và không có mẫu admin nào) = tắt mô hình này (chỉ còn hosts tĩnh bên dưới).
+  host_allow: ["*.prod.evg.internal"]
+  #
+  # hosts: mục tĩnh theo từng client (mô hình cũ, vẫn hoạt động song song; yêu cầu thỏa một
+  # trong hai nguồn là được, mỗi nguồn tự kiểm đủ điều kiện). Mỗi node một client Keycloak,
+  # mỗi mục chỉ liệt kê hostname CHÍNH XÁC của node đó.
+  #   Rủi ro nếu dùng glob chung (vd. một client cho "*.prod.evg.internal"):
+  #   proof-of-possession chỉ chứng minh node giữ khóa được ký, KHÔNG chứng minh
+  #   node sở hữu hostname. Một node bị chiếm (root đọc được client secret) sẽ
+  #   xin được host certificate 30 ngày cho BẤT KỲ host nào trong vùng rồi MITM
+  #   → glob dùng chung = một node bị chiếm thì cả vùng bị chiếm.
+  #   CA vẫn chấp nhận wildcard (dev cần) nhưng ghi log WARN lúc khởi động.
+  #
+  # client  = client ID của node (claim azp).
+  # subject = sub của user service account của client đó trong Keycloak
+  #           (Clients → <client> → Service account roles → link user → ID).
+  #           Khi đặt, token phải có đúng sub này; thiếu thì CA ghi log WARN.
+  # hostnames = hostname/IP chính xác; glob '*' không vượt qua dấu '.', cần ít
+  #           nhất 2 nhãn cố định.
+  # host_allow hiệu lực (file này ∪ mẫu admin) và hosts cùng rỗng = không node nào được cấp host certificate.
+  #
+  # Cấu hình client node trong Keycloak: Client authentication = On,
+  # Service accounts roles = On, TẮT Standard flow và Direct access grants
+  # (chỉ token client_credentials mang được azp của client này), audience
+  # mapper → sshtrust-ca, nên bật mapper "Client ID" (claim client_id).
+  # (provision_node_client tạo client đúng như vậy.)
+  #
+  # Node cài bằng install-node.sh (SSHTRUST_HOST_CERT=1 mặc định) xin host certificate ngay lúc cài: tên xin
+  # (SSHTRUST_HOST_NAMES, hoặc hostname máy `uname -n` nếu không đặt) phải BẰNG hostname của server trong admin
+  # portal (mô hình host_allow) hoặc khớp mục hosts bên dưới. Sai thì CA trả 403: installer vẫn cài xong nhưng
+  # KHÔNG bật HostCertificate (app iOS chưa kết nối được); sửa hostname của server (hoặc chạy lại installer với
+  # SSHTRUST_HOST_NAMES=<hostname của server>). Chi tiết: deploy/README-node.md, mục "Host certificate".
+  hosts:
+    - client: sshtrust-node-db1-prod
+      subject: "<sub-service-account-sshtrust-node-db1-prod>"
+      hostnames: ["db1.prod.evg.internal"]
+    - client: sshtrust-node-web1-prod
+      subject: "<sub-service-account-sshtrust-node-web1-prod>"
+      hostnames: ["web1.prod.evg.internal", "10.20.0.11"]

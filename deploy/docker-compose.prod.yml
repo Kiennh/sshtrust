@@ -5,7 +5,8 @@
 # Image: `make prod-build prod-push` (xem Makefile). Caddy là cổng vào duy nhất, CA và admin dùng CHUNG một origin
 # (https://<SSHTRUST_SITE>): ADMIN_CA_URL, public_url trong ca.yaml phải bằng origin đó; cors_origins để rỗng.
 # Sau Cloudflare Tunnel: SSHTRUST_SITE=:80, SSHTRUST_HTTP_BIND=127.0.0.1, tunnel trỏ tới http://caddy:80.
-# Khóa CA nằm ở Vault (signer.type: vault), KHÔNG mount khóa vào container.
+# Khóa CA nằm ở Vault (signer.type: vault, service `vault` trong file này hoặc Vault ngoài), KHÔNG mount khóa vào container.
+# Vault prod cần init/unseal thủ công lần đầu và sau mỗi lần restart: xem deploy/vault/README.md.
 name: sshtrust-prod
 
 services:
@@ -26,6 +27,29 @@ services:
       test: ["CMD-SHELL", "pg_isready -U sshtrust"]
       interval: 5s
       retries: 20
+    restart: unless-stopped
+
+  # Vault chuẩn (raft, không dev-mode): khóa CA nằm trong volume vault_data, mã hóa bằng unseal key.
+  # Sau MỖI lần container khởi động lại Vault ở trạng thái sealed: phải unseal thủ công (deploy/vault/README.md).
+  # CA không có depends_on vault: CA thoát lỗi khi Vault sealed/chưa init và `restart: unless-stopped` thử lại.
+  vault:
+    image: hashicorp/vault:1.18
+    # Entrypoint của image tự thêm -config=/vault/config (cả thư mục): KHÔNG truyền thêm -config=.../vault.hcl,
+    # nếu không file bị nạp hai lần và listener báo "address already in use".
+    command: ["server"]
+    # Không cần IPC_LOCK: disable_mlock = true trong vault.hcl (xem comment ở đó; host phải tắt hoặc mã hóa swap).
+    security_opt: ["no-new-privileges:true"]    # đã chạy thử: entrypoint vẫn hạ quyền xuống user vault
+    volumes:
+      - vault_data:/vault/file
+      - vault_logs:/vault/logs
+      - ./vault/vault.hcl:/vault/config/vault.hcl:ro
+    # Chỉ loopback của host (để admin chạy init/unseal/setup.sh); không bao giờ 0.0.0.0. CA đi qua mạng compose.
+    ports: ["127.0.0.1:8200:8200"]
+    healthcheck:
+      # Không đỏ khi sealed/chưa init (mã 200 cho cả hai); chỉ đỏ khi tiến trình không trả lời.
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200' >/dev/null || exit 1"]
+      interval: 10s
+      retries: 5
     restart: unless-stopped
 
   ca:
@@ -70,8 +94,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     ports:
-      - "${SSHTRUST_HTTP_BIND:-0.0.0.0}:80:80"
-      - "${SSHTRUST_HTTP_BIND:-0.0.0.0}:443:443"
+      - "${SSHTRUST_HTTP_BIND:-0.0.0.0}:8000:80"
+      - "${SSHTRUST_HTTP_BIND:-0.0.0.0}:44300:443"
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
@@ -79,5 +103,7 @@ services:
 
 volumes:
   pgdata:
+  vault_data:
+  vault_logs:
   caddy_data:
   caddy_config:

@@ -1,8 +1,11 @@
 # sshtrust-ca — mẫu cấu hình production
 listen: ":8443"
-tls:
-  cert: /etc/sshtrust/tls/tls.crt
-  key: /etc/sshtrust/tls/tls.key
+# TLS do Caddy đảm nhiệm (deploy/docker-compose.prod.yml: caddy -> ca:8443 qua HTTP nội bộ, healthcheck cũng gọi HTTP).
+# Chỉ bật khối tls dưới đây khi chạy CA ĐỘC LẬP, không qua Caddy, và đã mount cert/key vào container;
+# nếu bật mà file không tồn tại, CA báo "open .../tls.crt: no such file or directory".
+# tls:
+#   cert: /etc/sshtrust/tls/tls.crt
+#   key: /etc/sshtrust/tls/tls.key
 
 keycloak:
   issuer: "https://sso.evgcorp.net/realms/<company-realm>"
@@ -32,12 +35,14 @@ database:
 signer:
   type: vault
   vault:
-    addr: "https://vault.evgcorp.net:8200"
+    # Vault trong compose (service `vault`, deploy/vault/README.md): HTTP nội bộ, cổng chỉ ra loopback của host.
+    # Vault ngoài compose: dùng HTTPS với chứng chỉ CA công khai, vd "https://vault.evgcorp.net:8200".
+    addr: "http://vault:8200"
     user_mount: ssh-user
     user_role: sshtrust-user
     host_mount: ssh-host
     host_role: sshtrust-host
-  # token: env SSHTRUST_VAULT_TOKEN (Vault Agent / Kubernetes auth)
+  # token: env SSHTRUST_VAULT_TOKEN (periodic, policy sshtrust-ca; CA không tự gia hạn, xem deploy/vault/README.md)
 
 admin_group: "/sshtrust/admins"
 auto_approve: false
