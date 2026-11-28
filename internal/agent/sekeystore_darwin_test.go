@@ -18,7 +18,14 @@ import (
 // Touch ID / password box that a test cannot answer. It checks `available`,
 // key creation and stability through `pubkey` (one key for both roles; skipped
 // while the built helper still has the old two-key convention), and `delete`.
+//
+// Opt-in: it needs a Mac with Touch ID or a login password set up and may show
+// a system prompt, so it runs only with SSHTRUST_TEST_SE_HW=1 (plain `go test`
+// and `make test` skip it).
 func TestRealSecureEnclaveHelper(t *testing.T) {
+	if os.Getenv("SSHTRUST_TEST_SE_HW") != "1" {
+		t.Skip("SSHTRUST_TEST_SE_HW=1 not set: this test needs real Secure Enclave hardware and user presence")
+	}
 	helper, err := filepath.Abs("../../apple/macos/build/sshtrust-se")
 	if err != nil {
 		t.Fatal(err)
