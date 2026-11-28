@@ -370,6 +370,21 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 	}
 }
 
+// checkKeycloakEndpoint validates an endpoint taken from the Keycloak discovery
+// document before the client sends anything to it (the refresh token for
+// revocation, the id_token_hint for logout). Same transport rule as
+// IssuerIsInsecure: https, or http on a loopback host only.
+func checkKeycloakEndpoint(name, endpoint string) (*url.URL, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%s không hợp lệ: %q", name, clip(endpoint))
+	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return nil, fmt.Errorf("%s dùng http với host không phải localhost: không gửi token qua kết nối không mã hóa", name)
+	}
+	return u, nil
+}
+
 // endSessionURL builds the RP-initiated logout URL. id_token_hint lets
 // Keycloak skip its confirmation page; without it (tokens stored by older
 // versions) Keycloak asks the user to confirm.
@@ -377,9 +392,9 @@ func endSessionURL(endpoint, clientID, idToken string) (string, error) {
 	if endpoint == "" {
 		return "", errors.New("Keycloak không công bố end_session_endpoint")
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("end_session_endpoint không hợp lệ: %q", endpoint)
+	u, err := checkKeycloakEndpoint("end_session_endpoint", endpoint)
+	if err != nil {
+		return "", err
 	}
 	q := u.Query()
 	q.Set("client_id", clientID)
@@ -392,9 +407,9 @@ func endSessionURL(endpoint, clientID, idToken string) (string, error) {
 
 // revoke implements RFC 7009 for the public client (no secret).
 func (l *Login) revoke(ctx context.Context, endpoint, clientID, refreshToken string) error {
-	u, err := url.Parse(endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("revocation_endpoint không hợp lệ: %q", endpoint)
+	// Checked before any request: the refresh token is about to be sent there.
+	if _, err := checkKeycloakEndpoint("revocation_endpoint", endpoint); err != nil {
+		return err
 	}
 	form := url.Values{
 		"client_id":       {clientID},

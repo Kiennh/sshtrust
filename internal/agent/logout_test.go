@@ -234,3 +234,34 @@ func TestFileTokenStoreIDTokenRoundTrip(t *testing.T) {
 		t.Errorf("perm = %v", st.Mode().Perm())
 	}
 }
+
+// Keycloak endpoints from discovery: https, or http on loopback only (the
+// refresh token and id_token_hint must not travel unencrypted).
+func TestKeycloakEndpointTransport(t *testing.T) {
+	for _, ep := range []string{"https://sso.example/realms/x/logout", "http://localhost:8180/logout", "http://127.0.0.1:8180/logout", "http://[::1]:8180/logout"} {
+		if _, err := checkKeycloakEndpoint("end_session_endpoint", ep); err != nil {
+			t.Errorf("%q must be accepted: %v", ep, err)
+		}
+	}
+	for _, ep := range []string{"http://sso.example/logout", "http://10.0.0.1/revoke", "ftp://sso.example/x", "sso.example/logout", "https:///x", ""} {
+		if _, err := checkKeycloakEndpoint("revocation_endpoint", ep); err == nil {
+			t.Errorf("%q must be refused", ep)
+		}
+	}
+	if _, err := endSessionURL("http://sso.example/logout", "c", "id"); err == nil {
+		t.Error("end_session over plain http to a remote host must be refused")
+	}
+	if u, err := endSessionURL("https://sso.example/logout", "c", "id"); err != nil || !strings.HasPrefix(u, "https://sso.example/logout?") {
+		t.Errorf("https end session: %q %v", u, err)
+	}
+}
+
+// The refresh token is never sent to a non-loopback http endpoint: revoke
+// refuses before making any request (the address is unroutable on purpose).
+func TestRevokeRefusesInsecureEndpointWithoutRequest(t *testing.T) {
+	l := &Login{Dir: t.TempDir()}
+	err := l.revoke(logoutCtx(t), "http://10.255.255.1/revoke", "sshtrust-client", "refresh-1")
+	if err == nil || !strings.Contains(err.Error(), "không gửi token") {
+		t.Fatalf("revoke over insecure http: %v", err)
+	}
+}
