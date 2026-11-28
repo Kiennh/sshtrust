@@ -9,13 +9,21 @@
 	handle @ca {
 		reverse_proxy ca:8443
 	}
+	# Admin portal (SPA): CSP chặt (security review L3). connect-src/frame-src chỉ tới issuer Keycloak, lấy từ
+	# KEYCLOAK_ISSUER (bắt buộc trong docker-compose.prod.yml); '/' cuối = mọi đường dẫn dưới realm (CSP
+	# chỉ khớp tiền tố khi nguồn kết thúc bằng '/'). CA cùng origin nên 'self' đủ. Không áp CSP cho CA
+	# (JSON/API, install.sh) để không đổi hành vi của các endpoint đó.
 	handle {
+		header Content-Security-Policy "default-src 'self'; connect-src 'self' {$KEYCLOAK_ISSUER}/; frame-src {$KEYCLOAK_ISSUER}/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 		reverse_proxy admin:8080
 	}
 
+	# HSTS: trình duyệt chỉ áp dụng khi nhận qua https; sau Cloudflare Tunnel (:80) header bị bỏ qua, không hại.
+	# Không có includeSubDomains/preload (đổi sau này, không ép mọi subdomain).
 	header {
 		-Server
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
 	}
 }

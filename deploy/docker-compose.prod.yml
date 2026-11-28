@@ -89,6 +89,8 @@ services:
     depends_on: [ca, admin]
     environment:
       SSHTRUST_SITE: "${SSHTRUST_SITE:?Thiếu SSHTRUST_SITE (hostname công khai hoặc :80 sau tunnel/LB)}"
+      # Chỉ để Caddy lắp issuer vào CSP của admin portal (deploy/prod/Caddyfile); không phải secret.
+      KEYCLOAK_ISSUER: "${KEYCLOAK_ISSUER:?Thiếu KEYCLOAK_ISSUER (dạng https://<sso>/realms/<realm>, cùng giá trị với build admin)}"
     volumes:
       - ./prod/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
