@@ -19,8 +19,15 @@ import (
 //
 // Schedule: renew when about half of the token's full TTL (period, else
 // creation TTL) is left; after each renewal the next one is due after half of
-// the returned lease_duration. No "increment" is sent: periodic tokens ignore
-// it and Vault then grants the full period.
+// the returned lease_duration, never sooner than tokenRetryFloor. No
+// "increment" is sent: periodic tokens ignore it and Vault then grants the
+// full period.
+//
+// A lease shorter than the full TTL may mean the token hit its explicit max
+// TTL, or only that a mount/system max_ttl (or a transient Vault state)
+// shortened it. lookup-self decides: an explicit max stops renewal (WARN),
+// anything else keeps renewing (WARN once per streak of short leases). A
+// lease of 0 backs off like a failure instead of looping.
 //
 // The process never exits because of a renewal failure: failures are retried
 // with backoff (tokenRetryMin doubling to tokenRetryMax, but never more than
@@ -40,6 +47,10 @@ const (
 	// tokenCapTolerance: a renewal granting less than the full TTL by more
 	// than this means the token hit its maximum TTL.
 	tokenCapTolerance = time.Minute
+	// maxVaultSeconds bounds every duration Vault reports in seconds (ttl,
+	// period, lease_duration, ...) so that converting to time.Duration can
+	// neither overflow nor go negative (review V3).
+	maxVaultSeconds = 10 * 365 * 24 * 60 * 60
 )
 
 // vaultTokenInfo is the subset of auth/token/lookup-self "data" we use. The
@@ -123,6 +134,7 @@ func (v *VaultIssuer) RunTokenRenewal(ctx context.Context) {
 	log.Info("vault token renewal enabled", attrs...)
 	v.warnNearMax(maxExpires, now)
 
+	shortLeases := 0 // consecutive renewals granting a short lease
 	for {
 		if !v.wait(ctx, next.Sub(v.now())) {
 			return
@@ -157,19 +169,69 @@ func (v *VaultIssuer) RunTokenRenewal(ctx context.Context) {
 		}
 		now = v.now()
 		expires = now.Add(lease)
-		capped := lease <= 0 || lease < full-tokenCapTolerance ||
+		next = now.Add(max(lease/2, tokenRetryFloor))
+		suspect := lease <= 0 || lease < full-tokenCapTolerance ||
 			(!maxExpires.IsZero() && !expires.Before(maxExpires.Add(-tokenCapTolerance)))
-		if capped {
+		if !suspect {
+			shortLeases = 0
+			log.Info("vault token renewed", "lease", lease.String(),
+				"expires_at", expires.UTC().Format(time.RFC3339), "next_renewal_at", next.UTC().Format(time.RFC3339))
+			v.warnNearMax(maxExpires, now)
+			continue
+		}
+		// Short lease: only an explicit max TTL (confirmed by lookup-self)
+		// ends renewal; a mount/system max_ttl or a transient state must not
+		// stop it for good (review V4).
+		explicitMax, mx, lerr := v.explicitMaxTTL(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if lerr == nil {
+			maxExpires = mx
+		}
+		if explicitMax {
 			log.Warn("vault token reached its maximum TTL: renewal can no longer extend it; token renewal stops, "+
 				"rotate SSHTRUST_VAULT_TOKEN before it expires",
 				"expires_at", expires.UTC().Format(time.RFC3339), "lease", lease.String())
 			return
 		}
-		next = now.Add(lease / 2)
-		log.Info("vault token renewed", "lease", lease.String(),
-			"expires_at", expires.UTC().Format(time.RFC3339), "next_renewal_at", next.UTC().Format(time.RFC3339))
+		shortLeases++
+		if lease <= 0 {
+			// Never a busy loop: back off as after a failure.
+			next = now.Add(retryDelay(shortLeases))
+		}
+		attrs := []any{"lease", lease.String(), "full_ttl", full.String(),
+			"expires_at", expires.UTC().Format(time.RFC3339), "next_renewal_at", next.UTC().Format(time.RFC3339)}
+		if shortLeases == 1 {
+			if lerr != nil {
+				attrs = append(attrs, "lookup_err", lerr)
+			}
+			log.Warn("vault granted a shorter lease than the token's full TTL but the token has no explicit max TTL "+
+				"(mount/system max_ttl or a transient Vault state?); renewal continues, check the token and Vault's max_ttl",
+				attrs...)
+		} else {
+			log.Info("vault token renewed (short lease)", attrs...)
+		}
 		v.warnNearMax(maxExpires, now)
 	}
+}
+
+// explicitMaxTTL re-reads the token (lookup-self) to tell whether it has an
+// explicit max TTL, and returns its hard expiry when issue_time is known.
+// On error the caller assumes no explicit max (renewal continues).
+func (v *VaultIssuer) explicitMaxTTL(ctx context.Context) (bool, time.Time, error) {
+	info, err := v.lookupSelf(ctx)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	if info.ExplicitMaxTTL <= 0 {
+		return false, time.Time{}, nil
+	}
+	var mx time.Time
+	if it, err := time.Parse(time.RFC3339Nano, info.IssueTime); err == nil {
+		mx = it.Add(seconds(info.ExplicitMaxTTL))
+	}
+	return true, mx, nil
 }
 
 func (v *VaultIssuer) warnNearMax(maxExpires, now time.Time) {
@@ -244,7 +306,12 @@ func retryDelay(attempt int) time.Duration {
 	return min(d, tokenRetryMax)
 }
 
-func seconds(s int64) time.Duration { return time.Duration(s) * time.Second }
+// seconds converts a Vault duration in seconds, clamped to
+// [0, maxVaultSeconds]: a negative or huge value (e.g. lease_duration
+// 20211507185753197, which would wrap to 512ns) cannot overflow.
+func seconds(s int64) time.Duration {
+	return time.Duration(min(max(s, 0), maxVaultSeconds)) * time.Second
+}
 
 // wait sleeps d (returning at once when d <= 0) and reports whether ctx is
 // still live.
