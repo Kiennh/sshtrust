@@ -27,28 +27,42 @@ func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 func (p *PostgresStore) Close() { p.db.Close() }
 
 const deviceCols = `id, owner_sub, owner_username, name, platform, os_version, serial,
-	public_key, key_protection, attested, status, created_at, COALESCE(last_seen_at, created_at)`
+	public_key, key_protection, attested, attestation_method, attested_by, attested_at, attestation_note,
+	status, created_at, COALESCE(last_seen_at, created_at)`
 
 func scanDevice(row pgx.Row) (*Device, error) {
 	var d Device
+	var attestedAt *time.Time
 	err := row.Scan(&d.ID, &d.OwnerSub, &d.OwnerUsername, &d.Name, &d.Platform, &d.OSVersion, &d.Serial,
-		&d.PublicKey, &d.KeyProtection, &d.Attested, &d.Status, &d.CreatedAt, &d.LastSeenAt)
+		&d.PublicKey, &d.KeyProtection, &d.Attested, &d.AttestationMethod, &d.AttestedBy, &attestedAt, &d.AttestationNote,
+		&d.Status, &d.CreatedAt, &d.LastSeenAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
+	}
+	if attestedAt != nil {
+		d.AttestedAt = *attestedAt
 	}
 	return &d, err
 }
 
+// insertDevice is the INSERT of CreateDevice / CreateDeviceLimited (d went
+// through prepareNewDevice: never admin-attested).
+const insertDevice = `INSERT INTO devices
+	(id, owner_sub, owner_username, name, platform, os_version, serial, public_key, key_protection, attested,
+	 attestation_method, status)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
+
+func insertDeviceArgs(d *Device) []any {
+	return []any{d.ID, d.OwnerSub, d.OwnerUsername, d.Name, d.Platform, d.OSVersion, d.Serial,
+		d.PublicKey, d.KeyProtection, d.Attested, d.AttestationMethod, d.Status}
+}
+
 func (p *PostgresStore) CreateDevice(ctx context.Context, d *Device) error {
 	// Same rule as the CHECK constraints, reported as a typed error.
-	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
-		return ErrInvalidDevice
+	if err := prepareNewDevice(d); err != nil {
+		return err
 	}
-	_, err := p.db.Exec(ctx, `INSERT INTO devices
-		(id, owner_sub, owner_username, name, platform, os_version, serial, public_key, key_protection, attested, status)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		d.ID, d.OwnerSub, d.OwnerUsername, d.Name, d.Platform, d.OSVersion, d.Serial,
-		d.PublicKey, d.KeyProtection, d.Attested, d.Status)
+	_, err := p.db.Exec(ctx, insertDevice, insertDeviceArgs(d)...)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return ErrExists
@@ -61,8 +75,8 @@ func (p *PostgresStore) CreateDevice(ctx context.Context, d *Device) error {
 const deviceOwnerLockClass = 0x55a2
 
 func (p *PostgresStore) CreateDeviceLimited(ctx context.Context, d *Device, maxPending int) error {
-	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
-		return ErrInvalidDevice
+	if err := prepareNewDevice(d); err != nil {
+		return err
 	}
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		if d.Status == StatusPending && maxPending > 0 {
@@ -79,11 +93,7 @@ func (p *PostgresStore) CreateDeviceLimited(ctx context.Context, d *Device, maxP
 				return ErrTooManyPending
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO devices
-			(id, owner_sub, owner_username, name, platform, os_version, serial, public_key, key_protection, attested, status)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-			d.ID, d.OwnerSub, d.OwnerUsername, d.Name, d.Platform, d.OSVersion, d.Serial,
-			d.PublicKey, d.KeyProtection, d.Attested, d.Status)
+		_, err := tx.Exec(ctx, insertDevice, insertDeviceArgs(d)...)
 		return err
 	})
 	var pgErr *pgconn.PgError

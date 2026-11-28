@@ -72,10 +72,24 @@ type Device struct {
 	Serial        string
 	PublicKey     string // authorized_keys format
 	KeyProtection KeyProtection
-	Attested      bool
-	Status        DeviceStatus
-	CreatedAt     time.Time
-	LastSeenAt    time.Time
+	// Attested: platform attestation only (the CA's verifier accepted
+	// evidence at enrollment); always equal to AttestationMethod ==
+	// AttestPlatform. An admin attestation never sets it, so a CA build that
+	// knows nothing of admin attestation never treats one as hardware; the
+	// policy derives the effective state (policy.Config.EffectiveAttested).
+	Attested bool
+	// AttestationMethod: AttestPlatform (verifier at enrollment), AttestAdmin
+	// (manual attestation by an administrator, see AdminAttestDevice) or
+	// AttestNone. CreateDevice derives it from Attested when empty.
+	AttestationMethod AttestationMethod
+	// Admin attestation only (empty/zero otherwise): sub of the attesting
+	// administrator, when, and the administrator's note.
+	AttestedBy      string
+	AttestedAt      time.Time
+	AttestationNote string
+	Status          DeviceStatus
+	CreatedAt       time.Time
+	LastSeenAt      time.Time
 }
 
 // IssuedCert is the audit record of every certificate the CA signed.
@@ -168,6 +182,30 @@ type DeviceStore interface {
 	// concurrent revocation can therefore never be undone by an approval.
 	TransitionDeviceStatus(ctx context.Context, id string, from, to DeviceStatus) error
 	TouchDevice(ctx context.Context, id string, at time.Time) error
+
+	// AdminAttestDevice atomically marks device id as attested by
+	// administrator adminSub (AttestAdmin, docs/keys.md 3.1; Attested stays
+	// false), in one
+	// conditional write: the device must be active, declare a valid
+	// hardware key protection (not software), not be AttestPlatform, and not
+	// be owned by adminSub. An existing admin attestation is replaced.
+	// Refusals: ErrNotFound, ErrSelfAttest, ErrWrongStatus, ErrSoftwareKey,
+	// ErrPlatformAttested (checked in that order; the check that decides is
+	// the atomic write, the error only explains it). note must already be
+	// trimmed and pass ValidAttestationNote.
+	AdminAttestDevice(ctx context.Context, id, adminSub, note string, at time.Time) (*Device, error)
+	// AdminUnattestDevice atomically withdraws an admin attestation (only
+	// when AttestationMethod is AttestAdmin, else ErrNotAdminAttested;
+	// ErrNotFound) and, in the same transaction, revokes every live cert of
+	// the device (they may carry principals granted only to hardware keys).
+	// Returns the updated device and the number of certs newly revoked.
+	AdminUnattestDevice(ctx context.Context, id string, now time.Time) (*Device, int64, error)
+	// RevokeCertsOfAdminAttested revokes, in one idempotent write, every cert
+	// still valid at now issued to a device whose AttestationMethod is
+	// AttestAdmin (run at startup when policy.admin_attestation is off).
+	// Returns the number of distinct devices concerned and of certs newly
+	// revoked (0, 0 when nothing was live).
+	RevokeCertsOfAdminAttested(ctx context.Context, now time.Time) (devices, certs int64, err error)
 
 	RecordCert(ctx context.Context, c *IssuedCert) error
 	// RevokedSerials returns serials of revoked certs that have not yet expired (KRL input).

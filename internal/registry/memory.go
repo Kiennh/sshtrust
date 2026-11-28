@@ -27,22 +27,24 @@ func NewMemoryStore() *MemoryStore {
 
 func (m *MemoryStore) CreateDevice(_ context.Context, d *Device) error {
 	// Mirror the Postgres CHECK constraints so tests catch bad values.
-	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
-		return ErrInvalidDevice
+	cp := *d
+	if err := prepareNewDevice(&cp); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.devices[d.ID]; ok {
 		return ErrExists
 	}
-	cp := *d
 	m.devices[d.ID] = &cp
+	d.AttestationMethod = cp.AttestationMethod
 	return nil
 }
 
 func (m *MemoryStore) CreateDeviceLimited(_ context.Context, d *Device, maxPending int) error {
-	if !ValidKeyProtection(d.KeyProtection) || !ValidPlatform(d.Platform) {
-		return ErrInvalidDevice
+	cp := *d
+	if err := prepareNewDevice(&cp); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -60,8 +62,8 @@ func (m *MemoryStore) CreateDeviceLimited(_ context.Context, d *Device, maxPendi
 			return ErrTooManyPending
 		}
 	}
-	cp := *d
 	m.devices[d.ID] = &cp
+	d.AttestationMethod = cp.AttestationMethod
 	return nil
 }
 
