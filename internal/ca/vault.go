@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +41,9 @@ type VaultIssuer struct {
 	UserRole  string // e.g. "sshtrust-user"
 	HostMount string // e.g. "ssh-host"
 	HostRole  string // e.g. "sshtrust-host"
-	HTTP      *http.Client
+	// HTTP is the client for Vault; nil means a 10s-timeout client. Redirects
+	// are never followed whatever its CheckRedirect (see client).
+	HTTP *http.Client
 	// Log receives token renewal and token rejection messages; nil means
 	// slog.Default().
 	Log *slog.Logger
@@ -92,11 +95,14 @@ func (v *VaultIssuer) publicKey(ctx context.Context, mount string) (ssh.PublicKe
 	if err != nil {
 		return nil, err
 	}
-	resp, err := v.HTTP.Do(req)
+	resp, err := v.client().Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if err := redirectErr(req, resp); err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, 64<<10)); err != nil {
 		return nil, err
@@ -212,16 +218,48 @@ func (v *VaultIssuer) do(ctx context.Context, method, path string, body []byte) 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := v.HTTP.Do(req)
+	resp, err := v.client().Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	if err := redirectErr(req, resp); err != nil {
+		return 0, nil, err
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return 0, nil, err
 	}
 	return resp.StatusCode, raw, nil
+}
+
+// client returns a copy of v.HTTP that never follows redirects: Go forwards
+// custom headers such as X-Vault-Token to the redirect target (any host, even
+// https -> http) and resends POST bodies on 307/308 (review V2). A shallow
+// copy shares the Transport (connection pool) and needs no locking.
+func (v *VaultIssuer) client() *http.Client {
+	var c http.Client
+	if v.HTTP != nil {
+		c = *v.HTTP
+	} else {
+		c.Timeout = 10 * time.Second
+	}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
+
+// redirectErr turns a 3xx answer into an error naming only the target's
+// scheme, host and path (no userinfo, query or fragment).
+func redirectErr(req *http.Request, resp *http.Response) error {
+	if resp.StatusCode < 300 || resp.StatusCode > 399 {
+		return nil
+	}
+	target := "(không có Location)"
+	if loc, err := req.URL.Parse(resp.Header.Get("Location")); err == nil && resp.Header.Get("Location") != "" {
+		target = (&url.URL{Scheme: loc.Scheme, Host: loc.Host, Path: loc.Path}).String()
+	}
+	return fmt.Errorf("vault trả redirect (HTTP %d) tới %s cho %s; CA không theo redirect, "+
+		"kiểm tra địa chỉ Vault (signer.vault.addr trong ca.yaml, api_addr của Vault)", resp.StatusCode, target, req.URL.Path)
 }
 
 func (v *VaultIssuer) logger() *slog.Logger {
