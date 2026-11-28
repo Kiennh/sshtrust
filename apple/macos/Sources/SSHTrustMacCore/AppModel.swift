@@ -33,6 +33,8 @@ public final class AppModel: ObservableObject {
     private let settingsIO: SettingsIO
     private let now: @Sendable () -> Date
     private let agent: AgentService?
+    /// KRL của Host CA cho kết nối trực tiếp; mặc định `.unavailable` nên Connector từ chối (xem `HostRevocation`).
+    private let revocation: HostRevocation
     /// Nguồn `host_pattern` của CA (mặc định: `GET /v1/client-config`). Test thay bằng hằng số.
     private let hostPatternSource: @Sendable (AppSettings) async throws -> String
     private var backend: Backend?
@@ -43,8 +45,10 @@ public final class AppModel: ObservableObject {
     public init(makeBackend: @escaping (AppSettings) throws -> Backend, dir: StateDir, launcher: TerminalLauncher,
                 agent: AgentService? = nil, defaults: UserDefaults = .standard, settingsIO: SettingsIO? = nil,
                 hostPattern: (@Sendable (AppSettings) async throws -> String)? = nil,
+                revocation: HostRevocation = .unavailable,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.makeBackend = makeBackend; self.dir = dir; self.launcher = launcher; self.agent = agent
+        self.revocation = revocation
         self.hostPatternSource = hostPattern ?? { s in try await CADiscovery.hostPattern(caBaseURL: try s.caBaseURL()) }
         let io = settingsIO ?? .defaults(defaults)
         self.settingsIO = io; self.now = now
@@ -224,7 +228,7 @@ public final class AppModel: ObservableObject {
             return
         }
         do {
-            let c = Connector(backend: b, dir: dir, hostPattern: try await hostPatternSource(settings), agent: agent, now: now)
+            let c = Connector(backend: b, dir: dir, hostPattern: try await hostPatternSource(settings), agent: agent, revocation: revocation, now: now)
             let plan = try await c.connect(server: server, account: account, deviceID: settings.deviceID, launcher: launcher)
             banner = nil
             if plan.issuedNewCert { recomputeTray() }
@@ -248,7 +252,7 @@ public final class AppModel: ObservableObject {
             return argv.map(SSHCommand.shellQuote).joined(separator: " ")
         }
         do {
-            let c = Connector(backend: b, dir: dir, hostPattern: try await hostPatternSource(settings), agent: agent, now: now)
+            let c = Connector(backend: b, dir: dir, hostPattern: try await hostPatternSource(settings), agent: agent, revocation: revocation, now: now)
             let plan = try await c.prepare(server: server, account: account, deviceID: settings.deviceID)
             banner = nil
             if plan.issuedNewCert { recomputeTray() }

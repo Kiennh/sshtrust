@@ -129,3 +129,27 @@ final class CADiscoveryTests: XCTestCase {
         do { _ = try await fetch(); XCTFail() } catch is ConnectError {} catch { XCTFail("\(error)") }
     }
 }
+
+/// Bản port của `HostCertified` (internal/agent/sshexec.go): cùng ngữ nghĩa glob, `!` và không phân biệt hoa/thường.
+final class HostCertifiesTests: XCTestCase {
+    func testMatchesCertifiedHostsOnly() {
+        let cases: [(host: String, pattern: String, want: Bool)] = [
+            ("web1.corp.example", "*.corp.example", true),
+            ("WEB1.Corp.Example", "*.corp.example", true),
+            ("corp.example", "*.corp.example", false),        // '*' không thay thế dấu chấm đứng trước
+            ("10.0.0.5", "*.corp.example", false),
+            ("web1", "web?", true),
+            ("web10", "web?", false),
+            ("abxbc", "a*b*c", true),
+            ("a.corp.example", "a.corp.example,!b.corp.example", true),
+            ("b.corp.example", "*.corp.example,!b.corp.example", false),
+            ("x.corp.example", "*.corp.example,", true),       // mục rỗng bị bỏ qua
+            ("web1", "!web1", false),                          // chỉ có mục phủ định: không có host nào được cấp
+            ("web1", "", false),
+            ("", "*", false),
+        ]
+        for c in cases {
+            XCTAssertEqual(HostPatternRules.certifies(host: c.host, pattern: c.pattern), c.want, "\(c.host) ~ \(c.pattern)")
+        }
+    }
+}

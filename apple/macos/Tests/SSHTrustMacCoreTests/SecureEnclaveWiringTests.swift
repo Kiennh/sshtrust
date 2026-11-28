@@ -119,7 +119,9 @@ final class SecureEnclaveConnectorTests: XCTestCase {
     override func setUp() { dir = tempDir(); be = FakeBackend(); be.keyProtection = .secureEnclave; agent = FakeAgent() }
     override func tearDown() { dir.wipe(); try? FileManager.default.removeItem(at: dir.url) }
 
-    func connector() -> Connector { Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, agent: agent, now: { fixtureNow }) }
+    func connector() -> Connector {
+        Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, agent: agent, revocation: fixtureRevocation, now: { fixtureNow })
+    }
     let server2 = srv(accounts: [acct("root"), acct("deploy")])
 
     func testSecureEnclavePathUsesAgentAndWritesNoPrivateKey() async throws {
@@ -184,7 +186,7 @@ final class SecureEnclaveConnectorTests: XCTestCase {
     }
 
     func testMissingOrFailingAgentGivesVietnameseError() async {
-        let noAgent = Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, agent: nil, now: { fixtureNow })
+        let noAgent = Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, agent: nil, revocation: fixtureRevocation, now: { fixtureNow })
         do { _ = try await noAgent.prepare(server: server2, account: "deploy", deviceID: "d"); XCTFail() }
         catch let e as ConnectError { XCTAssertTrue(e.message.contains("agent")) } catch { XCTFail("\(error)") }
         agent.registerError = AgentError(message: "khóa khác")
@@ -211,7 +213,7 @@ final class SecureEnclaveAppModelTests: XCTestCase {
     func model(_ makes: (() -> Void)? = nil) -> AppModel {
         let b = be!
         return AppModel(makeBackend: { _ in makes?(); return b }, dir: dir, launcher: launcher, agent: agent, defaults: defaults,
-                        hostPattern: { _ in fixtureHostPattern }, now: { fixtureNow })
+                        hostPattern: { _ in fixtureHostPattern }, revocation: fixtureRevocation, now: { fixtureNow })
     }
 
     func testEnrollRecordsKeyProtectionAndAgentStartsOnlyForSE() async {

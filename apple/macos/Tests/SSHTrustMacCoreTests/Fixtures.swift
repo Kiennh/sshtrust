@@ -12,6 +12,10 @@ let fixtureNow = Date(timeIntervalSince1970: 1767225600 + 600)
 let fixtureHostCA = SSHPublicKey(P256.Signing.PrivateKey().publicKey).authorizedKey
 /// Mẫu host CA của test: đủ cụ thể (không phải `*`).
 let fixtureHostPattern = "*.corp.example"
+/// KRL giả cho test: ssh không chạy trong test, Connector chỉ truyền đường dẫn vào `RevokedHostKeys`.
+let fixtureRevocation: HostRevocation = .krl(path: "/fixture/sshtrust/host_krl")
+/// Hostname thuộc phạm vi `fixtureHostPattern` (host certificate do CA cấp).
+let fixtureCertifiedHost = "web1.corp.example"
 
 func srv(_ name: String = "web1", host: String = "10.0.0.5", port: Int = 22, env: String = "dev",
          accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {

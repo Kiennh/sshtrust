@@ -11,7 +11,36 @@ final class ConnectorTests: XCTestCase {
 
     func connector(_ at: Date? = nil) -> Connector {
         let t = at ?? fixtureNow
-        return Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, now: { t })
+        return Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, revocation: fixtureRevocation, now: { t })
+    }
+
+    /// Không có KRL của Host CA (production hiện tại): từ chối trước mọi lời gọi CA, không xin chứng chỉ, không ghi file.
+    func testRefusesWithoutHostKRLBeforeAnyNetwork() async throws {
+        let c = Connector(backend: be, dir: dir, hostPattern: fixtureHostPattern, now: { fixtureNow })
+        do { _ = try await c.prepare(server: srv(), account: "deploy", deviceID: "d"); XCTFail("phải từ chối") }
+        catch let e as ConnectError { XCTAssertEqual(e.message, Connector.noRevocationMessage) } catch { XCTFail("\(error)") }
+        XCTAssertTrue(be.signCalls.isEmpty)
+        XCTAssertFalse(dir.hasKnownHosts)
+        XCTAssertNil(dir.readCert(server: "web1", account: "deploy"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.keyPath))
+
+        let l = FakeLauncher()
+        do { _ = try await c.connect(server: srv(), account: "deploy", deviceID: "d", launcher: l); XCTFail() }
+        catch is ConnectError {}
+        XCTAssertTrue(l.opened.isEmpty)
+    }
+
+    func testPassesKRLPathAsRevokedHostKeys() async throws {
+        let p = try await connector().prepare(server: srv(), account: "deploy", deviceID: "d")
+        XCTAssertTrue(p.args.contains("RevokedHostKeys=/fixture/sshtrust/host_krl"), p.args.joined(separator: " "))
+    }
+
+    /// Host khớp mẫu CA được ép StrictHostKeyChecking=yes; host ngoài mẫu thì không.
+    func testStrictCheckingOnlyForCertifiedHost() async throws {
+        let certified = try await connector().prepare(server: srv(host: fixtureCertifiedHost), account: "deploy", deviceID: "d")
+        XCTAssertTrue(certified.args.contains("StrictHostKeyChecking=yes"))
+        let other = try await connector().prepare(server: srv(host: "10.0.0.5"), account: "deploy", deviceID: "d")
+        XCTAssertFalse(other.args.contains(where: { $0.hasPrefix("StrictHostKeyChecking") }))
     }
 
     let twoAccounts = srv(accounts: [acct("root"), acct("deploy")])

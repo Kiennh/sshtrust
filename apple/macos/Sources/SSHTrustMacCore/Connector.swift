@@ -38,6 +38,15 @@ public struct ConnectPlan: Equatable, Sendable {
     public let certExpiry: Date?
 }
 
+/// Nguồn KRL của Host CA (thu hồi host certificate, docs/keys.md mục 9). App macOS chưa có bộ tải KRL như
+/// `HostKRLStore` của Go, nên mặc định là `.unavailable`: Connector từ chối kết nối trước mọi lời gọi mạng.
+public enum HostRevocation: Equatable, Sendable {
+    /// Không có KRL: ssh sẽ không kiểm host certificate đã thu hồi, nên không kết nối.
+    case unavailable
+    /// File KRL đã được nơi gọi kiểm tra (định dạng OpenSSH, krl_version không lùi); truyền cho ssh bằng `RevokedHostKeys`.
+    case krl(path: String)
+}
+
 /// Luồng "bấm server:account -> có chứng chỉ -> mở Terminal chạy ssh", bám `connect`/`ensureCert` của CLI Go:
 /// dùng lại chứng chỉ còn >= 3 phút cho đúng khóa + principal, nếu không thì xin CA đúng principal
 /// `<server>:<account>`.
@@ -53,12 +62,18 @@ public struct Connector: Sendable {
     public let now: @Sendable () -> Date
     /// Agent của app; chỉ cần với khóa Secure Enclave.
     public let agent: AgentService?
+    /// KRL của Host CA. `.unavailable` (mặc định) làm `prepare` từ chối kết nối.
+    public let revocation: HostRevocation
+
+    /// Thông điệp khi không có KRL của Host CA (tiếng Việt).
+    public static let noRevocationMessage = "Kết nối trực tiếp tạm thời chưa hỗ trợ: chưa có KRL của Host CA để ssh kiểm host certificate đã thu hồi, nên app từ chối kết nối (không xin chứng chỉ, không ghi known_hosts). Dùng `sshtrust ssh` trong CLI để kết nối."
 
     /// `hostPattern`: mẫu host CA công bố (`host_pattern` của `/v1/client-config`). Không có mặc định `*`:
     /// mẫu rỗng hoặc quá rộng thì `prepare` từ chối trước khi gọi CA.
     public init(backend: Backend, dir: StateDir, hostPattern: String, agent: AgentService? = nil,
-                now: @escaping @Sendable () -> Date = { Date() }) {
-        self.backend = backend; self.dir = dir; self.hostPattern = hostPattern; self.agent = agent; self.now = now
+                revocation: HostRevocation = .unavailable, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.backend = backend; self.dir = dir; self.hostPattern = hostPattern; self.agent = agent
+        self.revocation = revocation; self.now = now
     }
 
     /// Chọn account: yêu cầu tường minh, hoặc account duy nhất. Nhiều account mà chưa chọn thì UI phải hỏi.
@@ -81,6 +96,12 @@ public struct Connector: Sendable {
         // Trước mọi lời gọi mạng: không có mẫu host đủ cụ thể thì không xác minh được host key, không kết nối.
         guard HostPatternRules.isAcceptable(hostPattern) else {
             throw ConnectError(message: HostPatternRules.refusal(for: hostPattern))
+        }
+        // Không có KRL thì không biết host certificate nào đã bị thu hồi: từ chối trước khi xin chứng chỉ hay ghi file.
+        let revokedHostKeys: String
+        switch revocation {
+        case .unavailable: throw ConnectError(message: Connector.noRevocationMessage)
+        case .krl(let path): revokedHostKeys = path
         }
         let acc = try resolveAccount(server: server, want: want)
         let principal = SSHCommand.principal(server: server.name, account: acc.account)
@@ -123,7 +144,8 @@ public struct Connector: Sendable {
                 throw ConnectError(message: "Không chuẩn bị được ssh-agent cho khóa Secure Enclave: \(error.localizedDescription)")
             }
             let args = try SSHCommand.args(.init(server: server, account: acc.account, keyPath: dir.keyPath, certPath: certPath,
-                                                 knownHosts: knownHosts, agentSocket: agent.socketPath))
+                                                 knownHosts: knownHosts, agentSocket: agent.socketPath,
+                                                 caHostPattern: hostPattern, revokedHostKeys: revokedHostKeys))
             return ConnectPlan(principal: principal, args: args, issuedNewCert: issued, certExpiry: cert.expiry)
         }
 
@@ -132,7 +154,7 @@ public struct Connector: Sendable {
         }
         try dir.writeKey(pem)
         let args = try SSHCommand.args(.init(server: server, account: acc.account, keyPath: dir.keyPath, certPath: certPath,
-                                             knownHosts: knownHosts))
+                                             knownHosts: knownHosts, caHostPattern: hostPattern, revokedHostKeys: revokedHostKeys))
         return ConnectPlan(principal: principal, args: args, issuedNewCert: issued, certExpiry: cert?.expiry)
     }
 

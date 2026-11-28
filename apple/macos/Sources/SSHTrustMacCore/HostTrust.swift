@@ -25,6 +25,43 @@ public enum HostPatternRules {
         return positives > 0
     }
 
+    /// Host có thuộc phạm vi host certificate của CA không (bản port của `HostCertified` trong internal/agent/sshexec.go).
+    /// Mẫu: danh sách cách nhau bởi dấu phẩy, `*` và `?` theo kiểu glob, tiền tố `!` loại trừ. So sánh không phân biệt
+    /// hoa/thường, theo byte như Go. Mẫu có port `[host]:port` không khớp hostname trần.
+    public static func certifies(host: String, pattern: String) -> Bool {
+        guard !host.isEmpty, !pattern.isEmpty else { return false }
+        let h = host.lowercased()
+        var certified = false
+        for raw in pattern.split(separator: ",", omittingEmptySubsequences: false) {
+            let neg = raw.hasPrefix("!")
+            let p = (neg ? raw.dropFirst() : raw).lowercased()
+            if p.isEmpty || !glob(p, h) { continue }
+            if neg { return false }
+            certified = true
+        }
+        return certified
+    }
+
+    /// `*` khớp mọi chuỗi (kể cả rỗng), `?` khớp đúng một byte. Một điểm quay lui, như `globMatch` của Go.
+    static func glob(_ pat: String, _ s: String) -> Bool {
+        let p = Array(pat.utf8), t = Array(s.utf8)
+        let star = UInt8(ascii: "*"), any = UInt8(ascii: "?")
+        var pi = 0, i = 0, starAt = -1, mark = 0
+        while i < t.count {
+            if pi < p.count, p[pi] == star {
+                starAt = pi; mark = i; pi += 1
+            } else if pi < p.count, p[pi] == any || p[pi] == t[i] {
+                pi += 1; i += 1
+            } else if starAt >= 0 {
+                pi = starAt + 1; mark += 1; i = mark
+            } else {
+                return false
+            }
+        }
+        while pi < p.count, p[pi] == star { pi += 1 }
+        return pi == p.count
+    }
+
     /// Lý do từ chối một mẫu (thông điệp tiếng Việt), dùng cho cả trường hợp CA không công bố mẫu.
     public static func refusal(for pattern: String) -> String {
         if pattern.isEmpty {

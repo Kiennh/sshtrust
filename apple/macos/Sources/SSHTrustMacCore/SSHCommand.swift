@@ -77,10 +77,16 @@ public enum SSHCommand {
         public var knownHosts: String?
         /// Socket ssh-agent của app (khóa Secure Enclave); nil = khóa phần mềm, ssh đọc thẳng `keyPath`.
         public var agentSocket: String?
+        /// `host_pattern` mà CA công bố. Host khớp mẫu này được CA cấp host certificate nên ép `StrictHostKeyChecking=yes`
+        /// (như `HostCertified` của Go). nil/rỗng = không ép.
+        public var caHostPattern: String?
+        /// File KRL của Host CA (`RevokedHostKeys`): host certificate đã thu hồi bị từ chối. nil = không có KRL.
+        public var revokedHostKeys: String?
         public init(server: MyServer, account: String, keyPath: String, certPath: String, knownHosts: String? = nil,
-                    agentSocket: String? = nil) {
+                    agentSocket: String? = nil, caHostPattern: String? = nil, revokedHostKeys: String? = nil) {
             self.server = server; self.account = account; self.keyPath = keyPath
             self.certPath = certPath; self.knownHosts = knownHosts; self.agentSocket = agentSocket
+            self.caHostPattern = caHostPattern; self.revokedHostKeys = revokedHostKeys
         }
     }
 
@@ -95,10 +101,13 @@ public enum SSHCommand {
 
     /// Vector đối số (không gồm tên chương trình):
     /// Khóa phần mềm:
-    /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [-o UserKnownHostsFile=...] -- HOST`
+    /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [host CA] [-o RevokedHostKeys=R] -- HOST`
     ///
     /// Agent (khóa Secure Enclave):
-    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o ForwardAgent=no -o IdentitiesOnly=yes -o IdentityFile=C [-o UserKnownHostsFile=...] -- HOST`
+    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o ForwardAgent=no -o IdentitiesOnly=yes -o IdentityFile=C [host CA] [-o RevokedHostKeys=R] -- HOST`
+    ///
+    /// `[host CA]` = `-o UserKnownHostsFile=<known_hosts của CA> ~/.ssh/known_hosts` (file CA đứng trước) và, nếu HOST khớp
+    /// `caHostPattern`, thêm `-o StrictHostKeyChecking=yes`.
     ///
     /// Nhánh agent dùng file chứng chỉ làm `IdentityFile` thay vì `.pub` của khóa + `CertificateFile`: đã thử với
     /// OpenSSH 10.3, khi agent giữ blob chứng chỉ thì tổ hợp `IdentityFile=<khóa>.pub` + `CertificateFile` làm ssh đòi
@@ -124,8 +133,18 @@ public enum SSHCommand {
                   "-o", "IdentityFile=" + (try optionValue(p.keyPath)),
                   "-o", "CertificateFile=" + (try optionValue(p.certPath))]
         }
+        // File của CA đứng TRƯỚC ~/.ssh/known_hosts (như SSHArgs của Go): dòng @cert-authority kiểm host certificate
+        // trước khi ssh coi host là mới (TOFU) và ghi khóa MITM vào ~/.ssh/known_hosts.
         if let kh = p.knownHosts {
-            a += ["-o", "UserKnownHostsFile=~/.ssh/known_hosts " + (try optionValue(kh))]
+            a += ["-o", "UserKnownHostsFile=" + (try optionValue(kh)) + " ~/.ssh/known_hosts"]
+        }
+        // Host do CA cấp chứng chỉ phải xuất trình chứng chỉ: không có/khác khóa thì từ chối, không TOFU.
+        // Ép cả khi thiếu file CA (fail-closed).
+        if let pat = p.caHostPattern, HostPatternRules.certifies(host: p.server.hostname, pattern: pat) {
+            a += ["-o", "StrictHostKeyChecking=yes"]
+        }
+        if let rk = p.revokedHostKeys {
+            a += ["-o", "RevokedHostKeys=" + (try optionValue(rk))]
         }
         a += ["--", p.server.hostname]
         return a

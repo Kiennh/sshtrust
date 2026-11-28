@@ -18,7 +18,25 @@ final class AppModelTests: XCTestCase {
     func model() -> AppModel {
         let b = be!
         return AppModel(makeBackend: { _ in b }, dir: dir, launcher: launcher, defaults: defaults,
-                        hostPattern: { _ in fixtureHostPattern }, now: { fixtureNow })
+                        hostPattern: { _ in fixtureHostPattern }, revocation: fixtureRevocation, now: { fixtureNow })
+    }
+
+    /// Kết nối trực tiếp không có KRL của Host CA: báo lỗi tiếng Việt, không mở Terminal, không xin chứng chỉ.
+    func testDirectConnectRefusedWithoutHostKRL() async {
+        be.deviceList = [device("dev-1", "active")]
+        be.serverList = [srv()]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        let m = AppModel(makeBackend: { _ in self.be }, dir: dir, launcher: launcher, defaults: defaults,
+                         hostPattern: { _ in fixtureHostPattern }, now: { fixtureNow })
+        await m.start(runLoop: false)
+        await m.connect(server: srv(), account: "deploy")
+        XCTAssertEqual(m.banner?.kind, .error)
+        XCTAssertEqual(m.banner?.text, Connector.noRevocationMessage)
+        XCTAssertTrue(launcher.opened.isEmpty)
+        XCTAssertTrue(be.signCalls.isEmpty)
+        let line = await m.sshCommandLine(server: srv(), account: "deploy")
+        XCTAssertNil(line)
+        XCTAssertTrue(be.signCalls.isEmpty)
     }
 
     func testOnboardingFlow() async {
