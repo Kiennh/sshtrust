@@ -131,6 +131,24 @@ func (f *accessFixture) sign(t *testing.T, token string, device ssh.Signer, devi
 	return f.signKey(t, token, device, deviceID, signer(t).PublicKey(), principals)
 }
 
+// issuedAt returns the clock reading at which LocalIssuer signed the
+// authorized_keys-format cert: IssueUser sets ValidAfter to its now minus one
+// minute, truncated to whole seconds. Use it instead of f.now, which the
+// fixture captured earlier, when a test compares cert times with the server
+// clock.
+func issuedAt(t *testing.T, authorizedCert string) time.Time {
+	t.Helper()
+	pk, _, _, _, err := ssh.ParseAuthorizedKey([]byte(authorizedCert))
+	if err != nil {
+		t.Fatalf("parse cert: %v", err)
+	}
+	c, ok := pk.(*ssh.Certificate)
+	if !ok {
+		t.Fatalf("not a certificate: %T", pk)
+	}
+	return time.Unix(int64(c.ValidAfter), 0).Add(time.Minute)
+}
+
 // signKey asks for a certificate on key, with a valid proof by device.
 // Hardware-key privileges need key == the attested device key itself.
 func (f *accessFixture) signKey(t *testing.T, token string, device ssh.Signer, deviceID string, key ssh.PublicKey, principals []string) *httptest.ResponseRecorder {
@@ -359,8 +377,8 @@ func TestSignProdGrantSoftwareKeyAndStepUp(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tpm: %d %s", rec.Code, rec.Body)
 	}
-	if sr := decode[api.SignResponse](t, rec); sr.ValidUntil.Sub(f.now) > time.Hour+time.Minute {
-		t.Fatalf("prod TTL too long: %v", sr.ValidUntil.Sub(f.now))
+	if sr := decode[api.SignResponse](t, rec); sr.ValidUntil.Sub(issuedAt(t, sr.Certificate)) > time.Hour+time.Minute {
+		t.Fatalf("prod TTL too long: %v", sr.ValidUntil.Sub(issuedAt(t, sr.Certificate)))
 	}
 	// lan has no MFA (acr) -> step-up required.
 	lanDev, lanID := f.enrollAttested(t, "lan", registry.KeyTPM)

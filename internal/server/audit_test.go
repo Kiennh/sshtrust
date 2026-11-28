@@ -256,6 +256,11 @@ func TestNodeEvents(t *testing.T) {
 	f.createGrant(t, api.GrantRequest{ServerID: sv.ID, Account: "deploy", SubjectType: "user", Subject: "kien"})
 	kd, kID := f.enrollActive(t, "kien", registry.KeyTPM)
 	sr := decode[api.SignResponse](t, f.sign(t, "kien", kd, kID, []string{"sshd-1:deploy"}))
+	// LocalIssuer reads the real clock when it signs, while f.now was read
+	// when the fixture was built. Under load the two can differ by more than
+	// a second, which puts events at f.now-1min before the cert's ValidAfter.
+	// Move the server clock to the issuance instant the cert records.
+	f.now = issuedAt(t, sr.Certificate)
 	serial := strconv.FormatUint(sr.Serial, 10)
 	keyID := "kien@" + kID
 
