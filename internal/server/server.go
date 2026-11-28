@@ -91,6 +91,9 @@ type Server struct {
 	// GET /v1/client-config (clientconfig.go). Not secrets.
 	OIDCIssuer string
 	ClientID   string
+	// IOSClientID (keycloak.ios_client_id) is the client_id served for
+	// ?platform=ios (API 0.12.0); empty = ClientID.
+	IOSClientID string
 	// HideHostPattern omits host_pattern from GET /v1/client-config
 	// (expose_host_pattern: false).
 	HideHostPattern bool

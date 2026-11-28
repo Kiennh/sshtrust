@@ -52,6 +52,13 @@ type CA struct {
 		// admin_portal_client and admin_elevated_client (a CLI token must
 		// never be accepted as an admin token).
 		ClientID string `yaml:"client_id"`
+		// IOSClientID: clientId of the public (PKCE) OIDC client of the iOS
+		// app (redirect sshtrust://callback), served at
+		// GET /v1/client-config?platform=ios (API 0.12.0). Empty = use
+		// ClientID (one Keycloak client that carries both redirect URIs).
+		// Validated like ClientID; it may EQUAL ClientID but must differ
+		// from audience, admin_portal_client and admin_elevated_client.
+		IOSClientID string `yaml:"ios_client_id"`
 	} `yaml:"keycloak"`
 
 	Database struct {
@@ -227,6 +234,7 @@ func (c *CA) expandEnv() error {
 		{"keycloak.admin_portal_client", &c.Keycloak.AdminPortalClient},
 		{"keycloak.admin_elevated_client", &c.Keycloak.AdminElevatedClient},
 		{"keycloak.client_id", &c.Keycloak.ClientID},
+		{"keycloak.ios_client_id", &c.Keycloak.IOSClientID},
 		{"database.dsn", &c.Database.DSN},
 		{"signer.local.user_ca_key", &c.Signer.Local.UserCAKey},
 		{"signer.local.host_ca_key", &c.Signer.Local.HostCAKey},
@@ -273,10 +281,27 @@ func (c *CA) Warnings() []string {
 			w = append(w, "rate_limits: đã tắt giới hạn tần suất của /install.sh hoặc /dl/* — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
 		}
 	}
+	// Clients take no local override: host_pattern from /v1/client-config is
+	// their only source, and the iOS app refuses a bare "*".
+	if !c.HostPatternExposed() {
+		w = append(w, "expose_host_pattern: false: /v1/client-config bỏ host_pattern; CLI sẽ dùng \"*\" còn app iOS KHÔNG xác minh được host key bằng host cert (từ chối \"*\") nên không kết nối được")
+	} else if len(c.Policy.HostAllow) == 0 && !c.hasPolicyHostnames() {
+		w = append(w, "policy.host_allow và policy.hosts đều rỗng: /v1/client-config không có host_pattern (trừ khi admin thêm mẫu qua /v1/admin/host-allow), app iOS sẽ không xác minh được host key")
+	}
 	if c.RateLimits.ClientConfigPerMinute < 0 {
 		w = append(w, "rate_limits.client_config_per_minute: đã tắt giới hạn tần suất của /v1/client-config (công khai) — chỉ nên làm khi proxy/LB phía trước đã giới hạn")
 	}
 	return w
+}
+
+// hasPolicyHostnames reports whether any policy.hosts rule lists a hostname.
+func (c *CA) hasPolicyHostnames() bool {
+	for _, r := range c.Policy.Hosts {
+		if len(r.Hostnames) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // removedKeycloakKeys were replaced by keycloak.admin_api: the CA no longer
@@ -324,29 +349,43 @@ func (c *CA) EffectiveClientID() string {
 	return c.Keycloak.ClientID
 }
 
+// EffectiveIOSClientID is keycloak.ios_client_id, or EffectiveClientID when
+// empty (one Keycloak client serving both desktop and iOS redirect URIs).
+func (c *CA) EffectiveIOSClientID() string {
+	if c.Keycloak.IOSClientID == "" {
+		return c.EffectiveClientID()
+	}
+	return c.Keycloak.IOSClientID
+}
+
 // HostPatternExposed reports whether /v1/client-config may serve host_pattern
 // (expose_host_pattern, default true).
 func (c *CA) HostPatternExposed() bool {
 	return c.ExposeHostPattern == nil || *c.ExposeHostPattern
 }
 
-// validateClientID checks keycloak.client_id (empty = DefaultClientID): a
-// Keycloak clientId, distinct from the CA audience and from both admin
-// clients, so that a token of the CLI/app client can never pass the admin
-// azp check or be mistaken for the audience.
+// validateClientID checks keycloak.client_id (empty = DefaultClientID) and
+// keycloak.ios_client_id (empty = client_id): each a Keycloak clientId,
+// distinct from the CA audience and from both admin clients, so that a token
+// of the CLI/app client can never pass the admin azp check or be mistaken
+// for the audience. ios_client_id may equal client_id.
 func (c *CA) validateClientID() error {
 	k := c.Keycloak
-	id := c.EffectiveClientID()
-	if !adminClientRe.MatchString(id) {
-		return fmt.Errorf("keycloak.client_id %q không hợp lệ: cần khớp %s", id, adminClientRe)
-	}
 	for _, f := range []struct{ name, v string }{
-		{"keycloak.audience", k.Audience},
-		{"keycloak.admin_portal_client", k.AdminPortalClient},
-		{"keycloak.admin_elevated_client", k.AdminElevatedClient},
+		{"keycloak.client_id", c.EffectiveClientID()},
+		{"keycloak.ios_client_id", c.EffectiveIOSClientID()},
 	} {
-		if f.v != "" && f.v == id {
-			return fmt.Errorf("keycloak.client_id (%s) không được trùng %s: client đăng nhập của CLI/app là client công khai, token của nó không bao giờ được coi là token admin hay audience của CA", id, f.name)
+		if !adminClientRe.MatchString(f.v) {
+			return fmt.Errorf("%s %q không hợp lệ: cần khớp %s", f.name, f.v, adminClientRe)
+		}
+		for _, o := range []struct{ name, v string }{
+			{"keycloak.audience", k.Audience},
+			{"keycloak.admin_portal_client", k.AdminPortalClient},
+			{"keycloak.admin_elevated_client", k.AdminElevatedClient},
+		} {
+			if o.v != "" && o.v == f.v {
+				return fmt.Errorf("%s (%s) không được trùng %s: client đăng nhập của CLI/app là client công khai, token của nó không bao giờ được coi là token admin hay audience của CA", f.name, f.v, o.name)
+			}
 		}
 	}
 	return nil

@@ -64,7 +64,7 @@ func (c *hostPatternCache) invalidate() {
 	c.mu.Unlock()
 }
 
-// clientConfig serves GET /v1/client-config (API 0.11.0): public, unauthenticated, like
+// clientConfig serves GET /v1/client-config (API 0.11.0, ?platform= since 0.12.0): public, unauthenticated, like
 // /v1/ca/user.pub. A client (CLI, macOS app) configured with only the CA URL
 // reads the OIDC login parameters and the known_hosts pattern from here
 // before it has any token.
@@ -97,6 +97,19 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	if s.rateLimited(w, s.lim.clientConfig, "client-config", ipKey(r)) {
 		return
 	}
+	// platform picks the public PKCE client only; issuer and host_pattern do
+	// not depend on it (so the host_pattern cache does not either).
+	clientID := s.ClientID
+	switch p := r.URL.Query().Get("platform"); p {
+	case "", api.PlatformDesktop:
+	case api.PlatformIOS:
+		if s.IOSClientID != "" {
+			clientID = s.IOSClientID
+		}
+	default:
+		writeErr(w, http.StatusBadRequest, "platform không hợp lệ: chỉ nhận desktop hoặc ios")
+		return
+	}
 	var pattern string
 	if !s.HideHostPattern {
 		var err error
@@ -111,7 +124,7 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	writeJSON(w, http.StatusOK, api.ClientConfigResponse{
 		Issuer:      s.OIDCIssuer,
-		ClientID:    s.ClientID,
+		ClientID:    clientID,
 		HostPattern: pattern,
 	})
 }

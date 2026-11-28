@@ -84,7 +84,7 @@ func main() {
 		AuditRetention: cfg.AuditRetention(), AdminReauthMaxAge: cfg.AdminReauthMaxAge,
 		AdminPortalClient: cfg.Keycloak.AdminPortalClient, AdminElevatedClient: cfg.Keycloak.AdminElevatedClient,
 		// Served at GET /v1/client-config (public, no secrets).
-		OIDCIssuer: cfg.Keycloak.Issuer, ClientID: cfg.EffectiveClientID(),
+		OIDCIssuer: cfg.Keycloak.Issuer, ClientID: cfg.EffectiveClientID(), IOSClientID: cfg.EffectiveIOSClientID(),
 		HideHostPattern: !cfg.HostPatternExposed(),
 		Limits: server.Limits{
 			InstallPerMinute:      cfg.RateLimits.InstallPerMinute,

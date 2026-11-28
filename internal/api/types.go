@@ -381,18 +381,32 @@ type HostAllowEntry struct {
 	AffectedIfRemoved []HostAllowServer `json:"affected_if_removed"`
 }
 
+// Values of the platform query parameter of GET /v1/client-config (API 0.12.0).
+// Absent = PlatformDesktop. Any other value is a 400.
+const (
+	// PlatformDesktop: the sshtrust CLI and the macOS app (loopback redirect).
+	PlatformDesktop = "desktop"
+	// PlatformIOS: the iOS app (redirect sshtrust://callback, its own
+	// Keycloak client unless keycloak.ios_client_id is empty).
+	PlatformIOS = "ios"
+)
+
 // ClientConfigResponse is GET /v1/client-config (API 0.11.0): public,
 // unauthenticated, no secrets. It lets a client configured with only the CA
 // URL find the OIDC login parameters and the known_hosts pattern.
 type ClientConfigResponse struct {
 	// Issuer: keycloak.issuer of the CA (OIDC discovery base for login).
 	Issuer string `json:"issuer"`
-	// ClientID: keycloak.client_id, the public PKCE client of the CLI/app.
+	// ClientID: the public PKCE client of the asking platform:
+	// keycloak.client_id for ?platform=desktop (default), keycloak.ios_client_id
+	// for ?platform=ios (falls back to keycloak.client_id when unset).
 	ClientID string `json:"client_id"`
 	// HostPattern: the effective policy.host_allow patterns (config, then
 	// admin, see HostAllowResponse) joined with ",", for the
 	// `@cert-authority <pattern>` line of known_hosts. Omitted when the
-	// effective list is empty (never "*"): the client then decides.
+	// effective list is empty (never "*"), or expose_host_pattern is false:
+	// the CLI then uses "*"; the iOS app refuses "*" and cannot verify host
+	// keys by host certificate. Not platform dependent.
 	HostPattern string `json:"host_pattern,omitempty"`
 }
 

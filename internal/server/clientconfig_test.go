@@ -487,8 +487,81 @@ func TestClientConfigSkipsUnsafePatterns(t *testing.T) {
 	}
 }
 
-// The 0.11.0 contract: the path is public (no security) and the schema
-// matches api.ClientConfigResponse.
+// getClientConfigQuery is getClientConfig with a raw query string.
+func getClientConfigQuery(t *testing.T, h http.Handler, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/v1/client-config"+query, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// platform=ios serves keycloak.ios_client_id; desktop and absent serve
+// client_id; issuer and host_pattern never depend on the platform.
+func TestClientConfigPlatform(t *testing.T) {
+	const iosID = "sshtrust-ios"
+	srv := clientConfigServer(t, nil, []string{"*.prod.evg.internal"}, nil, Limits{ClientConfigPerMinute: -1})
+	srv.IOSClientID = iosID
+	h := srv.Handler()
+	var base api.ClientConfigResponse
+	for q, want := range map[string]string{
+		"": ccClientID, "?platform=desktop": ccClientID, "?platform=ios": iosID, "?platform=": ccClientID,
+	} {
+		rec := getClientConfigQuery(t, h, q)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%q: %d %s", q, rec.Code, rec.Body)
+		}
+		out, _ := decodeClientConfig(t, rec)
+		if out.ClientID != want {
+			t.Errorf("%q: client_id %q, want %q", q, out.ClientID, want)
+		}
+		if out.Issuer != ccIssuer || out.HostPattern != "*.prod.evg.internal" {
+			t.Errorf("%q: issuer/host_pattern changed: %+v", q, out)
+		}
+		out.ClientID = ""
+		if base.Issuer == "" {
+			base = out
+		} else if out != base {
+			t.Errorf("%q: %+v differs from %+v beyond client_id", q, out, base)
+		}
+	}
+}
+
+// Unset ios_client_id (empty): platform=ios falls back to client_id.
+func TestClientConfigPlatformIOSFallback(t *testing.T) {
+	h := clientConfigServer(t, nil, []string{"*.prod.evg.internal"}, nil, Limits{}).Handler()
+	out, _ := decodeClientConfig(t, getClientConfigQuery(t, h, "?platform=ios"))
+	if out.ClientID != ccClientID {
+		t.Errorf("client_id %q, want fallback %q", out.ClientID, ccClientID)
+	}
+}
+
+// Anything but desktop/ios is a 400 with a Vietnamese JSON error, never a
+// silent fallback to the desktop client (case-sensitive, repeated values:
+// only the first counts, like url.Values.Get).
+func TestClientConfigPlatformInvalid(t *testing.T) {
+	srv := clientConfigServer(t, nil, []string{"*.prod.evg.internal"}, nil, Limits{ClientConfigPerMinute: -1})
+	srv.IOSClientID = "sshtrust-ios"
+	h := srv.Handler()
+	for _, q := range []string{"?platform=android", "?platform=iOS", "?platform=IOS", "?platform=%20ios", "?platform=desktop%00", "?platform=ios,desktop", "?platform=windows&platform=ios"} {
+		rec := getClientConfigQuery(t, h, q)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: status %d, want 400", q, rec.Code)
+			continue
+		}
+		var e api.ErrorResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || !strings.Contains(e.Error, "platform không hợp lệ") {
+			t.Errorf("%q: body %s", q, rec.Body)
+		}
+		if strings.Contains(rec.Body.String(), "sshtrust-ios") || strings.Contains(rec.Body.String(), ccIssuer) {
+			t.Errorf("%q: error leaks config: %s", q, rec.Body)
+		}
+	}
+}
+
+// The 0.12.0 contract: the path is public (no security) and the schema
+// matches api.ClientConfigResponse; platform is an optional enum query
+// parameter with a 400 response.
 func TestOpenAPIClientConfigContract(t *testing.T) {
 	b, err := os.ReadFile("../../api/openapi.yaml")
 	if err != nil {
@@ -507,7 +580,7 @@ func TestOpenAPIClientConfigContract(t *testing.T) {
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Info.Version != "0.11.0" {
+	if doc.Info.Version != "0.12.0" {
 		t.Errorf("version %s", doc.Info.Version)
 	}
 	node, ok := doc.Paths["/v1/client-config"]["get"]
@@ -515,8 +588,17 @@ func TestOpenAPIClientConfigContract(t *testing.T) {
 		t.Fatal("GET /v1/client-config missing")
 	}
 	var op struct {
-		Security  *[]any         `yaml:"security"`
-		Responses map[string]any `yaml:"responses"`
+		Security   *[]any         `yaml:"security"`
+		Responses  map[string]any `yaml:"responses"`
+		Parameters []struct {
+			Name     string `yaml:"name"`
+			In       string `yaml:"in"`
+			Required bool   `yaml:"required"`
+			Schema   struct {
+				Enum    []string `yaml:"enum"`
+				Default string   `yaml:"default"`
+			} `yaml:"schema"`
+		} `yaml:"parameters"`
 	}
 	if err := node.Decode(&op); err != nil {
 		t.Fatal(err)
@@ -524,7 +606,11 @@ func TestOpenAPIClientConfigContract(t *testing.T) {
 	if op.Security != nil {
 		t.Error("client-config must not declare security (public)")
 	}
-	for _, code := range []string{"200", "429", "500"} {
+	if len(op.Parameters) != 1 || op.Parameters[0].Name != "platform" || op.Parameters[0].In != "query" || op.Parameters[0].Required ||
+		!slices.Equal(op.Parameters[0].Schema.Enum, []string{api.PlatformDesktop, api.PlatformIOS}) || op.Parameters[0].Schema.Default != api.PlatformDesktop {
+		t.Errorf("parameters %+v", op.Parameters)
+	}
+	for _, code := range []string{"200", "400", "429", "500"} {
 		if _, ok := op.Responses[code]; !ok {
 			t.Errorf("response %s missing", code)
 		}

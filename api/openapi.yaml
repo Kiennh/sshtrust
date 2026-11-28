@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -143,10 +143,15 @@ info:
     và host_allow bật)) không cần đăng nhập lại. Xóa server cần đăng nhập lại là có chủ đích; việc
     thu hồi cert khi xóa không phụ thuộc quyền Keycloak.
 
-    **Cấu hình client tự động (0.11.0, `GET /v1/client-config`).** Client (CLI, app macOS) chỉ cần nhập URL của CA;
-    issuer OIDC, client_id (khóa cấu hình `keycloak.client_id`, mặc định `sshtrust-client`) và mẫu host cho
-    `@cert-authority` trong known_hosts được đọc từ endpoint công khai này trước khi đăng nhập. Không chứa bí mật;
-    `host_pattern` chỉ lấy từ host_allow HIỆU LỰC, không bao giờ liệt kê hostname chính xác của server.
+    **Cấu hình client tự động (0.11.0, `GET /v1/client-config`; tham số `platform` từ 0.12.0).** MỌI client (CLI, app
+    macOS, app iOS) chỉ cho nhập URL của CA và KHÔNG còn cách ghi đè ở phía client: issuer OIDC, client_id và mẫu host
+    cho `@cert-authority` trong known_hosts chỉ được đọc từ endpoint công khai này trước khi đăng nhập. Không chứa bí
+    mật; `host_pattern` là host_allow HIỆU LỰC ∪ hostnames của policy.hosts (có thể gồm tên/IP chính xác, xem mô tả
+    endpoint). Hệ quả cho vận hành: `expose_host_pattern: false` (hoặc cả host_allow lẫn policy.hosts đều rỗng) làm
+    `host_pattern` vắng; khi đó CLI dùng `*` còn app iOS KHÔNG xác minh được host key bằng host cert (iOS từ chối `*`
+    trần) nên không kết nối được. `keycloak.issuer` dùng http không-loopback: CA chỉ cảnh báo, nhưng client sẽ từ chối
+    giá trị này (chỉ https, hoặc http tới localhost). `platform=ios` trả client_id riêng cho app iOS
+    (`keycloak.ios_client_id`; để trống = dùng `keycloak.client_id`).
 
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
     (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal / client nâng quyền cấp (luôn kiểm tra). Token service account (client_credentials, `preferred_username =
@@ -521,8 +526,9 @@ components:
     ClientConfigResponse:
       type: object
       description: >
-        Tham số đăng nhập công khai cho client chỉ biết URL của CA (0.11.0). Không có bí mật nào: issuer và client_id
-        của client OIDC công khai (PKCE, không secret) vốn lộ ra ở mọi lần chuyển hướng đăng nhập.
+        Tham số đăng nhập công khai cho client chỉ biết URL của CA (0.11.0; client_id theo `platform` từ 0.12.0). Không có
+        bí mật nào: issuer và client_id của client OIDC công khai (PKCE, không secret) vốn lộ ra ở mọi lần chuyển hướng
+        đăng nhập.
       required: [issuer, client_id]
       properties:
         issuer:
@@ -531,7 +537,9 @@ components:
         client_id:
           type: string
           description: >
-            keycloak.client_id — client OIDC công khai (PKCE) của CLI/app macOS; mặc định "sshtrust-client". Luôn khác
+            Client OIDC công khai (PKCE) theo `platform`: desktop (mặc định; CLI và app macOS, redirect loopback) =
+            keycloak.client_id, mặc định "sshtrust-client"; ios (redirect sshtrust://callback) = keycloak.ios_client_id,
+            để trống = keycloak.client_id (có thể là cùng một client Keycloak mang cả hai redirect URI). Luôn khác
             keycloak.audience, admin_portal_client và admin_elevated_client, nên token của nó không bao giờ dùng được ở
             /v1/admin/*.
         host_pattern:
@@ -546,8 +554,9 @@ components:
             certificate chỉ mang đúng hostname được cấp). KHÔNG có trường này khi: danh sách rỗng (không bao giờ trả "*"),
             expose_host_pattern: false, hoặc danh sách dài hơn 1024 ký tự (client từ chối quá giới hạn; CA bỏ cả trường chứ
             không cắt bớt để không phát một phạm vi trông đầy đủ mà thiếu máy, và log WARN — hãy gộp bằng mẫu rộng hơn). Khi
-            thiếu, client tự quyết định (vd hỏi người dùng). Không chứa hostname của server trong registry mà host_allow không
-            phủ.
+            thiếu, client không còn giá trị ghi đè: CLI dùng `*`, còn app iOS từ chối `*` nên KHÔNG xác minh được host key
+            bằng host cert (không kết nối được). Không phụ thuộc `platform`. Không chứa hostname của server trong registry
+            mà host_allow không phủ.
           example: "*.prod.evg.internal,*.dev.evg.internal"
     HostAllowResponse:
       type: object
@@ -1057,19 +1066,29 @@ paths:
   /v1/client-config:
     get:
       summary: Cấu hình đăng nhập cho client (issuer, client_id, host_pattern) — công khai
+      parameters:
+        - name: platform
+          in: query
+          required: false
+          description: >
+            Nền tảng client (0.12.0), chọn client_id: desktop (mặc định, khi vắng; CLI sshtrust và app macOS) hoặc ios (app
+            iOS). Giá trị khác ⇒ 400 (`platform không hợp lệ: chỉ nhận desktop hoặc ios`). issuer và host_pattern không đổi
+            theo platform.
+          schema: { type: string, enum: [desktop, ios], default: desktop }
       description: >
         Công khai, KHÔNG cần token (client gọi trước khi đăng nhập; header Authorization, nếu có, bị bỏ qua). Không chứa bí
-        mật: issuer = keycloak.issuer, client_id = keycloak.client_id (client công khai PKCE). host_pattern thì KHÔNG vô
+        mật: issuer = keycloak.issuer, client_id = keycloak.client_id (desktop) hoặc keycloak.ios_client_id (ios; trống = keycloak.client_id), đều là client công khai PKCE. host_pattern thì KHÔNG vô
         hại về inventory: nó liệt kê mọi hostname/IP/glob mà CA có thể cấp host certificate (host_allow HIỆU LỰC ∪ hostnames
         của policy.hosts), và cả hai nơi đều nhận tên chính xác lẫn IP — ai gọi được URL này đều biết tên/IP chính xác của
         các máy đó. Đó là đánh đổi để client chỉ cần ca_url; đặt expose_host_pattern: false trong cấu hình CA để bỏ trường
-        này. Hostname của server trong registry mà host_allow không phủ không bao giờ được trả. host_pattern được cache
+        này (khi đó app iOS không xác minh được host key, vì iOS từ chối `*` trần còn CLI dùng `*`). Hostname của server trong registry mà host_allow không phủ không bao giờ được trả. host_pattern được cache
         tối đa 5 giây trong mỗi bản CA: đổi host-allow qua /v1/admin/host-allow hiệu lực ngay ở bản CA nhận lệnh, ở bản CA
         khác (hoặc đổi trực tiếp trong DB) trễ tối đa 5 giây. Header Cache-Control no-store, X-Content-Type-Options
         nosniff. Giới hạn tần suất theo IP, ngân sách RIÊNG của endpoint này (mặc định 120/phút, cấu hình
         rate_limits.client_config_per_minute; không dùng chung với /install.sh). Lỗi đọc DB ⇒ 500 (không lộ chi tiết).
       responses:
         "200": { description: Cấu hình client, content: { application/json: { schema: { $ref: "#/components/schemas/ClientConfigResponse" } } } }
+        "400": { description: platform không phải desktop/ios, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "404": { description: CA không được cấu hình issuer/client_id (chỉ xảy ra khi nhúng server không qua cmd/sshtrust-ca) }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "500": { description: Lỗi nội bộ (đọc host_allow từ DB thất bại), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }

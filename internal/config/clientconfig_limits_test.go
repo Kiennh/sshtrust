@@ -53,3 +53,25 @@ func TestExposeHostPattern(t *testing.T) {
 		t.Error("non-bool accepted")
 	}
 }
+
+// expose_host_pattern: false, or no host patterns at all, warns at startup:
+// clients have no local override and the iOS app refuses "*".
+func TestHostPatternWarnings(t *testing.T) {
+	const marker = "app iOS"
+	has := func(c *CA) bool { return strings.Contains(strings.Join(c.Warnings(), "\n"), marker) }
+	c, err := loadBody(t, "expose_host_pattern: false\npolicy:\n  host_allow: [\"*.prod.evg.internal\"]\n")
+	if err != nil || !has(c) {
+		t.Errorf("expose=false: err %v, warnings %q", err, c.Warnings())
+	}
+	if c, err = loadBody(t, "policy:\n  host_allow: [\"*.prod.evg.internal\"]\n"); err != nil || has(c) {
+		t.Errorf("host_allow set: err %v, warnings %q", err, c.Warnings())
+	}
+	if c, err = loadBody(t, ""); err != nil || !has(c) {
+		t.Errorf("no host patterns: err %v, warnings %q", err, c.Warnings())
+	}
+	// policy.hosts alone is enough for a host_pattern.
+	body := "policy:\n  hosts:\n    - client: sshtrust-node-db1\n      hostnames: [db1.evg.internal]\n"
+	if c, err = loadBody(t, body); err != nil || has(c) {
+		t.Errorf("policy.hosts set: err %v, warnings %q", err, c.Warnings())
+	}
+}

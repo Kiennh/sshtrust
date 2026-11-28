@@ -32,6 +32,11 @@ keycloak:
   # issuer + client_id + host_pattern (host_allow hiệu lực) công khai ở GET /v1/client-config, nên người dùng chỉ cần
   # nhập ca_url. Phải khác audience, admin_portal_client và admin_elevated_client.
   client_id: "sshtrust-client"
+  # ios_client_id: client OIDC công khai (PKCE) của app iOS (redirect sshtrust://callback), trả ở
+  # GET /v1/client-config?platform=ios. Để trống = dùng client_id (một client Keycloak có cả redirect URI loopback của
+  # CLI/app macOS lẫn sshtrust://callback). Được TRÙNG client_id; phải khác audience, admin_portal_client và
+  # admin_elevated_client. Client không còn cách ghi đè: issuer/client_id/host_pattern chỉ lấy từ CA.
+  # ios_client_id: "sshtrust-ios"
 
 database:
   dsn: "${SSHTRUST_DB_DSN}"
@@ -79,7 +84,8 @@ cors_origins: []
 # thể cấp host cert (host_allow hiệu lực ∪ hostnames của policy.hosts; tên chính xác và IP đều lộ ra) để client chỉ cần
 # ca_url. Danh sách này được cache ≤ 5 giây (đổi host-allow qua admin API hiệu lực ngay ở bản CA nhận lệnh; các bản
 # khác trễ tối đa 5 giây). Quá 1024 ký tự thì CA bỏ trường (log WARN). Inventory máy chủ nhạy cảm thì tắt:
-# expose_host_pattern: false   # mặc định true; false = bỏ host_pattern, client phải tự đặt SSHTRUST_HOST_PATTERN
+# expose_host_pattern: false   # mặc định true; false = bỏ host_pattern: CLI dùng "*", app iOS KHÔNG xác minh được host key
+#                              # bằng host cert (iOS từ chối "*"), vì client không còn cách tự đặt host_pattern
 # Không dùng seed: ở production; server và grant quản lý qua /v1/admin/*.
 
 audit:
