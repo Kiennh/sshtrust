@@ -36,6 +36,9 @@ type Issuer interface {
 	IssueUser(ctx context.Context, req UserCertRequest) (*ssh.Certificate, error)
 	IssueHost(ctx context.Context, req HostCertRequest) (*ssh.Certificate, error)
 	UserCAPublicKey() ssh.PublicKey
+	// HostCAPublicKey returns the host CA public key (for @cert-authority in
+	// clients' known_hosts), or nil when this issuer has no host CA.
+	HostCAPublicKey() ssh.PublicKey
 }
 
 // DefaultUserExtensions are granted unless policy overrides them.
@@ -82,6 +85,13 @@ func loadSigner(path string) (ssh.Signer, error) {
 }
 
 func (l *LocalIssuer) UserCAPublicKey() ssh.PublicKey { return l.user.PublicKey() }
+
+func (l *LocalIssuer) HostCAPublicKey() ssh.PublicKey {
+	if l.host == nil {
+		return nil
+	}
+	return l.host.PublicKey()
+}
 
 func (l *LocalIssuer) IssueUser(_ context.Context, r UserCertRequest) (*ssh.Certificate, error) {
 	if r.PublicKey == nil || r.KeyID == "" || len(r.Principals) == 0 || r.TTL <= 0 {

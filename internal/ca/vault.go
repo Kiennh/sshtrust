@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -32,33 +33,60 @@ type VaultIssuer struct {
 	HTTP      *http.Client
 
 	userCA ssh.PublicKey
+	hostCA ssh.PublicKey
 }
 
-// Init fetches the user CA public key from Vault.
+// Init fetches the user CA public key, and the host CA public key when a host
+// mount is configured, from Vault. A configured host mount whose public key
+// cannot be read is an error: host signing through it would fail too.
 func (v *VaultIssuer) Init(ctx context.Context) error {
 	if v.HTTP == nil {
 		v.HTTP = &http.Client{Timeout: 10 * time.Second}
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, v.Addr+"/v1/"+v.UserMount+"/public_key", nil)
-	resp, err := v.HTTP.Do(req)
+	pk, err := v.publicKey(ctx, v.UserMount)
 	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(resp.Body)
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("vault public_key: %s", resp.Status)
-	}
-	pk, _, _, _, err := ssh.ParseAuthorizedKey(buf.Bytes())
-	if err != nil {
-		return err
+		return fmt.Errorf("user CA: %w", err)
 	}
 	v.userCA = pk
+	if v.HostMount != "" {
+		hk, err := v.publicKey(ctx, v.HostMount)
+		if err != nil {
+			return fmt.Errorf("host CA: %w", err)
+		}
+		v.hostCA = hk
+	}
 	return nil
 }
 
+// publicKey reads <mount>/public_key (unauthenticated in Vault's SSH engine).
+func (v *VaultIssuer) publicKey(ctx context.Context, mount string) (ssh.PublicKey, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.Addr+"/v1/"+mount+"/public_key", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := v.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, 64<<10)); err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("vault %s/public_key: %s", mount, resp.Status)
+	}
+	pk, _, _, _, err := ssh.ParseAuthorizedKey(buf.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	return pk, nil
+}
+
 func (v *VaultIssuer) UserCAPublicKey() ssh.PublicKey { return v.userCA }
+
+// HostCAPublicKey is nil when no host mount is configured.
+func (v *VaultIssuer) HostCAPublicKey() ssh.PublicKey { return v.hostCA }
 
 func (v *VaultIssuer) IssueUser(ctx context.Context, r UserCertRequest) (*ssh.Certificate, error) {
 	ext := r.Extensions

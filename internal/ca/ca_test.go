@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -67,3 +68,18 @@ func (connMeta) ClientVersion() []byte { return nil }
 func (connMeta) ServerVersion() []byte { return nil }
 func (connMeta) RemoteAddr() net.Addr  { return &net.TCPAddr{} }
 func (connMeta) LocalAddr() net.Addr   { return &net.TCPAddr{} }
+
+func TestLocalIssuerHostCAPublicKey(t *testing.T) {
+	userCA, hostCA := newSigner(t), newSigner(t)
+	iss := NewLocalIssuerFromSigners(userCA, hostCA)
+	got := iss.HostCAPublicKey()
+	if got == nil || !bytes.Equal(got.Marshal(), hostCA.PublicKey().Marshal()) {
+		t.Fatal("HostCAPublicKey is not the host CA key")
+	}
+	if bytes.Equal(got.Marshal(), iss.UserCAPublicKey().Marshal()) {
+		t.Fatal("HostCAPublicKey returned the user CA key")
+	}
+	if NewLocalIssuerFromSigners(userCA, nil).HostCAPublicKey() != nil {
+		t.Fatal("no host signer must give nil, not panic")
+	}
+}

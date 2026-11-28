@@ -83,6 +83,12 @@ func main() {
 			BinaryPerMinute:  cfg.RateLimits.NodeBinaryPerMinute,
 		},
 	}
+	// Returned in SignResponse.host_ca so clients can pin @cert-authority.
+	if hk := issuer.HostCAPublicKey(); hk != nil {
+		srv.HostCA = hk
+	} else {
+		log.Warn("no host CA public key: sign responses will omit host_ca")
+	}
 	if cfg.PublicURL != "" {
 		srv.NodeInstall = server.NodeInstall{PublicURL: cfg.PublicURL, TokenURL: cfg.TokenURL(), DistDir: cfg.NodeDistDir}
 		if st, err := os.Stat(cfg.NodeDistDir); err != nil || !st.IsDir() {
