@@ -622,6 +622,8 @@ func TestLogoutClearsCaches(t *testing.T) {
 	// The CA here publishes no issuer: the Keycloak session cannot be ended, so
 	// logout falls back to a local one (warned on stderr), never opens a browser,
 	// and local state is still wiped.
+	// The harness caches a discovery answer; drop it so this CA really has none.
+	_ = os.Remove(filepath.Join(e.a.dir, "discovery.json"))
 	e.a.login.OpenURL = func(string) { t.Error("browser must not open when discovery fails") }
 	if code := e.exec("logout"); code != 0 {
 		t.Fatalf("%d %s", code, e.errw)

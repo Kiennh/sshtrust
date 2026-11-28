@@ -25,12 +25,10 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	if err != nil {
 		return err
 	}
-	kh := filepath.Join(a.dir, "known_hosts")
-	if _, err := os.Stat(kh); err != nil {
-		kh = ""
-	}
+	kh := a.knownHostsPath()
+	krl := a.hostKRL.Refresh(ctx)
 	content, skipped, err := agent.RenderSSHConfig(agent.SSHConfigParams{
-		Servers: servers, Dir: a.dir, KeyPath: a.ks.UserKeyPath(), KnownHosts: kh, CAHostPattern: a.caHostPattern(), Now: a.now(),
+		Servers: servers, Dir: a.dir, KeyPath: a.ks.UserKeyPath(), KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Now: a.now(),
 	})
 	if err != nil {
 		return err
@@ -44,7 +42,9 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	for _, s := range skipped {
 		fmt.Fprintf(a.errw, "bỏ qua server %q: %s\n", s.Name, s.Reason)
 	}
-	if kh == "" {
+	if pat, known := a.hostPatternState(); known && pat == "" {
+		a.noteNoHostPattern(a.errw, "cảnh báo:")
+	} else if kh == "" {
 		fmt.Fprintln(a.out, "Chưa có host CA (known_hosts): chạy `sshtrust cert` một lần để lưu, rồi chạy lại lệnh này.")
 	}
 	line, err := agent.IncludeLine(includePath(path, userHome()))

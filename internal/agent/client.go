@@ -189,6 +189,51 @@ func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 	return path, os.WriteFile(path, []byte(line), 0o644)
 }
 
+// SyncKnownHosts brings <dir>/known_hosts in line with the host_pattern the CA
+// published. The client never substitutes a pattern of its own: "*" would make
+// the Host CA trusted for every host (docs/keys.md mục 9).
+//
+//   - hostPattern "" (the CA publishes none): the file is removed, so no Host
+//     CA is trusted. A file left by an older version, which fell back to "*",
+//     is removed too.
+//   - hostCA "": the stored key is kept; only a stale pattern is corrected. A
+//     file whose content is not the single @cert-authority line is removed.
+//   - otherwise the file is written with hostPattern and hostCA.
+//
+// It returns the path when a known_hosts file remains, "" otherwise.
+func SyncKnownHosts(dir, hostPattern, hostCA string) (string, error) {
+	path := filepath.Join(dir, "known_hosts")
+	if hostPattern == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", nil
+	}
+	if hostCA == "" {
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		// Exactly one line "@cert-authority <pattern> <type> <base64> [comment]".
+		line := strings.TrimSpace(string(b))
+		f := strings.Fields(line)
+		if strings.ContainsAny(line, "\r\n") || len(f) < 4 || f[0] != "@cert-authority" {
+			if err := os.Remove(path); err != nil {
+				return "", err
+			}
+			return "", nil
+		}
+		if f[1] == hostPattern {
+			return path, nil
+		}
+		hostCA = strings.Join(f[2:], " ")
+	}
+	return WriteKnownHosts(dir, hostPattern, hostCA)
+}
+
 func platform() string {
 	switch runtime.GOOS {
 	case "darwin":

@@ -75,9 +75,6 @@ type clientConfig struct {
 
 var version = "dev"
 
-// defaultHostPattern is the known_hosts pattern used when the CA publishes none.
-const defaultHostPattern = "*"
-
 const progName = "sshtrust"
 
 // app carries the dependencies of every command; tests replace the function
@@ -118,6 +115,8 @@ type app struct {
 	// with priorDisc, before anything could rewrite config.json. See apply.
 	legacyIssuer *string
 	warnedEnv    bool // the retired variables were already reported
+	// hostKRL keeps the Host CA KRL (RevokedHostKeys) of this ca_url.
+	hostKRL *agent.HostKRLStore
 }
 
 func main() {
@@ -170,6 +169,9 @@ func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
 		Warn: func(msg string) { fmt.Fprintln(a.errw, msg) }}
 	// Taken before anything asks the CA in this process (see apply).
 	a.priorDisc = a.discoverer.Cached()
+	a.hostKRL = &agent.HostKRLStore{Dir: dir, CAURL: caURL,
+		Now:  func() time.Time { return a.now() },
+		Warn: func(msg string) { fmt.Fprintln(a.errw, msg) }}
 	a.legacyIssuer = cfg.legacyIssuer
 	a.token = func(ctx context.Context) (string, error) {
 		if err := a.ensureConfig(ctx, false); err != nil {
@@ -266,33 +268,6 @@ func (a *app) discoveryError() error {
 		return fmt.Errorf("CA %s không cung cấp /v1/client-config: cần CA mới (API ≥ 0.11.0)", a.cfg.CAURL)
 	}
 	return fmt.Errorf("không lấy được cấu hình từ CA %s: %v", a.cfg.CAURL, a.discErr)
-}
-
-// hostPattern is the host_pattern for known_hosts. It never touches the network:
-// the CA's answer when resolved, else the cached one, else "*".
-func (a *app) hostPattern() string {
-	d := a.disc
-	if !a.discDone {
-		d = a.discoverer.Cached()
-	}
-	if d != nil && d.HostPattern != "" {
-		return d.HostPattern
-	}
-	return defaultHostPattern
-}
-
-// caHostPattern is the host_pattern the CA published, or "" when it has none
-// (or is not resolved yet). Unlike hostPattern it never falls back to "*": only
-// the CA's own word says which hosts carry host certificates.
-func (a *app) caHostPattern() string {
-	d := a.disc
-	if !a.discDone {
-		d = a.discoverer.Cached()
-	}
-	if d != nil {
-		return d.HostPattern
-	}
-	return ""
 }
 
 func run(ctx context.Context, args []string, out, errw io.Writer) int {
@@ -555,9 +530,12 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	} else if !untrustedAgent { // the warning above already explained `ssh -i`
 		fmt.Fprintf(a.out, "Dùng: ssh -i %s user@host\n", a.ks.UserKeyPath())
 	}
-	if kh, _ := agent.WriteKnownHosts(a.dir, a.hostPattern(), resp.HostCA); kh != "" {
+	if kh, serr := a.syncKnownHosts(resp.HostCA); serr != nil {
+		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr)
+	} else if kh != "" {
 		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)
 	}
+	a.noteNoHostPattern(a.errw, "lưu ý:")
 	fmt.Fprintln(a.out, "Mẹo: `sshtrust ssh <server>` hoặc `sshtrust connect` tự xin chứng chỉ và kết nối.")
 	a.refreshServersQuietWith(ctx, tok)
 	return nil
@@ -635,7 +613,7 @@ func writeJSON(w io.Writer, v any) error {
 func (a *app) cmdStatusJSON(ctx context.Context) error {
 	// Resolve the CA's configuration for the output; failure is reported by a.token below.
 	_ = a.ensureConfig(ctx, false)
-	st := statusJSON{CAURL: a.cfg.CAURL, Issuer: a.login.Issuer, ClientID: a.login.ClientID, HostPattern: a.hostPattern(),
+	st := statusJSON{CAURL: a.cfg.CAURL, Issuer: a.login.Issuer, ClientID: a.login.ClientID, HostPattern: a.caHostPattern(),
 		DeviceID: a.cfg.DeviceID, Devices: []api.DeviceResponse{}}
 	if a.cfg.DeviceID != "" {
 		st.KeyProtection = a.ks.Protection()

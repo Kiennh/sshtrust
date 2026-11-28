@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -151,14 +149,13 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	if err := a.ensureCert(ctx, srv, account); err != nil {
 		return err
 	}
-	kh := filepath.Join(a.dir, "known_hosts")
-	if _, err := os.Stat(kh); err != nil {
-		kh = ""
-	}
+	kh := a.knownHostsPath()
+	a.noteNoHostPattern(a.errw, "cảnh báo:")
+	krl := a.hostKRL.Refresh(ctx)
 	if se, ok := a.ks.(*agent.SecureEnclaveKeyStore); ok {
-		return a.connectSE(se, srv, account, certPath, kh, extra, printOnly)
+		return a.connectSE(se, srv, account, certPath, kh, krl, extra, printOnly)
 	}
-	args, err := agent.SSHArgs(agent.SSHParams{Server: srv, Account: account, KeyPath: a.ks.UserKeyPath(), CertPath: certPath, KnownHosts: kh, CAHostPattern: a.caHostPattern(), Extra: extra})
+	args, err := agent.SSHArgs(agent.SSHParams{Server: srv, Account: account, KeyPath: a.ks.UserKeyPath(), CertPath: certPath, KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Extra: extra})
 	if err != nil {
 		return err
 	}
@@ -182,7 +179,7 @@ const printAgentSock = "/tmp/sshtrust-agent/a"
 // file, so ssh runs as a child while an in-process ssh-agent serves the
 // certificate and signs through the Secure Enclave (every connection asks the
 // user for Touch ID or the login password).
-func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, account, certPath, kh string, extra []string, printOnly bool) error {
+func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, account, certPath, kh, krl string, extra []string, printOnly bool) error {
 	signer, _, err := se.UserKey()
 	if err != nil {
 		return err
@@ -195,7 +192,7 @@ func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, accou
 		return errors.New("chứng chỉ không khớp khóa Secure Enclave hiện tại — chạy `sshtrust ssh` lại để xin chứng chỉ mới")
 	}
 	params := func(sock string) agent.SSHParams {
-		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, CAHostPattern: a.caHostPattern(), Extra: extra}
+		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Extra: extra}
 	}
 	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s:%d)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), srv.Hostname, srv.Port)
 	if printOnly {
@@ -256,7 +253,9 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string) 
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
 		return fmt.Errorf("không lưu được chứng chỉ: %w", err)
 	}
-	_, _ = agent.WriteKnownHosts(a.dir, a.hostPattern(), resp.HostCA) // best effort: host verification file
+	if _, serr := a.syncKnownHosts(resp.HostCA); serr != nil { // host verification file, best effort
+		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr)
+	}
 	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", principal, resp.ValidUntil.Local().Format("15:04:05 02/01"))
 	return nil
 }

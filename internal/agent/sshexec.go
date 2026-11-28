@@ -105,7 +105,10 @@ type SSHParams struct {
 	// matches are certified by the host CA, so with KnownHosts they get
 	// StrictHostKeyChecking=yes; other hosts keep the normal known_hosts flow.
 	CAHostPattern string
-	Extra         []string
+	// RevokedHostKeys is a KRL file of the Host CA (docs/keys.md mục 9), passed
+	// as -o RevokedHostKeys=; empty = none is available.
+	RevokedHostKeys string
+	Extra           []string
 }
 
 // sshValueOptions are the ssh(1) options that take a separate value argument
@@ -169,6 +172,7 @@ func sshValue(p string) (string, error) {
 //
 //	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
 //	[-o UserKnownHostsFile=K ~/.ssh/known_hosts [-o StrictHostKeyChecking=yes]]
+//	[-o RevokedHostKeys=R]
 //	<ssh options> -- HOSTNAME [remote command]
 //
 // With AgentSock (Secure Enclave key) there is no private key file and no
@@ -231,6 +235,13 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		if HostCertified(p.Server.Hostname, p.CAHostPattern) {
 			args = append(args, "-o", "StrictHostKeyChecking=yes")
 		}
+	}
+	if p.RevokedHostKeys != "" {
+		rk, err := sshValue(p.RevokedHostKeys)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-o", "RevokedHostKeys="+rk)
 	}
 	opts, cmd := SplitSSHArgs(p.Extra)
 	args = append(args, opts...)

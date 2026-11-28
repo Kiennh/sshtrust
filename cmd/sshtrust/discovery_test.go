@@ -132,8 +132,8 @@ func TestDiscoveryOnlyCAURLIsEnough(t *testing.T) {
 	if err := a.ensureConfig(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.hostPattern() != "*.prod.evg.internal,localhost" {
-		t.Fatalf("issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.hostPattern())
+	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.caHostPattern() != "*.prod.evg.internal,localhost" {
+		t.Fatalf("issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.caHostPattern())
 	}
 	// Discovered values are never persisted into config.json.
 	if err := saveConfig(dir, a.cfg); err != nil {
@@ -149,14 +149,15 @@ func TestDiscoveryOnlyCAURLIsEnough(t *testing.T) {
 	}
 }
 
-func TestDiscoveryHostPatternAbsentKeepsDefault(t *testing.T) {
+// A CA without host_pattern is known, and the client never substitutes "*".
+func TestDiscoveryHostPatternAbsentIsNotDefaulted(t *testing.T) {
 	ca, _ := discoCA(t, 200, `{"issuer":"https://sso.example/r","client_id":"ca-client"}`)
 	a, _, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
 	if err := a.ensureConfig(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	if a.hostPattern() != "*" {
-		t.Fatalf("host = %q", a.hostPattern())
+	if p, known := a.hostPatternState(); !known || p != "" {
+		t.Fatalf("host = %q known=%v, want \"\" and known", p, known)
 	}
 }
 
@@ -348,8 +349,8 @@ func TestConfigRetiredKeysDoNotOverrideCA(t *testing.T) {
 	if err := a.ensureConfig(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.hostPattern() != "*.prod.evg.internal,localhost" {
-		t.Fatalf("issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.hostPattern())
+	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.caHostPattern() != "*.prod.evg.internal,localhost" {
+		t.Fatalf("issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.caHostPattern())
 	}
 }
 
@@ -370,8 +371,8 @@ func TestRetiredEnvIgnoredAndWarnedOnce(t *testing.T) {
 	if err := a.ensureConfig(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.hostPattern() != "*.prod.evg.internal,localhost" {
-		t.Fatalf("env leaked into the login: issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.hostPattern())
+	if a.login.Issuer != "https://sso.example/realms/x" || a.login.ClientID != "ca-client" || a.caHostPattern() != "*.prod.evg.internal,localhost" {
+		t.Fatalf("env leaked into the login: issuer=%q client=%q host=%q", a.login.Issuer, a.login.ClientID, a.caHostPattern())
 	}
 	if n := strings.Count(errw.String(), "đã bỏ, tự lấy từ CA"); n != 1 {
 		t.Fatalf("warning count %d: %q", n, errw.String())
@@ -498,15 +499,15 @@ func TestStatusJSONShowsResolvedValues(t *testing.T) {
 func TestHostPatternUsesCacheWithoutNetwork(t *testing.T) {
 	ca, _ := discoCA(t, 200, discoBody)
 	a, dir, _ := discoApp(t, &clientConfig{CAURL: ca.URL})
-	if got := a.hostPattern(); got != "*" {
-		t.Fatalf("no cache yet: %q", got)
+	if p, known := a.hostPatternState(); known || p != "" {
+		t.Fatalf("no cache yet: %q known=%v", p, known)
 	}
 	if err := a.ensureConfig(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
 	b := newApp(dir, &clientConfig{CAURL: ca.URL}, &bytes.Buffer{}, &bytes.Buffer{})
 	ca.Close()
-	if got := b.hostPattern(); got != "*.prod.evg.internal,localhost" {
+	if got := b.caHostPattern(); got != "*.prod.evg.internal,localhost" {
 		t.Fatalf("from cache: %q", got)
 	}
 }

@@ -123,9 +123,20 @@ func newTestEnv(t *testing.T) *testEnv {
 		e.signs++
 		return realSign(ctx, token, principals)
 	}
+	// The CA publishes a host_pattern (as a CA with host_allow does), taken from
+	// a cached answer so that the login path is unchanged. Without one the client
+	// writes no Host CA at all, since it never falls back to "*".
+	if err := agent.SaveDiscoveryCache(dir, &agent.DiscoveryCache{CAURL: ts.URL, FetchedAt: time.Now(),
+		ClientDiscovery: agent.ClientDiscovery{Issuer: "https://sso.example/r", ClientID: "c", HostPattern: harnessHostPattern}}); err != nil {
+		t.Fatal(err)
+	}
 	e.a = a
 	return e
 }
+
+// harnessHostPattern is the host_pattern the test CA publishes: the names and
+// addresses of the seeded servers.
+const harnessHostPattern = "*.example.com,10.0.0.5,10.0.0.6"
 
 // enrollApproved enrolls the test device for the "user" token and activates it
 // directly in the store: approval is an admin-portal action, the CLI has none.
