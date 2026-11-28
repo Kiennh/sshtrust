@@ -13,7 +13,10 @@ bên trong chứng chỉ), chỉ thiếu danh sách thuật toán phía client.
 
 ## Thay đổi
 
-`Sources/NIOSSH/Key Exchange/SSHKeyExchangeStateMachine.swift`: danh sách host key algorithm của role client từ bốn thuật toán trần thành đúng một: `ecdsa-sha2-nistp256-cert-v01@openssh.com`
+Bản vá gồm hai file, đánh dấu bằng chữ `SSHTRUST PATCH`:
+
+- `Sources/NIOSSH/SSHClientConfiguration.swift`: thêm thuộc tính `serverHostKeyAlgorithms` (mặc định `certificateOnlyHostKeyAlgorithms`), hai hằng `certificateOnlyHostKeyAlgorithms` (`ecdsa-sha2-nistp256-cert-v01@openssh.com`) và `bareHostKeyAlgorithms` (bốn thuật toán trần của upstream).
+- `Sources/NIOSSH/Key Exchange/SSHKeyExchangeStateMachine.swift`: `supportedHostKeyAlgorithms`, nhánh `.client`, danh sách host key algorithm của role client từ bốn thuật toán trần thành đúng một: `ecdsa-sha2-nistp256-cert-v01@openssh.com`
 (nay đọc từ `SSHClientConfiguration`, xem dưới). Máy chủ không có chứng
 chỉ host P-256 thì thương lượng khóa thất bại (fail-closed), không có đường lui về khóa trần. Việc kiểm tra chứng chỉ (CA,
 chữ ký, hạn, loại host, principal) nằm ở `SSHTrustTerminal` (`HostKeyVerifier`), không ở thư viện.
@@ -25,6 +28,9 @@ chứng chỉ P-256 (fail-closed như trên). Chỉ phiên tới **máy chủ ng
 
 ## Khi nâng cấp
 
-Lấy bản upstream mới, chép lại `Sources/NIOSSH`, áp lại thay đổi trên (một hằng số), chạy `swift test` trong
+Lấy bản upstream mới, chép lại `Sources/NIOSSH`, rồi áp lại hai chỗ trên (tìm chữ `SSHTRUST PATCH`):
+`SSHClientConfiguration.swift` (thuộc tính `serverHostKeyAlgorithms` và hai hằng) và nhánh `.client` của `supportedHostKeyAlgorithms`
+trong `SSHKeyExchangeStateMachine.swift`. Hằng `supportedServerHostKeyAlgorithms` cùng file (khoảng dòng 613) hiện KHÔNG còn được
+dùng ở đâu (chỉ còn là khai báo): không cần áp lại, có thể xóa. Sau đó chạy `swift test` trong
 `apple/ios/SSHTrustTerminal` (có test tích hợp với sshd thật). Nên đề xuất upstream thêm cấu hình danh sách host key
 algorithm cho client để bỏ bản vá này.
