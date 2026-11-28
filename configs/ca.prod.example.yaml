@@ -42,7 +42,7 @@ signer:
     user_role: sshtrust-user
     host_mount: ssh-host
     host_role: sshtrust-host
-  # token: env SSHTRUST_VAULT_TOKEN (periodic, policy sshtrust-ca; CA không tự gia hạn, xem deploy/vault/README.md)
+  # token: env SSHTRUST_VAULT_TOKEN (periodic, policy sshtrust-ca; CA tự gia hạn bằng renew-self, xem deploy/vault/README.md mục 6)
 
 admin_group: "/sshtrust/admins"
 auto_approve: false

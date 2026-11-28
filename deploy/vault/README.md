@@ -96,14 +96,27 @@ vault token create -orphan -policy=sshtrust-ca -period=768h -display-name=sshtru
 
 - Đặt giá trị vào `deploy/prod/.env`: `SSHTRUST_VAULT_TOKEN=<token>` (file này bị `.gitignore`; quyền `chmod 600`).
 - `-orphan`: token không chết khi token cha bị thu hồi (vd khi thu hồi root token ở mục 7).
-- `-period=768h` (32 ngày): token periodic không có hạn tối đa, nhưng **mỗi lần gia hạn mới sống thêm đúng một chu kỳ, và nếu không gia hạn trong chu kỳ thì chết**.
-- **CA hiện KHÔNG tự gia hạn token** (`internal/ca/vault.go` chỉ gửi `X-Vault-Token` cố định, không gọi `auth/token/renew-self`). Hậu quả nếu token hết hạn: mọi lần ký trả 403, người dùng không lấy được chứng chỉ mới, dù CA vẫn chạy và health vẫn xanh. Vì vậy **phải gia hạn định kỳ**, ví dụ mỗi tuần bằng cron/systemd timer trên host, dùng chính token của CA:
+- **Không dùng `-no-default-policy`.** CA tự gia hạn token bằng `auth/token/renew-self` (và `lookup-self`), hai quyền này nằm trong policy `default`. Token tạo với `-no-default-policy` bị 403 ở `renew-self` nên không tự gia hạn được và sẽ chết sau một chu kỳ. Policy `sshtrust-ca` không cần sửa gì thêm.
+- `-period=768h` (32 ngày): token periodic không có hạn tối đa, nhưng **mỗi lần gia hạn mới sống thêm đúng một chu kỳ, và nếu không gia hạn trong chu kỳ thì chết**. Vẫn nên giữ 768h: lúc CA tắt bảo trì (CA không chạy thì không ai gia hạn) token vẫn sống đủ lâu, và Vault sealed một thời gian cũng không làm token chết (xem mục 8).
 
-  ```sh
-  VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=<token CA> vault token renew
-  ```
+**CA tự gia hạn token (không cần cron hay `vault token renew`).** Hành vi của CA:
 
-  Theo dõi: `vault token lookup` (xem `ttl`), cảnh báo khi `ttl` dưới 7 ngày. Để thay token (xoay): tạo token mới như trên, cập nhật `.env`, rồi `docker compose ... up -d ca` (tạo lại container CA để nạp env mới; CA đọc token lúc khởi động) và `vault token revoke <token cũ>`.
+- Lúc khởi động CA gọi `lookup-self`. Thành công: log INFO `vault token renewal enabled` (kèm `periodic`, `full_ttl`, `ttl`, `expires_at`, `next_renewal_at`, `max_expires_at` nếu có). Thất bại (403 hoặc Vault sealed): log ERROR `vault token lookup-self failed; token renewal not started yet, retrying ...` rồi thử lại, không thoát.
+- Lịch: gia hạn khi thời gian còn lại của token xuống khoảng một nửa TTL đầy đủ. Với `-period=768h` là khoảng 384h (16 ngày) một lần. CA khởi động khi token còn dưới một nửa thì gia hạn ngay. Mỗi lần thành công: INFO `vault token renewed`.
+- Gia hạn lỗi (Vault sealed trả 503, mạng, 403): thử lại với backoff 30s, 1m, 2m, 4m, tối đa 5m (không bao giờ quá nửa thời gian còn lại của token). Mỗi lần lỗi ghi ERROR `vault token renewal failed; retrying...` kèm `err`, `attempt`, `retry_in`, `token_remaining_estimate`, `token_expires_at`; khi khôi phục ghi INFO `vault token renewal recovered`. Tiến trình không thoát.
+- Không chạy vòng lặp gia hạn, chỉ ghi WARN: root token (`vault token is a root token: not renewing it; ...`; không dùng root cho CA), token không hết hạn (`vault token never expires`), token non-renewable (`vault token is not renewable ...`).
+- Token có `explicit_max_ttl`: WARN `approaches its explicit max TTL` khi còn dưới 7 ngày; chạm trần thì WARN `vault token reached its maximum TTL...` rồi dừng gia hạn (phải xoay token). Token theo lệnh ở trên không có max TTL.
+- Token chết vĩnh viễn (hết hạn, bị revoke): mọi lần ký bị Vault từ chối 401/403. Client nhận HTTP 500 chung; log CA có ERROR `vault rejected the CA token...` (tối đa 1 lần/phút) kèm gợi ý xoay token, và vòng lặp gia hạn ghi ERROR khoảng 5 phút/lần. Xử lý: xoay token (bên dưới); CA chỉ đọc token lúc khởi động nên vẫn cần `up -d ca`.
+
+**Theo dõi.** `/healthz` của CA **không** phản ánh trạng thái token (chủ đích), nên theo dõi bằng log CA (`docker compose ... logs ca`). Đặt cảnh báo trên:
+
+- ERROR có msg bắt đầu `vault token renewal failed`, `vault token lookup-self failed`, `vault rejected the CA token`;
+- mọi dòng WARN có `vault token`.
+
+Kiểm tra tay: `VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=<token CA> vault token lookup` (xem `ttl`; sau lần gia hạn đầu `ttl` quay về 768h).
+
+**Xoay token** (cách không đổi): tạo token mới như trên, cập nhật `.env`, rồi `docker compose ... up -d ca` (tạo lại container CA để nạp env mới; CA đọc token lúc khởi động) và `vault token revoke <token cũ>`.
+
 - Token không thể xem lại sau khi tạo; mất thì tạo cái mới (key CA không đổi).
 
 Áp cấu hình và khởi động CA:
@@ -135,7 +148,7 @@ vault operator generate-root -decode=<encoded_token> -otp=<otp>    # ra root tok
 
 Vault luôn **sealed** sau mỗi lần container/host khởi động lại (khóa giải mã nằm ở các unseal key, không lưu trên đĩa). `restart: unless-stopped` chỉ đưa Vault lên chứ không mở khóa.
 
-Hệ quả với CA: lúc khởi động `cmd/sshtrust-ca` gọi Vault để đọc public key và **thoát lỗi (fatal) nếu Vault sealed hoặc không trả lời**. Compose không chặn CA bằng `depends_on` vào Vault, nên sau reboot CA sẽ thoát rồi được `restart: unless-stopped` khởi động lại liên tục tới khi bạn unseal (3 người nhập key); sau đó CA tự lên ở lần thử kế tiếp, không cần thao tác thêm. Trong lúc Vault sealed: không cấp được chứng chỉ mới; chứng chỉ đang có vẫn dùng được tới khi hết hạn; node vẫn kéo KRL/principals từ CA nếu CA đang chạy (khi CA thoát lỗi thì node giữ nguyên trạng thái cũ). Nếu Vault bị sealed khi CA đang chạy, CA không thoát nhưng mọi lần ký lỗi tới khi unseal.
+Hệ quả với CA: lúc khởi động `cmd/sshtrust-ca` gọi Vault để đọc public key và **thoát lỗi (fatal) nếu Vault sealed hoặc không trả lời**. Compose không chặn CA bằng `depends_on` vào Vault, nên sau reboot CA sẽ thoát rồi được `restart: unless-stopped` khởi động lại liên tục tới khi bạn unseal (3 người nhập key); sau đó CA tự lên ở lần thử kế tiếp, không cần thao tác thêm. Trong lúc Vault sealed: không cấp được chứng chỉ mới; chứng chỉ đang có vẫn dùng được tới khi hết hạn; node vẫn kéo KRL/principals từ CA nếu CA đang chạy (khi CA thoát lỗi thì node giữ nguyên trạng thái cũ). Nếu Vault bị sealed khi CA đang chạy, CA không thoát nhưng mọi lần ký lỗi tới khi unseal. Vòng gia hạn token của CA (mục 6) ghi ERROR `vault token renewal failed; retrying...` trong lúc sealed và tự phục hồi sau khi unseal (INFO `vault token renewal recovered`), không cần khởi động lại CA. Token chỉ chết nếu Vault sealed quá thời gian còn lại của token: với period 768h và lịch gia hạn mỗi ~16 ngày, token luôn còn ít nhất 16 ngày sau lần gia hạn gần nhất, nên gần như không xảy ra trừ khi Vault sealed kéo dài hàng tuần (khi đó phải xoay token theo mục 6).
 
 Cách giảm tác động:
 - Giữ runbook unseal thủ công và danh sách người giữ key luôn cập nhật; tránh reboot host ngoài giờ.
