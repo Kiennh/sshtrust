@@ -66,9 +66,9 @@ npm run build    # tsc --noEmit + vite build => dist/
   trả 403 `keycloak_forbidden`; token thiếu claim `auth_time` => 403 `auth_time_missing`; token của client portal thường mang `realm-management`
   (cấu hình Keycloak sai, CA chặn mọi `/v1/admin/*`) => 403 `portal_token_overprivileged`. Ba mã này là lỗi
   cấu hình/quyền: portal hiển thị thông điệp nêu rõ quyền cần có, KHÔNG kích hoạt đăng nhập lại.
-- Thao tác nguy hiểm (8, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
+- Thao tác nguy hiểm (9, liệt kê MỘT chỗ ở `src/lib/dangerous.ts`, khớp CA): tạo server có tự tạo client Keycloak
   (`provision_node_client`), đổi `node_client` hoặc ĐỔI `env` khi sửa server, xóa server, tạo phiên cài, tạo lại secret
-  của node, tạo quyền (mọi grant), duyệt thiết bị. CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
+  của node, tạo quyền (mọi grant), duyệt thiết bị, xác nhận phần cứng thủ công (`POST /v1/admin/devices/{id}/attest`; gỡ xác nhận bằng `DELETE` không nguy hiểm). CA chặn nếu `auth_time` cũ hơn `reauth_max_age_seconds` của
   `GET /v1/admin/features` (mặc định 300 giây) và, khi cấu hình client nâng quyền, nếu token không phải của client đó.
   Phân biệt rõ với 401 thường:
   - **Token nâng quyền (khuyến nghị, `VITE_OIDC_ELEVATED_CLIENT_ID`)**: token của portal thường (`VITE_OIDC_CLIENT_ID`)
@@ -123,12 +123,30 @@ npm run build    # tsc --noEmit + vite build => dist/
 | `/servers/:id` | Sửa (name khóa), thêm/bớt account, xóa server, quyền của server, lệnh cài node | `GET/PUT/DELETE /v1/admin/servers/{id}`, `POST /v1/admin/servers/{id}/install-sessions`, `POST /v1/admin/servers/{id}/node-client/rotate-secret`, `GET /v1/admin/grants`, `GET /v1/admin/features` |
 | `/grants` | Ma trận account x chủ thể (người dùng, nhóm, thiết bị) theo server; tab "Theo người dùng / nhóm / thiết bị" xem MỌI quyền đã cấp (bảng phẳng, phân trang phía CA) hoặc lọc theo loại/chủ thể; thêm/xóa quyền (cảnh báo prod/root) | `GET/POST /v1/admin/grants`, `DELETE /v1/admin/grants/{id}`, `GET /v1/admin/users` (gợi ý), `GET /v1/admin/directory/users` (chọn người dùng khi `user_directory`), `GET /v1/admin/devices` (chọn thiết bị) |
 | `/users`, `/users/:username` | Người dùng đã biết; quyền trực tiếp, cert còn hạn, thiết bị; thu hồi người dùng | `GET /v1/admin/users`, `GET /v1/admin/users/{username}/access`, `POST /v1/admin/users/{sub}/revoke` |
-| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm; hộp xác nhận hiện quyền cấp riêng sẵn có), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST /v1/devices/{id}/revoke`, `GET /v1/admin/grants` (quyền của thiết bị), `GET /v1/admin/servers` (env) |
+| `/devices` | Mọi thiết bị, lọc trạng thái/chủ sở hữu, duyệt (thao tác nguy hiểm; hộp xác nhận hiện quyền cấp riêng sẵn có), xác nhận/gỡ xác nhận phần cứng thủ công (xem dưới), thu hồi | `GET /v1/admin/devices`, `POST /v1/admin/devices/{id}/approve`, `POST`/`DELETE /v1/admin/devices/{id}/attest`, `POST /v1/devices/{id}/revoke`, `GET /v1/admin/grants` (quyền của thiết bị), `GET /v1/admin/servers` (env) |
 | `/certs` | Cert đã cấp, lọc user/server/đang hiệu lực, phân trang | `GET /v1/admin/certs` |
 | `/audit` | Log truy cập, bộ lọc trên URL, phân trang con trỏ, chi tiết JSON, xuất CSV | `GET /v1/admin/audit` |
 
 Ghi chú:
 
+- Trạng thái khóa thiết bị (`DeviceKeyCell`, `keyAssurance` ở `src/lib/deviceAttest.ts`; dùng ở `/devices` và `/users/:username`) có bốn
+  trạng thái phải phân biệt được: **khóa phần mềm** (`key_protection=software`); **khai báo phần cứng, chưa xác nhận** (khai
+  `secure_enclave`/`tpm`... nhưng chưa attested: CA xử lý như khóa phần mềm); **đã xác minh** (`attestation_method=platform`, xanh +
+  biểu tượng khiên); **quản trị viên xác nhận thủ công** (`admin`, màu cam, KHÔNG xanh/khiên; hiện sub người xác nhận, thời điểm, ghi
+  chú và câu "tin vào đánh giá của quản trị viên, chưa phải bằng chứng phần cứng"). `Device.attested` là giá trị HIỆU LỰC lúc CA trả lời:
+  `admin` với `attested=false` hoặc `features.admin_attestation` tắt nghĩa là CA đang bỏ qua xác nhận này (cảnh báo đỏ, `adminAttestationInEffect`).
+  CA cũ (< 0.5.0) không trả `attestation_method`: `attested=true` coi là `platform`. Ô còn hiện đầy đủ `device_fingerprint` (`SHA256:...`) và
+  `serial` (thiết bị tự khai, CA không kiểm chứng) khi API admin trả.
+- Xác nhận phần cứng thủ công (docs/keys.md 3.1): nút "Xác nhận phần cứng" chỉ hiện khi `features.admin_attestation` bật, thiết bị `active`,
+  `key_protection` ≠ `software` và chưa `platform` (thiết bị đã `admin` hiện "Xác nhận lại phần cứng", thay xác nhận cũ); vô hiệu kèm lý
+  do khi `owner_username` trùng tài khoản đang đăng nhập (portal chỉ biết username; CA so `sub` và vẫn trả 403 `self_attest`). Hộp thoại
+  (`AttestDeviceDialog`) nêu hậu quả (thiết bị được coi là khóa phần cứng, có thể được cấp principal prod nếu có grant và qua MFA; hệ thống
+  không chứng minh được khóa nằm trong chip), hiện tên/chủ/loại khóa/ID/serial và vân tay khóa ĐẦY ĐỦ kèm nút sao chép (`CopyBlock`) để đối chiếu với máy
+  thật, bắt buộc ghi chú một dòng 10..500 ký tự trong đó tối thiểu 10 chữ cái/chữ số Unicode (`validateAttestNote`; ký hiệu, emoji, dấu kết hợp
+  và ký tự lấp đầy Hangul không tính; chỉ báo sớm, CA là chốt) và tick xác nhận. Là thao tác nguy hiểm (`reauth="device-attest"`, 401 `reauth_required`
+  xử lý như duyệt thiết bị). Mã lỗi `admin_attestation_disabled`, `self_attest`, `device_not_active`, `software_key`, `platform_attested`,
+  `not_admin_attested` có thông điệp riêng ở `describeAttestError`. "Gỡ xác nhận" (`DELETE`, chỉ thiết bị `admin`, không cần đăng nhập lại, dùng được
+  cả khi cờ tắt) nêu rõ sẽ thu hồi mọi chứng chỉ còn hạn của thiết bị.
 - `/servers/:id` có khối "Cài đặt trên server" (và hộp thoại ngay sau khi tạo server) với hai luồng, chọn theo
   `GET /v1/admin/features` (`chooseInstallFlow` trong `src/lib/installSession.ts`):
   - `install_sessions: true`: khối "Cài node" (`InstallSessionCard`). Nút "Tạo lệnh cài" gọi
@@ -197,7 +215,7 @@ Ghi chú:
 - Trang người dùng chỉ hiện quyền cấp trực tiếp cho username; quyền cấp theo nhóm Keycloak không hiện ở bảng quyền
   (CA không biết thành viên nhóm) nhưng phản ánh trong danh sách cert còn hạn.
 - Log: nhãn tiếng Việt cho action ở `src/lib/auditFilter.ts` (gồm `install_session.create/consume`,
-  `node_client.rotate_secret`; nhóm lọc "Lệnh cài node", "Client của node"). Bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
+  `node_client.rotate_secret`, `device.attest`/`device.unattest`/`device.attest_revoked_policy` (CA thu hồi cert của thiết bị xác nhận thủ công khi khởi động với cờ tắt; nằm trong nhóm lọc "Thiết bị"; chi tiết ghi chú/vân tay/người trước hiển thị ở JSON chi tiết như mọi hành động); nhóm lọc "Lệnh cài node", "Client của node"). Bộ lọc nằm trong query string (`user`, `actor`, `action` lặp được, `server`, `account`, `device_id`, `serial`,
   `result`, `source`, `range`=`1h|24h|7d|30d|all|custom`, `from`, `to`) nên chia sẻ link được; không bao giờ chứa
   token. Mặc định 24 giờ qua. Sự kiện node có `verified:false` được đánh dấu "chưa xác minh".
 - Xuất CSV: CA cắt ở 10.000 dòng; khi bị cắt portal cảnh báo và (nếu đọc được header `X-SSHTrust-Next-Cursor`)
@@ -209,7 +227,7 @@ Ghi chú:
 src/api/        client + kiểu dữ liệu bám openapi.yaml (types.ts)
 src/auth/       AuthProvider (oidc-client-ts, token trong bộ nhớ)
 src/lib/        logic thuần có test: bộ lọc audit <-> URL, kiểm tra nhóm admin, validate, CSV, ma trận quyền,
-                danh sách/phân trang quyền (grantList.ts), nhãn chủ thể (grantSubject.ts), chọn thiết bị (devicePicker.ts), quyền cấp sẵn khi duyệt thiết bị (pendingGrants.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
+                xác nhận phần cứng thủ công (deviceAttest.ts), danh sách/phân trang quyền (grantList.ts), nhãn chủ thể (grantSubject.ts), chọn thiết bị (devicePicker.ts), quyền cấp sẵn khi duyệt thiết bị (pendingGrants.ts), kiểm tra đăng nhập gần đây (reauth.ts, claims.ts, returnPath.ts); hook useDangerous.tsx
 src/pages/      các màn hình
 src/components/ hộp thoại xác nhận và đăng nhập lại (ReauthDialog), form server/grant, thành phần UI nhỏ (ui.tsx: bọc class Tabler)
 ```
