@@ -67,6 +67,8 @@ public final class AppModel: ObservableObject {
 
     /// Loại khóa đang dùng.
     public var keyProtection: KeyProtection { backend?.keyProtection ?? KeyStatus(settings: settings).protection }
+    /// Cờ `attested` của thiết bị này theo CA (từ danh sách thiết bị); nil khi chưa biết.
+    public var currentDeviceAttested: Bool? { devices.first(where: { $0.id == settings.deviceID })?.attested }
     /// Sự thật về loại khóa (đã/sẽ dùng) cho UI.
     public var keyStatus: KeyStatus { KeyStatus(settings: settings) }
 

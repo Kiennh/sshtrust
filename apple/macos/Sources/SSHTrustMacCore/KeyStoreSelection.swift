@@ -77,6 +77,19 @@ public struct KeyStatus: Equatable, Sendable {
         }
     }
 
-    /// CA chưa có bộ xác minh attestation (xem docs/keys.md mục 5): mọi thiết bị đều bị coi là khóa phần mềm.
-    public static let attestationNote = "CA chưa có attestation nên thiết bị vẫn được coi là khóa phần mềm: chứng chỉ ngắn hạn và không vào server prod, kể cả khi khóa nằm trong Secure Enclave."
+    /// Khóa Secure Enclave vẫn chỉ được CA coi là khóa phần cứng khi thiết bị được xác nhận: quản trị viên xác nhận thủ công
+    /// (docs/keys.md mục 3.1) hoặc, về sau, có attestation thật. Chưa có thì CA đối xử như khóa phần mềm.
+    public static let attestationNote = "CA chưa tự xác minh được khóa nằm trong chip (chưa có attestation). Khóa Secure Enclave chỉ được coi là khóa phần cứng, và chỉ khi đó mới có thể vào server prod, sau khi quản trị viên xác nhận thủ công thiết bị này; trước đó CA đối xử như khóa phần mềm (chứng chỉ ngắn hạn, không vào prod)."
+
+    /// Dòng trạng thái xác nhận cho UI. `attested` là cờ CA trả trong danh sách thiết bị (nil = chưa biết).
+    public func attestationLine(attested: Bool?) -> String {
+        switch (protection, attested) {
+        case (.software, _):
+            return "Khóa phần mềm: CA giới hạn TTL và không cấp server prod cho thiết bị này."
+        case (.secureEnclave, true?):
+            return "CA đã ghi nhận thiết bị này là khóa phần cứng (quản trị viên xác nhận hoặc attestation). Quyền vào prod vẫn theo grant và MFA."
+        case (.secureEnclave, _):
+            return Self.attestationNote
+        }
+    }
 }

@@ -122,7 +122,15 @@ Luật chọn (`KeyStoreSelection.choose`, cùng cho iOS và macOS): thiết b�
   (`AfterFirstUnlockThisDeviceOnly`, không đồng bộ iCloud).
 - **Secure Enclave** (`key_protection=secure_enclave`): `SecureEnclaveKeyStore`, không cần entitlement hay Developer
   account, không chạy trên iOS Simulator. Khóa không xuất được. `attestation(for:)` trả nil vì App Attest cần tài khoản
-  trả phí, nên **CA vẫn ghi `attested=false` và đối xử như khóa phần mềm** (TTL ngắn, không vào prod); nối SE không mở prod.
+  trả phí, nên **CA vẫn ghi `attested=false` và đối xử như khóa phần mềm** (TTL ngắn, không vào prod); nối SE không tự mở prod.
+  CA chỉ coi là khóa phần cứng khi quản trị viên xác nhận thủ công thiết bị (docs/keys.md mục 3.1) hoặc có attestation thật, và
+  chỉ ưu đãi cho chứng chỉ trên CHÍNH khóa thiết bị, nên:
+  - **Một khóa cho cả thiết bị và SSH:** `SecureEnclaveKeyStore.userKey()` trả khóa thiết bị (`device_se`), không còn khóa
+    `id_se` riêng. Xuất PEM luôn nil. `deleteAll()` vẫn xóa `id_se` cũ nếu còn. Thiết bị enroll bằng bản cũ: chứng chỉ trên
+    `id_se` không còn khớp khóa (`SSHCertificate.covers`), nên lần xin kế tiếp tự xin chứng chỉ mới cho `device_se`.
+    Áp dụng cả cho app iOS khi dùng Secure Enclave (cùng `SecureEnclaveKeyStore`).
+  - Khóa này ký hai miền thông điệp khác nhau (PoP `sshtrust-enroll-v1\n`/`sshtrust-sign-v1\n` và userauth của ssh); helper và
+    agent chỉ ký đúng miền, từ chối chéo.
   - iOS: blob khóa lưu Keychain; điều kiện ký `biometryCurrentSet` (mặc định không đổi).
   - macOS: blob lưu file 0600 trong `<StateDir>/se-keys/` (`FileSecretStorage`; không dùng Keychain vì chữ ký ad-hoc đổi
     mỗi lần build). Điều kiện ký chọn bởi `SecureEnclaveAccessPolicy.macOSDefault()`: `biometryCurrentSet` nếu có Touch ID
@@ -142,7 +150,7 @@ Khóa Secure Enclave không xuất được nên `ssh -i` không dùng được.
 `getpeereid`; giới hạn gói 256 KiB, timeout đọc, tối đa 8 kết nối; các lần ký tuần tự). Chỉ hỗ trợ
 `REQUEST_IDENTITIES` (11) và `SIGN_REQUEST` (13); mọi loại khác, kể cả extension `session-bind@openssh.com`, trả
 `SSH_AGENT_FAILURE`. Danh tính = blob chứng chỉ (comment = KeyID) còn hạn mà app đã nạp; chỉ ký cho đúng blob đó, bằng khóa
-người dùng Secure Enclave. Agent chạy khi khóa là Secure Enclave (cùng app), dừng và dọn socket khi thoát hoặc đăng xuất,
+Secure Enclave của thiết bị (`device_se`) và chỉ cho yêu cầu userauth. Agent chạy khi khóa là Secure Enclave (cùng app), dừng và dọn socket khi thoát hoặc đăng xuất,
 tự dựng lại khi cần. Khóa riêng không bao giờ ra khỏi chip và không có `id_ecdsa` trên đĩa.
 
 Đối số ssh nhánh agent: `-o IdentityAgent=<sock> -o IdentitiesOnly=yes -o IdentityFile=<file chứng chỉ>`. Đã thử với
@@ -157,9 +165,9 @@ CLI Go không gọi được CryptoKit nên dùng binary phụ Swift, dựng b�
 | Lệnh | Kết quả |
 | --- | --- |
 | `sshtrust-se available` | exit 0 nếu có Secure Enclave, ngược lại 1 |
-| `sshtrust-se pubkey --dir D --role device\|user` | một dòng authorized_keys; tạo khóa nếu chưa có |
-| `sshtrust-se sign --dir D --role device\|user` | stdin = thông điệp thô (1 byte đến 1 MiB); stdout = base64 của r‖s (64 byte) + `\n`, ký SHA-256 của thông điệp |
-| `sshtrust-se delete --dir D` | xóa cả hai khóa |
+| `sshtrust-se pubkey --dir D --role device\|user` | một dòng authorized_keys; tạo khóa nếu chưa có. Hai role dùng cùng một khóa (`device_se`) nên in cùng public key |
+| `sshtrust-se sign --dir D --role device\|user` | stdin = thông điệp thô (1 byte đến 1 MiB); stdout = base64 của r‖s (64 byte) + `\n`, ký SHA-256 của thông điệp. Chỉ ký đúng miền của role: `device` nhận PoP (`sshtrust-enroll-v1\n`/`sshtrust-sign-v1\n`), `user` nhận userauth cho chứng chỉ của khóa này; ngoài miền thì exit 1, không chạm Secure Enclave |
+| `sshtrust-se delete --dir D` | xóa khóa (`device_se`, và `id_se` của bản cũ nếu còn) |
 
 Lỗi: stdout rỗng, thông điệp tiếng Việt ở stderr, mã thoát 2 = người dùng hủy xác thực, 3 = không có Secure Enclave
 hoặc thiếu sinh trắc học, 1 = lỗi khác. `--dir` bắt buộc là đường dẫn tuyệt đối; tham số lạ hoặc lặp bị từ chối.

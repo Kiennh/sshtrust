@@ -33,7 +33,8 @@ public struct StateDir: Sendable {
     }
 
     public var keyPath: String { url.appendingPathComponent("id_ecdsa").path }
-    /// Thư mục (0700) chứa blob khóa Secure Enclave (`device_se`, `id_se`). Chỉ có blob mờ, dùng được trên đúng chip này.
+    /// Thư mục (0700) chứa blob khóa Secure Enclave (`device_se`, vừa là khóa thiết bị vừa là khóa SSH; `id_se` chỉ còn ở bản cũ
+    /// và bị xóa khi "Quên thiết bị"). Chỉ có blob mờ, dùng được trên đúng chip này.
     public var seKeysDir: URL { url.appendingPathComponent("se-keys", isDirectory: true) }
     /// Socket của ssh-agent do app phục vụ.
     public var agentSocketPath: String { runDir.appendingPathComponent("agent.sock").path }

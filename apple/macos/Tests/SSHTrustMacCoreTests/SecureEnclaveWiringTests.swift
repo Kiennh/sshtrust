@@ -52,6 +52,20 @@ final class KeyStoreSelectionTests: XCTestCase {
         XCTAssertTrue(st.enrolled); XCTAssertTrue(st.label.hasPrefix("Secure Enclave"))
         XCTAssertTrue(KeyStatus.attestationNote.contains("attestation") && KeyStatus.attestationNote.contains("prod"))
     }
+
+    func testAttestationLineNeverPromisesProdUntilCAConfirms() {
+        let se = KeyStatus(protection: .secureEnclave, enrolled: true, reason: "")
+        let sw = KeyStatus(protection: .software, enrolled: true, reason: "")
+        for a: Bool? in [nil, false] {
+            let t = se.attestationLine(attested: a)
+            XCTAssertTrue(t.contains("quản trị viên xác nhận thủ công"), t)
+            XCTAssertTrue(t.contains("không vào prod"), t)
+        }
+        let ok = se.attestationLine(attested: true)
+        XCTAssertTrue(ok.contains("đã ghi nhận") && ok.contains("grant và MFA"), ok)
+        XCTAssertFalse(ok.contains("không vào prod"))
+        for a: Bool? in [nil, false, true] { XCTAssertTrue(sw.attestationLine(attested: a).contains("không cấp server prod")) }
+    }
 }
 
 final class SSHCommandAgentTests: XCTestCase {
@@ -124,6 +138,29 @@ final class SecureEnclaveConnectorTests: XCTestCase {
         XCTAssertFalse(p.args.contains(where: { $0.hasPrefix("CertificateFile=") }))
         XCTAssertTrue(FileManager.default.fileExists(atPath: try dir.certPath(server: "web1", account: "deploy")))
         XCTAssertEqual(be.signCalls, ["web1:deploy"])
+    }
+
+    /// Thiết bị enroll bằng bản cũ có chứng chỉ trên khóa `id_se`; nay khóa SSH là khóa thiết bị nên chứng chỉ cũ không còn
+    /// khớp khóa và phải được xin lại (chứng chỉ mới được nạp vào agent).
+    func testCertOnLegacyUserKeyIsReissuedForDeviceKey() async throws {
+        let legacyKey = try SSHPublicKey(x963: try XCTUnwrap(SSHCertificate(authorizedKey: fixtureCert).ecdsaPoint))
+        let deviceKey = SSHPublicKey(P256.Signing.PrivateKey().publicKey)
+        XCTAssertNotEqual(legacyKey, deviceKey)
+        // Bước 1: bản cũ đã xin chứng chỉ cho id_se.
+        be.pub = legacyKey
+        let first = try await connector().prepare(server: server2, account: "deploy", deviceID: "dev-1")
+        XCTAssertTrue(first.issuedNewCert); XCTAssertEqual(be.signCalls.count, 1)
+        // Bước 2: bản mới, khóa SSH = khóa thiết bị (publicKey khác): chứng chỉ trên đĩa không khớp, xin lại.
+        be.pub = deviceKey
+        agent.stop()
+        let second = try await connector().prepare(server: server2, account: "deploy", deviceID: "dev-1")
+        XCTAssertTrue(second.issuedNewCert, "chứng chỉ trên khóa cũ không được dùng lại")
+        XCTAssertEqual(be.signCalls, ["web1:deploy", "web1:deploy"])
+        XCTAssertEqual(agent.registered.count, 1)
+        // Bước 3: cùng khóa thì dùng lại, không xin thêm (chứng chỉ giả của FakeBackend vẫn mang khóa cũ nên khớp lại khi be.pub = legacyKey).
+        be.pub = legacyKey
+        let third = try await connector().prepare(server: server2, account: "deploy", deviceID: "dev-1")
+        XCTAssertFalse(third.issuedNewCert)
     }
 
     func testReusedCertIsStillRegisteredWithAgent() async throws {
