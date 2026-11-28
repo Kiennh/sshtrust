@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,8 +98,11 @@ type Server struct {
 	// HideHostPattern omits host_pattern from GET /v1/client-config
 	// (expose_host_pattern: false).
 	HideHostPattern bool
-	Log             *slog.Logger
-	Now             func() time.Time
+	// TrustedProxies (http.trusted_proxies): reverse proxies whose
+	// X-Forwarded-For is believed (see clientAddr). Empty = never read it.
+	TrustedProxies []netip.Prefix
+	Log            *slog.Logger
+	Now            func() time.Time
 
 	lim *limiters
 	// hostPatterns caches the host_pattern of /v1/client-config for a few
@@ -294,7 +297,7 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := authn.BearerToken(r)
 		if !ok {
-			s.Log.Debug("missing bearer token", "path", r.URL.Path, "method", r.Method, "remote", clientIP(r))
+			s.Log.Debug("missing bearer token", "path", r.URL.Path, "method", r.Method, "remote", s.clientIP(r))
 			writeErr(w, http.StatusUnauthorized, "thiếu bearer token")
 			return
 		}
@@ -302,7 +305,7 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 		if err != nil {
 			// Server-side only: the client gets a generic message.
 			s.Log.Warn("token rejected", "err", tokenErrString(err, raw),
-				"path", r.URL.Path, "method", r.Method, "remote", clientIP(r))
+				"path", r.URL.Path, "method", r.Method, "remote", s.clientIP(r))
 			writeErr(w, http.StatusUnauthorized, "token không hợp lệ")
 			return
 		}
@@ -771,7 +774,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.RecordCert(r.Context(), &registry.IssuedCert{
 		Serial: cert.Serial, KeyID: keyID, OwnerSub: id.Subject, DeviceID: d.ID,
 		Principals: dec.Principals, ValidAfter: time.Unix(int64(cert.ValidAfter), 0),
-		ValidUntil: validUntil, RemoteAddr: clientIP(r), CreatedAt: s.Now(),
+		ValidUntil: validUntil, RemoteAddr: s.clientIP(r), CreatedAt: s.Now(),
 	}); err != nil {
 		s.internal(w, err)
 		return
@@ -928,7 +931,7 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		Serial: cert.Serial, KeyID: cert.KeyId, Hostnames: dec.Hostnames, HostKeyFP: fp,
 		NodeClient: id.AuthorizedParty, NodeSub: id.Subject,
 		ValidAfter: time.Unix(int64(cert.ValidAfter), 0), ValidUntil: validUntil,
-		RemoteAddr: clientIP(r), CreatedAt: s.Now(),
+		RemoteAddr: s.clientIP(r), CreatedAt: s.Now(),
 	}); err != nil {
 		s.internal(w, err)
 		return
@@ -1033,14 +1036,6 @@ func tokenErrString(err error, raw string) string {
 		msg = strings.ToValidUTF8(msg[:maxTokenErrLog], "") + "...(truncated)"
 	}
 	return msg
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func (s *Server) internal(w http.ResponseWriter, err error) {

@@ -94,7 +94,7 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if s.rateLimited(w, s.lim.clientConfig, "client-config", ipKey(r)) {
+	if s.rateLimited(w, s.lim.clientConfig, "client-config", s.ipKey(r)) {
 		return
 	}
 	// platform picks the public PKCE client only; issuer and host_pattern do

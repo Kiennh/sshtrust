@@ -348,7 +348,7 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusNotFound, installNotFoundMsg)
 		return
 	}
-	if s.rateLimited(w, s.lim.install, "install session", ipKey(r)) {
+	if s.rateLimited(w, s.lim.install, "install session", s.ipKey(r)) {
 		return
 	}
 	tok := r.PathValue("token")
@@ -368,7 +368,7 @@ func (s *Server) installSessionScript(w http.ResponseWriter, r *http.Request) {
 	// the session is spent either way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
 	defer cancel()
-	sess, err := s.Store.ConsumeInstallSession(ctx, installTokenHash(tok), clientIP(r), s.Now())
+	sess, err := s.Store.ConsumeInstallSession(ctx, installTokenHash(tok), s.clientIP(r), s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
 		writeText(w, http.StatusNotFound, installNotFoundMsg)
 		return

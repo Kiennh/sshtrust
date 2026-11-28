@@ -69,7 +69,7 @@ func (s *Server) auditFill(r *http.Request, e *registry.AuditEvent) {
 		e.Result = registry.ResultOK
 	}
 	if e.RemoteAddr == "" {
-		e.RemoteAddr = clientIP(r)
+		e.RemoteAddr = s.clientIP(r)
 	}
 	e.Detail = capDetail(e.Detail)
 }

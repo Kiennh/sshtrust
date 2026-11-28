@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -624,5 +626,28 @@ func TestInstallSessionClientIDPatternMatchesKeycloakadmin(t *testing.T) {
 	f.mustDo(t, http.StatusConflict, "POST", sessPath(sv.ID), "admin", nil)
 	if installClientIDRe.String() != keycloakadmin.ClientIDPattern {
 		t.Fatalf("pattern drift: %s vs %s", installClientIDRe, keycloakadmin.ClientIDPattern)
+	}
+}
+
+// Security review M2: behind a trusted proxy the audit remote_addr and the
+// session's consumed_ip are the client from X-Forwarded-For, not the proxy.
+func TestInstallSessionConsumeRecordsForwardedClient(t *testing.T) {
+	f := newSessFixture(t)
+	f.srv.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")} // httptest peer 192.0.2.1
+	sv := f.provisioned(t, "db1")
+	_, tok := f.newSession(t, sv.ID, nil)
+	req := httptest.NewRequest("GET", "/i/"+tok, nil)
+	req.Header.Set("X-Forwarded-For", "6.6.6.6, 203.0.113.77")
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+	evs, _ := f.store.QueryAudit(context.Background(), registry.AuditFilter{Actions: []string{api.ActionInstallSessionConsume}, Limit: 10})
+	if len(evs) != 1 || evs[0].RemoteAddr != "203.0.113.77" {
+		t.Fatalf("consume audit = %+v", evs)
+	}
+	if got := f.store.InstallSessions(); len(got) != 1 || got[0].ConsumedIP != "203.0.113.77" {
+		t.Errorf("session = %+v", got)
 	}
 }

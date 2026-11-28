@@ -14,8 +14,9 @@ keycloak:
   # Keycloak có cả redirect URI loopback lẫn sshtrust://callback). Được trùng client_id.
   # ios_client_id: "sshtrust-ios"
 # GET /v1/client-config công khai, trả cả host_pattern (host_allow ∪ policy.hosts, kể cả tên/IP chính xác).
-# Muốn bỏ host_pattern: expose_host_pattern: false (mặc định true; khi đó app iOS không xác minh được host key,
-# vì client không còn cách tự đặt host_pattern). Giới hạn riêng: rate_limits.client_config_per_minute.
+# Muốn bỏ host_pattern: expose_host_pattern: false (mặc định true; khi đó client không ghi @cert-authority và không
+# ép host certificate, host chưa có cert vẫn dùng TOFU; app iOS không xác minh được host key bằng host cert;
+# client không bao giờ tự dùng "*"). Giới hạn riêng: rate_limits.client_config_per_minute.
 
 database:
   dsn: "postgres://sshtrust:sshtrust@postgres:5432/sshtrust?sslmode=disable"
@@ -72,8 +73,9 @@ policy:
   # host_allow: danh sách hostname được phép, cấu hình MỘT LẦN, dùng chung cho mọi server trong registry.
   # Node của một server (node_client = client của token) xin được host certificate cho ĐÚNG hostname của server
   # đó nếu hostname khớp một mẫu dưới đây — thêm/sửa/xóa server trong admin portal có hiệu lực ngay với việc CẤP
-  # MỚI, không cần sửa file này hay khởi động lại CA. Cert đã cấp KHÔNG thu hồi được (KRL chỉ cho User CA): xóa
-  # server hay đổi hostname không làm cert cũ mất hiệu lực trước host_ttl; production nên đặt host_ttl ngắn. Mẫu: tên chính xác (được phép một nhãn, vd "ads3", "localhost") hoặc glob
+  # MỚI, không cần sửa file này hay khởi động lại CA. Cert host thu hồi được từ API 0.13.0 (docs/keys.md mục 9): xóa server,
+  # đổi hostname/node_client hoặc xoay secret client node đưa cert còn hạn vào KRL của Host CA (GET /v1/krl/host);
+  # client phải dùng KRL đó (RevokedHostKeys) thì mới có hiệu lực, nên production vẫn nên đặt host_ttl ngắn. Mẫu: tên chính xác (được phép một nhãn, vd "ads3", "localhost") hoặc glob
   # theo nhãn ('*' không vượt dấu '.', cần ít nhất 2 nhãn cố định). Rỗng = tắt cách này (chỉ còn hosts bên dưới).
   # Admin portal từ chối (400) server có node_client mà hostname nằm ngoài các mẫu này.
   # host_allow trong YAML là SÀN CỐ ĐỊNH (nguồn "config": admin portal thấy nhưng không gỡ được; đổi thì sửa file này

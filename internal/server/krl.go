@@ -46,7 +46,7 @@ func (c *krlCache) get(now time.Time, build func() ([]byte, error)) ([]byte, err
 
 // krl is GET /v1/krl: the User CA's KRL (revoked, unexpired user certs).
 func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
-	if s.rateLimited(w, s.lim.krl, "krl", ipKey(r)) {
+	if s.rateLimited(w, s.lim.krl, "krl", s.ipKey(r)) {
 		return
 	}
 	b, err := s.userKRL.get(s.Now(), func() ([]byte, error) {
@@ -69,7 +69,7 @@ func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
 // hostKRL is GET /v1/krl/host: the Host CA's KRL (revoked, unexpired host
 // certs; docs/keys.md section 9). 404 when the CA has no Host CA.
 func (s *Server) hostKRL(w http.ResponseWriter, r *http.Request) {
-	if s.rateLimited(w, s.lim.krl, "krl", ipKey(r)) {
+	if s.rateLimited(w, s.lim.krl, "krl", s.ipKey(r)) {
 		return
 	}
 	hostCA := s.Issuer.HostCAPublicKey()

@@ -1,9 +1,6 @@
 package server
 
 import (
-	"net"
-	"net/http"
-	"net/netip"
 	"sync"
 	"time"
 )
@@ -40,12 +37,12 @@ type Limits struct {
 	NodeFailedPerMinute int // ssh.login_failed
 	NodeFailedPerHour   int
 	// Public node bootstrap routes, per client IP (IPv6: per /64, see
-	// ipKey). The key is the TCP peer address: there is no trusted-proxy
-	// support, so behind a TLS proxy/tunnel that does not preserve client
-	// IPs every request shares one key and one anonymous client can use up
-	// the budget for everyone. In that setup limit these paths at the
-	// proxy/LB (e.g. Cloudflare rate limiting rules) and keep these as a
-	// backstop, or disable them (negative).
+	// ipKey). The key is the TCP peer address unless the peer is in
+	// Server.TrustedProxies (http.trusted_proxies), in which case it is the
+	// client from X-Forwarded-For. Behind a proxy WITHOUT trusted_proxies
+	// every request shares one key and one anonymous client can use up the
+	// budget for everyone: set trusted_proxies, or limit these paths at the
+	// proxy/LB and keep these as a backstop, or disable them (negative).
 	//
 	// InstallPerMinute: GET /install.sh, /i/{token} and /dl/SHA256SUMS
 	// (small responses).
@@ -277,26 +274,4 @@ func newLimiters(l Limits) *limiters {
 		nodeMinute:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
 		nodeHour:     [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}
-}
-
-// ipKey is the rate-limit key for unauthenticated per-IP limits: the TCP
-// peer address (r.RemoteAddr; X-Forwarded-For is never trusted, it is
-// client-controlled). IPv4 and IPv4-mapped IPv6 use the address; other IPv6
-// addresses are grouped by /64, the smallest prefix normally assigned to one
-// subscriber, so rotating addresses inside it gains nothing.
-func ipKey(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	a, err := netip.ParseAddr(host)
-	if err != nil {
-		return host
-	}
-	a = a.Unmap().WithZone("")
-	if a.Is4() {
-		return a.String()
-	}
-	p, _ := a.Prefix(64)
-	return p.String()
 }

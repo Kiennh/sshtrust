@@ -97,7 +97,7 @@ func TestPublicLimitersCapped(t *testing.T) {
 	for i := range publicMaxKeys + 500 {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = fmt.Sprintf("[2001:db8:%x:%x::1]:1", i>>16, i&0xffff)
-		ls.binary.allow(ipKey(r), now)
+		ls.binary.allow((&Server{}).ipKey(r), now)
 	}
 	if n := len(ls.binary.buckets); n > publicMaxKeys+1 {
 		t.Fatalf("binary limiter grew to %d", n)
@@ -117,7 +117,7 @@ func TestIPKey(t *testing.T) {
 	for in, want := range cases {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = in
-		if got := ipKey(r); got != want {
+		if got := (&Server{}).ipKey(r); got != want {
 			t.Errorf("ipKey(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -125,7 +125,7 @@ func TestIPKey(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.RemoteAddr = "192.0.2.1:1"
 	r.Header.Set("X-Forwarded-For", "203.0.113.5")
-	if got := ipKey(r); got != "192.0.2.1" {
+	if got := (&Server{}).ipKey(r); got != "192.0.2.1" {
 		t.Errorf("XFF changed key: %q", got)
 	}
 }

@@ -155,8 +155,9 @@ info:
     cho `@cert-authority` trong known_hosts chỉ được đọc từ endpoint công khai này trước khi đăng nhập. Không chứa bí
     mật; `host_pattern` là host_allow HIỆU LỰC ∪ hostnames của policy.hosts (có thể gồm tên/IP chính xác, xem mô tả
     endpoint). Hệ quả cho vận hành: `expose_host_pattern: false` (hoặc cả host_allow lẫn policy.hosts đều rỗng) làm
-    `host_pattern` vắng; khi đó CLI dùng `*` còn app iOS KHÔNG xác minh được host key bằng host cert (iOS từ chối `*`
-    trần) nên không kết nối được. `keycloak.issuer` dùng http không-loopback: CA chỉ cảnh báo, nhưng client sẽ từ chối
+    `host_pattern` vắng; khi đó client KHÔNG BAO GIỜ tự đặt `*`: không ghi dòng `@cert-authority` và không ép host
+    certificate (host chưa có cert vẫn dùng TOFU như thường), còn app iOS KHÔNG xác minh được host key bằng host cert.
+    Vì vậy CA nên cấu hình `expose_host_pattern: true` (mặc định) cùng host_allow/policy.hosts khác rỗng. `keycloak.issuer` dùng http không-loopback: CA chỉ cảnh báo, nhưng client sẽ từ chối
     giá trị này (chỉ https, hoặc http tới localhost). `platform=ios` trả client_id riêng cho app iOS
     (`keycloak.ios_client_id`; để trống = dùng `keycloak.client_id`).
 
@@ -563,8 +564,10 @@ components:
             certificate chỉ mang đúng hostname được cấp). KHÔNG có trường này khi: danh sách rỗng (không bao giờ trả "*"),
             expose_host_pattern: false, hoặc danh sách dài hơn 1024 ký tự (client từ chối quá giới hạn; CA bỏ cả trường chứ
             không cắt bớt để không phát một phạm vi trông đầy đủ mà thiếu máy, và log WARN — hãy gộp bằng mẫu rộng hơn). Khi
-            thiếu, client không còn giá trị ghi đè: CLI dùng `*`, còn app iOS từ chối `*` nên KHÔNG xác minh được host key
-            bằng host cert (không kết nối được). Không phụ thuộc `platform`. Không chứa hostname của server trong registry
+            thiếu, client KHÔNG BAO GIỜ dùng `*` làm mặc định (`@cert-authority *` sẽ tin Host CA cho mọi host): client không
+            ghi dòng `@cert-authority` và không ép host certificate (host chưa có cert vẫn dùng TOFU), còn app iOS KHÔNG xác
+            minh được host key bằng host cert. CA nên cấu hình expose_host_pattern (mặc định true) và host_allow/policy.hosts
+            khác rỗng để client có giá trị. Không phụ thuộc `platform`. Không chứa hostname của server trong registry
             mà host_allow không phủ.
           example: "*.prod.evg.internal,*.dev.evg.internal"
     HostAllowResponse:
@@ -1062,9 +1065,12 @@ components:
         /dl/sshtrust-node-linux-* 10/phút; cấu hình bằng rate_limits.install_per_minute, rate_limits.client_config_per_minute
         và rate_limits.node_binary_per_minute). Giới hạn đếm
         trong bộ nhớ của TỪNG bản CA: chạy N bản thì giới hạn thực tế tới N lần. Có header Retry-After (giây).
-        IP lấy từ kết nối TCP, không tin X-Forwarded-For: sau proxy TLS/tunnel không giữ IP thật, mọi client
-        dùng chung một ngân sách (một client ẩn danh có thể làm người khác nhận 429) — khi đó hãy giới hạn ở
-        proxy/LB (vd. Cloudflare). Khi quá nhiều IP khác nhau, IP mới dùng chung một ngân sách tới khi khóa cũ hết hạn.
+        IP lấy từ kết nối TCP; X-Forwarded-For chỉ được đọc khi peer TCP thuộc `http.trusted_proxies` của cấu hình CA
+        (mặc định rỗng = không bao giờ tin), và khi đó client là phần tử phải nhất KHÔNG thuộc danh sách (phần bên trái
+        do client tự ghi, bị bỏ qua); header hỏng thì dùng địa chỉ peer. Sau proxy TLS/tunnel mà CA chưa đặt
+        trusted_proxies, mọi client dùng chung một ngân sách (một client ẩn danh có thể làm người khác nhận 429) —
+        hãy đặt trusted_proxies, hoặc giới hạn ở proxy/LB (vd. Cloudflare). Cùng địa chỉ này được ghi vào remote_addr
+        của audit và chứng chỉ. Khi quá nhiều IP khác nhau, IP mới dùng chung một ngân sách tới khi khóa cũ hết hạn.
       headers: { Retry-After: { schema: { type: integer } } }
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 paths:
@@ -1092,7 +1098,7 @@ paths:
         hại về inventory: nó liệt kê mọi hostname/IP/glob mà CA có thể cấp host certificate (host_allow HIỆU LỰC ∪ hostnames
         của policy.hosts), và cả hai nơi đều nhận tên chính xác lẫn IP — ai gọi được URL này đều biết tên/IP chính xác của
         các máy đó. Đó là đánh đổi để client chỉ cần ca_url; đặt expose_host_pattern: false trong cấu hình CA để bỏ trường
-        này (khi đó app iOS không xác minh được host key, vì iOS từ chối `*` trần còn CLI dùng `*`). Hostname của server trong registry mà host_allow không phủ không bao giờ được trả. host_pattern được cache
+        này (khi đó client không ghi `@cert-authority` và không ép host certificate, host chưa có cert vẫn dùng TOFU; app iOS không xác minh được host key bằng host cert; client không bao giờ dùng `*` thay thế). Hostname của server trong registry mà host_allow không phủ không bao giờ được trả. host_pattern được cache
         tối đa 5 giây trong mỗi bản CA: đổi host-allow qua /v1/admin/host-allow hiệu lực ngay ở bản CA nhận lệnh, ở bản CA
         khác (hoặc đổi trực tiếp trong DB) trễ tối đa 5 giây. Header Cache-Control no-store, X-Content-Type-Options
         nosniff. Giới hạn tần suất theo IP, ngân sách RIÊNG của endpoint này (mặc định 120/phút, cấu hình

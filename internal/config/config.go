@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,22 @@ type CA struct {
 		Cert string `yaml:"cert"`
 		Key  string `yaml:"key"`
 	} `yaml:"tls"`
+
+	// HTTP: settings of the HTTP listener behind a reverse proxy.
+	HTTP struct {
+		// TrustedProxies: CIDRs (or single IPs) of the reverse proxies / load
+		// balancers directly in front of the CA, e.g. ["172.18.0.0/16"] for
+		// the Docker network of Caddy. Only when the TCP peer is in this list
+		// is X-Forwarded-For read, and then the rightmost entry NOT in the
+		// list is the client (the left part is client-supplied and ignored).
+		// That address keys the per-IP rate limits and is stored as
+		// remote_addr in audit and issued_certs. Empty (default) = never
+		// trust X-Forwarded-For: behind a proxy every request then shares
+		// the proxy's address. Must list only proxies you control, and the
+		// proxy must overwrite (not append to) X-Forwarded-For from untrusted
+		// clients or be the only way to reach the CA (see docs/keys.md).
+		TrustedProxies []string `yaml:"trusted_proxies"`
+	} `yaml:"http"`
 
 	Keycloak struct {
 		Issuer   string `yaml:"issuer"`   // https://sso.evgcorp.net/realms/<company-realm>
@@ -118,9 +135,9 @@ type CA struct {
 
 	// RateLimits: per-replica, per-client-IP limits (IPv6: per /64) of the
 	// public node install routes. 0 = default, negative = disabled, else
-	// 1..MaxRateLimitPerMinute. Keyed by the TCP peer address (no
-	// X-Forwarded-For): behind a proxy that hides client IPs all clients
-	// share one budget, so limit at the proxy/LB instead.
+	// 1..MaxRateLimitPerMinute. Keyed by the TCP peer address, or by the
+	// X-Forwarded-For client when the peer is in http.trusted_proxies: behind
+	// a proxy without trusted_proxies all clients share one budget.
 	RateLimits struct {
 		// InstallPerMinute: GET /install.sh, /i/{token} and /dl/SHA256SUMS
 		// (default 120).
@@ -137,9 +154,10 @@ type CA struct {
 	// ExposeHostPattern: whether GET /v1/client-config (public, no token)
 	// serves host_pattern, the list of every hostname/IP/glob the CA may
 	// issue host certificates for (host_allow ∪ policy.hosts). Default true
-	// (nil). false = the field is omitted and clients must be given the
-	// known_hosts pattern some other way, at the price of the zero-config
-	// first run. Turn it off when the host inventory itself is sensitive.
+	// (nil). false = the field is omitted: clients then write no
+	// @cert-authority line and do not enforce host certificates (hosts
+	// without a certificate are still handled by TOFU), at the price of the
+	// zero-config first run. Turn it off when the host inventory itself is sensitive.
 	ExposeHostPattern *bool `yaml:"expose_host_pattern"`
 
 	// Seed: servers and grants created at startup if missing (dev only).
@@ -261,6 +279,53 @@ func (c *CA) expandEnv() error {
 	return nil
 }
 
+// TrustedProxyPrefixes returns http.trusted_proxies parsed (Validate has
+// already accepted it; an invalid entry is skipped here, never trusted).
+func (c *CA) TrustedProxyPrefixes() []netip.Prefix {
+	ps, err := ParseTrustedProxies(c.HTTP.TrustedProxies)
+	if err != nil {
+		return nil
+	}
+	return ps
+}
+
+// ParseTrustedProxies parses http.trusted_proxies: CIDRs ("10.0.0.0/8",
+// "fd00::/8") or single IPs ("172.18.0.2" = /32, "::1" = /128). Prefixes are
+// masked and IPv4-mapped IPv6 forms are folded to IPv4. A /0 is rejected
+// (it would trust every peer, i.e. no proxy at all).
+func ParseTrustedProxies(list []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for i, raw := range list {
+		s := strings.TrimSpace(raw)
+		var p netip.Prefix
+		if strings.Contains(s, "/") {
+			var err error
+			if p, err = netip.ParsePrefix(s); err != nil {
+				return nil, fmt.Errorf("http.trusted_proxies[%d] %q không phải CIDR hợp lệ (vd 172.18.0.0/16, fd00::/8)", i, raw)
+			}
+		} else {
+			a, err := netip.ParseAddr(s)
+			if err != nil {
+				return nil, fmt.Errorf("http.trusted_proxies[%d] %q không phải CIDR hoặc địa chỉ IP hợp lệ", i, raw)
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		a := p.Addr().WithZone("")
+		bits := p.Bits()
+		if a.Is4In6() {
+			a, bits = a.Unmap(), bits-96
+			if bits < 0 {
+				return nil, fmt.Errorf("http.trusted_proxies[%d] %q: tiền tố IPv4-mapped phải dài ít nhất /96", i, raw)
+			}
+		}
+		if bits == 0 {
+			return nil, fmt.Errorf("http.trusted_proxies[%d] %q: /0 sẽ tin mọi địa chỉ; chỉ liệt kê proxy do bạn kiểm soát", i, raw)
+		}
+		out = append(out, netip.PrefixFrom(a, bits).Masked())
+	}
+	return out, nil
+}
+
 // AuditRetention returns audit.retention_days as a duration; 0 = keep forever.
 func (c *CA) AuditRetention() time.Duration {
 	return time.Duration(c.Audit.RetentionDays) * 24 * time.Hour
@@ -290,7 +355,7 @@ func (c *CA) Warnings() []string {
 	// Clients take no local override: host_pattern from /v1/client-config is
 	// their only source, and the iOS app refuses a bare "*".
 	if !c.HostPatternExposed() {
-		w = append(w, "expose_host_pattern: false: /v1/client-config bỏ host_pattern; CLI sẽ dùng \"*\" còn app iOS KHÔNG xác minh được host key bằng host cert (từ chối \"*\") nên không kết nối được")
+		w = append(w, "expose_host_pattern: false: /v1/client-config bỏ host_pattern; client không ghi @cert-authority và không ép host cert (host chưa có cert vẫn dùng TOFU), app iOS KHÔNG xác minh được host key bằng host cert; nên bật lại expose_host_pattern")
 	} else if len(c.Policy.HostAllow) == 0 && !c.hasPolicyHostnames() {
 		w = append(w, "policy.host_allow và policy.hosts đều rỗng: /v1/client-config không có host_pattern (trừ khi admin thêm mẫu qua /v1/admin/host-allow), app iOS sẽ không xác minh được host key")
 	}
@@ -528,6 +593,9 @@ func (c *CA) Validate() error {
 	if d := c.Audit.RetentionDays; d != 0 && (d < MinAuditRetentionDays || d > MaxAuditRetentionDays) {
 		return fmt.Errorf("audit.retention_days phải là 0 (giữ vĩnh viễn) hoặc trong khoảng %d..%d, nhận %d",
 			MinAuditRetentionDays, MaxAuditRetentionDays, d)
+	}
+	if _, err := ParseTrustedProxies(c.HTTP.TrustedProxies); err != nil {
+		return err
 	}
 	if err := c.validateSigner(); err != nil {
 		return err

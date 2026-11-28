@@ -142,7 +142,7 @@ func (s *Server) installScript(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if s.rateLimited(w, s.lim.install, "install.sh", ipKey(r)) {
+	if s.rateLimited(w, s.lim.install, "install.sh", s.ipKey(r)) {
 		return
 	}
 	body, err := renderInstallScript(n.installTemplate(), n.PublicURL, n.TokenURL, ssh.FingerprintSHA256(s.Issuer.UserCAPublicKey()))
@@ -170,7 +170,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	if name != "SHA256SUMS" {
 		lim, what = s.lim.binary, "dl binary"
 	}
-	if s.rateLimited(w, lim, what, ipKey(r)) {
+	if s.rateLimited(w, lim, what, s.ipKey(r)) {
 		return
 	}
 	// os.Root confines every lookup to DistDir: "..", absolute paths and

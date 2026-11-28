@@ -91,6 +91,7 @@ func main() {
 		// Served at GET /v1/client-config (public, no secrets).
 		OIDCIssuer: cfg.Keycloak.Issuer, ClientID: cfg.EffectiveClientID(), IOSClientID: cfg.EffectiveIOSClientID(),
 		HideHostPattern: !cfg.HostPatternExposed(),
+		TrustedProxies:  cfg.TrustedProxyPrefixes(),
 		Limits: server.Limits{
 			InstallPerMinute:      cfg.RateLimits.InstallPerMinute,
 			ClientConfigPerMinute: cfg.RateLimits.ClientConfigPerMinute,
