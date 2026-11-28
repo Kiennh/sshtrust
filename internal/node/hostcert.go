@@ -411,6 +411,9 @@ func (r *HostCertRenewer) request(ctx context.Context, signer ssh.Signer, names 
 	resp, err := r.CA.do(ctx, http.MethodPost, r.URL, body, maxHostSignResp)
 	if err != nil {
 		var he *HTTPError
+		if isStaleTokenRefusal(err) {
+			return nil, fmt.Errorf("requesting host certificate: %w (the CA refused the token even after a new one was fetched with the current secret: check that the client secret file holds the secret of this node's client)", err)
+		}
 		if errors.As(err, &he) && he.Status == http.StatusForbidden {
 			reason := ""
 			if he.Detail != "" {

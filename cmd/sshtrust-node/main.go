@@ -139,7 +139,7 @@ func main() {
 			os.Exit(2)
 		}
 		hc := node.NewHTTPClient(20 * time.Second)
-		ca = &node.CAClient{HTTP: hc, Tokens: &node.TokenSource{Client: hc, TokenURL: tu.String(), ClientID: *clientID, Secret: secretFn}}
+		ca = &node.CAClient{HTTP: hc, Tokens: &node.TokenSource{Client: hc, TokenURL: tu.String(), ClientID: *clientID, Secret: secretFn}, Log: log}
 		log.Info("service account configured: syncing principals", "client_id", *clientID, "principals_dir", *principalsDir)
 	} else {
 		log.Info("no client credentials configured: principals are not synced and logins are not shipped")

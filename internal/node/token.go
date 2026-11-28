@@ -118,6 +118,17 @@ func (ts *TokenSource) Invalidate() {
 	ts.mu.Unlock()
 }
 
+// invalidateIf drops the cached token only if it is still tok. Several
+// goroutines share one TokenSource: one of them may already have replaced the
+// refused token, and that fresh token must not be thrown away.
+func (ts *TokenSource) invalidateIf(tok string) {
+	ts.mu.Lock()
+	if ts.token == tok {
+		ts.token, ts.expiry = "", time.Time{}
+	}
+	ts.mu.Unlock()
+}
+
 func (ts *TokenSource) fetch(ctx context.Context) (string, time.Duration, error) {
 	secret, err := ts.Secret()
 	if err != nil {
