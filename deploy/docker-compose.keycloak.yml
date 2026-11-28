@@ -1,0 +1,106 @@
+# Keycloak DEV độc lập (tách khỏi deploy/docker-compose.yml): Keycloak + Postgres riêng, import sẵn
+# realm `evg-dev` (deploy/keycloak/evg-dev-realm.json). Dùng khi chưa có Keycloak thật để thử SSHTrust.
+#
+#   make keycloak-up                # hoặc:
+#   docker compose -f deploy/docker-compose.keycloak.yml up -d --wait
+#
+# Console quản trị : http://localhost:8180   (admin / admin — đổi bằng KC_ADMIN_USER/KC_ADMIN_PASSWORD)
+# Issuer của realm : http://localhost:8180/realms/evg-dev
+# User mẫu         : kien / kien (nhóm /ssh/dev-team, /sshtrust/admins)
+# Health/metrics   : http://localhost:9000/health/ready , /metrics (cổng quản trị, chỉ loopback)
+#
+# Biến ghi đè (đặt trong môi trường hoặc --env-file; không cần file .env):
+#   KC_ADMIN_USER, KC_ADMIN_PASSWORD   tài khoản admin master realm (chỉ tạo ở lần khởi tạo đầu tiên)
+#   KC_PUBLIC_URL                      URL mà trình duyệt dùng, quyết định `iss` của token (mặc định http://localhost:8180)
+#   KC_DB_PASSWORD                     mật khẩu Postgres của Keycloak
+#   KC_PORT                            cổng host của Keycloak (mặc định 8180; 8080/8443 đã dành cho dịch vụ khác)
+#
+# DEV ONLY: http, secret client và mật khẩu user mẫu nằm trong repo. Không dùng cho prod
+# (prod: Keycloak công ty, https, realm riêng — xem configs/ca.prod.example.yaml).
+#
+# Muốn CA/admin trong deploy/docker-compose.yml dùng Keycloak này: CA yêu cầu issuer https
+# (`make real-config`), nên đặt Keycloak sau reverse proxy/tunnel https và KC_PUBLIC_URL = URL đó,
+# rồi KEYCLOAK_ISSUER=$KC_PUBLIC_URL/realms/evg-dev trong .env. Bản ghi realm import chỉ có redirect URI
+# http://localhost:5173|5174 (và http://127.0.0.1/*, sshtrust://callback) — thêm URI khác trong console.
+#
+# Dọn sạch cả dữ liệu: make keycloak-down  (xóa volume; realm import lại ở lần `up` sau).
+name: sshtrust-keycloak
+
+services:
+  keycloak-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD:-keycloak}
+      POSTGRES_DB: keycloak
+    volumes:
+      - keycloak-db:/var/lib/postgresql/data
+    networks: [sso]
+    # Không publish cổng ra host: chỉ Keycloak trong network `sso` truy cập được.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    # start-dev: http, theme/cache không tối ưu — đúng cho dev. Realm import chỉ chạy khi realm chưa tồn tại
+    # (không ghi đè realm đã sửa trong console); đổi realm JSON thì `make keycloak-down` rồi up lại.
+    command: ["start-dev", "--import-realm"]
+    depends_on:
+      keycloak-db: { condition: service_healthy }
+    environment:
+      # Admin master realm (Keycloak >= 26: KC_BOOTSTRAP_ADMIN_*; chỉ có tác dụng khi DB còn trống)
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-admin}
+
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:-keycloak}
+
+      # Hostname cố định => `iss` của token ổn định bất kể gọi từ đâu. Backchannel động cho phép
+      # container khác trong network gọi http://keycloak:8080/... (token, JWKS) mà không phải đi vòng
+      # qua URL công khai.
+      KC_HOSTNAME: ${KC_PUBLIC_URL:-http://localhost:8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      # Đứng sau reverse proxy/tunnel (Cloudflare Tunnel, nginx...) thì tin header X-Forwarded-*.
+      KC_PROXY_HEADERS: xforwarded
+
+      # Cổng quản trị 9000: /health/{live,ready,started} và /metrics (không lẫn với cổng đăng nhập).
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_LOG_LEVEL: ${KC_LOG_LEVEL:-INFO}
+    volumes:
+      - ./keycloak/evg-dev-realm.json:/opt/keycloak/data/import/evg-dev-realm.json:ro
+    networks:
+      sso:
+        aliases: [keycloak]
+    ports:
+      - "127.0.0.1:${KC_PORT:-8180}:8080"
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      # Image Keycloak không có curl: gọi HTTP thủ công qua /dev/tcp tới cổng quản trị.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          timeout 2 cat <&3 | grep -q '"status": "UP"'
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  keycloak-db:
+
+networks:
+  # Tên cố định để compose khác (vd deploy/docker-compose.yml) có thể gia nhập qua
+  # `networks: { sso: { external: true, name: sshtrust-sso } }` và gọi http://keycloak:8080.
+  sso:
+    name: sshtrust-sso

@@ -6,7 +6,8 @@
 # Chạy compose bằng tay thì PHẢI truyền --env-file (compose chỉ tự đọc .env ở thư mục của file này):
 #   docker compose --env-file .env -f deploy/docker-compose.yml up -d --build postgres ca admin
 # CA đọc deploy/.generated/ca.yaml (sinh bởi `make real-config` từ configs/ca.dev.yaml + .env).
-# deploy/keycloak/evg-dev-realm.json không còn được compose dùng (giữ làm mẫu realm để import tay).
+# Compose này không chạy Keycloak. Cần Keycloak dev tự chứa (Postgres riêng, import sẵn realm evg-dev
+# từ deploy/keycloak/evg-dev-realm.json): deploy/docker-compose.keycloak.yml (`make keycloak-up`).
 name: sshtrust
 
 services:

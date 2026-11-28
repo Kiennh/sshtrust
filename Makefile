@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs
 
 all: test build
 
@@ -167,6 +167,20 @@ down:
 
 clean:
 	rm -rf $(BIN)
+
+# Keycloak DEV độc lập (deploy/docker-compose.keycloak.yml): Keycloak + Postgres riêng, import realm evg-dev.
+# Không đọc .env; biến ghi đè (KC_PORT, KC_ADMIN_PASSWORD...) lấy từ môi trường shell.
+KC_COMPOSE = docker compose -f deploy/docker-compose.keycloak.yml
+keycloak-up:
+	$(KC_COMPOSE) up -d --wait
+	@echo "Keycloak: http://localhost:$${KC_PORT:-8180}  (admin/admin)  issuer: http://localhost:$${KC_PORT:-8180}/realms/evg-dev"
+
+keycloak-logs:
+	$(KC_COMPOSE) logs -f keycloak
+
+# Xóa cả volume: lần up sau import lại realm từ deploy/keycloak/evg-dev-realm.json.
+keycloak-down:
+	$(KC_COMPOSE) down -v
 
 # Thử Cloudflare Tunnel của CA (cần `make up`); xem deploy/test-tunnel.sh.
 test-tunnel:
