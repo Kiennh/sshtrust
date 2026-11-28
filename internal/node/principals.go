@@ -40,11 +40,84 @@ func ValidAccount(s string) bool { return accountRE.MatchString(s) }
 // ValidPrincipal reports whether s is an acceptable "<server>:<account>" principal.
 func ValidPrincipal(s string) bool { return principalRE.MatchString(s) }
 
+type principalsServer struct {
+	Name string `json:"name"`
+	// Hostname (CA >= 0.7.0; absent on older CAs) is the server's hostname in the
+	// CA registry: the one name its node may get a host certificate for.
+	Hostname string              `json:"hostname"`
+	Accounts map[string][]string `json:"accounts"`
+}
+
 type principalsResponse struct {
-	Servers *[]struct {
-		Name     string              `json:"name"`
-		Accounts map[string][]string `json:"accounts"`
-	} `json:"servers"`
+	Servers *[]principalsServer `json:"servers"`
+}
+
+// selectServer picks the one server a node serves out of a non-empty list (see
+// BuildPrincipals for the rules). Never merges servers.
+func selectServer(servers []principalsServer, server string) (*principalsServer, error) {
+	idx := -1
+	switch {
+	case server == "":
+		if len(servers) > 1 {
+			names := make([]string, 0, len(servers))
+			for _, s := range servers {
+				names = append(names, trunc(s.Name, 40))
+			}
+			return nil, fmt.Errorf("principals: the CA lists %d servers for this node (%s) but -server / SSHTRUST_SERVER is not set; principals of different servers are never merged, set it to the server this host is. Existing files left untouched", len(servers), strings.Join(names, ", "))
+		}
+		idx = 0
+	default:
+		for i, s := range servers {
+			if s.Name != server {
+				continue
+			}
+			if idx >= 0 {
+				return nil, fmt.Errorf("principals: server %q listed twice, refusing to merge. Existing files left untouched", server)
+			}
+			idx = i
+		}
+		if idx < 0 {
+			names := make([]string, 0, len(servers))
+			for _, s := range servers {
+				names = append(names, trunc(s.Name, 40))
+			}
+			return nil, fmt.Errorf("principals: -server / SSHTRUST_SERVER is %q but the CA lists only [%s] for this client (typo, or an admin reassigned node_client to another server). "+
+				"Principals are NOT being updated and revocations at the CA do NOT reach this host until this is fixed: set -server to the right name, or have an admin put node_client back on this server. Existing principals files are left untouched",
+				server, strings.Join(names, ", "))
+		}
+	}
+	return &servers[idx], nil
+}
+
+// ServerHostname returns the hostname the CA registry holds for this node's
+// server in a GET /v1/node/principals body (same server selection as
+// BuildPrincipals), normalized. It returns "" with a nil error when the CA
+// cannot say: no servers listed, or no/empty hostname (a CA older than 0.7.0);
+// the caller decides on a fallback. An invalid hostname, an unselectable server
+// or a body that is not the expected document are errors.
+func ServerHostname(body []byte, server string) (string, error) {
+	var resp principalsResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return "", fmt.Errorf("principals: invalid JSON: %w", err)
+	}
+	if resp.Servers == nil {
+		return "", errors.New("principals: response has no \"servers\" field")
+	}
+	if len(*resp.Servers) == 0 {
+		return "", nil
+	}
+	s, err := selectServer(*resp.Servers, server)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(s.Hostname) == "" {
+		return "", nil
+	}
+	h, err := normalizeHostname(s.Hostname)
+	if err != nil {
+		return "", fmt.Errorf("the CA gave server %q an unusable hostname: %w", trunc(s.Name, 40), err)
+	}
+	return h, nil
 }
 
 // BuildPrincipals turns a GET /v1/node/principals body into account ->
@@ -82,38 +155,11 @@ func BuildPrincipals(body []byte, server string) (want map[string][]string, prob
 	if len(servers) == 0 {
 		return want, nil, nil
 	}
-	idx := -1
-	switch {
-	case server == "":
-		if len(servers) > 1 {
-			names := make([]string, 0, len(servers))
-			for _, s := range servers {
-				names = append(names, trunc(s.Name, 40))
-			}
-			return nil, nil, fmt.Errorf("principals: the CA lists %d servers for this node (%s) but -server / SSHTRUST_SERVER is not set; principals of different servers are never merged, set it to the server this host is. Existing files left untouched", len(servers), strings.Join(names, ", "))
-		}
-		idx = 0
-	default:
-		for i, s := range servers {
-			if s.Name != server {
-				continue
-			}
-			if idx >= 0 {
-				return nil, nil, fmt.Errorf("principals: server %q listed twice, refusing to merge. Existing files left untouched", server)
-			}
-			idx = i
-		}
-		if idx < 0 {
-			names := make([]string, 0, len(servers))
-			for _, s := range servers {
-				names = append(names, trunc(s.Name, 40))
-			}
-			return nil, nil, fmt.Errorf("principals: -server / SSHTRUST_SERVER is %q but the CA lists only [%s] for this client (typo, or an admin reassigned node_client to another server). "+
-				"Principals are NOT being updated and revocations at the CA do NOT reach this host until this is fixed: set -server to the right name, or have an admin put node_client back on this server. Existing principals files are left untouched",
-				server, strings.Join(names, ", "))
-		}
+	sel, err := selectServer(servers, server)
+	if err != nil {
+		return nil, nil, err
 	}
-	s := servers[idx]
+	s := *sel
 	if len(s.Accounts) > maxPrincipalAccounts {
 		return nil, nil, fmt.Errorf("principals: more than %d accounts", maxPrincipalAccounts)
 	}

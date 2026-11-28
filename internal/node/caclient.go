@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,9 @@ import (
 type HTTPError struct {
 	Status int
 	Msg    string
+	// Detail is the CA's own reason ({"error": "..."}), sanitized and cut short;
+	// empty when the answer had none. It is not part of Error().
+	Detail string
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("CA answered %d %s", e.Status, e.Msg) }
@@ -55,8 +59,12 @@ func (c *CAClient) do(ctx context.Context, method, url string, body []byte, maxR
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.Tokens.Invalidate()
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, &HTTPError{Status: resp.StatusCode, Msg: http.StatusText(resp.StatusCode)}
+		eb, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var ce struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(eb, &ce)
+		return nil, &HTTPError{Status: resp.StatusCode, Msg: http.StatusText(resp.StatusCode), Detail: trunc(ce.Error, 300)}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResp+1))
 	if err != nil {

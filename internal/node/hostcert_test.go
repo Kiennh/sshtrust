@@ -76,6 +76,9 @@ type hcEnv struct {
 	fixed   string                   // if set, always answer this certificate text
 	hits    int
 	lastReq api.HostSignRequest
+	// principals is the body of GET /v1/node/principals (empty: 404, like a CA without servers).
+	principals   string
+	principalsHi int // number of GET /v1/node/principals requests
 }
 
 func newHCEnv(t *testing.T) *hcEnv {
@@ -85,6 +88,14 @@ func newHCEnv(t *testing.T) *hcEnv {
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "token_type": "Bearer", "expires_in": 300})
 	})
 	mux.HandleFunc("POST /v1/hosts/sign", e.handleSign)
+	mux.HandleFunc("GET /v1/node/principals", func(w http.ResponseWriter, r *http.Request) {
+		e.principalsHi++
+		if e.principals == "" {
+			http.Error(w, "none", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(e.principals))
+	})
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e
@@ -103,7 +114,9 @@ func (e *hcEnv) handleSign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e.status != 0 {
-		http.Error(w, "denied", e.status)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(e.status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "denied"})
 		return
 	}
 	var req api.HostSignRequest
@@ -500,8 +513,8 @@ func TestHostCertCAFailureKeepsOldAndBacksOff(t *testing.T) {
 	g.advance(70 * time.Hour) // below 1/3: renewal due
 	g.status = http.StatusForbidden
 	err := g.r.Run(ctx)
-	if err == nil || !strings.Contains(err.Error(), "policy.hosts") {
-		t.Fatalf("error = %v, want a 403 with the policy.hosts hint", err)
+	if err == nil || !strings.Contains(err.Error(), "policy.host_allow") || !strings.Contains(err.Error(), `"denied"`) {
+		t.Fatalf("error = %v, want a 403 with the host_allow hint and the CA's reason", err)
 	}
 	if g.readCert() != old {
 		t.Fatal("old certificate was changed by a failed renewal")

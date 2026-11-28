@@ -252,7 +252,10 @@ type HostCertRenewer struct {
 	KeyPath   string   // private host key (ECDSA P-256)
 	CertPath  string   // where the certificate is written (HostCertificate in sshd)
 	Hostnames []string // principals to request; normalized before use
-	Pins      []string // host CA SHA256 fingerprints; empty = not pinned
+	// Resolve supplies the names when Hostnames is empty (HostnameResolver.Resolve);
+	// asked on every check. With neither, the renewer fails.
+	Resolve func(ctx context.Context) ([]string, error)
+	Pins    []string // host CA SHA256 fingerprints; empty = not pinned
 	// CheckCmd (sshd -t) must pass before ReloadCmd runs; both are argv lists
 	// (no shell). An empty ReloadCmd means sshd is not reloaded.
 	CheckCmd  []string
@@ -315,7 +318,13 @@ func (r *HostCertRenewer) check(ctx context.Context, now time.Time) error {
 		return err
 	}
 	pub := signer.PublicKey()
-	names, err := NormalizeHostnames(r.Hostnames)
+	hostnames := r.Hostnames
+	if len(hostnames) == 0 && r.Resolve != nil {
+		if hostnames, err = r.Resolve(ctx); err != nil {
+			return err
+		}
+	}
+	names, err := NormalizeHostnames(hostnames)
 	if err != nil {
 		return err
 	}
@@ -403,7 +412,11 @@ func (r *HostCertRenewer) request(ctx context.Context, signer ssh.Signer, names 
 	if err != nil {
 		var he *HTTPError
 		if errors.As(err, &he) && he.Status == http.StatusForbidden {
-			return nil, fmt.Errorf("requesting host certificate: %w (the CA's policy.hosts must list this node's client and exactly these host names %q; see deploy/README-node.md)", err, names)
+			reason := ""
+			if he.Detail != "" {
+				reason = fmt.Sprintf(": %q", he.Detail)
+			}
+			return nil, fmt.Errorf("requesting host certificate: %w%s (the CA certifies only the hostname of this node's server in its registry, which must be within policy.host_allow, or names listed in a policy.hosts entry of this client; asked for %q: check the server's hostname in the admin portal, or set -host-names / SSHTRUST_HOST_NAMES to exactly that hostname; see deploy/README-node.md)", err, reason, names)
 		}
 		return nil, fmt.Errorf("requesting host certificate: %w", err)
 	}
