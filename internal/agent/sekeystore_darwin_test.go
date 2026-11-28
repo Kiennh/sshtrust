@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -15,7 +16,8 @@ import (
 // TestRealSecureEnclaveHelper talks to the real sshtrust-se binary built by
 // apple/macos (skipped when it is not there). It never signs: signing shows a
 // Touch ID / password box that a test cannot answer. It checks `available`,
-// key creation and stability through `pubkey`, and `delete`.
+// key creation and stability through `pubkey` (one key for both roles; skipped
+// while the built helper still has the old two-key convention), and `delete`.
 func TestRealSecureEnclaveHelper(t *testing.T) {
 	helper, err := filepath.Abs("../../apple/macos/build/sshtrust-se")
 	if err != nil {
@@ -29,24 +31,29 @@ func TestRealSecureEnclaveHelper(t *testing.T) {
 		t.Skip("this Mac has no usable Secure Enclave")
 	}
 	ks := &SecureEnclaveKeyStore{Dir: filepath.Join(t.TempDir(), "state")}
+	t.Cleanup(func() { _ = ks.Forget(context.Background()) })
 	dev, err := ks.DeviceKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	user, raw, err := ks.UserKey()
+	if err != nil && strings.Contains(err.Error(), "lệch phiên bản") {
+		t.Skip("apple/macos/build/sshtrust-se still has the old two-key convention; rebuild it (apple/macos/build-helper.sh)")
+	}
 	if err != nil || raw != nil {
 		t.Fatalf("user key: raw=%v err=%v", raw, err)
 	}
-	if dev.PublicKey().Type() != ssh.KeyAlgoECDSA256 || string(dev.PublicKey().Marshal()) == string(user.PublicKey().Marshal()) {
-		t.Fatal("device and user keys must be distinct ecdsa-sha2-nistp256 keys")
+	if dev.PublicKey().Type() != ssh.KeyAlgoECDSA256 || string(dev.PublicKey().Marshal()) != string(user.PublicKey().Marshal()) {
+		t.Fatal("device and user roles must give the same ecdsa-sha2-nistp256 key")
 	}
-	for _, n := range []string{"device_se", "id_se"} {
-		st, err := os.Stat(filepath.Join(ks.Dir, n))
-		if err != nil || st.Mode().Perm() != 0o600 {
-			t.Fatalf("%s: %v %v", n, st, err)
-		}
+	st, err := os.Stat(filepath.Join(ks.Dir, "device_se"))
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("device_se: %v %v", st, err)
 	}
-	// A new process (fresh store) sees the same keys.
+	if _, err := os.Stat(filepath.Join(ks.Dir, "id_se")); err == nil {
+		t.Fatal("a separate id_se key was created")
+	}
+	// A new process (fresh store) sees the same key.
 	dev2, err := (&SecureEnclaveKeyStore{Dir: ks.Dir}).DeviceKey()
 	if err != nil || string(dev2.PublicKey().Marshal()) != string(dev.PublicKey().Marshal()) {
 		t.Fatalf("device key not stable: %v", err)
@@ -54,7 +61,7 @@ func TestRealSecureEnclaveHelper(t *testing.T) {
 	if err := ks.Forget(context.Background()); err != nil {
 		t.Fatalf("Forget: %v", err)
 	}
-	for _, n := range []string{"device_se", "id_se", "id_se.pub"} {
+	for _, n := range []string{"device_se", "id_se"} {
 		if _, err := os.Stat(filepath.Join(ks.Dir, n)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s survived delete", n)
 		}

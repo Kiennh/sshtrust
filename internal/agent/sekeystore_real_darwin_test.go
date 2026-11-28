@@ -56,6 +56,11 @@ func realStore(t *testing.T) *SecureEnclaveKeyStore {
 			t.Errorf("Forget (helper delete): %v", err)
 		}
 	})
+	// The helper must already follow the one-key convention (`--role user`
+	// prints the device key); otherwise there is nothing to verify yet.
+	if _, _, err := ks.UserKey(); err != nil && strings.Contains(err.Error(), "lệch phiên bản") {
+		t.Skip("this debug helper still has the old two-key convention; rebuild it after the apple/ change and rerun")
+	}
 	return ks
 }
 
@@ -69,12 +74,16 @@ func TestRealHelperKeysAndProofOfPossession(t *testing.T) {
 	if err != nil || raw != nil {
 		t.Fatalf("user key: raw=%v err=%v", raw, err)
 	}
-	if dev.PublicKey().Type() != ssh.KeyAlgoECDSA256 || user.PublicKey().Type() != ssh.KeyAlgoECDSA256 ||
-		string(dev.PublicKey().Marshal()) == string(user.PublicKey().Marshal()) {
-		t.Fatal("device and user keys must be distinct ecdsa-sha2-nistp256 keys")
+	if dev.PublicKey().Type() != ssh.KeyAlgoECDSA256 || string(dev.PublicKey().Marshal()) != string(user.PublicKey().Marshal()) {
+		t.Fatal("device and user roles must give the same ecdsa-sha2-nistp256 key")
+	}
+	if _, err := os.Stat(filepath.Join(ks.Dir, "id_se")); err == nil {
+		t.Fatal("a separate id_se key was created")
 	}
 
-	// Device role signs the two PoP messages through the shared api code.
+	// Device role signs the two PoP messages through the shared api code; the
+	// same key then signs the userauth request below (user role): one key,
+	// two message domains.
 	now := time.Now()
 	ts := now.Unix()
 	for name, msg := range map[string][]byte{
@@ -108,6 +117,13 @@ func TestRealHelperKeysAndProofOfPossession(t *testing.T) {
 	}
 	if sig, err := user.Sign(nil, []byte("arbitrary bytes")); err == nil || sig != nil {
 		t.Errorf("user key signed arbitrary data (err=%v)", err)
+	}
+	// The user role signs a userauth request for a certificate of THE device key,
+	// and the signature verifies against the same public key as the PoP proofs.
+	if sig, err := user.Sign(nil, userAuthData("publickey", cert.Type(), cert.Marshal(), false)); err != nil {
+		t.Errorf("user role refused a userauth request for its own certificate: %v", err)
+	} else if err := dev.PublicKey().Verify(userAuthData("publickey", cert.Type(), cert.Marshal(), false), sig); err != nil {
+		t.Errorf("userauth signature does not verify against the device key: %v", err)
 	}
 	// A userauth request for someone else's certificate is refused by the helper.
 	other := seCert(t, p256(t), "sshd-1:ubuntu")
