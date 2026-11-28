@@ -21,6 +21,10 @@ public protocol Backend: Sendable {
     func logout() async throws
     func enroll(name: String) async throws -> DeviceResponse
     func devices() async throws -> [DeviceResponse]
+    /// Thu hồi thiết bị ở CA (POST /v1/devices/{id}/revoke).
+    func revokeDevice(id: String) async throws
+    /// Backend ủy quyền cho CLI `sshtrust`: lệnh (argv đầy đủ) để chạy trong Terminal. nil = app tự xin chứng chỉ (Connector).
+    func sshInvocation(server: String, account: String) -> [String]?
     /// `deviceID` của thiết bị đã enroll trên máy (rỗng nếu chưa có) để thấy cả server cấp riêng cho thiết bị.
     func servers(deviceID: String) async throws -> ServerListing
     func sign(deviceID: String, principal: String) async throws -> IssuedCert
@@ -37,6 +41,8 @@ public protocol Backend: Sendable {
 }
 
 public extension Backend {
+    func revokeDevice(id: String) async throws {}
+    func sshInvocation(server: String, account: String) -> [String]? { nil }
     var keyProtection: KeyProtection { .software }
     func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: "Backend này không có khóa ký cho agent.") }
 }
@@ -70,6 +76,9 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     }
 
     public func devices() async throws -> [DeviceResponse] { try await ca.devices(token: try await oidc.validAccessToken()) }
+    public func revokeDevice(id: String) async throws {
+        try await ca.revokeDevice(token: try await oidc.validAccessToken(), id: id)
+    }
     public func servers(deviceID: String) async throws -> ServerListing {
         try await ca.serverListing(token: try await oidc.validAccessToken(), deviceId: deviceID)
     }

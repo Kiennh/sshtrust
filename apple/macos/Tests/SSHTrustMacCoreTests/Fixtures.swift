@@ -46,6 +46,8 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var cert: String = fixtureCert
     var issuedPrincipals: [String]?
     var loggedOut = false, keysDeleted = false, enrolled = 0
+    var revoked: [String] = []
+    var revokeError: Error?
     var keyProtection: KeyProtection = .software
     var pemCalls = 0
     var pub = try! SSHPublicKey(x963: try! SSHCertificate(authorizedKey: fixtureCert).ecdsaPoint!)
@@ -54,6 +56,7 @@ final class FakeBackend: Backend, @unchecked Sendable {
     func login() async throws { if let e = loginError { throw e }; session = true }
     func logout() async throws { loggedOut = true; if let e = logoutError { throw e }; session = false }
     func enroll(name: String) async throws -> DeviceResponse { enrolled += 1; return device(enrolledID, "pending") }
+    func revokeDevice(id: String) async throws { if let e = revokeError { throw e }; revoked.append(id) }
     func devices() async throws -> [DeviceResponse] { if let e = devicesError { throw e }; return deviceList }
     func servers(deviceID: String) async throws -> ServerListing {
         serversDeviceIDs.append(deviceID)

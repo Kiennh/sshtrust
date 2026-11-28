@@ -25,7 +25,12 @@ public enum FileIO {
 /// `~/Library/Application Support/SSHTrust` (0700).
 public struct StateDir: Sendable {
     public let url: URL
-    public init(url: URL) { self.url = url }
+    /// true khi thư mục là `~/.sshtrust` dùng chung với CLI: khóa do CLI quản lý nên `wipe` không được xóa.
+    public let sharedWithCLI: Bool
+    public init(url: URL, sharedWithCLI: Bool = false) { self.url = url; self.sharedWithCLI = sharedWithCLI }
+
+    /// `~/.sshtrust` (hoặc `SSHTRUST_HOME`), cùng thư mục với CLI Go.
+    public static func cliShared() -> StateDir { StateDir(url: CLILocator.stateDirectory(), sharedWithCLI: true) }
 
     public static func standard() -> StateDir {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -91,7 +96,7 @@ public struct StateDir: Sendable {
     /// Xóa khóa, chứng chỉ, known_hosts, cache và script (đăng xuất).
     public func wipe() {
         let fm = FileManager.default
-        for n in ["id_ecdsa", "known_hosts", "servers.json", "certs", "run"] {
+        for n in (sharedWithCLI ? [] : ["id_ecdsa"]) + ["known_hosts", "servers.json", "certs", "run"] {
             try? fm.removeItem(at: url.appendingPathComponent(n))
         }
     }

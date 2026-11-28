@@ -9,18 +9,20 @@ struct SSHTrustApp: App {
     @StateObject private var model: AppModel
 
     init() {
-        let browser = ASWebAuthenticationBrowser(anchor: {
-            NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) ?? ASPresentationAnchor()
-        })
-        let dir = StateDir.standard()
-        // ssh-agent cho khóa Secure Enclave: mở socket khi cần, dừng và dọn khi app thoát.
-        let agent = SSHAgentServer(socketPath: dir.agentSocketPath)
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
-            agent.stop()
-        }
+        // Chế độ nhẹ: app chỉ là giao diện của CLI `sshtrust` (Go). Cấu hình, khóa, đăng nhập, chứng chỉ nằm ở
+        // ~/.sshtrust và Keychain/Secure Enclave của CLI, dùng chung với dòng lệnh (một máy = một thiết bị ở CA).
+        let dir = StateDir.cliShared()
+        let config = ConfigFile(dir: dir.url)
+        let defaults = UserDefaults.standard
         let m = AppModel(
-            makeBackend: { try LiveBackend(settings: $0, browser: browser, dir: dir) },
-            dir: dir, launcher: TerminalAppLauncher(), agent: agent)
+            makeBackend: { settings in
+                guard let bin = CLILocator.find() else {
+                    throw ConnectError(message: "Không tìm thấy binary sshtrust. Dựng lại app bằng apple/macos/build-app.sh (đã gói sshtrust), hoặc cài sshtrust vào /usr/local/bin, hoặc đặt SSHTRUST_BIN.")
+                }
+                return CLIBackend(settings: settings, runner: ProcessCLIRunner(executable: bin), config: config)
+            },
+            dir: dir, launcher: TerminalAppLauncher(), agent: nil,
+            defaults: defaults, settingsIO: .shared(file: config, defaults: defaults))
         _model = StateObject(wrappedValue: m)
         Task { @MainActor in await m.start() }
     }

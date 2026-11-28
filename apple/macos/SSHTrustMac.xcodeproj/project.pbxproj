@@ -11,7 +11,7 @@
 		617D3529742B412F2E8737D9 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54579683D1C97A97F0EFDBD8 /* main.swift */; };
 		6886B981CF7166000A26011F /* SSHTrustKit in Frameworks */ = {isa = PBXBuildFile; productRef = E71D8205C6393756D8F1956D /* SSHTrustKit */; };
 		8EFA4D927A879DA7A0E13742 /* SSHTrustSEHelper in Frameworks */ = {isa = PBXBuildFile; productRef = 5A09D5F9CBCCA4039DA7C6D9 /* SSHTrustSEHelper */; };
-		BA1F348C7C5690679854F50C /* SSHTrustSETool in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = F2726D3376648EC3DB434754 /* SSHTrustSETool */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		BA1F348C7C5690679854F50C /* sshtrust-se in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = F2726D3376648EC3DB434754 /* sshtrust-se */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		C9490AA10FC70C239D7628C7 /* SSHTrustMacCore in Frameworks */ = {isa = PBXBuildFile; productRef = 21299BFF4432072A7873B071 /* SSHTrustMacCore */; };
 		D0C95C4325E35B29FAF32CFE /* SSHTrustKit in Frameworks */ = {isa = PBXBuildFile; productRef = 2411A1D7AA743BFDB031545C /* SSHTrustKit */; };
 		F50BED30D1C6F3C118048E88 /* SSHTrustApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B65687563558ABEA3CEACC4 /* SSHTrustApp.swift */; };
@@ -34,7 +34,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 6;
 			files = (
-				BA1F348C7C5690679854F50C /* SSHTrustSETool in Embed Dependencies */,
+				BA1F348C7C5690679854F50C /* sshtrust-se in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -46,9 +46,9 @@
 		52E5F144F1D156E3B9D1F593 /* macos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = macos; path = .; sourceTree = SOURCE_ROOT; };
 		54579683D1C97A97F0EFDBD8 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		9B65687563558ABEA3CEACC4 /* SSHTrustApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTrustApp.swift; sourceTree = "<group>"; };
-		AB3DACE63DAE70AC027A833F /* SSHTrustApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHTrustApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB3DACE63DAE70AC027A833F /* SSHTrust.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHTrust.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AD3567659ED93B0352E2938F /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
-		F2726D3376648EC3DB434754 /* SSHTrustSETool */ = {isa = PBXFileReference; includeInIndex = 0; path = SSHTrustSETool; sourceTree = BUILT_PRODUCTS_DIR; };
+		F2726D3376648EC3DB434754 /* sshtrust-se */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "sshtrust-se"; sourceTree = BUILT_PRODUCTS_DIR; };
 		"TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -74,6 +74,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		9D5B529A30B9900A00615596 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				"TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		B182BCB7F4C407D30D766C07 /* sshtrust-se */ = {
 			isa = PBXGroup;
 			children = (
@@ -85,8 +93,8 @@
 		B5A18089BCAA6B0EFF5C714B /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AB3DACE63DAE70AC027A833F /* SSHTrustApp.app */,
-				F2726D3376648EC3DB434754 /* SSHTrustSETool */,
+				AB3DACE63DAE70AC027A833F /* SSHTrust.app */,
+				F2726D3376648EC3DB434754 /* sshtrust-se */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -115,6 +123,7 @@
 				ED7B20C982AD3110C85B5166 /* Packages */,
 				C5D8EC15F6436A3A82C9F030 /* Sources */,
 				B5A18089BCAA6B0EFF5C714B /* Products */,
+				9D5B529A30B9900A00615596 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -125,14 +134,6 @@
 				276FD26AA5118B966E73F3C2 /* SSHTrustKit */,
 			);
 			name = Packages;
-			sourceTree = "<group>";
-		};
-		"TEMP_52E241E9-F5F1-4073-8718-33D7BDDFC11E" /* macos */ = {
-			isa = PBXGroup;
-			children = (
-				"TEMP_8B9BDA1B-A739-410E-9EA0-24C30E446804" /* Base.xcconfig */,
-			);
-			path = macos;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -155,7 +156,7 @@
 				2411A1D7AA743BFDB031545C /* SSHTrustKit */,
 			);
 			productName = SSHTrustSETool;
-			productReference = F2726D3376648EC3DB434754 /* SSHTrustSETool */;
+			productReference = F2726D3376648EC3DB434754 /* sshtrust-se */;
 			productType = "com.apple.product-type.tool";
 		};
 		F2C9AB4FB7C06C629391392E /* SSHTrustApp */ = {
@@ -177,7 +178,7 @@
 				E71D8205C6393756D8F1956D /* SSHTrustKit */,
 			);
 			productName = SSHTrustApp;
-			productReference = AB3DACE63DAE70AC027A833F /* SSHTrustApp.app */;
+			productReference = AB3DACE63DAE70AC027A833F /* SSHTrust.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -187,7 +188,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 2720;
 				TargetAttributes = {
 					BD59325A71679CAF79A9444D = {
 						ProvisioningStyle = Automatic;
@@ -254,11 +255,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = E34VKG8DDJ;
 				ENABLE_HARDENED_RUNTIME = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.se;
 				PRODUCT_NAME = "sshtrust-se";
 				SDKROOT = macosx;
@@ -270,11 +274,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = E34VKG8DDJ;
 				ENABLE_HARDENED_RUNTIME = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.se;
 				PRODUCT_NAME = "sshtrust-se";
 				SDKROOT = macosx;
@@ -319,6 +326,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -344,6 +352,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -356,6 +365,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "";
 				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = E34VKG8DDJ;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -364,6 +375,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.mac;
 				PRODUCT_NAME = SSHTrust;
 				SDKROOT = macosx;
@@ -376,6 +388,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "";
 				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = E34VKG8DDJ;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -384,6 +398,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				PRODUCT_BUNDLE_IDENTIFIER = vn.evgcorp.sshtrust.mac;
 				PRODUCT_NAME = SSHTrust;
 				SDKROOT = macosx;
@@ -427,6 +442,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -445,6 +461,7 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;

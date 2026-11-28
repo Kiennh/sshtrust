@@ -8,11 +8,14 @@ swift build -c "$CONF"
 BIN="$(swift build -c "$CONF" --show-bin-path)/SSHTrust"
 APP="build/SSHTrust.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$BIN" "$APP/Contents/MacOS/SSHTrust"
 # Binary phụ cho CLI Go: luôn bản release đã ký (kể cả khi app dựng debug) vì bản debug có cờ tắt xác thực.
 ./build-helper.sh >/dev/null
-cp build/sshtrust-se "$APP/Contents/MacOS/sshtrust-se"
+# CLI Go: app chỉ là giao diện của sshtrust (cấu hình ~/.sshtrust dùng chung với dòng lệnh). Đặt ở Helpers/, KHÔNG ở MacOS/:
+# macOS không phân biệt hoa/thường nên MacOS/sshtrust sẽ đè lên MacOS/SSHTrust. sshtrust-se nằm cạnh để CLI tìm thấy.
+cp build/sshtrust-se "$APP/Contents/Helpers/sshtrust-se"
+(cd ../.. && CGO_ENABLED=0 go build -trimpath -o "apple/macos/$APP/Contents/Helpers/sshtrust" ./cmd/sshtrust)
 cp Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # Ad-hoc (-): đủ để chạy nội bộ trên máy này. Chưa có Developer ID nên không có Secure Enclave/notarize.

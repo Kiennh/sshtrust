@@ -27,7 +27,7 @@ public final class AppModel: ObservableObject {
     private let makeBackend: (AppSettings) throws -> Backend
     private let dir: StateDir
     private let launcher: TerminalLauncher
-    private let defaults: UserDefaults
+    private let settingsIO: SettingsIO
     private let now: @Sendable () -> Date
     private let agent: AgentService?
     private var backend: Backend?
@@ -35,10 +35,12 @@ public final class AppModel: ObservableObject {
 
     /// `agent`: ssh-agent của app cho khóa Secure Enclave (nil = không có, ví dụ trong test).
     public init(makeBackend: @escaping (AppSettings) throws -> Backend, dir: StateDir, launcher: TerminalLauncher,
-                agent: AgentService? = nil, defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() }) {
+                agent: AgentService? = nil, defaults: UserDefaults = .standard, settingsIO: SettingsIO? = nil,
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.makeBackend = makeBackend; self.dir = dir; self.launcher = launcher; self.agent = agent
-        self.defaults = defaults; self.now = now
-        self.settings = AppSettings.load(defaults)
+        let io = settingsIO ?? .defaults(defaults)
+        self.settingsIO = io; self.now = now
+        self.settings = io.load()
     }
 
     deinit { loop?.cancel() }
@@ -154,7 +156,7 @@ public final class AppModel: ObservableObject {
             settings.deviceID = d.id
             settings.deviceName = n
             settings.keyProtection = b.keyProtection.rawValue
-            settings.save(defaults)
+            settingsIO.save(settings)
             banner = nil
             await refreshStatus()
             if stage.isPending { info("Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi vài giây.") }
@@ -198,6 +200,18 @@ public final class AppModel: ObservableObject {
         guard stage.isReady else { return fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")) }
         busy = "Đang chuẩn bị kết nối \(SSHCommand.clean(server.name))…"
         defer { busy = nil }
+        if let argv = b.sshInvocation(server: server.name, account: account) {
+            do {
+                dir.purgeOldScripts()
+                let script = try dir.writeScript(SSHCommand.terminalScript(command: argv, title: "\(server.name):\(account) — SSHTrust"))
+                do { try await launcher.open(script: script) } catch {
+                    try? FileManager.default.removeItem(at: script)
+                    throw ConnectError(message: "Không mở được Terminal: \(error.localizedDescription)")
+                }
+                banner = nil
+            } catch { fail(error) }
+            return
+        }
         let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, agent: agent, now: now)
         do {
             let plan = try await c.connect(server: server, account: account, deviceID: settings.deviceID, launcher: launcher)
@@ -218,6 +232,10 @@ public final class AppModel: ObservableObject {
         guard stage.isReady else { fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")); return nil }
         busy = "Đang chuẩn bị lệnh ssh cho \(SSHCommand.clean(server.name))…"
         defer { busy = nil }
+        if let argv = b.sshInvocation(server: server.name, account: account) {
+            banner = nil
+            return argv.map(SSHCommand.shellQuote).joined(separator: " ")
+        }
         let c = Connector(backend: b, dir: dir, hostPattern: settings.hostPattern, agent: agent, now: now)
         do {
             let plan = try await c.prepare(server: server, account: account, deviceID: settings.deviceID)
@@ -270,9 +288,40 @@ public final class AppModel: ObservableObject {
         await signOut()
         do { try backend?.deleteKeys() } catch { fail(error); return }
         settings.deviceID = ""; settings.deviceName = ""; settings.keyProtection = ""
-        settings.save(defaults)
+        settingsIO.save(settings)
         if let nb = try? makeBackend(settings) { installBackend(nb) } // chọn lại loại khóa theo cài đặt hiện tại
         info("Đã xóa khóa và thông tin thiết bị trên máy này.")
+    }
+
+    /// Có gì để hủy: đã ghi thiết bị hoặc loại khóa trên máy.
+    public var canUnenroll: Bool { !settings.deviceID.isEmpty || !settings.keyProtection.isEmpty }
+
+    /// Hủy đăng ký (giống `sshtrust unenroll`): thu hồi thiết bị ở CA TRƯỚC rồi mới xóa khóa trên máy.
+    /// CA lỗi (mạng, hết phiên) thì giữ nguyên khóa để thử lại; thiết bị đã không còn ở CA (404) coi như đã thu hồi.
+    /// `localOnly`: chỉ xóa cục bộ (dùng khi không đăng nhập được hoặc CA báo xung đột do khóa/thiết bị cũ).
+    public func unenroll(localOnly: Bool = false) async {
+        if !localOnly, !settings.deviceID.isEmpty, let b = backend {
+            busy = "Đang thu hồi thiết bị ở CA…"
+            defer { busy = nil }
+            do { try await b.revokeDevice(id: settings.deviceID) } catch {
+                if let c = error as? CAError, c.code == "not_found" {
+                    // Đã không còn trên CA: tiếp tục xóa cục bộ.
+                } else if isLoginRequired(error) {
+                    await sessionExpired(error)
+                    banner = Banner(text: "Chưa đăng nhập nên chưa thu hồi được thiết bị ở CA (khóa trên máy được giữ nguyên). Đăng nhập rồi thử lại, hoặc chọn \"Chỉ xóa trên máy\".", kind: .error)
+                    return
+                } else {
+                    fail(error, extra: "\n  khóa trên máy được giữ nguyên; thử lại hoặc chọn \"Chỉ xóa trên máy\"")
+                    return
+                }
+            }
+        }
+        let revoked = !localOnly && !settings.deviceID.isEmpty
+        await forgetDevice()
+        guard banner?.kind != .error else { return } // forgetDevice báo lỗi xóa khóa
+        info(revoked
+             ? "Đã hủy đăng ký: thiết bị đã thu hồi ở CA, khóa trên máy đã xóa. Đăng nhập rồi đăng ký lại."
+             : "Đã xóa khóa và thông tin thiết bị trên máy này (chưa thu hồi ở CA).")
     }
 
     // MARK: Cài đặt
@@ -287,7 +336,7 @@ public final class AppModel: ObservableObject {
         s.keyProtection = changedEnv ? "" : settings.keyProtection
         if changedEnv { await signOut() }
         settings = s
-        settings.save(defaults)
+        settingsIO.save(settings)
         installBackend(try makeBackend(settings))
         await refreshStatus()
     }

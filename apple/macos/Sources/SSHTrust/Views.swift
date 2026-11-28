@@ -23,19 +23,38 @@ struct EnvTag: View {
     }
 }
 
+/// Hộp xác nhận hủy đăng ký, dùng chung cho banner, màn onboarding và tab Thiết bị.
+extension View {
+    func unenrollDialog(_ model: AppModel, isPresented: Binding<Bool>) -> some View {
+        confirmationDialog("Hủy đăng ký thiết bị? Thiết bị bị thu hồi ở CA và khóa trên máy bị xóa; phải đăng ký lại và chờ admin duyệt.",
+                           isPresented: isPresented) {
+            Button("Hủy đăng ký", role: .destructive) { Task { await model.unenroll() } }
+            Button("Chỉ xóa trên máy (không thu hồi ở CA)", role: .destructive) { Task { await model.unenroll(localOnly: true) } }
+        }
+    }
+}
+
 struct BannerView: View {
     @ObservedObject var model: AppModel
+    @State private var confirmUnenroll = false
     var body: some View {
         if let b = model.banner {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: b.kind == .error ? "exclamationmark.triangle.fill" : "info.circle.fill")
                     .foregroundStyle(b.kind == .error ? .red : .blue)
-                Text(b.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(b.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    if b.kind == .error, model.canUnenroll {
+                        Button("Hủy đăng ký (unenroll)…", role: .destructive) { confirmUnenroll = true }
+                            .controlSize(.small).disabled(model.busy != nil)
+                    }
+                }
                 Spacer(minLength: 0)
                 Button { model.dismissBanner() } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
             }
             .padding(8)
             .background((b.kind == .error ? Color.red : Color.blue).opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            .unenrollDialog(model, isPresented: $confirmUnenroll)
         }
     }
 }
@@ -67,6 +86,8 @@ struct OnboardingView: View {
             case .revoked:
                 Text("Thiết bị này đã bị thu hồi. Dùng \"Quên thiết bị\" ở cửa sổ chính rồi đăng ký lại.")
                     .font(.callout).foregroundStyle(.red)
+                Button("Hủy đăng ký (unenroll)", role: .destructive) { Task { await model.unenroll(localOnly: true) } }
+                    .disabled(model.busy != nil)
             case .ready:
                 EmptyView()
             }
@@ -268,6 +289,7 @@ struct ServersTab: View {
 struct StatusTab: View {
     @ObservedObject var model: AppModel
     @State private var confirmForget = false
+    @State private var confirmUnenroll = false
 
     var body: some View {
         ScrollView {
@@ -322,6 +344,8 @@ struct StatusTab: View {
                 HStack {
                     Button("Làm mới") { Task { await model.refreshStatus(); await model.refreshServers(force: true) } }
                     Spacer()
+                    Button("Hủy đăng ký (unenroll)…", role: .destructive) { confirmUnenroll = true }
+                        .disabled(!model.canUnenroll || model.busy != nil)
                     Button("Quên thiết bị…", role: .destructive) { confirmForget = true }
                         .disabled(model.settings.deviceID.isEmpty)
                     Button("Đăng xuất") { Task { await model.signOut() } }.disabled(model.stage == .signedOut)
@@ -332,6 +356,7 @@ struct StatusTab: View {
                             isPresented: $confirmForget) {
             Button("Quên thiết bị", role: .destructive) { Task { await model.forgetDevice() } }
         }
+        .unenrollDialog(model, isPresented: $confirmUnenroll)
         .task { model.recomputeTray(); await model.refreshStatus() }
     }
 

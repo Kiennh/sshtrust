@@ -1,0 +1,123 @@
+import Foundation
+import SSHTrustKit
+
+/// Backend "nhẹ": mọi việc (đăng nhập, khóa, enroll, chứng chỉ, kết nối) do CLI `sshtrust` của Go làm, app chỉ là giao diện.
+/// App và CLI dùng chung `~/.sshtrust` (config.json, certs, servers.json) và cùng Keychain/Secure Enclave của CLI,
+/// nên là MỘT thiết bị ở CA.
+public final class CLIBackend: Backend, @unchecked Sendable {
+    private let runner: CLIRunner
+    private let preferSecureEnclave: Bool
+    private let lock = NSLock()
+    private var _protection: KeyProtection
+
+    /// `settings`: ghi `config.json` nếu CLI chưa có (để CLI biết CA/Keycloak), không đè file đã có.
+    public init(settings: AppSettings, runner: CLIRunner, config: ConfigFile? = nil) {
+        self.runner = runner
+        self.preferSecureEnclave = settings.preferSecureEnclave
+        self._protection = KeyProtection(rawValue: settings.keyProtection) ?? .software
+        if let config, !config.exists { try? config.write(settings) }
+    }
+
+    public var keyProtection: KeyProtection { lock.lock(); defer { lock.unlock() }; return _protection }
+    private func setProtection(_ raw: String) {
+        lock.lock(); defer { lock.unlock() }
+        _protection = KeyProtection(rawValue: raw) ?? .software
+    }
+
+    // MARK: Chạy CLI
+
+    private func run(_ args: [String], env: [String: String] = [:], timeout: TimeInterval = 60) async throws -> Data {
+        let r = try await runner.run(args, env: env, timeout: timeout)
+        guard r.code == 0 else { throw Self.error(from: r.err, code: r.code) }
+        return r.out
+    }
+
+    /// stderr của CLI có dạng `lỗi: <thông điệp>`; chưa đăng nhập thì thành `CAError.loginRequired` để UI về màn đăng nhập.
+    static func error(from stderr: String, code: Int32) -> Error {
+        var m = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if m.hasPrefix("lỗi:") { m = String(m.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
+        if m.isEmpty { m = "sshtrust kết thúc với mã \(code)" }
+        let low = m.lowercased()
+        if low.contains("cần đăng nhập") || low.contains("sshtrust login") || low.contains("chưa đăng nhập") {
+            return CAError.loginRequired(m)
+        }
+        return ConnectError(message: m)
+    }
+
+    private struct Status: Decodable {
+        var loggedIn: Bool
+        var keyProtection: String?
+        var devices: [DeviceResponse]
+        enum CodingKeys: String, CodingKey { case loggedIn = "logged_in", keyProtection = "key_protection", devices }
+    }
+
+    private func status() async throws -> Status {
+        let d = try await run(["status", "--json"])
+        do {
+            let s = try APICoding.makeDecoder().decode(Status.self, from: d)
+            if let k = s.keyProtection, !k.isEmpty { setProtection(k) }
+            return s
+        } catch { throw ConnectError(message: "sshtrust trả về dữ liệu trạng thái không đọc được: \(error.localizedDescription)") }
+    }
+
+    // MARK: Backend
+
+    public func hasSession() async -> Bool { ((try? await status())?.loggedIn) ?? false }
+
+    public func login() async throws { _ = try await run(["login"], timeout: 300) }
+    public func logout() async throws { _ = try await run(["logout"], timeout: 60) }
+
+    public func enroll(name: String) async throws -> DeviceResponse {
+        var env: [String: String] = [:]
+        if !preferSecureEnclave { env["SSHTRUST_KEY_PROTECTION"] = "software" }
+        let d = try await run(["enroll", "--name", name, "--json"], env: env, timeout: 120)
+        let dev = try APICoding.makeDecoder().decode(DeviceResponse.self, from: d)
+        setProtection(dev.keyProtection)
+        return dev
+    }
+
+    public func devices() async throws -> [DeviceResponse] {
+        let s = try await status()
+        // status --json không bao giờ hỏi đăng nhập: chưa đăng nhập thì báo để UI về màn đăng nhập.
+        guard s.loggedIn else { throw CAError.loginRequired("cần đăng nhập") }
+        return s.devices
+    }
+
+    public func servers(deviceID: String) async throws -> ServerListing {
+        let d = try await run(["servers", "--json", "--refresh"], timeout: 60)
+        return ServerListing(servers: try APICoding.makeDecoder().decode([MyServer].self, from: d))
+    }
+
+    /// Hết lần gọi CLI: `log --json` không phân trang theo cursor.
+    public func audit(_ q: AuditQuery) async throws -> AuditPage {
+        let d = try await run(["log", "--json", "--limit", String(min(max(q.limit > 0 ? q.limit : 50, 1), 500))])
+        return try APICoding.makeDecoder().decode(AuditPage.self, from: d)
+    }
+
+    /// `unenroll --yes`: CLI thu hồi ở CA trước rồi xóa khóa/chứng chỉ/device_id; CA lỗi thì giữ khóa.
+    public func revokeDevice(id: String) async throws { _ = try await run(["unenroll", "--yes"]) }
+    /// Chỉ xóa cục bộ (không liên hệ CA).
+    public func deleteKeys() throws { try blocking { _ = try await self.run(["unenroll", "--yes", "--local"]) } }
+
+    public func sign(deviceID: String, principal: String) async throws -> IssuedCert {
+        throw ConnectError(message: "Chứng chỉ do sshtrust cấp khi kết nối.")
+    }
+    public func userPublicKey() throws -> SSHPublicKey { throw ConnectError(message: "Khóa do sshtrust quản lý.") }
+    public func userKeyPEM() throws -> String? { throw ConnectError(message: "Khóa do sshtrust quản lý.") }
+    public func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: "Khóa do sshtrust quản lý.") }
+
+    public func sshInvocation(server: String, account: String) -> [String]? {
+        guard SSHCommand.isValidServerName(server), SSHCommand.isValidAccount(account) else { return nil }
+        return [runner.executable, "ssh", "\(account)@\(server)"]
+    }
+
+    /// `deleteKeys` của protocol là đồng bộ; chạy tác vụ async và chờ.
+    private func blocking(_ f: @escaping @Sendable () async throws -> Void) throws {
+        let sem = DispatchSemaphore(value: 0)
+        let box = ErrBox()
+        Task.detached { do { try await f() } catch { box.error = error }; sem.signal() }
+        sem.wait()
+        if let e = box.error { throw e }
+    }
+    private final class ErrBox: @unchecked Sendable { var error: Error? }
+}

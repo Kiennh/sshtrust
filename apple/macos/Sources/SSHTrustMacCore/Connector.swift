@@ -26,6 +26,7 @@ public struct TerminalAppLauncher: TerminalLauncher {
 /// Lỗi khi chuẩn bị kết nối (thông điệp tiếng Việt).
 public struct ConnectError: Error, LocalizedError, Equatable {
     public let message: String
+    public init(message: String) { self.message = message }
     public var errorDescription: String? { message }
 }
 

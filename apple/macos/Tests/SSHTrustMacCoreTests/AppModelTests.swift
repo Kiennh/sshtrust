@@ -184,6 +184,41 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.settings.deviceID, "")
     }
 
+    func testUnenrollRevokesAtCAThenForgets() async throws {
+        be.deviceList = [device("dev-1", "active")]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        let m = model()
+        await m.start(runLoop: false)
+        await m.unenroll()
+        XCTAssertEqual(be.revoked, ["dev-1"])
+        XCTAssertTrue(be.keysDeleted)
+        XCTAssertEqual(m.settings.deviceID, "")
+    }
+
+    func testUnenrollKeepsKeyWhenCAFails() async throws {
+        be.deviceList = [device("dev-1", "active")]
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        be.revokeError = CAError.network("down")
+        let m = model()
+        await m.start(runLoop: false)
+        await m.unenroll()
+        XCTAssertFalse(be.keysDeleted)
+        XCTAssertEqual(m.settings.deviceID, "dev-1")
+        XCTAssertEqual(m.banner?.kind, .error)
+        be.revokeError = CAError.http(method: "POST", path: "/v1/devices/dev-1/revoke", status: 404, message: "not found")
+        await m.unenroll()                                  // 404 = đã thu hồi
+        XCTAssertTrue(be.keysDeleted)
+    }
+
+    func testUnenrollLocalOnlySkipsCA() async throws {
+        defaults.set("dev-1", forKey: "sshtrust.deviceID")
+        let m = model()
+        await m.start(runLoop: false)
+        await m.unenroll(localOnly: true)
+        XCTAssertTrue(be.revoked.isEmpty)
+        XCTAssertTrue(be.keysDeleted)
+    }
+
     func testChangingEnvironmentSignsOut() async throws {
         be.deviceList = [device("dev-1", "active")]
         defaults.set("dev-1", forKey: "sshtrust.deviceID")

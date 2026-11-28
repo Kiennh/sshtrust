@@ -135,7 +135,12 @@ public enum SSHCommand {
     /// trích dẫn bằng dấu nháy đơn; không có phép nối chuỗi nào từ dữ liệu server ngoài hai bước đó.
     /// Script tự xóa chính nó trước khi chạy ssh.
     public static func terminalScript(args: [String], title: String) -> String {
-        let cmd = ([sshProgram] + args).map(shellQuote).joined(separator: " ")
+        terminalScript(command: [sshProgram] + args, title: title)
+    }
+
+    /// Như trên nhưng với lệnh tùy ý (vd `sshtrust ssh account@server`).
+    public static func terminalScript(command: [String], title: String) -> String {
+        let cmd = command.map(shellQuote).joined(separator: " ")
         return """
         #!/bin/zsh
         rm -f -- "$0"
