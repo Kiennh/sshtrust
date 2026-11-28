@@ -211,6 +211,118 @@ func TestHostKRLRollbackKeepsNewerCache(t *testing.T) {
 	if len(*k.warns) != 1 || !strings.Contains((*k.warns)[0], "krl_version 100 < 200") {
 		t.Fatalf("warnings: %v", *k.warns)
 	}
+	// The warning says how to accept the served KRL on purpose (R2-01).
+	if !strings.Contains((*k.warns)[0], filepath.Join(k.Dir, hostKRLMetaFile)) {
+		t.Fatalf("rollback warning lacks the way out: %s", (*k.warns)[0])
+	}
+}
+
+// R2-01: a CA clock that jumped ahead must not pin the anchor. The KRL is
+// applied, the anchor is clamped to now+5m, the KRL that comes once the clock
+// is right is accepted, and a real rollback is still refused.
+func TestHostKRLFutureVersionClamped(t *testing.T) {
+	k := newKRLTestStore(t, t.TempDir())
+	base := uint64(k.now.Unix())
+	future := base + 365*24*3600
+	k.ca.set(http.StatusOK, testKRL(future, "future"))
+	if p := k.Refresh(context.Background()); p != k.Path() {
+		t.Fatalf("future KRL not applied: %q", p)
+	}
+	if got, _ := os.ReadFile(k.Path()); !bytes.Equal(got, testKRL(future, "future")) {
+		t.Fatal("future KRL not stored")
+	}
+	c := k.load()
+	if c.meta == nil || c.meta.KRLVersion != base+uint64(hostKRLMaxFutureSkew/time.Second) {
+		t.Fatalf("anchor not clamped to now+5m: %+v", c.meta)
+	}
+	if len(*k.warns) != 1 || !strings.Contains((*k.warns)[0], "mốc chống lùi") {
+		t.Fatalf("clamp not reported: %v", *k.warns)
+	}
+	// Inside the TTL the cache answers without asking the CA.
+	k.Refresh(context.Background())
+	if n := k.ca.count(); n != 1 {
+		t.Fatalf("requests inside TTL: %d, want 1", n)
+	}
+	// Six minutes on, the CA serves a KRL at the current time: above the clamp.
+	k.advance(HostKRLTTL + time.Minute)
+	normal := uint64(k.now.Unix())
+	k.ca.set(http.StatusOK, testKRL(normal, "normal"))
+	k.Refresh(context.Background())
+	if got, _ := os.ReadFile(k.Path()); !bytes.Equal(got, testKRL(normal, "normal")) {
+		t.Fatal("KRL after the clamp window was not applied")
+	}
+	if len(*k.warns) != 1 {
+		t.Fatalf("unexpected warnings after the window: %v", *k.warns)
+	}
+	// A KRL older than the anchor is still a rollback.
+	k.ca.set(http.StatusOK, testKRL(normal-3600, "old"))
+	k.advance(HostKRLTTL + time.Second)
+	k.Refresh(context.Background())
+	if got, _ := os.ReadFile(k.Path()); !bytes.Equal(got, testKRL(normal, "normal")) {
+		t.Fatal("rollback replaced the newer KRL")
+	}
+	if last := (*k.warns)[len(*k.warns)-1]; !strings.Contains(last, "krl_version") || !strings.Contains(last, hostKRLMetaFile) {
+		t.Fatalf("rollback not reported: %s", last)
+	}
+}
+
+// R2-03: a missing, corrupt or non-matching host_krl.json does not make the KRL
+// file unusable. It is passed to ssh with a warning and without an anchor, and
+// the next successful fetch rebuilds the meta file.
+func TestHostKRLDamagedMetaUsesFile(t *testing.T) {
+	damages := map[string]func(t *testing.T, k krlTestStore){
+		"missing": func(t *testing.T, k krlTestStore) {
+			if err := os.Remove(filepath.Join(k.Dir, hostKRLMetaFile)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"corrupt": func(t *testing.T, k krlTestStore) {
+			if err := os.WriteFile(filepath.Join(k.Dir, hostKRLMetaFile), []byte("{not json"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"mismatch": func(t *testing.T, k krlTestStore) {
+			// The KRL file changed under its meta (an interrupted save, a hand edit).
+			if err := os.WriteFile(k.Path(), testKRL(300, "edited"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, damage := range damages {
+		t.Run(name, func(t *testing.T) {
+			k := newKRLTestStore(t, t.TempDir())
+			k.Refresh(context.Background())
+			damage(t, k)
+			k.ca.set(http.StatusInternalServerError, nil)
+			k.advance(HostKRLTTL + time.Second)
+			if p := k.Refresh(context.Background()); p != k.Path() {
+				t.Fatalf("KRL file not used with damaged meta: %q", p)
+			}
+			if len(*k.warns) != 1 || !strings.Contains((*k.warns)[0], "không rõ tuổi") {
+				t.Fatalf("warnings: %v", *k.warns)
+			}
+			k.ca.set(http.StatusOK, testKRL(300, "back"))
+			k.Refresh(context.Background())
+			if k.load().meta == nil {
+				t.Fatal("meta not rebuilt by the next successful fetch")
+			}
+		})
+	}
+}
+
+func TestHostKRLCacheAge(t *testing.T) {
+	k := newKRLTestStore(t, t.TempDir())
+	if _, ok := k.CacheAge(); ok {
+		t.Fatal("age reported without a cache")
+	}
+	k.Refresh(context.Background())
+	if age, ok := k.CacheAge(); !ok || age != 0 {
+		t.Fatalf("fresh cache: age=%v ok=%v", age, ok)
+	}
+	k.advance(HostKRLStaleAfter + time.Hour)
+	if age, ok := k.CacheAge(); !ok || age <= HostKRLStaleAfter {
+		t.Fatalf("old cache: age=%v ok=%v", age, ok)
+	}
 }
 
 func TestHostKRLEqualVersionAccepted(t *testing.T) {

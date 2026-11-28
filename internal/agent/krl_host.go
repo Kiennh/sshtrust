@@ -32,9 +32,12 @@ const (
 	hostKRLPath     = "/v1/krl/host"
 	// HostKRLTTL is how long a cached Host CA KRL is used without asking the CA.
 	HostKRLTTL = 5 * time.Minute
-	// hostKRLStaleWarn: a cached KRL older than this gets a strong warning when
-	// it is used because the CA cannot be asked.
-	hostKRLStaleWarn = 24 * time.Hour
+	// HostKRLStaleAfter: a cached KRL older than this gets a strong warning when
+	// it is used because the CA cannot be asked, and sync-config warns about it.
+	HostKRLStaleAfter = 24 * time.Hour
+	// hostKRLMaxFutureSkew bounds how far ahead of this machine's clock the
+	// stored anchor may be. krl_version is the CA's clock; see adopt.
+	hostKRLMaxFutureSkew = 5 * time.Minute
 	// hostKRLMaxBody bounds the download (same limit as the node's KRL fetch).
 	hostKRLMaxBody = 16 << 20
 	// krlFormatVersion is the only OpenSSH KRL format version (PROTOCOL.krl).
@@ -47,11 +50,14 @@ var krlMagic = []byte("SSHKRL\n\x00")
 // ErrHostKRLUnsupported means the CA has no Host CA (404 on /v1/krl/host).
 var ErrHostKRLUnsupported = errors.New("CA không có Host CA (/v1/krl/host trả 404)")
 
-// ErrKRLRollback means the CA served a KRL older than the one already kept.
+// ErrKRLRollback means the CA served a KRL older than the anchor already kept.
 var ErrKRLRollback = errors.New("KRL cũ hơn bản đã lưu (krl_version lùi)")
 
-// hostKRLMeta records which CA the cached KRL belongs to and the version used
-// as the anti-rollback anchor.
+// hostKRLMeta describes the cached KRL file: the CA it came from, the
+// anti-rollback anchor, the hash of the file (load requires it to match) and
+// when it was fetched. KRLVersion is the anchor, which is not always the file's
+// own krl_version: a version more than hostKRLMaxFutureSkew ahead of this
+// clock is stored clamped (see adopt).
 type hostKRLMeta struct {
 	CAURL      string    `json:"ca_url"`
 	KRLVersion uint64    `json:"krl_version"`
@@ -212,37 +218,75 @@ func (s *HostKRLStore) warn(format string, a ...any) {
 // Path is the KRL file to pass to ssh as RevokedHostKeys.
 func (s *HostKRLStore) Path() string { return filepath.Join(s.Dir, hostKRLFile) }
 
-// load returns the cached KRL metadata when the cache belongs to CAURL and the
-// KRL file on disk still matches it; otherwise nil (no cache).
-func (s *HostKRLStore) load() *hostKRLMeta {
-	raw, err := os.ReadFile(filepath.Join(s.Dir, hostKRLMetaFile))
-	if err != nil {
-		return nil
+// metaPath is the file that describes Path (see hostKRLMeta).
+func (s *HostKRLStore) metaPath() string { return filepath.Join(s.Dir, hostKRLMetaFile) }
+
+// hostKRLCache is what the state dir holds for this CA.
+type hostKRLCache struct {
+	// b is the cached KRL; nil when none is usable (the file is missing, is not
+	// a KRL, or host_krl.json names another CA).
+	b []byte
+	// meta is set only when host_krl.json names this CA and its hash matches b.
+	// Without it b is still used when the CA cannot be asked (R2-03), but it has
+	// no anchor and no known age.
+	meta *hostKRLMeta
+}
+
+// anchor is the krl_version below which a newly served KRL is a rollback
+// (0: none).
+func (c hostKRLCache) anchor() uint64 {
+	if c.meta == nil {
+		return 0
 	}
-	var m hostKRLMeta
-	if err := json.Unmarshal(raw, &m); err != nil || m.CAURL != s.CAURL {
-		return nil
-	}
+	return c.meta.KRLVersion
+}
+
+// load reads the cache. The KRL file is written before its meta file (save), so
+// an interrupted save leaves a hash mismatch: the file is then used without an
+// anchor, and the stale meta is ignored instead of guarding a newer file.
+// Refusing the only KRL on disk would drop every known revocation, hence a
+// missing or corrupt meta file does not make the file unusable.
+func (s *HostKRLStore) load() hostKRLCache {
 	b, err := os.ReadFile(s.Path())
 	if err != nil {
-		return nil
+		return hostKRLCache{}
+	}
+	if _, err := ParseKRL(b); err != nil {
+		return hostKRLCache{}
+	}
+	raw, err := os.ReadFile(s.metaPath())
+	if err != nil {
+		return hostKRLCache{b: b}
+	}
+	var m hostKRLMeta
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return hostKRLCache{b: b}
+	}
+	if m.CAURL != s.CAURL {
+		return hostKRLCache{} // another CA's KRL: not ours to pass to ssh
 	}
 	sum := sha256.Sum256(b)
 	if hex.EncodeToString(sum[:]) != m.SHA256 {
-		return nil
+		return hostKRLCache{b: b}
 	}
-	if v, err := ParseKRL(b); err != nil || v != m.KRLVersion {
-		return nil
+	return hostKRLCache{b: b, meta: &m}
+}
+
+// CacheAge is how long ago the cached KRL was fetched. ok is false when no
+// cache describes a fetch time (none, or host_krl.json missing or corrupt).
+func (s *HostKRLStore) CacheAge() (age time.Duration, ok bool) {
+	c := s.load()
+	if c.meta == nil {
+		return 0, false
 	}
-	return &m
+	return s.now().Sub(c.meta.FetchedAt), true
 }
 
 func (s *HostKRLStore) save(b []byte, m hostKRLMeta) error {
 	if err := EnsurePrivateDir(s.Dir); err != nil {
 		return err
 	}
-	// KRL first: a meta file that names a version the KRL file does not have
-	// is discarded by load, so an interrupted save loses only the anchor.
+	// KRL first, meta second: see load for what an interrupted save means.
 	if err := WriteFileAtomic(s.Path(), b, 0o600); err != nil {
 		return err
 	}
@@ -250,7 +294,7 @@ func (s *HostKRLStore) save(b []byte, m hostKRLMeta) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(filepath.Join(s.Dir, hostKRLMetaFile), append(mb, '\n'), 0o600)
+	return WriteFileAtomic(s.metaPath(), append(mb, '\n'), 0o600)
 }
 
 // Refresh returns the file to pass as RevokedHostKeys, or "" when no KRL is
@@ -258,43 +302,66 @@ func (s *HostKRLStore) save(b []byte, m hostKRLMeta) error {
 // given here). The network is used only when the cache is older than
 // HostKRLTTL.
 //
-// When the CA cannot be asked, or serves a KRL older than the cached one, the
-// cached KRL is used with a warning; a cache older than hostKRLStaleWarn gets a
+// When the CA cannot be asked, or serves a KRL older than the anchor, the
+// cached KRL is used with a warning; a cache older than HostKRLStaleAfter gets a
 // stronger one. Without any cache the caller is told that revoked host
 // certificates are not checked.
 func (s *HostKRLStore) Refresh(ctx context.Context) string {
 	now := s.now()
-	m := s.load()
-	if m != nil {
-		if age := now.Sub(m.FetchedAt); age >= -time.Minute && age < HostKRLTTL {
+	c := s.load()
+	if c.meta != nil {
+		if age := now.Sub(c.meta.FetchedAt); age >= -time.Minute && age < HostKRLTTL {
 			return s.Path()
 		}
 	}
 	b, version, err := FetchHostKRL(ctx, s.CAURL, s.HTTP)
-	if err == nil && m != nil && version < m.KRLVersion {
-		err = fmt.Errorf("%w: krl_version %d < %d đã lưu", ErrKRLRollback, version, m.KRLVersion)
+	if err == nil && version < c.anchor() {
+		err = fmt.Errorf("%w: krl_version %d < %d đã lưu", ErrKRLRollback, version, c.anchor())
 	}
 	if err == nil {
-		sum := sha256.Sum256(b)
-		next := hostKRLMeta{CAURL: s.CAURL, KRLVersion: version, SHA256: hex.EncodeToString(sum[:]), FetchedAt: now}
-		if serr := s.save(b, next); serr != nil {
-			s.warn("cảnh báo: không lưu được KRL của Host CA: %v", serr)
-			// An older file that is still there is a valid (monotonic) KRL; with
-			// none, there is nothing to pass to ssh.
-			if _, statErr := os.Stat(s.Path()); statErr != nil {
-				return ""
-			}
-		}
-		return s.Path()
+		return s.adopt(b, version, now)
 	}
-	if m == nil {
+	if c.b == nil {
 		s.warn("cảnh báo: không tải được KRL của Host CA từ %s (%v) và chưa có bản đã lưu: ssh sẽ KHÔNG kiểm host cert đã thu hồi", s.CAURL, err)
 		return ""
 	}
-	age := now.Sub(m.FetchedAt).Round(time.Minute)
-	s.warn("cảnh báo: không làm mới được KRL của Host CA (%v); dùng bản đã lưu cách đây %s", err, age)
-	if now.Sub(m.FetchedAt) > hostKRLStaleWarn {
-		s.warn("cảnh báo: bản KRL của Host CA đã cũ hơn %d giờ; host cert vừa bị thu hồi có thể vẫn được chấp nhận", int(hostKRLStaleWarn/time.Hour))
+	if c.meta == nil {
+		s.warn("cảnh báo: không tải được KRL của Host CA từ %s (%v); dùng bản đã lưu, nhưng %s thiếu hoặc hỏng nên không rõ tuổi của nó", s.CAURL, err, s.metaPath())
+		return s.Path()
+	}
+	age := now.Sub(c.meta.FetchedAt).Round(time.Minute)
+	msg := fmt.Sprintf("cảnh báo: không làm mới được KRL của Host CA (%v); dùng bản đã lưu cách đây %s", err, age)
+	if errors.Is(err, ErrKRLRollback) {
+		msg += fmt.Sprintf(". Nếu CA vừa được dựng lại hoặc khôi phục từ bản sao lưu, xóa %s để chấp nhận bản hiện tại (mất mốc chống lùi)", s.metaPath())
+	}
+	s.warn("%s", msg)
+	if now.Sub(c.meta.FetchedAt) > HostKRLStaleAfter {
+		s.warn("cảnh báo: bản KRL của Host CA đã cũ hơn %d giờ; host cert vừa bị thu hồi có thể vẫn được chấp nhận", int(HostKRLStaleAfter/time.Hour))
+	}
+	return s.Path()
+}
+
+// adopt stores a KRL the CA just served and returns the file to pass to ssh.
+// A krl_version more than hostKRLMaxFutureSkew ahead of this clock is still
+// applied (it is the CA's current list), but the anchor only moves to
+// now+skew. Otherwise a CA clock that jumped forward would pin the anchor years
+// ahead and make every later KRL look like a rollback. The node does the same
+// (internal/node/krlstate.go).
+func (s *HostKRLStore) adopt(b []byte, version uint64, now time.Time) string {
+	anchor := version
+	if limit := now.Add(hostKRLMaxFutureSkew).Unix(); limit > 0 && version > uint64(limit) {
+		anchor = uint64(limit)
+		s.warn("cảnh báo: krl_version %d của Host CA nằm quá 5 phút sau giờ máy (đồng hồ CA hoặc máy lệch?); mốc chống lùi chỉ đặt tới %d", version, anchor)
+	}
+	sum := sha256.Sum256(b)
+	next := hostKRLMeta{CAURL: s.CAURL, KRLVersion: anchor, SHA256: hex.EncodeToString(sum[:]), FetchedAt: now}
+	if err := s.save(b, next); err != nil {
+		s.warn("cảnh báo: không lưu được KRL của Host CA: %v", err)
+		// An older file that is still there is a valid (monotonic) KRL; with
+		// none, there is nothing to pass to ssh.
+		if _, statErr := os.Stat(s.Path()); statErr != nil {
+			return ""
+		}
 	}
 	return s.Path()
 }
