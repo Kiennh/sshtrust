@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -83,20 +83,24 @@ info:
     Token thường của portal (chỉ view-users) dùng cho mọi thao tác KHÔNG nguy hiểm, kể cả tra cứu thư mục người dùng;
     quyền `manage-clients` chỉ nằm trong token ngắn hạn của client nâng quyền, lấy qua đăng nhập lại.
 
-    **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0).** Chín thao tác sau cần claim `auth_time` của token
+    **Đăng nhập lại cho thao tác nguy hiểm (0.3.0, mở rộng 0.3.1, 0.5.0, 0.6.0, 0.7.0).** Các thao tác sau cần claim `auth_time` của token
     admin không cũ hơn `admin_reauth_max_age` (features.reauth_max_age_seconds, mặc định 300 giây) và, khi đặt
     `admin_elevated_client`, token phải có `azp` = client nâng quyền; kiểm tra TRƯỚC mọi thay đổi và mọi lời gọi Keycloak:
     (1) POST /v1/admin/servers với provision_node_client=true; (2) PUT /v1/admin/servers/{id} khi node_client đổi;
     (3) PUT /v1/admin/servers/{id} khi env đổi; (4) DELETE /v1/admin/servers/{id};
     (5) POST /v1/admin/servers/{id}/install-sessions; (6) POST /v1/admin/servers/{id}/node-client/rotate-secret;
-    (7) POST /v1/admin/grants; (8) POST /v1/admin/devices/{id}/approve; (9) POST /v1/admin/devices/{id}/attest.
+    (7) POST /v1/admin/grants; (8) POST /v1/admin/devices/{id}/approve; (9) POST /v1/admin/devices/{id}/attest;
+    (10) DELETE /v1/admin/devices/{id}; khi `policy.host_allow` bật (features.host_allow khác rỗng, 0.7.0):
+    (11) POST /v1/admin/servers có node_client mà KHÔNG provision (gắn client có sẵn); (12) PUT /v1/admin/servers/{id}
+    khi hostname đổi và server có node_client — vì khi đó node_client xin được host certificate cho hostname của server.
     Sai client (token portal thường), quá hạn, hoặc auth_time ở tương lai quá 30 giây ⇒ 401 `code: reauth_required`,
     `max_age_seconds`, `elevated: true` (khi đặt admin_elevated_client: phải đăng nhập lại bằng client nâng quyền), header
     `WWW-Authenticate: Bearer error="insufficient_user_authentication", error_description="...", max_age="<giây>"`
     (RFC 9470; được expose qua CORS): portal đăng nhập lại với `max_age`/`prompt=login` rồi gửi lại. Token (đúng client)
     không có `auth_time` ⇒ 403 `code: auth_time_missing` (cấu hình Keycloak, đăng nhập lại không giúp được).
-    Thao tác khác (đọc, tìm người dùng, thu hồi thiết bị, thu hồi user, gỡ xác nhận phần cứng thủ công, xóa grant, tạo server không provision, sửa
-    server giữ nguyên node_client và env) không cần đăng nhập lại. Xóa server cần đăng nhập lại là có chủ đích; việc
+    Thao tác khác (đọc, tìm người dùng, thu hồi thiết bị, thu hồi user, gỡ xác nhận phần cứng thủ công, xóa grant, tạo server không provision
+    (và, khi host_allow bật, không có node_client), sửa server giữ nguyên node_client và env (và hostname, nếu server có node_client
+    và host_allow bật)) không cần đăng nhập lại. Xóa server cần đăng nhập lại là có chủ đích; việc
     thu hồi cert khi xóa không phụ thuộc quyền Keycloak.
 
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
@@ -114,11 +118,11 @@ components:
       bearerFormat: JWT
       description: >
         Access token của service account Keycloak dành cho sshtrust-node (grant client_credentials;
-        aud = sshtrust-ca). Mỗi node một client riêng (ví dụ sshtrust-node-db1-prod) và policy.hosts
-        chỉ cho phép hostname chính xác của node đó — glob dùng chung nghĩa là một node bị chiếm thì
-        xin được host cert cho cả vùng. CA nhận diện service account khi: preferred_username =
-        "service-account-<azp>"; claim client_id (Keycloak ≥ 20) hoặc clientId (bản cũ), nếu có,
-        phải bằng azp; và nếu mục policy.hosts có subject thì sub của token phải khớp. Khuyến nghị
+        aud = sshtrust-ca). Mỗi node một client riêng = node_client của đúng một server. CA nhận diện
+        service account khi: preferred_username = "service-account-<azp>"; claim client_id (Keycloak ≥ 20)
+        hoặc clientId (bản cũ), nếu có, phải bằng azp; nếu server có node_client_pinned (CA tự tạo client và
+        đã ghi sub của service account) thì sub của token phải khớp — áp dụng cho /v1/hosts/sign,
+        /v1/node/principals và /v1/node/events; với mục policy.hosts có subject cũng vậy. Khuyến nghị
         tắt Standard flow và Direct access grants trên client node. Token người dùng bị từ chối.
   schemas:
     Error:
@@ -271,7 +275,16 @@ components:
       required: [name, hostname, env]
       properties:
         name: { type: string, pattern: "^[a-z0-9][a-z0-9.-]{0,62}$", description: "Duy nhất; KHÔNG đổi được sau khi tạo (nằm trong principal)" }
-        hostname: { type: string, maxLength: 253, description: "Tên DNS hoặc IP để ssh tới; CA chuẩn hóa chữ thường, bỏ dấu '.' cuối; không nhận wildcard" }
+        hostname:
+          type: string
+          maxLength: 253
+          description: >
+            Tên DNS hoặc IP để ssh tới; CA chuẩn hóa chữ thường, bỏ dấu '.' cuối; không nhận wildcard.
+            Khi policy.host_allow bật (features.host_allow khác rỗng) và server có node_client: hostname phải khớp
+            một mẫu của host_allow, nếu không ⇒ 400 (kiểm khi tạo, và khi sửa hostname hoặc node_client). Node của
+            server xin host certificate cho ĐÚNG hostname này (POST /v1/hosts/sign); đổi hostname chỉ chặn CẤP MỚI cho
+            tên cũ — cert đã cấp vẫn hợp lệ tới hết hạn (host cert không thu hồi được). Không được trùng hostname với
+            server khác khi một trong hai có node_client ⇒ 409.
         port: { type: integer, minimum: 1, maximum: 65535, default: 22, description: "0 hoặc bỏ trống = 22" }
         env: { type: string, enum: [dev, staging, prod] }
         description: { type: string, maxLength: 1000, description: "Byte; không chứa ký tự điều khiển (trừ \\n, \\t)" }
@@ -290,6 +303,8 @@ components:
             node sẽ gộp principal của nhiều server vào cùng file account.
             PUT không bao giờ tạo client trên Keycloak. Khi tính năng tự tạo client bật và PUT đổi/xóa node_client,
             CA xóa (best-effort) client cũ chỉ nếu nó mang sshtrust_server_id = id server này (xem ServerUpdateResponse).
+            Khi policy.host_allow bật, node_client xin được host certificate cho hostname của server: gắn client có sẵn
+            khi tạo là thao tác nguy hiểm (cần đăng nhập gần đây). Đổi node_client xóa ghim sub (node_client_pinned=false).
         provision_node_client:
           type: boolean
           default: false
@@ -300,6 +315,9 @@ components:
             Cần tính năng bật (GET /v1/admin/features → node_client_provisioning), node_client khác rỗng, và
             node_client không trùng (không phân biệt hoa thường) client của mục policy.hosts nào không ghim subject;
             nếu không ⇒ 400. Client cùng tên đã có trên Keycloak ⇒ 409 (không bao giờ dùng lại/ghi đè).
+            Sau khi tạo, CA đọc sub của service account (GET .../clients/{id}/service-account-user) và ghim vào
+            server (node_client_pinned=true); không đọc được ⇒ gỡ client, hoàn tác server, 502 (hoặc 403
+            keycloak_forbidden).
             Là thao tác nguy hiểm: cần đăng nhập gần đây (401 reauth_required). Client được tạo bằng token của
             admin (403 keycloak_forbidden nếu thiếu manage-clients). PUT gửi true ⇒ 400.
       example: { name: sshd-1, hostname: localhost, port: 2222, env: dev, description: "sshd dev", accounts: [ubuntu-dev], node_client: sshtrust-node-dev }
@@ -315,6 +333,15 @@ components:
         description: { type: string }
         accounts: { type: array, items: { type: string } }
         node_client: { type: string }
+        node_client_pinned:
+          type: boolean
+          description: >
+            (0.7.0; CA cũ không trả ⇒ coi là false) true ⇒ CA đã ghim sub của service account của node_client (CA tự
+            tạo client qua provision_node_client): endpoint node chỉ nhận token có đúng sub đó. false ⇒ client gắn tay,
+            node chỉ được nhận diện qua preferred_username/client_id; audit host_cert ghi subject_pinned=false (trừ khi
+            policy.hosts ghim subject cho client đó). Client do CA tạo mà chưa được ghim (server trước 0.7.0, hoặc đổi
+            node_client rồi đổi lại) được ghim khi xoay secret (rotate-secret; audit node_client.rotate_secret ghi
+            pinned=true hoặc pin_error, lỗi ghim không chặn việc xoay).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     ServerCreateResponse:
@@ -376,6 +403,15 @@ components:
             được và xác nhận thủ công đã có được policy tính. false ⇒ portal ẩn nút xác nhận (POST trả 403
             admin_attestation_disabled) nhưng vẫn cho gỡ (DELETE luôn dùng được); xác nhận thủ công đã có không còn hiệu lực và
             chứng chỉ còn hạn của các thiết bị đó bị thu hồi lúc CA khởi động.
+        host_allow:
+          type: array
+          items: { type: string }
+          description: >-
+            (0.7.0; CA cũ không trả ⇒ coi là rỗng) policy.host_allow: mẫu hostname (glob theo nhãn, '*' không vượt dấu
+            '.') dùng chung cho mọi server. Khác rỗng ⇒ node của server (node_client) xin được host certificate cho đúng
+            hostname của server nếu khớp một mẫu; tạo/sửa server có node_client với hostname ngoài các mẫu ⇒ 400; gắn
+            node_client có sẵn và đổi hostname của server có node_client là thao tác nguy hiểm. Rỗng ⇒ tắt (chỉ còn
+            policy.hosts tĩnh).
     DirectoryUser:
       type: object
       required: [username]
@@ -502,11 +538,14 @@ components:
             required: [name, accounts]
             properties:
               name: { type: string }
+              hostname:
+                type: string
+                description: "(0.7.0) hostname của server trong registry (đã chuẩn hóa); khi CA bật policy.host_allow đây là tên duy nhất node được xin trong POST /v1/hosts/sign"
               accounts:
                 type: object
                 additionalProperties: { type: array, items: { type: string } }
                 description: "account -> nội dung AuthorizedPrincipalsFile (mỗi phần tử một dòng)"
-      example: { servers: [ { name: sshd-1, accounts: { ubuntu-dev: ["sshd-1:ubuntu-dev"] } } ] }
+      example: { servers: [ { name: sshd-1, hostname: localhost, accounts: { ubuntu-dev: ["sshd-1:ubuntu-dev"] } } ] }
     UserSummary:
       type: object
       required: [username, sub, devices, active_devices, last_seen_at]
@@ -853,13 +892,29 @@ paths:
   /v1/hosts/sign:
     post:
       summary: Ký host certificate (Host CA, TTL policy.host_ttl, mặc định 30 ngày) cho sshtrust-node
+      description: >
+        Hai nguồn quyền, mỗi nguồn tự kiểm đủ điều kiện; yêu cầu phải thỏa TRỌN VẸN một nguồn (không ghép tên từ hai
+        nguồn). (1) Registry (0.7.0, khi policy.host_allow khác rỗng): server có node_client = azp của token; mọi
+        hostname trong yêu cầu phải ĐÚNG bằng hostname của server đó (sau chuẩn hóa; cert chỉ mang tên đó), hostname
+        phải khớp policy.host_allow, không trùng hostname của server khác có node_client khác và không nằm trong mẫu
+        policy.hosts của client khác, nếu server có node_client_pinned thì sub của token phải khớp, và nếu policy.hosts
+        ghim subject cho client này thì sub cũng phải khớp subject đó. CA đọc registry mỗi request: thêm/sửa/xóa server,
+        đổi hostname hay node_client có hiệu lực ngay với việc CẤP MỚI, không cần khởi động lại CA. (2) policy.hosts tĩnh
+        (như trước): mục có client = azp, glob theo nhãn, subject nếu có.
+        KHÔNG THU HỒI ĐƯỢC: host certificate đã cấp không nằm trong KRL (KRL chỉ cho User CA), nên xóa server, đổi
+        hostname/node_client hay xoay secret chỉ ngăn cấp mới; cert đã cấp vẫn hợp lệ tới hết hạn (policy.host_ttl, mặc
+        định 30 ngày, tối đa 90). Node bị chiếm: đổi khóa Host CA (client phải tin khóa mới) hoặc chờ cert hết hạn —
+        khi dùng host_allow nên đặt host_ttl ngắn (vd 168h). Lần ra cert đã cấp: audit host_cert.issue có serial
+        (target_id), server, node_client, hostnames, host_key, valid_until. Audit host_cert.issue/host_cert.deny ghi
+        detail.source (server_registry | policy_hosts), detail.server (nguồn registry) và detail.subject_pinned. Thông
+        điệp ký (HostSignMessage) không đổi.
       security: [{ keycloakNode: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/HostSignRequest" } } } }
       responses:
         "200": { description: issued, content: { application/json: { schema: { $ref: "#/components/schemas/HostSignResponse" } } } }
         "400": { description: JSON hoặc host_public_key không hợp lệ / không phải ecdsa-sha2-nistp256, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { description: thiếu hoặc sai token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp subject đã ghim, node chưa có trong policy.hosts, hostname ngoài phạm vi, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: "không phải service account node (username/client_id không khớp azp), sub không khớp sub đã ghim, node không gắn server nào và không có trong policy.hosts, hostname khác hostname của server / ngoài phạm vi policy.hosts, hostname của server ngoài policy.host_allow hoặc trùng server có node khác, policy.host_allow chưa cấu hình, hoặc proof sai/hết hạn/thừa byte", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/admin/devices/{id}/approve:
     post:
@@ -998,7 +1053,7 @@ paths:
   /v1/node/principals:
     get:
       summary: Principal cho AuthorizedPrincipalsFile của các server có node_client = azp của token
-      description: Node chưa được gán server nào ⇒ 200 với servers rỗng. Token người dùng ⇒ 403. Nếu policy.hosts ghim subject cho client này thì sub phải khớp.
+      description: Node chưa được gán server nào ⇒ 200 với servers rỗng. Token người dùng ⇒ 403. Nếu policy.hosts ghim subject cho client này thì sub phải khớp (403). Server có node_client_pinned chỉ trả cho token có đúng sub đã ghim (sub khác ⇒ server đó không có trong danh sách).
       security: [{ keycloakNode: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/NodePrincipals" } } } }
@@ -1114,7 +1169,8 @@ paths:
         orphaned_client=true. Server bị xóa/đổi node_client đồng thời trong lúc tạo ⇒ hủy client, 409.
         provision_node_client=true là thao tác nguy hiểm (401 reauth_required / 403 auth_time_missing, trước khi ghi DB);
         Keycloak từ chối token admin ⇒ 403 keycloak_forbidden (thiếu manage-clients) hoặc 502, server được hoàn tác.
-        Mọi phản hồi có Cache-Control: no-store.
+        Khi policy.host_allow bật: server có node_client phải có hostname khớp host_allow (400), và gắn node_client có sẵn
+        (không provision) cũng là thao tác nguy hiểm. Mọi phản hồi có Cache-Control: no-store.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerRequest" } } } }
       responses:
@@ -1126,7 +1182,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/ReauthRequired" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
-        "409": { description: "Trùng name, node_client đã gắn với server khác, hoặc (provision_node_client) Keycloak đã có client cùng tên / server bị xóa hoặc sửa đồng thời", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Trùng name, node_client đã gắn với server khác, hostname trùng server khác khi một trong hai có node_client (0.7.0), hoặc (provision_node_client) Keycloak đã có client cùng tên / server bị xóa hoặc sửa đồng thời", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: "provision_node_client: không tạo được client trên Keycloak (lỗi Keycloak, hoặc Keycloak không chấp nhận token admin); server đã được hoàn tác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/servers/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
@@ -1149,7 +1205,9 @@ paths:
         này (client tạo tay không bao giờ bị xóa, bằng token của admin); cập nhật vẫn giữ nguyên nếu Keycloak lỗi hoặc
         từ chối (xem old_node_client_note). node_client đổi/xóa là thao tác nguy hiểm: cần đăng nhập gần đây
         (401 reauth_required / 403 auth_time_missing, trước khi ghi DB). Đổi env (mọi chiều) cũng là thao tác nguy hiểm.
-        Giữ nguyên node_client và env thì không cần đăng nhập lại.
+        Khi policy.host_allow bật: đổi hostname của server có node_client là thao tác nguy hiểm, và khi hostname hoặc
+        node_client đổi thì hostname phải khớp host_allow (400). Giữ nguyên node_client, env (và hostname) thì không cần
+        đăng nhập lại.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServerRequest" } } } }
       responses:
@@ -1158,7 +1216,7 @@ paths:
         "401": { $ref: "#/components/responses/ReauthRequired" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "node_client đã gắn với server khác", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "node_client đã gắn với server khác, hoặc (0.7.0, khi hostname/node_client đổi) hostname trùng server khác khi một trong hai có node_client", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     delete:
       summary: Xóa server, mọi grant của nó, và thu hồi cert mang principal của nó (cùng một transaction)
       description: >
@@ -1200,9 +1258,9 @@ paths:
         "401": { $ref: "#/components/responses/ReauthRequired" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: "Chưa cấu hình public_url / chưa bật keycloak.admin_api / server chưa có node_client / client không tồn tại hoặc không do SSHTrust tạo cho server này / tên chứa ký tự không an toàn cho script / policy.hosts tin node_client mà không ghim subject", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Chưa cấu hình public_url / chưa bật keycloak.admin_api / server chưa có node_client / client không tồn tại hoặc không do SSHTrust tạo cho server này / tên chứa ký tự không an toàn cho script / policy.hosts tin node_client mà không ghim subject / client secret hiện tại trên Keycloak không nhúng an toàn được vào script (thử lại không giúp được: xoay secret qua node-client/rotate-secret rồi tạo phiên lại; trước 0.7.0 trả 502)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "500": { description: "Template script thiếu chỗ nhúng hoặc lỗi nội bộ; chưa có gì thay đổi", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "502": { description: "Không kiểm tra/đọc được client trên Keycloak, Keycloak không chấp nhận token admin, hoặc secret hiện tại không nhúng an toàn được vào script (xoay secret rồi tạo lại); secret của node không đổi", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: "Không kiểm tra/đọc được client trên Keycloak, hoặc Keycloak không chấp nhận token admin; secret của node không đổi", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/servers/{id}/node-client/rotate-secret:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     post:

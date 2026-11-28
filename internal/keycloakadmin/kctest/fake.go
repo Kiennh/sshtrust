@@ -58,6 +58,9 @@ type Client struct {
 		Config         map[string]string `json:"config"`
 	} `json:"protocolMappers,omitempty"`
 	Secret string `json:"-"`
+	// ServiceAccountUserID: ID (token sub) of the client's service-account
+	// user, set on creation when serviceAccountsEnabled.
+	ServiceAccountUserID string `json:"-"`
 }
 
 // Fake is a fake Keycloak. Fail* fields make the matching call answer 500.
@@ -77,6 +80,11 @@ type Fake struct {
 	FailFind   bool
 	FailDelete bool
 	FailRotate bool
+	// FailServiceAccount answers GET .../service-account-user with 500;
+	// ServiceAccountUsername, if set, replaces the username it returns.
+	FailServiceAccount     bool
+	ServiceAccountUsername string
+	ServiceAccountCalls    int
 	// RotatedSecret, if set, is returned by the next rotations instead of a
 	// random secret (tests of secret validation).
 	RotatedSecret string
@@ -223,6 +231,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.ID, c.Secret = randHex(8)+"-"+randHex(4), randHex(16)
+		if c.ServiceAccountsEnabled {
+			c.ServiceAccountUserID = randHex(8) + "-" + randHex(4) + "-" + randHex(4)
+		}
 		f.Clients[c.ID] = &c
 		if f.OnCreate != nil {
 			f.OnCreate(c.ClientID)
@@ -255,6 +266,22 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]string{"type": "secret", "value": c.Secret})
+	case strings.HasSuffix(rest, "/service-account-user") && r.Method == http.MethodGet:
+		f.ServiceAccountCalls++
+		c := f.Clients[strings.TrimSuffix(strings.TrimPrefix(rest, "/"), "/service-account-user")]
+		if f.FailServiceAccount || c == nil {
+			http.Error(w, "boom", 500)
+			return
+		}
+		if c.ServiceAccountUserID == "" {
+			writeJSON(w, 400, map[string]string{"error": "Service account not enabled for the client"})
+			return
+		}
+		name := "service-account-" + strings.ToLower(c.ClientID)
+		if f.ServiceAccountUsername != "" {
+			name = f.ServiceAccountUsername
+		}
+		writeJSON(w, 200, map[string]any{"id": c.ServiceAccountUserID, "username": name, "enabled": true})
 	case strings.HasSuffix(rest, "/client-secret") && r.Method == http.MethodPost:
 		f.RotateCalls++
 		c := f.Clients[strings.TrimSuffix(strings.TrimPrefix(rest, "/"), "/client-secret")]

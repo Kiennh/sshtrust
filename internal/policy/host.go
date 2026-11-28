@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/authn"
+	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
 // HostRule authorises one sshtrust-node identity to obtain host certificates.
@@ -41,7 +42,37 @@ type HostRule struct {
 type HostDecision struct {
 	Hostnames []string
 	TTL       time.Duration
+	// Source is the authorisation that allowed it: SourceServerRegistry or
+	// SourcePolicyHosts.
+	Source string
+	// Server is the registry server whose hostname was certified
+	// (SourceServerRegistry only).
+	Server string
+	// SubjectPinned: the node's service-account sub was checked against a
+	// pinned value (server registry node_client_sub, or HostRule.Subject).
+	SubjectPinned bool
 }
+
+// Decision sources of host certificates (audit detail "source").
+const (
+	// SourceServerRegistry: the node's server in the registry (node_client =
+	// azp) and policy.host_allow.
+	SourceServerRegistry = "server_registry"
+	// SourcePolicyHosts: a static policy.hosts rule.
+	SourcePolicyHosts = "policy_hosts"
+)
+
+// HostError is a host certificate refusal attributed to one source; it
+// unwraps to the underlying Err* value.
+type HostError struct {
+	Source        string
+	Server        string // SourceServerRegistry only
+	SubjectPinned bool
+	Err           error
+}
+
+func (e *HostError) Error() string { return e.Err.Error() }
+func (e *HostError) Unwrap() error { return e.Err }
 
 const (
 	// DefaultHostTTL: host certs live 30 days and are renewed by sshtrust-node.
@@ -63,6 +94,18 @@ var (
 	ErrTooManyHostnames = fmt.Errorf("policy: tối đa %d hostnames", MaxHostnames)
 	ErrBadHostname      = errors.New("policy: hostname không hợp lệ")
 	ErrHostNotAllowed   = errors.New("policy: hostname nằm ngoài phạm vi được phép của node")
+
+	// ErrHostAllowOff: the node is bound to a registry server but
+	// policy.host_allow is empty, so that path is disabled (fail closed).
+	ErrHostAllowOff = errors.New("policy: CA chưa cấu hình policy.host_allow nên node gắn với server trong registry chưa xin được host certificate")
+	// ErrServerHostname: the registry server's hostname is empty or invalid.
+	ErrServerHostname = errors.New("policy: hostname của server trong registry không hợp lệ")
+	// ErrServerHostNotAllowed: the registry server's hostname is outside
+	// policy.host_allow.
+	ErrServerHostNotAllowed = errors.New("policy: hostname của server nằm ngoài policy.host_allow của CA")
+	// ErrServerHostShared: another server with a different node has the same
+	// hostname, so which node owns it is ambiguous.
+	ErrServerHostShared = errors.New("policy: hostname của server trùng với server khác có node riêng hoặc nằm trong policy.hosts của node khác; CA không cấp host certificate khi không rõ node nào sở hữu hostname")
 )
 
 // IsServiceAccount reports whether id looks like a client-credentials token:
@@ -72,9 +115,10 @@ var (
 //
 // This is a heuristic on its own: a human whose username is literally
 // "service-account-<client>" and who can obtain a token through the node
-// client would pass. Defence in depth: pin HostRule.Subject to the service
-// account's sub, and disable Standard Flow / Direct Access Grants on node
-// clients in Keycloak.
+// client would pass. Defence in depth: pin the service account's sub
+// (HostRule.Subject, or the server's node_client_sub recorded when the CA
+// provisioned the client), and disable Standard Flow / Direct Access Grants on
+// node clients in Keycloak.
 func IsServiceAccount(id *authn.Identity) bool {
 	if id == nil || id.AuthorizedParty == "" ||
 		id.PreferredUsername != serviceAccountPrefix+strings.ToLower(id.AuthorizedParty) {
@@ -89,31 +133,207 @@ func IsServiceAccount(id *authn.Identity) bool {
 	return true
 }
 
-// DecideHost checks that the node identity may obtain a host certificate for
-// every requested hostname. All hostnames must be allowed; nothing is dropped
-// silently, so a misconfigured node fails loudly.
+// NodeOwnsServer reports whether the node identity id serves sv: sv's
+// node_client is the token's azp and, when the CA pinned the client's
+// service-account sub (sv.NodeClientSub), the token's sub is that one. It does
+// not check IsServiceAccount.
+func NodeOwnsServer(id *authn.Identity, sv *registry.Server) bool {
+	return id != nil && sv != nil && sv.NodeClient != "" && sv.NodeClient == id.AuthorizedParty &&
+		(sv.NodeClientSub == "" || sv.NodeClientSub == id.Subject)
+}
+
+// DecideHost is DecideHostWith without registry servers (policy.hosts only).
 func (c *Config) DecideHost(id *authn.Identity, requested []string) (*HostDecision, error) {
+	return c.DecideHostWith(id, requested, nil)
+}
+
+// DecideHostWith checks that the node identity may obtain a host certificate
+// for every requested hostname. All hostnames must be allowed; nothing is
+// dropped silently, so a misconfigured node fails loudly.
+//
+// Two independent sources, each checked in full on its own (the request must
+// satisfy one of them entirely; names are never combined across sources):
+//
+//   - policy.hosts (SourcePolicyHosts): static rules for the token's client,
+//     as before;
+//   - the server registry (SourceServerRegistry): the one server in servers
+//     whose node_client is the token's azp. The node may obtain a certificate
+//     for exactly that server's hostname, which must match policy.host_allow,
+//     must not be shared with a server served by another node, and — when the
+//     CA pinned the client's service-account sub — the token's sub must match.
+//     Disabled (ErrHostAllowOff) while host_allow is empty.
+//
+// servers is read on every request, so adding a server, changing its
+// hostname or node_client, or deleting it takes effect immediately.
+func (c *Config) DecideHostWith(id *authn.Identity, requested []string, servers []*registry.Server) (*HostDecision, error) {
 	if !IsServiceAccount(id) {
 		return nil, ErrNotNodeIdentity
 	}
+	var sv *registry.Server
+	for _, s := range servers {
+		if s.NodeClient != "" && s.NodeClient == id.AuthorizedParty {
+			if sv != nil { // node_client is unique in the store; never guess
+				return nil, &HostError{Source: SourceServerRegistry, Err: ErrServerHostShared}
+			}
+			sv = s
+		}
+	}
+	static := false
+	for _, r := range c.Hosts {
+		if r.Client == id.AuthorizedParty {
+			static = true
+			break
+		}
+	}
+	if !static && sv == nil {
+		return nil, ErrUnknownNode
+	}
+	var staticErr error
+	if static {
+		d, err := c.decideStatic(id, requested)
+		if err == nil {
+			return d, nil
+		}
+		staticErr = err
+		if sv == nil {
+			return nil, err
+		}
+	}
+	d, err := c.decideServer(id, requested, sv, servers)
+	if err == nil {
+		return d, nil
+	}
+	// The registry path being switched off says nothing about this node;
+	// the static rule's reason is the useful one then.
+	if staticErr != nil && errors.Is(err, ErrHostAllowOff) {
+		return nil, staticErr
+	}
+	return nil, err
+}
+
+// decideStatic applies the policy.hosts rules of id's client (at least one).
+func (c *Config) decideStatic(id *authn.Identity, requested []string) (*HostDecision, error) {
 	var patterns []string
-	known := false
+	pinned := false
 	for _, r := range c.Hosts {
 		if r.Client != id.AuthorizedParty {
 			continue
 		}
-		known = true
+		pinned = pinned || r.Subject != ""
 		if r.Subject != "" && r.Subject != id.Subject {
 			continue
 		}
 		patterns = append(patterns, r.Hostnames...)
 	}
-	if !known {
-		return nil, ErrUnknownNode
-	}
+	fail := func(err error) error { return &HostError{Source: SourcePolicyHosts, SubjectPinned: pinned, Err: err} }
 	if len(patterns) == 0 {
-		return nil, ErrNodeSubject
+		return nil, fail(ErrNodeSubject)
 	}
+	names, err := normalizeRequested(requested)
+	if err != nil {
+		return nil, fail(err)
+	}
+	for _, n := range names {
+		if !matchHost(n, patterns) {
+			return nil, fail(fmt.Errorf("%w: %s", ErrHostNotAllowed, n))
+		}
+	}
+	return &HostDecision{Hostnames: names, TTL: c.hostTTL(), Source: SourcePolicyHosts, SubjectPinned: pinned}, nil
+}
+
+// decideServer applies the registry path for sv, the server of id's client.
+func (c *Config) decideServer(id *authn.Identity, requested []string, sv *registry.Server, servers []*registry.Server) (*HostDecision, error) {
+	// A subject pinned by policy.hosts for this client binds the registry
+	// path too (validateHosts makes all rules of a client agree on it): the
+	// static pin must not be bypassable through an unpinned server row.
+	staticSub := c.staticSubject(id.AuthorizedParty)
+	pinned := sv.NodeClientSub != "" || staticSub != ""
+	fail := func(err error) error {
+		return &HostError{Source: SourceServerRegistry, Server: sv.Name, SubjectPinned: pinned, Err: err}
+	}
+	if len(c.HostAllow) == 0 {
+		return nil, fail(ErrHostAllowOff)
+	}
+	if !NodeOwnsServer(id, sv) || (staticSub != "" && staticSub != id.Subject) {
+		return nil, fail(ErrNodeSubject)
+	}
+	host, err := NormalizeHostname(sv.Hostname)
+	if err != nil {
+		return nil, fail(ErrServerHostname)
+	}
+	if !matchHost(host, c.HostAllow) {
+		return nil, fail(fmt.Errorf("%w: %s", ErrServerHostNotAllowed, host))
+	}
+	for _, o := range servers {
+		if o.ID == sv.ID || o.NodeClient == "" || o.NodeClient == sv.NodeClient {
+			continue
+		}
+		if oh, err := NormalizeHostname(o.Hostname); err == nil && oh == host {
+			// Other server's name stays out of the node-facing message.
+			return nil, fail(fmt.Errorf("%w: %s", ErrServerHostShared, host))
+		}
+	}
+	// Nor may it fall inside what a static rule grants another client: that
+	// node would then share the hostname (same ambiguity as above).
+	for _, r := range c.Hosts {
+		if r.Client != id.AuthorizedParty && matchHost(host, r.Hostnames) {
+			return nil, fail(fmt.Errorf("%w: %s", ErrServerHostShared, host))
+		}
+	}
+	names, err := normalizeRequested(requested)
+	if err != nil {
+		return nil, fail(err)
+	}
+	for _, n := range names {
+		if n != host {
+			return nil, fail(fmt.Errorf("%w: %s (node của server %s chỉ được xin đúng hostname %s)", ErrHostNotAllowed, n, sv.Name, host))
+		}
+	}
+	return &HostDecision{Hostnames: []string{host}, TTL: c.hostTTL(), Source: SourceServerRegistry,
+		Server: sv.Name, SubjectPinned: pinned}, nil
+}
+
+// HostnameConflict returns a server of servers (other than sv, by ID) with
+// the same normalised hostname as sv when either of the two has a
+// node_client, nil otherwise. A node certifies its server's hostname, so a
+// hostname shared with another server must never leave it ambiguous which
+// node owns it (servers without a node may share, e.g. several ports of one
+// machine). The admin API refuses such servers; DecideHostWith re-checks.
+func HostnameConflict(sv *registry.Server, servers []*registry.Server) *registry.Server {
+	host := normalizedOrRaw(sv.Hostname)
+	for _, o := range servers {
+		if o.ID == sv.ID || (sv.NodeClient == "" && o.NodeClient == "") {
+			continue
+		}
+		if normalizedOrRaw(o.Hostname) == host {
+			return o
+		}
+	}
+	return nil
+}
+
+// normalizedOrRaw is NormalizeHostname, or the lowercased input when invalid
+// (legacy rows), so comparisons never fail open on odd values.
+func normalizedOrRaw(h string) string {
+	if n, err := NormalizeHostname(h); err == nil {
+		return n
+	}
+	return strings.ToLower(strings.TrimSpace(h))
+}
+
+// staticSubject is the subject policy.hosts pins for client ("" = none).
+func (c *Config) staticSubject(client string) string {
+	for _, r := range c.Hosts {
+		if r.Client == client && r.Subject != "" {
+			return r.Subject
+		}
+	}
+	return ""
+}
+
+// normalizeRequested bounds, normalises and de-duplicates the requested
+// hostnames (order kept).
+func normalizeRequested(requested []string) ([]string, error) {
 	if len(requested) == 0 {
 		return nil, ErrNoHostnames
 	}
@@ -127,19 +347,40 @@ func (c *Config) DecideHost(id *authn.Identity, requested []string) (*HostDecisi
 		if err != nil {
 			return nil, err
 		}
-		if !matchHost(n, patterns) {
-			return nil, fmt.Errorf("%w: %s", ErrHostNotAllowed, n)
-		}
 		if !seen[n] {
 			seen[n] = true
 			out = append(out, n)
 		}
 	}
-	ttl := c.HostTTL
-	if ttl <= 0 {
-		ttl = DefaultHostTTL
+	return out, nil
+}
+
+func (c *Config) hostTTL() time.Duration {
+	if c.HostTTL <= 0 {
+		return DefaultHostTTL
 	}
-	return &HostDecision{Hostnames: out, TTL: ttl}, nil
+	return c.HostTTL
+}
+
+// HostAllowEnabled reports whether nodes bound to registry servers may obtain
+// host certificates (policy.host_allow non-empty).
+func (c *Config) HostAllowEnabled() bool { return len(c.HostAllow) > 0 }
+
+// CheckServerHostname tells the admin API whether a server's (normalised)
+// hostname is within policy.host_allow. nil when host_allow is empty (the
+// registry path is off: nothing to check).
+func (c *Config) CheckServerHostname(hostname string) error {
+	if !c.HostAllowEnabled() {
+		return nil
+	}
+	n, err := NormalizeHostname(hostname)
+	if err != nil {
+		return ErrServerHostname
+	}
+	if !matchHost(n, c.HostAllow) {
+		return fmt.Errorf("%w: %s", ErrServerHostNotAllowed, n)
+	}
+	return nil
 }
 
 // NormalizeHostname lowercases a DNS name or IP literal and rejects anything
@@ -203,7 +444,37 @@ func (c *Config) validateHosts() error {
 			}
 		}
 	}
+	for i, p := range c.HostAllow {
+		if err := validateHostAllowPattern(p); err != nil {
+			return fmt.Errorf("policy.host_allow[%d] %q: %w", i, p, err)
+		}
+	}
 	return nil
+}
+
+// validateHostAllowPattern: an exact name (one label such as "ads3" is fine:
+// it certifies exactly that name) or IP literal, written in normalised form;
+// or a glob obeying validateHostPattern (at least two literal labels).
+func validateHostAllowPattern(p string) error {
+	if !strings.ContainsAny(p, `*?[]\`) {
+		n, err := NormalizeHostname(p)
+		if err != nil || n != strings.ToLower(p) {
+			return errors.New("không phải tên DNS/IP hợp lệ ở dạng chuẩn (không khoảng trắng, không dấu chấm cuối)")
+		}
+		return nil
+	}
+	return validateHostPattern(p)
+}
+
+// literalLabels counts the labels of pattern p without glob characters.
+func literalLabels(p string) int {
+	n := 0
+	for _, label := range strings.Split(p, ".") {
+		if label != "" && !strings.ContainsAny(label, `*?[]\`) {
+			n++
+		}
+	}
+	return n
 }
 
 // validateHostPattern rejects malformed globs and patterns so broad that they
@@ -216,13 +487,7 @@ func validateHostPattern(p string) error {
 	if _, err := path.Match(strings.ReplaceAll(p, ".", "/"), ""); err != nil {
 		return errors.New("pattern không hợp lệ")
 	}
-	literal := 0
-	for _, label := range strings.Split(p, ".") {
-		if label != "" && !strings.ContainsAny(label, `*?[]\`) {
-			literal++
-		}
-	}
-	if literal < 2 {
+	if literalLabels(p) < 2 {
 		return errors.New("pattern quá rộng: cần ít nhất 2 nhãn cố định, ví dụ *.prod.evg.internal")
 	}
 	return nil
@@ -244,6 +509,13 @@ func (c *Config) HostWarnings() []string {
 			out = append(out, fmt.Sprintf(
 				"policy.hosts[%d] (client %q): chưa đặt subject — nhận diện service account chỉ dựa vào preferred_username; nên ghim sub của service account trong Keycloak",
 				i, r.Client))
+		}
+	}
+	for i, p := range c.HostAllow {
+		if strings.ContainsAny(p, `*?[]\`) && literalLabels(p) < 3 {
+			out = append(out, fmt.Sprintf(
+				"policy.host_allow[%d] %q khá rộng — node của mọi server có hostname trong vùng này đều xin được host certificate (mỗi node chỉ cho đúng hostname của server mình); admin đặt hostname server là tác nhân được tin. Nên thu hẹp, ví dụ *.prod.evg.internal",
+				i, p))
 		}
 	}
 	return out

@@ -21,6 +21,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -568,7 +569,7 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 	mine := map[string]*registry.Server{}
 	var only *registry.Server
 	for _, sv := range svs {
-		if sv.NodeClient != "" && sv.NodeClient == id.AuthorizedParty {
+		if policy.NodeOwnsServer(id, sv) {
 			mine[sv.Name] = sv
 			only = sv
 		}

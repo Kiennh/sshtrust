@@ -372,6 +372,17 @@ func (m *MemoryStore) ListServers(_ context.Context) ([]*Server, error) {
 	return out, nil
 }
 
+func (m *MemoryStore) PinNodeClientSub(_ context.Context, id, nodeClient, sub string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.servers[id]
+	if !ok || nodeClient == "" || s.NodeClient != nodeClient {
+		return ErrNotFound
+	}
+	s.NodeClientSub = sub
+	return nil
+}
+
 func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, plan RevokePlan) (*ServerMutation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -384,6 +395,7 @@ func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, 
 	}
 	upd := cloneServer(s)
 	upd.Name, upd.CreatedAt = cur.Name, cur.CreatedAt
+	upd.NodeClientSub = keptNodeClientSub(cur, upd.NodeClient)
 	res := &ServerMutation{RemovedAccounts: []string{}, DeletedGrants: []string{}}
 	for _, a := range cur.Accounts {
 		if !slices.Contains(upd.Accounts, a) {

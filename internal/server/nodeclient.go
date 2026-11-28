@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -23,6 +25,10 @@ type NodeClientManager interface {
 	// DeleteNodeClient deletes the client only if it is marked as created
 	// for serverID.
 	DeleteNodeClient(ctx context.Context, clientID, serverID string) (keycloakadmin.DeleteOutcome, error)
+	// ServiceAccountSubject returns the sub of the service-account user of
+	// the client, only if it is marked as created for serverID; otherwise
+	// keycloakadmin.ErrNotManaged.
+	ServiceAccountSubject(ctx context.Context, clientID, serverID string) (string, error)
 	// IsManagedNodeClient reports whether the client exists and is marked as
 	// created for serverID (RotateNodeClientSecret would act on it).
 	IsManagedNodeClient(ctx context.Context, clientID, serverID string) (bool, error)
@@ -47,7 +53,15 @@ func (s *Server) adminFeatures(w http.ResponseWriter, _ *http.Request) {
 		UserDirectory:          s.Directory != nil,
 		ReauthMaxAgeSeconds:    int(s.reauthMaxAge() / time.Second),
 		AdminAttestation:       s.Policy != nil && s.Policy.AdminAttestation,
+		HostAllow:              hostAllow(s.Policy),
 	})
+}
+
+func hostAllow(p *policy.Config) []string {
+	if p == nil || len(p.HostAllow) == 0 {
+		return []string{}
+	}
+	return slices.Clone(p.HostAllow)
 }
 
 // checkProvisionRequest validates provision_node_client on create.
@@ -71,26 +85,43 @@ func (s *Server) checkProvisionRequest(req *api.ServerRequest) error {
 // while its Keycloak client was being created.
 var errServerChanged = errors.New("server bị xóa hoặc đổi node_client trong lúc tạo Keycloak client")
 
-// provisionNodeClient creates the Keycloak client of a just-inserted server.
-// On failure the server row is rolled back and an error response written;
-// the returned secret is then "" and ok false. The secret is never logged.
+// errNoServiceAccount wraps a failure to read the new client's
+// service-account sub (needed to pin the node's identity).
+var errNoServiceAccount = errors.New("không đọc được service account của Keycloak client vừa tạo")
+
+// provisionNodeClient creates the Keycloak client of a just-inserted server
+// and pins its service-account sub on the server row (sv.NodeClientSub). On
+// failure the client is removed, the server row is rolled back and an error
+// response written; the returned secret is then "" and ok false. The secret
+// is never logged.
+//
+// Pinning is not optional: a provisioned client without a pinned sub would
+// silently weaken the node's identity check, so failing to read the sub
+// fails the whole creation.
 func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv *registry.Server) (secret string, ok bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
 	defer cancel()
 	secret, err := s.NodeClients.CreateNodeClient(ctx, sv.NodeClient, sv.ID)
 	if err == nil {
-		// A concurrent DELETE/PUT may have run between our insert and the
-		// client's creation and found no client to remove. Re-check, and
-		// undo the client if the server no longer owns it.
-		cur, gerr := s.Store.GetServer(ctx, sv.ID)
-		if gerr == nil && cur.NodeClient == sv.NodeClient {
-			return secret, true
+		var sub string
+		if sub, err = s.NodeClients.ServiceAccountSubject(ctx, sv.NodeClient, sv.ID); err != nil {
+			err = fmt.Errorf("%w: %w", errNoServiceAccount, err)
+		} else {
+			// A concurrent DELETE/PUT may have run between our insert and
+			// the client's creation and found no client to remove. The pin
+			// is conditional on the row still owning the client; otherwise
+			// undo the client.
+			perr := s.Store.PinNodeClientSub(ctx, sv.ID, sv.NodeClient, sub)
+			if perr == nil {
+				sv.NodeClientSub = sub
+				return secret, true
+			}
+			err = errServerChanged
+			if !errors.Is(perr, registry.ErrNotFound) {
+				err = perr
+			}
 		}
 		secret = ""
-		err = errServerChanged
-		if gerr != nil && !errors.Is(gerr, registry.ErrNotFound) {
-			err = gerr
-		}
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.Context()), keycloakOpTimeout)
 		defer ccancel()
 		if _, derr := s.NodeClients.DeleteNodeClient(cctx, sv.NodeClient, sv.ID); derr != nil {
@@ -132,6 +163,8 @@ func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv 
 	case errors.Is(err, errServerChanged):
 		code = http.StatusConflict
 		msg = "server vừa bị xóa hoặc sửa node_client trong lúc tạo Keycloak client; hãy thử lại"
+	case errors.Is(err, errNoServiceAccount):
+		msg = "đã tạo Keycloak client nhưng không đọc được service account của nó để ghim danh tính node (xem log CA)"
 	default:
 		msg = "không tạo được Keycloak client cho node (xem log CA)"
 	}

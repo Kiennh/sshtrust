@@ -56,6 +56,9 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 		t.Fatal(err)
 	}
 	f.srv.Policy.AdminAttestation = true
+	// Registry host certificates on: attaching a node_client and moving the
+	// hostname of a server with a node are dangerous then.
+	f.srv.Policy.HostAllow = []string{"*.evg.internal"}
 	hw := signer(t)
 	a := &registry.Device{ID: registry.DeviceID(hw.PublicKey()), OwnerSub: "u1", OwnerUsername: "kien", Name: "mac",
 		Platform: registry.MacOS, PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hw.PublicKey()))),
@@ -75,7 +78,7 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 
 type state struct {
 	servers, grants, sessions, kcReq, kcClients, rotations int
-	nodeClient, env, pendingStatus, attestation            string
+	nodeClient, env, hostname, pendingStatus, attestation  string
 	deletableExists                                        bool
 }
 
@@ -85,7 +88,7 @@ func (f *reauthFixture) state(t *testing.T) state {
 	st := state{servers: f.serverCount(t), grants: len(gs), sessions: len(f.store.InstallSessions()),
 		kcReq: f.kc.Requests(), kcClients: len(f.kc.Clients), rotations: f.kc.RotateCalls}
 	if sv, err := f.store.GetServer(context.Background(), f.prov.ID); err == nil {
-		st.nodeClient, st.env = sv.NodeClient, string(sv.Env)
+		st.nodeClient, st.env, st.hostname = sv.NodeClient, string(sv.Env), sv.Hostname
 	}
 	if d, err := f.store.GetDevice(context.Background(), f.pending); err == nil {
 		st.pendingStatus = string(d.Status)
@@ -108,9 +111,12 @@ type dangerousReq struct {
 func (f *reauthFixture) dangerous() []dangerousReq {
 	upd := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "dev", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1-new"}
 	env := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "staging", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1"}
+	host := api.ServerRequest{Name: "db1", Hostname: "db1b.evg.internal", Env: "staging", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1"}
+	attach := api.ServerRequest{Name: "att1", Hostname: "att1.evg.internal", Env: "dev", Accounts: []string{"deploy"}, NodeClient: "sshtrust-node-att1"}
 	return []dangerousReq{
 		// Order matters for the success pass: PUT then DELETE come last.
 		{opProvisionNodeClient, "POST", "/v1/admin/servers", provReq("new1", "sshtrust-node-new1"), http.StatusCreated},
+		{opAttachNodeClient, "POST", "/v1/admin/servers", attach, http.StatusCreated},
 		{opCreateInstallSession, "POST", sessPath(f.prov.ID), nil, http.StatusCreated},
 		{opCreateGrant, "POST", "/v1/admin/grants", api.GrantRequest{ServerID: f.prov.ID, Account: "deploy", SubjectType: "user", Subject: "kien"}, http.StatusCreated},
 		{opCreateGrant, "POST", "/v1/admin/grants", api.GrantRequest{ServerID: f.prov.ID, Account: "deploy", SubjectType: "group", Subject: "dev-team"}, http.StatusCreated},
@@ -119,6 +125,7 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 		{opAttestDevice, "POST", "/v1/admin/devices/" + f.attestable + "/attest", api.AttestRequest{Note: "đã xem trực tiếp máy"}, http.StatusOK},
 		{opDeleteDevice, "DELETE", "/v1/admin/devices/" + f.deletable, nil, http.StatusNoContent},
 		{opChangeServerEnv, "PUT", "/v1/admin/servers/" + f.prov.ID, env, http.StatusOK},
+		{opChangeServerHostname, "PUT", "/v1/admin/servers/" + f.prov.ID, host, http.StatusOK},
 		{opChangeNodeClient, "PUT", "/v1/admin/servers/" + f.prov.ID, upd, http.StatusOK},
 		{opDeleteServer, "DELETE", "/v1/admin/servers/" + f.prov.ID, nil, http.StatusOK},
 	}
@@ -193,13 +200,29 @@ func TestReauthNotRequiredForOtherOps(t *testing.T) {
 	f := newReauthFixture(t)
 	g := f.createGrant(t, api.GrantRequest{ServerID: f.prov.ID, Account: "deploy", SubjectType: "group", Subject: "ops"})
 	plain := api.ServerRequest{Name: "web1", Hostname: "web1.evg.internal", Env: "dev", NodeClient: "sshtrust-node-web1"}
-	for _, tok := range []string{"admin-old", "admin-noat", "admin-future"} {
+	for i, tok := range []string{"admin-old", "admin-noat", "admin-future"} {
+		// With policy.host_allow on, a server without node_client is not
+		// dangerous to create or move; without it, attaching a node_client
+		// and moving its hostname are not either (no host certificates
+		// follow the registry).
+		hostAllow := i%2 == 0
+		f.srv.Policy.HostAllow = nil
+		plain.NodeClient = ""
+		if hostAllow {
+			f.srv.Policy.HostAllow = []string{"*.evg.internal"}
+		}
 		plain.Name = "web-" + strings.TrimPrefix(tok, "admin-")
-		plain.NodeClient = "sshtrust-node-" + plain.Name
+		if !hostAllow {
+			plain.NodeClient = "sshtrust-node-" + plain.Name
+		}
 		sv := decode[api.ServerResponse](t, f.mustDo(t, http.StatusCreated, "POST", "/v1/admin/servers", tok, plain))
 		keep := plain
-		keep.Hostname = "changed.evg.internal" // node_client unchanged
+		keep.Hostname = "changed-" + plain.Name + ".evg.internal" // node_client unchanged
 		f.mustDo(t, http.StatusOK, "PUT", "/v1/admin/servers/"+sv.ID, tok, keep)
+		// Editing a server with a node without moving it stays plain.
+		desc := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "dev", Accounts: f.prov.Accounts,
+			NodeClient: f.prov.NodeClient, Description: "sửa mô tả " + tok}
+		f.mustDo(t, http.StatusOK, "PUT", "/v1/admin/servers/"+f.prov.ID, tok, desc)
 		for _, p := range []string{"/v1/admin/servers", "/v1/admin/grants", "/v1/admin/features", "/v1/admin/devices",
 			"/v1/admin/directory/users?q=kien"} {
 			f.mustDo(t, http.StatusOK, "GET", p, tok, nil)

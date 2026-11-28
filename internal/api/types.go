@@ -215,16 +215,20 @@ type ServerRequest struct {
 }
 
 type ServerResponse struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Hostname    string    `json:"hostname"`
-	Port        int       `json:"port"`
-	Env         string    `json:"env"`
-	Description string    `json:"description"`
-	Accounts    []string  `json:"accounts"`
-	NodeClient  string    `json:"node_client"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Hostname    string   `json:"hostname"`
+	Port        int      `json:"port"`
+	Env         string   `json:"env"`
+	Description string   `json:"description"`
+	Accounts    []string `json:"accounts"`
+	NodeClient  string   `json:"node_client"`
+	// NodeClientPinned: the CA recorded the sub of node_client's service
+	// account (it created the client itself), so node endpoints accept only
+	// tokens with that sub. false for clients attached by hand.
+	NodeClientPinned bool      `json:"node_client_pinned"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // ServerCreateResponse is the body of POST /v1/admin/servers (201): the
@@ -279,6 +283,12 @@ type FeaturesResponse struct {
 	// attestations count). false: POST answers 403 and admin attestations
 	// are ignored by policy; DELETE still works.
 	AdminAttestation bool `json:"admin_attestation"`
+	// HostAllow: policy.host_allow, the hostname patterns within which the
+	// node of a server (node_client) may obtain a host certificate for that
+	// server's hostname (POST /v1/hosts/sign). Empty = that path is off.
+	// While non-empty, POST/PUT /v1/admin/servers refuse (400) a server with
+	// a node_client whose hostname is outside it.
+	HostAllow []string `json:"host_allow"`
 }
 
 // NodeClientSecretResponse is the 200 body of
@@ -466,7 +476,11 @@ type NodePrincipalsResponse struct {
 // NodeServer: Accounts maps each login account to the principals sshd must
 // accept for it (AuthorizedPrincipalsFile content, one per line).
 type NodeServer struct {
-	Name     string              `json:"name"`
+	Name string `json:"name"`
+	// Hostname: the server's hostname in the registry (normalised). With
+	// policy.host_allow it is exactly the name the node may request in
+	// POST /v1/hosts/sign, so the node can default to it.
+	Hostname string              `json:"hostname"`
 	Accounts map[string][]string `json:"accounts"`
 }
 

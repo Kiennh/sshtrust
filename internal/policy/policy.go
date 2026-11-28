@@ -49,8 +49,16 @@ type Config struct {
 	// HostTTL is the lifetime of host certificates (default 30 days).
 	HostTTL time.Duration `yaml:"host_ttl"`
 	// Hosts lists which sshtrust-node identities may obtain host certificates
-	// for which hostnames. Empty = no node can obtain host certificates.
+	// for which hostnames (static rules, one per node client).
 	Hosts []HostRule `yaml:"hosts"`
+	// HostAllow: hostname patterns (same label-wise globs as Hosts; exact
+	// names may be a single label, globs need two literal labels) shared by
+	// every server of the registry. The node of a server (node_client = azp)
+	// may obtain a host certificate for exactly that server's hostname when
+	// it matches one of these; see DecideHostWith. Empty = that path is off
+	// and only Hosts applies (fail closed). Both empty = no node can obtain
+	// host certificates.
+	HostAllow []string `yaml:"host_allow"`
 }
 
 func (c *Config) Defaults() {

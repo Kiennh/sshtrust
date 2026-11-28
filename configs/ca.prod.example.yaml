@@ -95,11 +95,43 @@ policy:
   admin_attestation: false
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
-  host_ttl: 720h                  # 30 ngày; tối đa 2160h (90 ngày)
+  # Host certificate KHÔNG thu hồi được (KRL chỉ dành cho User CA): cert đã cấp hợp lệ tới hết host_ttl
+  # dù server bị xóa, đổi hostname/node_client hay node bị chiếm. Cách duy nhất cắt sớm là đổi khóa Host CA
+  # (mọi client phải tin khóa mới). Vì vậy dùng TTL ngắn: 7 ngày (node tự gia hạn khi còn < 1/3 thời hạn).
+  host_ttl: 168h                  # 7 ngày; mặc định 720h (30 ngày), tối đa 2160h (90 ngày)
   # Node xác thực bằng service account Keycloak (grant client_credentials).
   #
-  # MÔ HÌNH BẮT BUỘC CHO PRODUCTION: MỖI NODE MỘT client Keycloak, mỗi mục chỉ
-  # liệt kê hostname CHÍNH XÁC của node đó.
+  # MÔ HÌNH KHUYẾN NGHỊ (0.7.0): host_allow + registry server. Cấu hình MỘT LẦN danh sách
+  # hostname được phép; mỗi server tạo trong admin portal có node_client riêng, và node của
+  # server đó xin được host certificate cho ĐÚNG MỘT tên: hostname của server (không thêm tên
+  # khác). Thêm/sửa/xóa server, đổi hostname hay node_client có hiệu lực ngay với việc CẤP MỚI,
+  # KHÔNG cần sửa file này hay khởi động lại CA. Chỉ đổi host_allow mới cần khởi động lại CA.
+  # Cert ĐÃ cấp vẫn hợp lệ tới hết host_ttl (xem trên); lần ra bằng audit host_cert.issue
+  # (serial, server, node_client, hostnames, host_key).
+  #   - Một node bị chiếm (root đọc được client secret) chỉ xin được cert cho hostname của
+  #     server của chính nó, không cho server khác trong vùng.
+  #   - Admin tạo/sửa server là tác nhân TIN CẬY: hostname admin đặt cho server quyết định
+  #     node nào mạo danh được host nào. Vì vậy gắn node_client có sẵn và đổi hostname của
+  #     server có node là thao tác nguy hiểm (cần đăng nhập lại / token nâng quyền), CA từ
+  #     chối (400) hostname ngoài host_allow, từ chối (409) server trùng hostname với server
+  #     khác khi một trong hai có node_client, và từ chối cấp khi hostname trùng server có node
+  #     khác hoặc nằm trong mẫu hosts của client khác.
+  #   - subject ghim trong hosts cho một client cũng áp dụng khi client đó xin qua registry.
+  #   - Server có client do CA tự tạo (provision_node_client) được ghim sub của service
+  #     account: token phải có đúng sub đó. Client gắn tay không được ghim (audit host_cert
+  #     ghi subject_pinned=false) — nên dùng provision_node_client cho production. Server tạo
+  #     trước bản 0.7.0 (hoặc đổi node_client rồi đổi lại) được ghim khi xoay secret của client
+  #     (POST /v1/admin/servers/{id}/node-client/rotate-secret).
+  #   - Mẫu: tên chính xác (được phép một nhãn, vd "ads3") hoặc glob theo nhãn ('*' không
+  #     vượt dấu '.', cần ít nhất 2 nhãn cố định); CA ghi WARN với glob chỉ 2 nhãn cố định.
+  #     Thu hẹp tối đa: proof-of-possession KHÔNG chứng minh node sở hữu hostname, host_allow
+  #     là giới hạn cuối cùng nếu hostname của server bị đặt sai.
+  # Rỗng = tắt mô hình này (chỉ còn hosts tĩnh bên dưới).
+  host_allow: ["*.prod.evg.internal"]
+  #
+  # hosts: mục tĩnh theo từng client (mô hình cũ, vẫn hoạt động song song; yêu cầu thỏa một
+  # trong hai nguồn là được, mỗi nguồn tự kiểm đủ điều kiện). Mỗi node một client Keycloak,
+  # mỗi mục chỉ liệt kê hostname CHÍNH XÁC của node đó.
   #   Rủi ro nếu dùng glob chung (vd. một client cho "*.prod.evg.internal"):
   #   proof-of-possession chỉ chứng minh node giữ khóa được ký, KHÔNG chứng minh
   #   node sở hữu hostname. Một node bị chiếm (root đọc được client secret) sẽ
@@ -112,18 +144,20 @@ policy:
   #           (Clients → <client> → Service account roles → link user → ID).
   #           Khi đặt, token phải có đúng sub này; thiếu thì CA ghi log WARN.
   # hostnames = hostname/IP chính xác; glob '*' không vượt qua dấu '.', cần ít
-  #           nhất 2 nhãn cố định. Không có mục nào = không node nào được cấp.
+  #           nhất 2 nhãn cố định.
+  # host_allow và hosts cùng rỗng = không node nào được cấp host certificate.
   #
   # Cấu hình client node trong Keycloak: Client authentication = On,
   # Service accounts roles = On, TẮT Standard flow và Direct access grants
   # (chỉ token client_credentials mang được azp của client này), audience
   # mapper → sshtrust-ca, nên bật mapper "Client ID" (claim client_id).
+  # (provision_node_client tạo client đúng như vậy.)
   #
-  # Node cài bằng install-node.sh (SSHTRUST_HOST_CERT=1 mặc định) xin host certificate ngay lúc cài, nên mục
-  # dưới đây phải có TRƯỚC: client = client ID của lệnh cài; hostnames = SSHTRUST_HOST_NAMES, hoặc hostname máy
-  # (`uname -n`, thường là tên ngắn) nếu không đặt. Chưa có mục (hoặc sai tên) thì CA trả 403: installer vẫn cài
-  # xong nhưng KHÔNG bật HostCertificate (app iOS chưa kết nối được); thêm mục, khởi động lại CA rồi chạy lại
-  # installer. Chi tiết: deploy/README-node.md, mục "Host certificate".
+  # Node cài bằng install-node.sh (SSHTRUST_HOST_CERT=1 mặc định) xin host certificate ngay lúc cài: tên xin
+  # (SSHTRUST_HOST_NAMES, hoặc hostname máy `uname -n` nếu không đặt) phải BẰNG hostname của server trong admin
+  # portal (mô hình host_allow) hoặc khớp mục hosts bên dưới. Sai thì CA trả 403: installer vẫn cài xong nhưng
+  # KHÔNG bật HostCertificate (app iOS chưa kết nối được); sửa hostname của server (hoặc chạy lại installer với
+  # SSHTRUST_HOST_NAMES=<hostname của server>). Chi tiết: deploy/README-node.md, mục "Host certificate".
   hosts:
     - client: sshtrust-node-db1-prod
       subject: "<sub-service-account-sshtrust-node-db1-prod>"

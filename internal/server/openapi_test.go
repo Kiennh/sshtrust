@@ -120,3 +120,31 @@ func TestOpenAPIDocumentsReauthContract(t *testing.T) {
 		}
 	}
 }
+
+// The 0.7.0 fields of the registry host-certificate model are documented.
+func TestOpenAPIDocumentsHostAllow(t *testing.T) {
+	b, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]yaml.Node `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ schema, field string }{
+		{"Features", "host_allow"}, {"Server", "node_client_pinned"},
+	} {
+		if _, ok := doc.Components.Schemas[c.schema].Properties[c.field]; !ok {
+			t.Errorf("%s.%s not documented", c.schema, c.field)
+		}
+	}
+	if !strings.Contains(string(b), "server_registry | policy_hosts") {
+		t.Error("hosts/sign audit sources not documented")
+	}
+}

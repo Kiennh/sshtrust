@@ -784,13 +784,18 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 
 // hostSign issues a host certificate to sshtrust-node. Three independent
 // checks must all pass: a Keycloak service-account token (s.auth + policy:
-// username/client_id consistent with azp, and the pinned sub when the rule
-// sets one), proof of possession of the host private key, and policy.hosts
-// allowing every requested hostname for that node client.
+// username/client_id consistent with azp, and the pinned sub when one is
+// recorded), proof of possession of the host private key, and an
+// authorisation for every requested hostname (policy.DecideHostWith): either
+// the node's own server in the registry (node_client = azp; exactly that
+// server's hostname, within policy.host_allow) or a static policy.hosts rule.
+// The registry is read on every request, so adding, editing or deleting a
+// server takes effect without restarting the CA.
 //
 // Proof of possession does not prove hostname ownership: the hostname scope
 // of each node client is the only barrier against a compromised node minting
-// certificates for other hosts, hence one client per node with exact names.
+// certificates for other hosts, hence one client per node, and with the
+// registry path exactly one hostname per node.
 func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
 	hostDeny := func(reason string, detail map[string]any) {
@@ -798,8 +803,9 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 			detail = map[string]any{}
 		}
 		detail["reason"], detail["node_client"] = reason, id.AuthorizedParty
+		server, _ := detail["server"].(string)
 		s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionHostCertDeny, Result: registry.ResultDenied,
-			TargetType: "host_cert", Detail: detail})
+			TargetType: "host_cert", Server: server, Detail: detail})
 	}
 	if s.rateLimited(w, s.lim.hostSign, "hosts.sign", id.Subject) {
 		return
@@ -835,9 +841,22 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "proof không hợp lệ: "+err.Error())
 		return
 	}
-	dec, err := s.Policy.DecideHost(id, req.Hostnames)
+	svs, err := s.Store.ListServers(r.Context())
 	if err != nil {
-		hostDeny(err.Error(), map[string]any{"hostnames": req.Hostnames, "host_key": ssh.FingerprintSHA256(hostPub)})
+		s.internal(w, err)
+		return
+	}
+	dec, err := s.Policy.DecideHostWith(id, req.Hostnames, svs)
+	if err != nil {
+		detail := map[string]any{"hostnames": req.Hostnames, "host_key": ssh.FingerprintSHA256(hostPub)}
+		var he *policy.HostError
+		if errors.As(err, &he) {
+			detail["source"], detail["subject_pinned"] = he.Source, he.SubjectPinned
+			if he.Server != "" {
+				detail["server"] = he.Server
+			}
+		}
+		hostDeny(err.Error(), detail)
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -862,8 +881,8 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	// Fail-closed: no host certificate leaves the CA without its audit event.
 	if err := s.audit(r, registry.AuditEvent{Action: api.ActionHostCertIssue, TargetType: "host_cert",
 		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
-		Detail: map[string]any{"node_client": id.AuthorizedParty, "hostnames": dec.Hostnames, "host_key": fp,
-			"ttl": dec.TTL.String(), "valid_until": validUntil}}); err != nil {
+		Server: dec.Server,
+		Detail: hostIssueDetail(id, dec, fp, validUntil)}); err != nil {
 		s.internal(w, err)
 		return
 	}
@@ -871,6 +890,16 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))),
 		Serial:      cert.Serial, Hostnames: dec.Hostnames, ValidUntil: validUntil,
 	})
+}
+
+// hostIssueDetail is the audit detail of host_cert.issue.
+func hostIssueDetail(id *authn.Identity, dec *policy.HostDecision, fp string, validUntil time.Time) map[string]any {
+	d := map[string]any{"node_client": id.AuthorizedParty, "hostnames": dec.Hostnames, "host_key": fp,
+		"ttl": dec.TTL.String(), "valid_until": validUntil, "source": dec.Source, "subject_pinned": dec.SubjectPinned}
+	if dec.Server != "" {
+		d["server"] = dec.Server
+	}
+	return d
 }
 
 // ---- helpers ----

@@ -23,12 +23,12 @@ func pgCode(err error) string {
 	return ""
 }
 
-const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.node_client, s.created_at, s.updated_at,
+const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.node_client, s.node_client_sub, s.created_at, s.updated_at,
 	ARRAY(SELECT a.account FROM server_accounts a WHERE a.server_id = s.id ORDER BY a.account)`
 
 func scanServer(row pgx.Row) (*Server, error) {
 	var s Server
-	err := row.Scan(&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient,
+	err := row.Scan(&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub,
 		&s.CreatedAt, &s.UpdatedAt, &s.Accounts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -67,9 +67,9 @@ func insertAccounts(ctx context.Context, tx pgx.Tx, serverID string, accounts []
 func (p *PostgresStore) CreateServer(ctx context.Context, s *Server) error {
 	return pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO servers
-			(id, name, hostname, port, env, description, node_client, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			s.ID, s.Name, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.CreatedAt, s.UpdatedAt)
+			(id, name, hostname, port, env, description, node_client, node_client_sub, created_at, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			s.ID, s.Name, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.NodeClientSub, s.CreatedAt, s.UpdatedAt)
 		if err := serverUniqueErr(err); err != nil {
 			return err
 		}
@@ -150,6 +150,18 @@ func (p *PostgresStore) ListServers(ctx context.Context) ([]*Server, error) {
 	return out, rows.Err()
 }
 
+func (p *PostgresStore) PinNodeClientSub(ctx context.Context, id, nodeClient, sub string) error {
+	tag, err := p.db.Exec(ctx, `UPDATE servers SET node_client_sub=$3
+		WHERE id=$1 AND $2 <> '' AND node_client=$2`, id, nodeClient, sub)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Time, plan RevokePlan) (*ServerMutation, error) {
 	var res *ServerMutation
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
@@ -161,7 +173,10 @@ func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Ti
 		if err != nil {
 			return err
 		}
+		// SET expressions see the old row: the pinned sub survives only while
+		// node_client is unchanged (keptNodeClientSub).
 		_, err = tx.Exec(ctx, `UPDATE servers SET hostname=$2, port=$3, env=$4, description=$5,
+			node_client_sub = CASE WHEN $6 <> '' AND node_client = $6 THEN node_client_sub ELSE '' END,
 			node_client=$6, updated_at=$7 WHERE id=$1`,
 			s.ID, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.UpdatedAt)
 		if err := serverUniqueErr(err); err != nil {
@@ -169,6 +184,7 @@ func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Ti
 		}
 		upd := cloneServer(s)
 		upd.Name, upd.CreatedAt = cur.Name, cur.CreatedAt
+		upd.NodeClientSub = keptNodeClientSub(cur, upd.NodeClient)
 		res = &ServerMutation{RemovedAccounts: []string{}, DeletedGrants: []string{}}
 		for _, a := range cur.Accounts {
 			if !slices.Contains(s.Accounts, a) {
@@ -399,7 +415,7 @@ func accessFor(ctx context.Context, q querier, username string, roles []string, 
 		g, s := &a.Grant, &a.Server
 		if err := rows.Scan(&g.ID, &g.ServerID, &g.Account, &g.SubjectType, &g.Subject, &g.ExpiresAt,
 			&g.Reason, &g.CreatedBy, &g.CreatedAt,
-			&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient,
+			&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub,
 			&s.CreatedAt, &s.UpdatedAt, &s.Accounts); err != nil {
 			return nil, err
 		}

@@ -36,7 +36,14 @@ import (
 //	opChangeServerEnv      PUT    /v1/admin/servers/{id}             when env changes                  (adminUpdateServer)
 //	opAttestDevice         POST   /v1/admin/devices/{id}/attest      always                            (route, s.fresh)
 //	opDeleteDevice         DELETE /v1/admin/devices/{id}             always                            (route, s.fresh)
+//	opAttachNodeClient     POST   /v1/admin/servers                  when node_client is set without provisioning
+//	                                                                 and policy.host_allow is on       (adminCreateServer)
+//	opChangeServerHostname PUT    /v1/admin/servers/{id}             when hostname changes, the server has a
+//	                                                                 node_client and policy.host_allow is on (adminUpdateServer)
 //
+// The last two exist because, with policy.host_allow, a server's node_client
+// may obtain host certificates for the server's hostname (policy.DecideHostWith):
+// binding a client to a hostname decides who can impersonate that host.
 // DELETE server is on the list on purpose (it can cut every user off a
 // server and deletes its node client): a stale session must not be enough.
 // The certificate revocation it performs never depends on Keycloak
@@ -47,8 +54,10 @@ import (
 //
 // Everything else (reads, user directory search, device revoke, user
 // revoke, withdrawing an admin attestation (DELETE .../attest), grant
-// delete, server create without provisioning, server update
-// keeping node_client and env) does not need a recent login: revocations
+// delete, server create without provisioning (and, while policy.host_allow
+// is on, without node_client), server update keeping node_client and env
+// (and hostname, for a server with a node under host_allow)) does not need a
+// recent login: revocations
 // must never be slowed down, and reads change nothing.
 type reauthOp string
 
@@ -63,6 +72,8 @@ const (
 	opChangeServerEnv        reauthOp = "server.update.env"
 	opAttestDevice           reauthOp = "device.attest"
 	opDeleteDevice           reauthOp = "device.delete"
+	opAttachNodeClient       reauthOp = "server.create.node_client"
+	opChangeServerHostname   reauthOp = "server.update.hostname"
 )
 
 // AdminReauthOps lists every operation that requires a recent login, for
@@ -70,6 +81,7 @@ const (
 var AdminReauthOps = []reauthOp{
 	opProvisionNodeClient, opChangeNodeClient, opDeleteServer, opCreateInstallSession, opCreateGrant,
 	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice, opDeleteDevice,
+	opAttachNodeClient, opChangeServerHostname,
 }
 
 const (

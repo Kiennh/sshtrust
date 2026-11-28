@@ -506,6 +506,35 @@ func (c *Client) IsManagedNodeClient(ctx context.Context, clientID, serverID str
 	return err == nil, err
 }
 
+// ServiceAccountSubject returns the ID (the access token's `sub`) of the
+// service-account user of client clientID, only if the client carries
+// ManagedAttribute == serverID; otherwise ErrNotManaged. Read only
+// (GET /clients/{id}/service-account-user, needs view-clients, implied by
+// manage-clients). The user must be named "service-account-<clientID>"
+// (lowercased), as Keycloak names it and as policy.IsServiceAccount expects.
+func (c *Client) ServiceAccountSubject(ctx context.Context, clientID, serverID string) (string, error) {
+	rep, err := c.managedClient(ctx, clientID, serverID)
+	if err != nil {
+		return "", err
+	}
+	status, _, body, err := c.adminDo(ctx, http.MethodGet, "/clients/"+rep.ID+"/service-account-user", nil)
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("keycloak admin: đọc service account của client trả về HTTP %d", status)
+	}
+	var u struct {
+		ID       string `json:"id"`
+		Username string `json:"username"`
+	}
+	if json.Unmarshal(body, &u) != nil || !uuidRe.MatchString(u.ID) ||
+		u.Username != "service-account-"+strings.ToLower(clientID) {
+		return "", errors.New("keycloak admin: phản hồi service account của client không hợp lệ")
+	}
+	return u.ID, nil
+}
+
 // ReadNodeClientSecret returns the current secret of client clientID, only
 // if the client carries ManagedAttribute == serverID (same rule as
 // RotateNodeClientSecret); otherwise it returns ErrNotManaged. Nothing

@@ -74,7 +74,29 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 		ev.Detail["cancel_install_sessions_failed"] = true
 	}
 	ev.Detail["cancelled_install_sessions"] = n
+	// The client is managed for this server (the rotation succeeded): pin
+	// its service-account sub if the row has none (server created before
+	// migration 0012, or node_client changed away and back). Best effort:
+	// a failure never undoes the rotation, it is audited.
+	if sv.NodeClientSub == "" {
+		if err := s.pinNodeClient(ctx, sv); err != nil {
+			s.Log.Warn("pin node client sub after rotation failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
+			ev.Detail["pin_error"] = err.Error() // keycloakadmin/registry errors carry no secrets
+		} else {
+			ev.Detail["pinned"] = true
+		}
+	}
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.NodeClientSecretResponse{NodeClient: sv.NodeClient, NodeClientSecret: secret,
 		CancelledInstallSessions: n})
+}
+
+// pinNodeClient records the sub of sv's managed node client on the row,
+// only while the row still has that node_client.
+func (s *Server) pinNodeClient(ctx context.Context, sv *registry.Server) error {
+	sub, err := s.NodeClients.ServiceAccountSubject(ctx, sv.NodeClient, sv.ID)
+	if err != nil {
+		return err
+	}
+	return s.Store.PinNodeClientSub(ctx, sv.ID, sv.NodeClient, sub)
 }

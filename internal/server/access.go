@@ -124,7 +124,8 @@ func toServerResponse(sv *registry.Server) api.ServerResponse {
 	return api.ServerResponse{
 		ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Port: sv.Port, Env: string(sv.Env),
 		Description: sv.Description, Accounts: acc, NodeClient: sv.NodeClient,
-		CreatedAt: sv.CreatedAt, UpdatedAt: sv.UpdatedAt,
+		NodeClientPinned: sv.NodeClientSub != "",
+		CreatedAt:        sv.CreatedAt, UpdatedAt: sv.UpdatedAt,
 	}
 }
 
@@ -156,11 +157,24 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
+	if err := s.checkHostAllow(sv); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if !s.checkHostnameFree(w, r, sv) {
+		return
+	}
 	// The response may carry a one-time secret; no cache may keep it. Set
 	// before any write so error responses carry it too.
 	w.Header().Set("Cache-Control", "no-store")
 	// Minting a node credential is dangerous (reauth.go): before any write.
 	if req.ProvisionNodeClient && !s.requireRecentLogin(w, r, opProvisionNodeClient) {
+		return
+	}
+	// Attaching an existing client lets it obtain host certificates for
+	// this hostname (policy.host_allow): dangerous too.
+	if !req.ProvisionNodeClient && sv.NodeClient != "" && s.Policy.HostAllowEnabled() &&
+		!s.requireRecentLogin(w, r, opAttachNodeClient) {
 		return
 	}
 	sv.ID = registry.NewID()
@@ -188,7 +202,8 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 	// Never put the secret in audit detail (it is also logged).
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID,
 		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "port": sv.Port, "env": sv.Env,
-			"accounts": sv.Accounts, "node_client": sv.NodeClient, "provisioned_node_client": req.ProvisionNodeClient}})
+			"accounts": sv.Accounts, "node_client": sv.NodeClient, "provisioned_node_client": req.ProvisionNodeClient,
+			"node_client_pinned": sv.NodeClientSub != ""}})
 	writeJSON(w, http.StatusCreated, api.ServerCreateResponse{ServerResponse: toServerResponse(sv), NodeClientSecret: secret})
 }
 
@@ -251,6 +266,18 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "không được đổi name của server (name nằm trong principal); hãy xóa và tạo lại")
 		return
 	}
+	// The hostname of a server with a node must stay within policy.host_allow
+	// (checked before any re-login prompt; unrelated edits are not re-checked).
+	if upd.Hostname != cur.Hostname || upd.NodeClient != cur.NodeClient {
+		if err := s.checkHostAllow(upd); err != nil {
+			badRequest(w, err)
+			return
+		}
+		upd.ID = cur.ID // for checkHostnameFree: not a conflict with itself
+		if !s.checkHostnameFree(w, r, upd) {
+			return
+		}
+	}
 	// Changing node_client decides which node gets this server's principals
 	// (and may delete the old Keycloak client); changing env changes the
 	// policy (MFA, hardware keys) of every account: dangerous (reauth.go).
@@ -260,7 +287,18 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	if upd.Env != cur.Env && !s.requireRecentLogin(w, r, opChangeServerEnv) {
 		return
 	}
+	// Host certificates follow the hostname of a server with a node while
+	// policy.host_allow is on: moving it is dangerous.
+	if upd.Hostname != cur.Hostname && upd.NodeClient != "" && s.Policy.HostAllowEnabled() &&
+		!s.requireRecentLogin(w, r, opChangeServerHostname) {
+		return
+	}
 	upd.ID, upd.CreatedAt, upd.UpdatedAt = cur.ID, cur.CreatedAt, s.Now()
+	// For the response only: the store keeps the pin while node_client is
+	// unchanged and clears it otherwise, whatever upd says.
+	if upd.NodeClient == cur.NodeClient {
+		upd.NodeClientSub = cur.NodeClientSub
+	}
 	// Detached context: the transaction (update + cascade + revoke) must not
 	// be cut short by a client disconnect; it is atomic either way.
 	ctx := context.WithoutCancel(r.Context())
@@ -329,6 +367,39 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.ServerDeleteResponse{RevokedCerts: res.RevokedCerts,
 		NodeClientRemoved: removed, NodeClientNote: note})
+}
+
+// checkHostAllow refuses (400) a server with a node_client whose hostname is
+// outside policy.host_allow while it is configured: its node could never
+// obtain a host certificate. Servers without a node are not restricted.
+func (s *Server) checkHostAllow(sv *registry.Server) error {
+	if sv.NodeClient == "" {
+		return nil
+	}
+	if err := s.Policy.CheckServerHostname(sv.Hostname); err != nil {
+		return bad("hostname %s nằm ngoài policy.host_allow của CA (%s) nên node của server này không xin được host certificate; "+
+			"dùng hostname trong phạm vi đó, bỏ node_client, hoặc nhờ quản trị CA thêm hostname vào policy.host_allow",
+			sv.Hostname, strings.Join(s.Policy.HostAllow, ", "))
+	}
+	return nil
+}
+
+// checkHostnameFree writes 409 when sv's hostname is already used by another
+// server and either of the two has a node_client (policy.HostnameConflict):
+// the node would certify a hostname another server also claims.
+func (s *Server) checkHostnameFree(w http.ResponseWriter, r *http.Request, sv *registry.Server) bool {
+	svs, err := s.Store.ListServers(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return false
+	}
+	if o := policy.HostnameConflict(sv, svs); o != nil {
+		writeErr(w, http.StatusConflict, "hostname "+sv.Hostname+" đã dùng cho server "+o.Name+
+			"; khi một trong hai server có node_client thì hostname không được trùng (node xin host certificate theo hostname "+
+			"của server, trùng thì không rõ node nào sở hữu hostname) — dùng hostname riêng hoặc bỏ node_client")
+		return false
+	}
+	return true
 }
 
 func nodeClientInUseMsg(client string) string {
@@ -772,10 +843,15 @@ func (s *Server) nodePrincipals(w http.ResponseWriter, r *http.Request) {
 	}
 	out := api.NodePrincipalsResponse{Servers: []api.NodeServer{}}
 	for _, sv := range svs {
-		if sv.NodeClient == "" || sv.NodeClient != id.AuthorizedParty {
+		// A server whose node identity is pinned is served only to that sub.
+		if !policy.NodeOwnsServer(id, sv) {
 			continue
 		}
-		ns := api.NodeServer{Name: sv.Name, Accounts: map[string][]string{}}
+		host, err := policy.NormalizeHostname(sv.Hostname)
+		if err != nil {
+			host = sv.Hostname // legacy row: as stored
+		}
+		ns := api.NodeServer{Name: sv.Name, Hostname: host, Accounts: map[string][]string{}}
 		for _, a := range sv.Accounts {
 			ns.Accounts[a] = []string{api.ServerPrincipal(sv.Name, a)}
 		}

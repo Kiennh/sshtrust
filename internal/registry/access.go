@@ -34,8 +34,12 @@ type Server struct {
 	Description string
 	Accounts    []string // login accounts on the server, sorted, unique
 	NodeClient  string   // Keycloak client ID (azp) of the sshtrust-node serving it; may be ""
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// NodeClientSub: the `sub` of NodeClient's service-account user, pinned
+	// when the CA itself created the client (PinNodeClientSub); "" for
+	// clients attached by hand. Cleared whenever NodeClient changes.
+	NodeClientSub string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // HasAccount reports whether account is a login account of s.
@@ -184,7 +188,12 @@ type AccessStore interface {
 	CreateServer(ctx context.Context, s *Server) error
 	GetServer(ctx context.Context, id string) (*Server, error)
 	ListServers(ctx context.Context) ([]*Server, error) // ordered by name
-	// UpdateServer replaces every field except ID, Name and CreatedAt.
+	// PinNodeClientSub records sub as NodeClientSub of server id, only if its
+	// NodeClient is still nodeClient (non-empty); otherwise ErrNotFound.
+	PinNodeClientSub(ctx context.Context, id, nodeClient, sub string) error
+	// UpdateServer replaces every field except ID, Name, CreatedAt and
+	// NodeClientSub (kept while NodeClient is unchanged, cleared otherwise;
+	// s.NodeClientSub is ignored).
 	// Grants on removed accounts are deleted, and live certs carrying the
 	// principals of plan(before, after) accounts (plus removed ones) are
 	// revoked at now, in the same transaction. ErrNodeClientInUse as above.
@@ -263,6 +272,15 @@ func revokeScope(g *Grant) (username, deviceID string) {
 // keyIDOwnedBy reports whether keyID is exactly "<username>@<deviceID>".
 func keyIDOwnedBy(keyID, username, deviceID string) bool {
 	return keyID == username+"@"+deviceID
+}
+
+// keptNodeClientSub is the NodeClientSub of cur after its node_client
+// becomes nodeClient: a pin belongs to one client and never carries over.
+func keptNodeClientSub(cur *Server, nodeClient string) string {
+	if nodeClient != "" && nodeClient == cur.NodeClient {
+		return cur.NodeClientSub
+	}
+	return ""
 }
 
 func cloneServer(s *Server) *Server {
