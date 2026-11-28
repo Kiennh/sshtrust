@@ -530,10 +530,16 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	} else if !untrustedAgent { // the warning above already explained `ssh -i`
 		fmt.Fprintf(a.out, "Dùng: ssh -i %s user@host\n", a.ks.UserKeyPath())
 	}
+	// The Host CA KRL is refreshed here as well as by ssh and sync-config, so
+	// that the file the user is told to configure is current (R2-02).
+	krl := a.hostKRL.Refresh(ctx)
 	if kh, serr := a.syncKnownHosts(resp.HostCA); serr != nil {
 		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr)
 	} else if kh != "" {
 		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)
+	}
+	if krl != "" {
+		fmt.Fprintf(a.out, "KRL của Host CA lưu tại %s — thêm `RevokedHostKeys %s` vào ~/.ssh/config (ssh thuần chỉ dùng KRL tới lần chạy sshtrust gần nhất)\n", krl, krl)
 	}
 	a.noteNoHostPattern(a.errw, "lưu ý:")
 	fmt.Fprintln(a.out, "Mẹo: `sshtrust ssh <server>` hoặc `sshtrust connect` tự xin chứng chỉ và kết nối.")

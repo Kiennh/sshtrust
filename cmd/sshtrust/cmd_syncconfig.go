@@ -27,6 +27,11 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	}
 	kh := a.knownHostsPath()
 	krl := a.hostKRL.Refresh(ctx)
+	// Plain ssh reads the KRL file without sshtrust, so an old file stays in use
+	// until the next sshtrust run: say so when it is old (R2-02).
+	if age, ok := a.hostKRL.CacheAge(); krl != "" && ok && age > agent.HostKRLStaleAfter {
+		fmt.Fprintf(a.errw, "cảnh báo: KRL của Host CA trong ssh_config đã cũ %.0f giờ; ssh thuần (không qua sshtrust) sẽ dùng bản này cho tới lần chạy sshtrust kế tiếp\n", age.Hours())
+	}
 	content, skipped, err := agent.RenderSSHConfig(agent.SSHConfigParams{
 		Servers: servers, Dir: a.dir, KeyPath: a.ks.UserKeyPath(), KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Now: a.now(),
 	})

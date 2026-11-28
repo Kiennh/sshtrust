@@ -54,8 +54,6 @@ func StripAlias(s string) string { return strings.TrimSuffix(s, AliasSuffix) }
 func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 	var b strings.Builder
 	var skipped []SkippedServer
-	b.WriteString("# Tạo bởi `sshtrust sync-config` — đừng sửa tay, lệnh sẽ ghi đè file này.\n")
-	b.WriteString("# Chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).\n")
 	key, err := sshValue(p.KeyPath)
 	if err != nil {
 		return "", nil, err
@@ -74,6 +72,13 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 		if rk, err = sshValue(p.RevokedHostKeys); err != nil {
 			return "", nil, err
 		}
+	}
+	b.WriteString("# Tạo bởi `sshtrust sync-config` — đừng sửa tay, lệnh sẽ ghi đè file này.\n")
+	b.WriteString("# Chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).\n")
+	if rk != "" {
+		// ssh alone (not through sshtrust) reads the KRL file as it was last
+		// written; only a sshtrust run (ssh, cert, sync-config, __refresh) updates it.
+		b.WriteString("# KRL của Host CA (RevokedHostKeys) chỉ mới bằng lần chạy sshtrust gần nhất; ssh thuần không tự làm mới nó.\n")
 	}
 	for _, s := range p.Servers {
 		if err := ValidServer(s); err != nil {

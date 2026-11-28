@@ -133,6 +133,11 @@ func (a *app) cmdRefresh() {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	a.refreshServersQuiet(ctx)
+	// The Host CA KRL is kept current too (R2-02): ssh reads that file directly
+	// when the user runs plain ssh after sync-config. Warnings are dropped here.
+	quiet := *a.hostKRL
+	quiet.Warn = nil
+	quiet.Refresh(ctx)
 }
 
 func (a *app) cmdServers(ctx context.Context, p *agent.Parsed) error {
