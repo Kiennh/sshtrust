@@ -361,7 +361,7 @@ func TestTokenRenewalStopsAtMaxTTL(t *testing.T) {
 			if n == 1 {
 				return 200, renewOK(3600) // at t=30m: expires 1h30m
 			}
-			return 200, renewOK(1800) // at t=1h: capped to the 2h max
+			return 200, renewOK(3570) // at t=1h: capped to ~2h (within tokenCapTolerance of the 2h max)
 		},
 	}
 	v, _, buf := newTokenIssuer(t, f)

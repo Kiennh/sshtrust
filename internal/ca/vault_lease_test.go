@@ -183,7 +183,10 @@ func TestTokenRenewalZeroLeaseBacksOff(t *testing.T) {
 }
 
 func TestTokenRenewalZeroLeaseWithExplicitMaxStops(t *testing.T) {
-	issue := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	// The cap (issue_time+1h) falls exactly at the first renewal (t=30m), so
+	// a lease of 0 there is the real maximum TTL (W1: a cap that is still far
+	// away no longer counts, see TestTokenRenewalFarExplicitMaxContinues).
+	issue := time.Date(2026, 11, 27, 23, 30, 0, 0, time.UTC)
 	f := &tokenVault{
 		lookup: func() (int, string) {
 			return 200, `{"data":{"ttl":3600,"renewable":true,"explicit_max_ttl":3600,"creation_ttl":3600,
