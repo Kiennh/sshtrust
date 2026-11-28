@@ -177,14 +177,119 @@ func TestKRLCacheSharesOneBuildAcrossConcurrentRequests(t *testing.T) {
 	}
 }
 
-func TestKRLBuildErrorIsNotCached(t *testing.T) {
+// R2-03: a failed build is remembered for krlErrorTTL only: requests inside
+// it share the failure without a new build, later ones rebuild.
+func TestKRLBuildErrorIsCachedBriefly(t *testing.T) {
 	f := newKRLFixture(t, Limits{KRLPerMinute: -1})
 	f.store.failNext.Store(true)
 	if rec := f.get(t, "/v1/krl", ""); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "db down") {
 		t.Fatalf("failing build: %d %s", rec.Code, rec.Body)
 	}
+	*f.now = f.now.Add(krlErrorTTL - time.Millisecond)
+	if rec := f.get(t, "/v1/krl", ""); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("inside the error TTL: %d %s", rec.Code, rec.Body)
+	}
+	if n := f.store.userCalls.Load(); n != 1 {
+		t.Fatalf("%d builds inside the error TTL, want 1", n)
+	}
+	*f.now = f.now.Add(time.Millisecond)
 	if rec := f.get(t, "/v1/krl", ""); rec.Code != http.StatusOK {
-		t.Fatalf("next request must rebuild: %d %s", rec.Code, rec.Body)
+		t.Fatalf("after the error TTL the request must rebuild: %d %s", rec.Code, rec.Body)
+	}
+	if n := f.store.userCalls.Load(); n != 2 {
+		t.Fatalf("%d builds, want 2", n)
+	}
+	// Success replaces the remembered failure.
+	if rec := f.get(t, "/v1/krl", ""); rec.Code != http.StatusOK {
+		t.Fatalf("after success: %d", rec.Code)
+	}
+}
+
+// R2-03: requests queued behind a slow failing build share its failure
+// instead of running a build each.
+func TestKRLCacheQueuedRequestsShareAFailedBuild(t *testing.T) {
+	var c krlCache
+	now := time.Unix(1767225600, 0)
+	var builds atomic.Int32
+	release := make(chan struct{})
+	build := func() ([]byte, error) {
+		builds.Add(1)
+		<-release
+		return nil, errors.New("ssh-keygen hung")
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			_, err := c.get(context.Background(), func() time.Time { return now }, build)
+			errs <- err
+		})
+	}
+	time.Sleep(100 * time.Millisecond) // everyone queued behind the first build
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err == nil || err.Error() != "ssh-keygen hung" {
+			t.Fatalf("waiter got %v", err)
+		}
+	}
+	if n := builds.Load(); n != 1 {
+		t.Fatalf("%d builds for 8 queued requests, want 1", n)
+	}
+}
+
+// R2-03: a request whose client went away stops waiting for the build ahead
+// of it and never starts one of its own.
+func TestKRLCacheWaiterLeavesWhenClientGoes(t *testing.T) {
+	var c krlCache
+	now := time.Unix(1767225600, 0)
+	clock := func() time.Time { return now }
+	var builds atomic.Int32
+	release := make(chan struct{})
+	started := make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.get(context.Background(), clock, func() ([]byte, error) {
+			builds.Add(1)
+			close(started)
+			<-release
+			return []byte("krl"), nil
+		})
+		first <- err
+	}()
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := c.get(ctx, clock, func() ([]byte, error) { builds.Add(1); return []byte("other"), nil })
+		waiter <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiter: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter still blocked after its client went away (the build ahead of it has not finished)")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	// Already-cancelled context when the slot is free: no build either, even
+	// with an empty cache.
+	var fresh krlCache
+	dead, kill := context.WithCancel(context.Background())
+	kill()
+	if _, err := fresh.get(dead, clock, func() ([]byte, error) { builds.Add(1); return []byte("x"), nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("dead context: %v", err)
+	}
+	if n := builds.Load(); n != 1 {
+		t.Fatalf("%d builds, want only the first", n)
 	}
 }
 
@@ -263,5 +368,27 @@ func TestHostKRLNotFoundWithoutHostCA(t *testing.T) {
 	}
 	if f.store.hostCalls.Load() != 0 {
 		t.Fatal("store queried without a host CA")
+	}
+}
+
+// R2-03: a request whose client already went away builds nothing and writes
+// nothing.
+func TestKRLRequestOfGoneClientBuildsNothing(t *testing.T) {
+	f := newKRLFixture(t, Limits{KRLPerMinute: -1})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, p := range []string{"/v1/krl", "/v1/krl/host"} {
+		req := httptest.NewRequest("GET", p, nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, req)
+		if rec.Body.Len() != 0 {
+			t.Errorf("%s answered a gone client: %d %q", p, rec.Code, rec.Body)
+		}
+	}
+	if f.store.userCalls.Load() != 0 || f.store.hostCalls.Load() != 0 {
+		t.Fatalf("builds for gone clients: user %d host %d", f.store.userCalls.Load(), f.store.hostCalls.Load())
+	}
+	if rec := f.get(t, "/v1/krl", ""); rec.Code != http.StatusOK {
+		t.Fatalf("a live client afterwards: %d", rec.Code)
 	}
 }

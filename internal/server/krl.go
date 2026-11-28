@@ -20,27 +20,54 @@ const krlCacheTTL = 5 * time.Second
 // that other waiting requests share.
 const krlBuildTimeout = 30 * time.Second
 
-// krlCache holds the last KRL of one CA. Zero value is ready. The mutex is held
-// while building, so concurrent requests share one build (single flight).
+// krlErrorTTL is how long a failed build is remembered (R2-03). Without it
+// every request waiting behind a failing build (30 s when ssh-keygen hangs)
+// would run its own build in turn, so a few requests keep the CA busy for
+// minutes. A request that arrives within this time of a failure shares it.
+const krlErrorTTL = 2 * time.Second
+
+// krlCache holds the last KRL of one CA. Zero value is ready. Only one build
+// runs at a time (single flight): the others wait for it, but only as long as
+// their own request lives.
 type krlCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	body []byte
+	once sync.Once
+	sem  chan struct{} // 1 slot: held while the cache is read or rebuilt
+
+	at    time.Time // of the cached body
+	body  []byte
+	errAt time.Time // of the cached failure
+	err   error
 }
 
-// get returns the cached KRL if it is younger than krlCacheTTL at now, else
-// builds a new one. A build error is returned and nothing is cached.
-func (c *krlCache) get(now time.Time, build func() ([]byte, error)) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if age := now.Sub(c.at); c.body != nil && age >= 0 && age < krlCacheTTL {
+// get returns the cached KRL if it is younger than krlCacheTTL, the cached
+// failure if one is younger than krlErrorTTL, else builds. now is read after
+// the wait, so entry ages count from when the build ended. A caller whose ctx
+// ends while waiting, or already ended when its turn comes, gets ctx.Err()
+// and builds nothing: a client that went away must not cost a build.
+func (c *krlCache) get(ctx context.Context, now func() time.Time, build func() ([]byte, error)) ([]byte, error) {
+	c.once.Do(func() { c.sem = make(chan struct{}, 1) })
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-c.sem }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	t := now()
+	if age := t.Sub(c.at); c.body != nil && age >= 0 && age < krlCacheTTL {
 		return c.body, nil
+	}
+	if age := t.Sub(c.errAt); c.err != nil && age >= 0 && age < krlErrorTTL {
+		return nil, c.err
 	}
 	b, err := build()
 	if err != nil {
+		c.errAt, c.err = now(), err
 		return nil, err
 	}
-	c.at, c.body = now, b
+	c.at, c.body, c.err = now(), b, nil
 	return b, nil
 }
 
@@ -49,7 +76,7 @@ func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
 	if s.rateLimited(w, s.lim.krl, "krl", s.ipKey(r)) {
 		return
 	}
-	b, err := s.userKRL.get(s.Now(), func() ([]byte, error) {
+	b, err := s.userKRL.get(r.Context(), s.Now, func() ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), krlBuildTimeout)
 		defer cancel()
 		now := s.Now()
@@ -60,6 +87,9 @@ func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
 		return ca.BuildKRL(ctx, s.Issuer.UserCAPublicKey(), serials, ca.KRLVersion(now))
 	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			return // the client is gone: nothing to answer
+		}
 		s.internal(w, err)
 		return
 	}
@@ -77,7 +107,7 @@ func (s *Server) hostKRL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "CA không có Host CA nên không có KRL của host certificate")
 		return
 	}
-	b, err := s.hostKRLCache.get(s.Now(), func() ([]byte, error) {
+	b, err := s.hostKRLCache.get(r.Context(), s.Now, func() ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), krlBuildTimeout)
 		defer cancel()
 		now := s.Now()
@@ -88,6 +118,9 @@ func (s *Server) hostKRL(w http.ResponseWriter, r *http.Request) {
 		return ca.BuildKRL(ctx, hostCA, serials, ca.KRLVersion(now))
 	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			return // the client is gone: nothing to answer
+		}
 		s.internal(w, err)
 		return
 	}
