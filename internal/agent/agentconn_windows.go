@@ -15,16 +15,21 @@ import (
 
 const agentDialTimeout = 3 * time.Second
 
-// dialAgent connects to the OpenSSH for Windows agent (named pipe) or, when
-// SSH_AUTH_SOCK points at a unix socket, to that socket. A named pipe is only
-// returned after verifyPipeServer accepted its server process.
+// dialAgent connects to the OpenSSH for Windows agent: the named pipe in
+// SSH_AUTH_SOCK, or the default pipe. A unix socket in SSH_AUTH_SOCK is refused
+// as untrusted (R4-02). A named pipe is only returned after verifyPipeServer
+// accepted its server process.
 func dialAgent(sock string) (net.Conn, error) {
 	network, addr, err := agentTarget(sock, true)
 	if err != nil {
 		return nil, err
 	}
 	if network != "pipe" {
-		return net.DialTimeout(network, addr, agentDialTimeout)
+		// A unix socket has no owner check here: its file can be created by any
+		// user who can write the directory it lies in (a shared temp dir), so
+		// nothing is sent to it. Only the named pipe, verified below, is used
+		// (R4-02).
+		return nil, untrusted("SSH_AUTH_SOCK %q là unix socket; trên Windows chỉ dùng named pipe đã kiểm chủ sở hữu", addr)
 	}
 	dialStart := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), agentDialTimeout)
