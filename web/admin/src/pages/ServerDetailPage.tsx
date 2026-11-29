@@ -14,6 +14,7 @@ import { ServerTagsCard } from '../components/ServerTagsCard';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
 import { describeRevokedHostCerts } from '../lib/hostCerts';
 import { canRotateNodeSecret, describeCancelledSessions } from '../lib/nodeSecret';
+import { describeRotatedSecretPurgeFailed } from '../lib/rotatedSecret';
 import { describeClientRemoval } from '../lib/provision';
 import { fmtTime } from '../lib/format';
 import { subjectView } from '../lib/grantSubject';
@@ -280,11 +281,18 @@ export function ServerDetailPage() {
           run={async () => {
             const r = await api.rotateNodeClientSecret(s.id);
             // Secret mới chỉ nằm trong ReactNode này (state của hộp thoại): đóng hộp thoại hoặc rời trang là mất.
+            const purgeWarning = describeRotatedSecretPurgeFailed(r);
             const out: ConfirmOutcome = {
               outcome: true,
-              kind: 'warn',
+              // Cảnh báo purge nằm cùng hộp kết quả với secret mới (không tự ẩn), nên nâng cả hộp lên kiểu nguy hiểm.
+              kind: purgeWarning ? 'error' : 'warn',
               node: (
                 <>
+                  {purgeWarning && (
+                    <p className="mb-2">
+                      <strong>Cảnh báo bảo mật:</strong> {purgeWarning}
+                    </p>
+                  )}
                   <p className="mb-2">
                     Đã tạo secret mới cho client <code>{r.node_client}</code>. Secret cũ đã mất hiệu lực. {describeCancelledSessions(r)}
                   </p>

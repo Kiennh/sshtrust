@@ -267,6 +267,8 @@ export interface NodeClientSecretResponse {
   cancelled_install_sessions: number;
   /** (0.13.0) Số host cert của client này vừa đưa vào KRL của Host CA. */
   revoked_host_certs?: number;
+  /** (0.13.3) true: CA không xóa được rotated secret (secret cũ có thể còn dùng trong thời gian ân hạn); admin xử lý tay. Vắng khi thành công/404/405. */
+  rotated_secret_purge_failed?: boolean;
 }
 
 export interface ServerUpdateResponse {

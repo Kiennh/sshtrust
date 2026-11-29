@@ -6,10 +6,10 @@ import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { ShownErrorBox } from './ElevateAction';
 import { Alert, Field, Modal } from './ui';
 
-/** Kết quả có sắc thái: warn khi thành công nhưng cần người dùng lưu ý. */
+/** Kết quả có sắc thái: warn khi thành công nhưng cần người dùng lưu ý; error khi cần xử lý ngay (cảnh báo nguy hiểm). */
 export interface ConfirmOutcome {
   outcome: true;
-  kind: 'ok' | 'warn';
+  kind: 'ok' | 'warn' | 'error';
   node: ReactNode;
 }
 type RunResult = ReactNode | ConfirmOutcome | void;
@@ -46,7 +46,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
   const dangerous = useDangerous(reauth ?? reauthOnDemand);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ShownError | undefined>();
-  const [result, setResult] = useState<{ node: ReactNode; kind: 'ok' | 'warn' } | null>(null);
+  const [result, setResult] = useState<{ node: ReactNode; kind: ConfirmOutcome['kind'] } | null>(null);
   const [typed, setTyped] = useState('');
 
   const canConfirm = !busy && !confirmDisabled && (!confirmText || typed === confirmText);
