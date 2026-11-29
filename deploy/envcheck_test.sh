@@ -97,6 +97,113 @@ expect 1 ca_trusted_proxy_ok "$tmp/tp_flow_multiline.yaml" 198.18.250.2
 expect 1 ca_trusted_proxy_ok "$tmp/tp_missing.yaml" 198.18.250.2
 expect 1 ca_trusted_proxy_ok "/nonexistent/ca.yaml" 198.18.250.2 2>/dev/null
 
+# R5-02: CA đọc đúng một document, khóa trusted_proxies phải là con trực tiếp của http (mức thụt lề đầu tiên),
+# không nằm trong chuỗi, block scalar hay khóa lạ. Fixture dùng heredoc để giữ nguyên nháy.
+cat >"$tmp/tp_deep_flow.yaml" <<'EOF'
+http:
+  forwarded:
+    trusted_proxies: ["198.18.250.2/32"]
+EOF
+cat >"$tmp/tp_deep_block.yaml" <<'EOF'
+http:
+  forwarded:
+    trusted_proxies:
+      - "198.18.250.2/32"
+EOF
+cat >"$tmp/tp_deep_inline_flow.yaml" <<'EOF'
+http: { forwarded: { trusted_proxies: ["198.18.250.2/32"] } }
+EOF
+cat >"$tmp/tp_string_block.yaml" <<'EOF'
+http:
+  note: "x trusted_proxies: [\"198.18.250.2/32\"]"
+EOF
+cat >"$tmp/tp_string_flow_http.yaml" <<'EOF'
+http: { note: "trusted_proxies: [\"198.18.250.2/32\"]" }
+EOF
+cat >"$tmp/tp_scalar_content.yaml" <<'EOF'
+http:
+  note: |
+    trusted_proxies: ["198.18.250.2/32"]
+    - "198.18.250.2/32"
+EOF
+cat >"$tmp/tp_scalar_then_list_other.yaml" <<'EOF'
+http:
+  trusted_proxies:
+    - "10.0.0.1/32"
+  note: |
+    - "198.18.250.2/32"
+EOF
+cat >"$tmp/tp_scalar_then_ok.yaml" <<'EOF'
+http:
+  note: |
+    hello
+  trusted_proxies: ["198.18.250.2/32"]
+EOF
+cat >"$tmp/tp_folded_then_block_ok.yaml" <<'EOF'
+http:
+  note: >-
+    x
+  trusted_proxies:
+    - "198.18.250.2/32"
+EOF
+cat >"$tmp/tp_other_key_items.yaml" <<'EOF'
+http:
+  rate_limits:
+    - "198.18.250.2/32"
+EOF
+cat >"$tmp/tp_doc2_ip.yaml" <<'EOF'
+---
+http: {}
+---
+http:
+  trusted_proxies: ["198.18.250.2/32"]
+EOF
+cat >"$tmp/tp_doc1_empty_doc2_ip.yaml" <<'EOF'
+---
+---
+http:
+  trusted_proxies: ["198.18.250.2/32"]
+EOF
+cat >"$tmp/tp_doc_end_then_ip.yaml" <<'EOF'
+http:
+  trusted_proxies: ["10.0.0.1/32"]
+...
+---
+http:
+  trusted_proxies: ["198.18.250.2/32"]
+EOF
+cat >"$tmp/tp_leading_marker_ok.yaml" <<'EOF'
+---
+http:
+  trusted_proxies: ["198.18.250.2/32"]
+EOF
+cat >"$tmp/tp_doc1_ok_doc2.yaml" <<'EOF'
+http:
+  trusted_proxies: ["198.18.250.2/32"]
+---
+http: {}
+EOF
+cat >"$tmp/tp_flow_two_lists.yaml" <<'EOF'
+http: { trusted_proxies: ["10.0.0.1/32"], rate_limits: ["198.18.250.2/32"] }
+EOF
+expect 1 ca_trusted_proxy_ok "$tmp/tp_deep_flow.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_deep_block.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_deep_inline_flow.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_string_block.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_string_flow_http.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_scalar_content.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_scalar_then_list_other.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_scalar_then_ok.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_folded_then_block_ok.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_other_key_items.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_doc2_ip.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_doc1_empty_doc2_ip.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_doc_end_then_ip.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_leading_marker_ok.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_doc1_ok_doc2.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_flow_two_lists.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_flow_two_lists.yaml" 10.0.0.1
+
 printf 'cors_origins: []\n' >"$tmp/cors_empty.yaml"
 printf 'cors_origins:\n\naudit:\n  retention_days: 365\n' >"$tmp/cors_novalue.yaml"
 printf 'cors_origins: ["https://admin.example.com"]\n' >"$tmp/cors_inline.yaml"
@@ -114,5 +221,21 @@ printf '# public_url: "https://trust.example.com"\n' >"$tmp/pu_commented.yaml"
 expect 0 ca_public_url_ok "$tmp/pu_ok.yaml" https://trust.example.com
 expect 1 ca_public_url_ok "$tmp/pu_other.yaml" https://trust.example.com
 expect 1 ca_public_url_ok "$tmp/pu_commented.yaml" https://trust.example.com
+
+# R5-03: Keycloak dev. admin/admin mặc định chỉ được chạy khi URL là localhost/127.0.0.1.
+expect 0 kc_public_ok '' ''
+expect 0 kc_public_ok '' admin
+expect 0 kc_public_ok 'http://localhost:8180' ''
+expect 0 kc_public_ok 'http://127.0.0.1:8180' admin
+expect 0 kc_public_ok 'http://localhost' admin
+expect 0 kc_public_ok 'https://localhost:8443' admin
+expect 1 kc_public_ok 'https://sso.example.com' ''
+expect 1 kc_public_ok 'https://sso.example.com' admin
+expect 0 kc_public_ok 'https://sso.example.com' 'Tr0ub4dor-ext'
+expect 1 kc_public_ok 'http://localhost.evil.example' ''
+expect 1 kc_public_ok 'http://localhost:8180.evil.example' admin
+expect 1 kc_public_ok 'http://localhost:8180/x' admin
+expect 1 kc_public_ok 'http://localhost:evil' admin
+expect 1 kc_public_ok 'https://127.0.0.1.nip.io' admin
 
 exit $rc

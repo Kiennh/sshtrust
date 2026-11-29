@@ -46,6 +46,7 @@ và `deploy/README-tunnel.md`. Các mục dưới là kết quả rà soát bả
   `offline_access` vào client CLI; giữ `access.token.lifespan` ngắn; client iOS tách riêng (`keycloak.ios_client_id`), chỉ
   redirect `sshtrust://callback` và tắt device grant.
 - Không đổi realm dev trong lượt này (theo yêu cầu).
+- **Keycloak dev phơi ra ngoài (R5-03):** `deploy/docker-compose.keycloak.yml` có admin mặc định `admin/admin` và user mẫu `kien/kien` trong repo. `make keycloak-up` từ chối khi `KC_PUBLIC_URL` không phải localhost mà `KC_ADMIN_PASSWORD` chưa đặt hoặc vẫn là `admin`. Khi đặt sau tunnel: vẫn phải xóa/đổi user `kien` và chặn `/admin`, `/realms/master` ở tunnel (ví dụ Cloudflare Access); việc này không do script kiểm.
 
 ## 4. Ghim phiên bản (L4): CHƯA làm, còn TODO
 
@@ -140,3 +141,4 @@ Lên prod: `make prod-check` rồi `make prod-up` (dùng `deploy/prod/.env`). `p
   publish. Cách chặn đúng là bind loopback (mặc định ở đây). Muốn lọc theo nguồn thì làm ở chain `DOCKER-USER`, không dựa vào ufw.
 - Chưa kiểm chứng trong repo: `prod-check` và các hàm `envcheck.sh` được test bằng `deploy/envcheck_test.sh` (chạy trong `make lint`),
   còn compose và bind thật chưa chạy được (không có Docker trong lượt này).
+- **`tmpfs` /tmp của CA (R5-01):** rootfs CA chỉ đọc, mà `BuildKRL` dựng KRL bằng `ssh-keygen -k` trong thư mục tạm (`/tmp`); thiếu `/tmp` ghi được thì `GET /v1/krl` trả 500 và thu hồi không có hiệu lực. `deploy/compose_tmpfs_test.sh` (trong `make lint`) giữ ràng buộc này.

@@ -121,22 +121,26 @@ duration_ok() {
   return 0
 }
 
-# ca_trusted_proxy_ok FILE IP: FILE (ca.yaml) có trusted_proxies NẰM TRONG khối top-level "http:" và chứa "IP/32" hoặc
-# "IP". Hỗ trợ: dạng flow một dòng (http: { trusted_proxies: ["IP/32"] } hoặc trusted_proxies: ["IP/32"] dưới http:),
-# dạng block nhiều dòng (trusted_proxies: rồi các dòng "- IP/32"). Bỏ qua comment (#...), khóa ở cột 0 ngoài http
-# (vd trusted_proxies: ở cột 0), khóa gõ sai (htpp:). Thiếu, rỗng ([]) hoặc IP khác đều trả 1. IP chỉ gồm chữ số và '.'
-# (lấy từ docker-compose.prod.yml).
-# GIỚI HẠN: đây KHÔNG phải parser YAML. Không hỗ trợ flow nhiều dòng (danh sách "[" mở trên dòng này, "]" ở dòng sau:
-# trả 1 = từ chối, an toàn), khóa lồng sâu hơn một mức trong http bị coi như trong http, và nháy đơn/không nháy đều
-# được bỏ nháy để so. Chương trình awk chỉ dùng POSIX (chạy được BSD awk trên macOS và mawk/gawk trên Ubuntu).
+# ca_trusted_proxy_ok FILE IP: FILE (ca.yaml) có "trusted_proxies" là khóa CON TRỰC TIẾP của khối top-level "http:" (mức
+# thụt lề của dòng con đầu tiên trong http) và chứa "IP/32" hoặc "IP". Hỗ trợ: http: { trusted_proxies: ["IP/32"] } (khóa
+# cấp 1 của flow map), trusted_proxies: ["IP/32"] một dòng, và block "- IP/32" (cùng mức khóa hoặc thụt hơn).
+# BỎ QUA: khóa lồng sâu (http > forwarded > trusted_proxies), chuỗi có chứa "trusted_proxies:", nội dung block scalar
+# (| hoặc >) và mục của khóa lạ; khóa ở cột 0 ngoài http; khóa gõ sai (htpp:); comment (#...).
+# Chỉ đọc document đầu: gặp "..." hoặc "---" thứ hai thì dừng (document sau không tính). Thiếu, rỗng ([]), IP khác
+# hoặc không đọc được đều trả 1 (từ chối).
+# GIỚI HẠN: đây KHÔNG phải parser YAML. Flow nhiều dòng ("[" mở rồi "]" ở dòng sau) bị từ chối (fail closed). IP so khớp
+# đúng token (IP hoặc IP/32, nháy đơn/kép và [ ] { } , được bỏ). Chương trình awk chỉ dùng POSIX (BSD awk trên macOS,
+# mawk/gawk trên Ubuntu).
 ca_trusted_proxy_ok() {
   case "$2" in
     ""|*[!0-9.]*) return 1 ;;
   esac
   if awk -v ip="$2" '
-    # has_ip: có token nào đúng IP hoặc IP/32 sau khi bỏ [ ] { } , " và nháy đơn.
-    function has_ip(s,   q, n, a, i) {
-      q = sprintf("%c", 39)
+    BEGIN { q = sprintf("%c", 39); found = 0; stop = 0; marker = 0; content = 0; inhttp = 0; inlist = 0; inscalar = 0; childInd = -1 }
+    # indent_of: số ký tự thụt lề đầu dòng.
+    function indent_of(s) { match(s, /^[ \t]*/); return RLENGTH }
+    # has_ip: có token nào đúng IP hoặc IP/32 sau khi bỏ [ ] { } , " và nháy đơn (dạng flow).
+    function has_ip(s,   n, a, i) {
       gsub(/[][{},"]/, " ", s)
       gsub("[" q "]", " ", s)
       n = split(s, a, /[ \t]+/)
@@ -145,38 +149,63 @@ ca_trusted_proxy_ok() {
       }
       return 0
     }
-    # key: tìm khóa trusted_proxies: trong s (dòng đã bỏ comment). Không có giá trị = danh sách block theo sau.
-    function key(s,   v) {
-      s = " " s
-      if (match(s, /[ \t{,]trusted_proxies:/) == 0) return
-      v = substr(s, RSTART + RLENGTH)
-      sub(/^[ \t]+/, "", v)
-      if (v == "") { inlist = 1; return }
-      if (substr(v, 1, 1) != "[") return
-      e = index(v, "]")
-      if (e == 0) return
-      if (has_ip(substr(v, 1, e))) found = 1
+    # item_ip: mục block "- IP" (bỏ "-", nháy và khoảng trắng cuối); phải là đúng IP.
+    function item_ip(s) {
+      sub(/^[ \t]*-[ \t]*/, "", s)
+      gsub("[\"" q "]", "", s)
+      sub(/[ \t]+$/, "", s)
+      return (s == ip || s == ip "/32")
+    }
+    # flow_http: dòng "http: { ... }". trusted_proxies phải là khóa cấp 1 của flow map: trước nó chỉ có khoảng trắng
+    # hoặc "...," (không có ngoặc, nháy, nên không nằm trong chuỗi hay map con).
+    function flow_http(v,   k, pre, val, e) {
+      k = index(v, "trusted_proxies:")
+      if (k == 0) return
+      pre = substr(v, 2, k - 2)
+      if (pre ~ /[][{}"]/ || index(pre, q) > 0) return
+      if (pre !~ /^[ \t]*$/ && pre !~ /,[ \t]*$/) return
+      val = substr(v, k + length("trusted_proxies:"))
+      sub(/^[ \t]*/, "", val)
+      if (substr(val, 1, 1) != "[") return
+      e = index(val, "]")
+      if (e > 0 && has_ip(substr(val, 1, e))) found = 1
     }
     {
       line = $0
       sub(/^[ \t]*#.*$/, "", line)
       sub(/[ \t]+#.*$/, "", line)
     }
+    stop { next }
     line ~ /^[ \t]*$/ { next }
+    line ~ /^\.\.\.[ \t]*$/ { stop = 1; next }
+    line ~ /^---[ \t]*$/ { if (marker || content) stop = 1; marker = 1; next }
+    { content = 1 }
     line ~ /^[^ \t]/ {
-      inlist = 0
+      inlist = 0; inscalar = 0; childInd = -1
       inhttp = (line ~ /^http:/)
-      if (inhttp) key(line)
+      if (inhttp) {
+        v = line; sub(/^http:[ \t]*/, "", v)
+        if (substr(v, 1, 1) == "{") flow_http(v)
+      }
       next
     }
     !inhttp { next }
-    inlist && line ~ /^[ \t]+-/ {
-      item = line
-      sub(/^[ \t]+-/, "", item)
-      if (has_ip(item)) found = 1
+    { ind = indent_of(line); body = substr(line, ind + 1) }
+    # nội dung block scalar thụt sâu hơn khóa của nó: bỏ qua, kết thúc khi gặp dòng cùng mức hoặc nông hơn.
+    inscalar && ind > sind { next }
+    { inscalar = 0 }
+    childInd < 0 { childInd = ind }
+    ind < childInd { inlist = 0; next }
+    inlist && body ~ /^-/ { if (item_ip(body)) found = 1; next }
+    ind > childInd { next }
+    { inlist = 0 }
+    body ~ /^trusted_proxies:/ {
+      v = body; sub(/^trusted_proxies:/, "", v); sub(/^[ \t]+/, "", v)
+      if (v == "") inlist = 1
+      else if (substr(v, 1, 1) == "[") { e = index(v, "]"); if (e > 0 && has_ip(substr(v, 1, e))) found = 1 }
       next
     }
-    { inlist = 0; key(line) }
+    body ~ /^[^ \t:]+:[ \t]*[|>]/ { inscalar = 1; sind = ind }
     END { exit !found }
   ' "$1"; then
     return 0
@@ -203,4 +232,25 @@ ca_cors_empty_ok() {
 ca_public_url_ok() {
   _envcheck_pu="$(awk '/^public_url:/ { sub(/^public_url:[ \t]*/, ""); sub(/[ \t]*#.*$/, ""); gsub(/"/, ""); print; exit }' "$1")"
   [ "$_envcheck_pu" = "$2" ]
+}
+
+# kc_public_ok PUBLIC_URL ADMIN_PASSWORD (R5-03): Keycloak DEV (deploy/docker-compose.keycloak.yml) được phép chạy với
+# admin mặc định (admin/admin) CHỈ khi URL công khai là localhost/127.0.0.1 (cổng publish loopback). URL rỗng = mặc định
+# localhost. Với URL khác (đặt sau tunnel https để phơi ra ngoài) thì ADMIN_PASSWORD phải đặt và khác "admin"; trả 1 nếu không.
+# Không kiểm mật khẩu đủ mạnh (chỉ chặn mặc định); user mẫu trong realm vẫn cần xử lý tay khi phơi ra ngoài.
+kc_public_ok() {
+  case "$1" in
+    ""|http://localhost|http://127.0.0.1|https://localhost|https://127.0.0.1) return 0 ;;
+    http://localhost:*|http://127.0.0.1:*|https://localhost:*|https://127.0.0.1:*)
+      _envcheck_kcp="${1##*:}"
+      case "$_envcheck_kcp" in
+        ""|*[!0-9]*) ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  case "$2" in
+    ""|admin) return 1 ;;
+  esac
+  return 0
 }

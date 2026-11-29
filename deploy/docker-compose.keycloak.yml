@@ -4,9 +4,16 @@
 #   make keycloak-up                # hoặc:
 #   docker compose -f deploy/docker-compose.keycloak.yml up -d --wait
 #
-# Console quản trị : http://localhost:8180   (admin / admin — đổi bằng KC_ADMIN_USER/KC_ADMIN_PASSWORD)
+# Console quản trị : http://localhost:8180   (admin / admin mặc định — đổi bằng KC_ADMIN_USER/KC_ADMIN_PASSWORD)
 # Issuer của realm : http://localhost:8180/realms/evg-dev
-# User mẫu         : kien / kien (nhóm /ssh/dev-team, /sshtrust/admins)
+# User mẫu         : kien / kien (nhóm /ssh/dev-team, /sshtrust/admins). CHÚ Ý: mật khẩu user này nằm trong repo.
+#
+# CẢNH BÁO PHƠI RA NGOÀI (R5-03): cổng publish là 127.0.0.1, nhưng nếu đặt sau tunnel/reverse proxy https (KC_PUBLIC_URL
+# khác localhost) thì console admin và user mẫu lộ ra internet. `make keycloak-up` TỪ CHỐI chạy trong trường hợp đó khi
+# KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là admin. Trước khi phơi ra ngoài, PHẢI:
+#   1) đặt KC_ADMIN_PASSWORD mạnh (chỉ có tác dụng khi DB Keycloak còn trống; DB đã có thì đổi trong console);
+#   2) xóa hoặc đổi mật khẩu user kien trong console (realm import không tự đổi);
+#   3) chặn /admin và /realms/master ở tunnel/proxy (ví dụ Cloudflare Access), chỉ để /realms/evg-dev/ cho đăng nhập.
 # Health/metrics   : http://localhost:9000/health/ready , /metrics (cổng quản trị, chỉ loopback)
 #
 # Biến ghi đè (đặt trong môi trường hoặc --env-file; không cần file .env):

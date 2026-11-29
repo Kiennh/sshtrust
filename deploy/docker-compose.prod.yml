@@ -78,6 +78,10 @@ services:
       - ${SSHTRUST_NODE_DIST:-../bin/dist}:/dist:ro
     # Không publish cổng: chỉ Caddy truy cập (cùng origin với admin).
     read_only: true
+    # R5-01: KRL dựng bằng ssh-keygen -k trong os.MkdirTemp("", ...) (= /tmp). Không có /tmp ghi được thì mọi GET /v1/krl
+    # trả 500 và thu hồi không có hiệu lực. noexec,nosuid: ssh-keygen chạy từ /usr/bin, không chạy gì từ /tmp.
+    # Kiểm bởi deploy/compose_tmpfs_test.sh (make lint).
+    tmpfs: ["/tmp:size=64m,mode=1777,noexec,nosuid"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

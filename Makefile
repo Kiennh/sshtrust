@@ -30,8 +30,13 @@ check-install:
 	sh -n deploy/check-pg-tests.sh
 	sh deploy/check-pg-tests_test.sh
 	sh deploy/produp_test.sh
+	# compose_tmpfs_test.sh (R5-01): service read_only trong docker-compose.prod.yml phải có tmpfs /tmp (CA dựng KRL ở /tmp).
+	sh -n deploy/compose_tmpfs_test.sh
+	sh deploy/compose_tmpfs_test.sh
 	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
 	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
+	# R5-06: test vector PoP phải giống nhau giữa Go và Swift (SSHTrustKit), lệch thì make lint đỏ (sửa bằng cp từ internal/api/testdata).
+	cmp -s internal/api/testdata/pop_vectors.json apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources/pop_vectors.json || { echo "pop_vectors.json lệch giữa internal/api/testdata và apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources: cp internal/api/testdata/pop_vectors.json apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources/pop_vectors.json"; exit 1; }
 
 # Client CLI cho 5 mục tiêu desktop
 clients:
@@ -207,7 +212,11 @@ clean:
 # Keycloak DEV độc lập (deploy/docker-compose.keycloak.yml): Keycloak + Postgres riêng, import realm evg-dev.
 # Không đọc .env; biến ghi đè (KC_PORT, KC_ADMIN_PASSWORD...) lấy từ môi trường shell.
 KC_COMPOSE = docker compose -f deploy/docker-compose.keycloak.yml
+# R5-03: từ chối khi KC_PUBLIC_URL không phải localhost (tức sắp phơi ra ngoài qua tunnel) mà KC_ADMIN_PASSWORD
+# chưa đặt hoặc vẫn là admin (kc_public_ok trong deploy/envcheck.sh, có test trong make lint).
 keycloak-up:
+	@set -e; LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
+	kc_public_ok "$${KC_PUBLIC_URL:-}" "$${KC_ADMIN_PASSWORD:-}" || { echo "Từ chối: KC_PUBLIC_URL ($${KC_PUBLIC_URL:-}) không phải localhost, nên Keycloak dev sẽ bị phơi ra ngoài, nhưng KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là 'admin'. Đặt KC_ADMIN_PASSWORD mạnh, và xóa/đổi user mẫu 'kien' + chặn /admin ở tunnel (deploy/docker-compose.keycloak.yml)."; exit 1; }; \
 	$(KC_COMPOSE) up -d --wait
 	@echo "Keycloak: http://localhost:$${KC_PORT:-8180}  (admin/admin)  issuer: http://localhost:$${KC_PORT:-8180}/realms/evg-dev"
 
