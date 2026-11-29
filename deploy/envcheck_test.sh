@@ -222,20 +222,36 @@ expect 0 ca_public_url_ok "$tmp/pu_ok.yaml" https://trust.example.com
 expect 1 ca_public_url_ok "$tmp/pu_other.yaml" https://trust.example.com
 expect 1 ca_public_url_ok "$tmp/pu_commented.yaml" https://trust.example.com
 
-# R5-03: Keycloak dev. admin/admin mặc định chỉ được chạy khi URL là localhost/127.0.0.1.
-expect 0 kc_public_ok '' ''
-expect 0 kc_public_ok '' admin
-expect 0 kc_public_ok 'http://localhost:8180' ''
-expect 0 kc_public_ok 'http://127.0.0.1:8180' admin
-expect 0 kc_public_ok 'http://localhost' admin
-expect 0 kc_public_ok 'https://localhost:8443' admin
+# R5-03/R6-04: Keycloak dev. Mật khẩu admin phải đặt và khác admin trong MỌI trường hợp (kể cả localhost).
+expect 1 kc_public_ok '' ''
+expect 1 kc_public_ok '' admin
+expect 1 kc_public_ok 'http://localhost:8180' ''
+expect 1 kc_public_ok 'http://127.0.0.1:8180' admin
+expect 1 kc_public_ok 'http://localhost' admin
+expect 1 kc_public_ok 'https://localhost:8443' admin
 expect 1 kc_public_ok 'https://sso.example.com' ''
 expect 1 kc_public_ok 'https://sso.example.com' admin
 expect 0 kc_public_ok 'https://sso.example.com' 'Tr0ub4dor-ext'
+expect 0 kc_public_ok 'http://localhost:8180' 'Tr0ub4dor-ext'
+expect 0 kc_public_ok '' 'Admin'
 expect 1 kc_public_ok 'http://localhost.evil.example' ''
 expect 1 kc_public_ok 'http://localhost:8180.evil.example' admin
 expect 1 kc_public_ok 'http://localhost:8180/x' admin
 expect 1 kc_public_ok 'http://localhost:evil' admin
 expect 1 kc_public_ok 'https://127.0.0.1.nip.io' admin
+
+# R6-04 (CA reviewer): POSTGRES_PASSWORD đi thẳng vào DSN: chỉ A-Za-z0-9, >= 16 ký tự.
+expect 0 pg_password_ok 'abcdefghijklmnop'
+expect 0 pg_password_ok 'Pw0123456789abcdef0123456789abcdef'
+expect 1 pg_password_ok ''
+expect 1 pg_password_ok 'abcdefghijklmno'
+expect 1 pg_password_ok 'abc/defghijklmnopq'
+expect 1 pg_password_ok 'abc?defghijklmnopq'
+expect 1 pg_password_ok 'abc#defghijklmnopq'
+expect 1 pg_password_ok 'abc%defghijklmnopq'
+expect 1 pg_password_ok 'abc@defghijklmnopq'
+expect 1 pg_password_ok 'abc:defghijklmnopq'
+expect 1 pg_password_ok 'abc defghijklmnopq'
+expect 1 pg_password_ok 'abc"defghijklmnopq'
 
 exit $rc

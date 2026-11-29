@@ -10,7 +10,8 @@
 #
 # CẢNH BÁO PHƠI RA NGOÀI (R5-03): cổng publish là 127.0.0.1, nhưng nếu đặt sau tunnel/reverse proxy https (KC_PUBLIC_URL
 # khác localhost) thì console admin và user mẫu lộ ra internet. `make keycloak-up` TỪ CHỐI chạy trong trường hợp đó khi
-# KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là admin. Trước khi phơi ra ngoài, PHẢI:
+# KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là admin (R6-04: áp dụng cho MỌI KC_PUBLIC_URL, kể cả localhost, vì tunnel có thể
+# trỏ vào 127.0.0.1:8180 mà quên đổi KC_PUBLIC_URL). Trước khi phơi ra ngoài, PHẢI:
 #   1) đặt KC_ADMIN_PASSWORD mạnh (chỉ có tác dụng khi DB Keycloak còn trống; DB đã có thì đổi trong console);
 #   2) xóa hoặc đổi mật khẩu user kien trong console (realm import không tự đổi);
 #   3) chặn /admin và /realms/master ở tunnel/proxy (ví dụ Cloudflare Access), chỉ để /realms/evg-dev/ cho đăng nhập.

@@ -46,7 +46,7 @@ và `deploy/README-tunnel.md`. Các mục dưới là kết quả rà soát bả
   `offline_access` vào client CLI; giữ `access.token.lifespan` ngắn; client iOS tách riêng (`keycloak.ios_client_id`), chỉ
   redirect `sshtrust://callback` và tắt device grant.
 - Không đổi realm dev trong lượt này (theo yêu cầu).
-- **Keycloak dev phơi ra ngoài (R5-03):** `deploy/docker-compose.keycloak.yml` có admin mặc định `admin/admin` và user mẫu `kien/kien` trong repo. `make keycloak-up` từ chối khi `KC_PUBLIC_URL` không phải localhost mà `KC_ADMIN_PASSWORD` chưa đặt hoặc vẫn là `admin`. Khi đặt sau tunnel: vẫn phải xóa/đổi user `kien` và chặn `/admin`, `/realms/master` ở tunnel (ví dụ Cloudflare Access); việc này không do script kiểm.
+- **Keycloak dev phơi ra ngoài (R5-03):** `deploy/docker-compose.keycloak.yml` có admin mặc định `admin/admin` và user mẫu `kien/kien` trong repo. `make keycloak-up` từ chối khi `KC_ADMIN_PASSWORD` chưa đặt hoặc vẫn là `admin`, với MỌI `KC_PUBLIC_URL` (R6-04: nếu dựng tunnel tới `127.0.0.1:8180` mà quên đổi `KC_PUBLIC_URL` thì admin/admin vẫn chạy được từ Internet). Dev cục bộ: `export KC_ADMIN_PASSWORD='<mật khẩu khác admin>'` một lần trước `make keycloak-up` (lệnh này không đọc `.env`). Khi đặt sau tunnel: vẫn phải xóa/đổi user `kien` và chặn `/admin`, `/realms/master` ở tunnel (ví dụ Cloudflare Access); việc này không do script kiểm.
 
 ## 4. Ghim phiên bản (L4): CHƯA làm, còn TODO
 
@@ -128,7 +128,7 @@ CA đứng sau Caddy. Mặc định CA không tin `X-Forwarded-For`, nên mọi 
 ## 7. Cổng publish, bind và firewall
 
 Lên prod: `make prod-check` rồi `make prod-up` (dùng `deploy/prod/.env`). `prod-check` kiểm `SSHTRUST_SITE`, `SSHTRUST_HTTP_BIND`,
-`SSHTRUST_REGISTRY`, `POSTGRES_PASSWORD` và có `deploy/prod/ca.yaml`. Chạy `docker compose ... up` tay thì bỏ qua bước này.
+`SSHTRUST_REGISTRY`, `POSTGRES_PASSWORD` (>= 16 ký tự, chỉ `A-Za-z0-9`: được ghép thẳng vào DSN của CA) và có `deploy/prod/ca.yaml`. Chạy `docker compose ... up` tay thì bỏ qua bước này.
 
 - **Mặc định `SSHTRUST_HTTP_BIND=127.0.0.1`** (compose và `.env.example`). Cổng 8000/44300 của Caddy chỉ nghe loopback của host.
 - **`SSHTRUST_SITE=:80` (sau tunnel/LB):** bind BẮT BUỘC `127.0.0.1`. Caddy nói HTTP thuần (không TLS), nên bind `0.0.0.0` sẽ phơi
@@ -142,3 +142,39 @@ Lên prod: `make prod-check` rồi `make prod-up` (dùng `deploy/prod/.env`). `p
 - Chưa kiểm chứng trong repo: `prod-check` và các hàm `envcheck.sh` được test bằng `deploy/envcheck_test.sh` (chạy trong `make lint`),
   còn compose và bind thật chưa chạy được (không có Docker trong lượt này).
 - **`tmpfs` /tmp của CA (R5-01):** rootfs CA chỉ đọc, mà `BuildKRL` dựng KRL bằng `ssh-keygen -k` trong thư mục tạm (`/tmp`); thiếu `/tmp` ghi được thì `GET /v1/krl` trả 500 và thu hồi không có hiệu lực. `deploy/compose_tmpfs_test.sh` (trong `make lint`) giữ ràng buộc này.
+
+## 8. Nâng cấp: migrate TRƯỚC khi chạy CA (R6-01)
+
+Thứ tự bắt buộc khi có phiên bản mới:
+
+1. Build và đẩy image: `make prod-build prod-push` (hoặc image đã có trên registry), `SSHTRUST_TAG` khớp phiên bản.
+2. Checkout đúng commit của phiên bản đó trên máy chạy compose. **Migration đọc từ `../migrations` của checkout trên host** (không nằm trong image), nên checkout phải khớp image.
+3. `make prod-migrate`: kiểm `.env`/`ca.yaml` như `prod-up`, đưa `postgres` lên và chờ healthy, rồi chạy `sshtrust-migrate` trong container (áp các file `migrations/*.sql` chưa áp, idempotent).
+4. `make prod-up`: lại chạy migrate (an toàn, không làm gì nếu đã đủ), rồi `up -d` toàn bộ.
+
+Quên bước 3 (CA mới với DB cũ): CA kiểm schema khi khởi động, thiếu migration thì **dừng với thông báo rõ** và `restart: unless-stopped` thử lại. Không có dữ liệu bị hỏng; làm lại `make prod-migrate`. Nâng cấp DB có sẵn không cần `make down`.
+
+## 9. Log, đĩa và giám sát (R6-01)
+
+- **Xoay log (bắt buộc, có kiểm tĩnh).** Mọi service trong `deploy/docker-compose.prod.yml` dùng `logging: { driver: local, max-size: 10m, max-file: 5 }`
+  (tối đa khoảng 50 MB log mỗi container). Lý do: driver mặc định `json-file` KHÔNG có giới hạn; CA ghi một dòng WARN cho mỗi bearer token
+  sai, nên đĩa có thể đầy. Khi đĩa đầy: Postgres không ghi được, audit device của Vault từ chối **mọi** request (vault/README mục 5),
+  nên không thu hồi và không ký được chứng chỉ. `deploy/compose_prod_test.sh` (trong `make lint`) đỏ nếu bất kỳ service nào bỏ khối này.
+  Lưu ý: driver `local` lưu dạng nén, `docker compose logs` và `docker logs` vẫn đọc được; công cụ thu log đọc trực tiếp file
+  `json-file` (promtail, fluent-bit tail file) thì phải đổi sang đọc qua Docker API hoặc đổi driver: cân nhắc khi thêm log shipper.
+- **Đĩa host.** Giám sát dung lượng phân vùng Docker (`/var/lib/docker`) và volume `vault_data`, `vault_logs`, `pgdata`. Cảnh báo ở
+  ~80%. Audit log của Vault (`vault_logs`) không tự xoay: xem vault/README mục 5 (logrotate + `docker compose ... kill -s HUP vault`).
+- **Giám sát dịch vụ.** `/healthz` của CA không phản ánh token Vault (chủ đích, vault/README mục 6). Cảnh báo tối thiểu:
+  - 5xx của CA trong log (`docker compose ... logs ca`), đặc biệt ERROR `vault rejected the CA token`, `vault token renewal failed`;
+  - `docker compose ... ps` có service không `healthy`/`restarting` (CA restart lặp = thiếu migration, thiếu token hoặc Vault sealed);
+  - Vault sealed (`/v1/sys/health` trả 503, hoặc `vault status` trong container theo vault/README mục 0 và 8).
+- **Chưa kiểm chứng:** không chạy Docker trong lượt này; kiểm tĩnh bằng `compose_prod_test.sh`. Cần `docker compose config` và đo đĩa thật.
+
+## 10. Cổng không publish (R6-03)
+
+- Compose prod chỉ publish cổng của `caddy` (8000/44300 trên `SSHTRUST_HTTP_BIND`). `postgres`, `vault`, `ca`, `admin` không có `ports:`.
+  `deploy/compose_prod_test.sh` giữ ràng buộc này (không service nào publish 8200; postgres và vault không có `ports:`).
+- Admin thao tác Vault bằng `docker compose exec vault ...` (vault/README mục 0), không qua cổng host. Lý do: cổng loopback vẫn cho
+  user cục bộ không đặc quyền gọi `sys/init` trước admin.
+- Không thêm `extends:`, `include:`, YAML anchor hay merge (`<<:`) vào file prod: test tĩnh (`deploy/compose_lib.sh`) đỏ khi có,
+  vì parser của test không hiểu các dạng này và có thể báo xanh sai.

@@ -234,23 +234,22 @@ ca_public_url_ok() {
   [ "$_envcheck_pu" = "$2" ]
 }
 
-# kc_public_ok PUBLIC_URL ADMIN_PASSWORD (R5-03): Keycloak DEV (deploy/docker-compose.keycloak.yml) được phép chạy với
-# admin mặc định (admin/admin) CHỈ khi URL công khai là localhost/127.0.0.1 (cổng publish loopback). URL rỗng = mặc định
-# localhost. Với URL khác (đặt sau tunnel https để phơi ra ngoài) thì ADMIN_PASSWORD phải đặt và khác "admin"; trả 1 nếu không.
-# Không kiểm mật khẩu đủ mạnh (chỉ chặn mặc định); user mẫu trong realm vẫn cần xử lý tay khi phơi ra ngoài.
+# kc_public_ok PUBLIC_URL ADMIN_PASSWORD (R5-03, R6-04): Keycloak DEV (deploy/docker-compose.keycloak.yml).
+# R6-04: mật khẩu admin PHẢI đặt và khác "admin" trong MỌI trường hợp, kể cả URL localhost: nếu operator dựng tunnel
+# tới 127.0.0.1:8180 mà quên đổi KC_PUBLIC_URL thì admin/admin (grant password của admin-cli trên realm master) sẽ chạy được
+# từ Internet. Không kiểm độ mạnh (chỉ chặn rỗng và mặc định). URL không dùng để miễn kiểm nữa; giữ tham số để gọi đồng nhất.
 kc_public_ok() {
-  case "$1" in
-    ""|http://localhost|http://127.0.0.1|https://localhost|https://127.0.0.1) return 0 ;;
-    http://localhost:*|http://127.0.0.1:*|https://localhost:*|https://127.0.0.1:*)
-      _envcheck_kcp="${1##*:}"
-      case "$_envcheck_kcp" in
-        ""|*[!0-9]*) ;;
-        *) return 0 ;;
-      esac
-      ;;
-  esac
   case "$2" in
     ""|admin) return 1 ;;
   esac
   return 0
+}
+
+# pg_password_ok GIÁ_TRỊ (R6-04 / CA reviewer): POSTGRES_PASSWORD được ghép thẳng vào DSN của service ca
+# (postgres://sshtrust:<pw>@...). Chỉ chữ và số (A-Za-z0-9), 16 ký tự trở lên: ký tự như / ? # % @ : làm DSN sai cách.
+pg_password_ok() {
+  case "$1" in
+    ""|*[!A-Za-z0-9]*) return 1 ;;
+  esac
+  [ "${#1}" -ge 16 ]
 }

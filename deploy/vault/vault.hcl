@@ -16,7 +16,8 @@ storage "raft" {
 }
 
 # TRADE-OFF: the listener is plain HTTP (tls_disable). It is safe only because port 8200 is reachable
-# solely inside the compose network (CA -> vault) and on 127.0.0.1 of the host (admin running init).
+# solely inside the compose network (CA -> vault) and from inside the vault container (admin runs
+# `docker compose exec vault ...`). The compose prod file does NOT publish 8200 to the host (R6-03).
 # The CA has no option for a private CA bundle: it uses Go's default http client, which trusts the
 # system roots only. To enable TLS, either:
 #   - use a certificate from a publicly trusted CA for a hostname the CA container can resolve, set

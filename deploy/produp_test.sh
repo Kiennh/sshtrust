@@ -43,7 +43,7 @@ chmod +x "$tmp/bin/docker"
 
 # File .env giả. Chỉ giá trị không có khoảng trắng; SSHTRUST_HTTP_BIND/SSHTRUST_SITE được thêm tùy case.
 common='SSHTRUST_REGISTRY=reg.example.invalid/ns
-POSTGRES_PASSWORD=pw
+POSTGRES_PASSWORD=Pw0123456789abcdef
 KEYCLOAK_ISSUER=https://sso.example.com/realms/evg
 ADMIN_CLIENT_ID=sshtrust-admin
 ADMIN_GROUP=/sshtrust/admins'
@@ -168,6 +168,35 @@ outhas "cors_origins không rỗng"
 run "prod-check public_url khác SITE: cảnh báo" 0 - "$tmp/env_host_any.env" "$tmp/ca_pub_other.yaml" prod-check
 outhas "public_url phải là https://trust.example.com"
 run "prod-check hợp lệ không gọi docker" 0 - "$tmp/env_80_loop.env" "$tmp/ca_ok.yaml" prod-check
+nodocker
+
+# --- R6-01: thứ tự migrate. Log docker phải có đúng 3 lệnh: up postgres --wait, exec migrate, up -d (toàn bộ) ---
+# order3: kiểm từng dòng của docker.log theo thứ tự (dòng = một lệnh docker).
+order3() {
+  [ "$(wc -l <"$tmp/docker.log" | tr -d ' ')" = 3 ] || { fail "up cần đúng 3 lệnh docker, có: $(cat "$tmp/docker.log")"; return; }
+  sed -n 1p "$tmp/docker.log" | grep -F -q -- "up -d --wait postgres" || fail "lệnh 1 phải là 'up -d --wait postgres'"
+  sed -n 2p "$tmp/docker.log" | grep -F -q -- "exec -T postgres sshtrust-migrate" || fail "lệnh 2 phải là migrate trong container postgres"
+  sed -n 3p "$tmp/docker.log" | grep -q ' up -d$' || fail "lệnh 3 phải là 'up -d' (toàn bộ, sau migrate)"
+}
+run "up thứ tự postgres -> migrate -> up" 0 - "$tmp/env_host_any.env" "$tmp/ca_ok.yaml" prod-up
+order3
+run "migrate: chỉ postgres và migrate, không up toàn bộ" 0 - "$tmp/env_host_any.env" "$tmp/ca_ok.yaml" prod-migrate
+[ "$(wc -l <"$tmp/docker.log" | tr -d ' ')" = 2 ] || fail "prod-migrate cần đúng 2 lệnh docker: $(cat "$tmp/docker.log")"
+sed -n 1p "$tmp/docker.log" | grep -F -q -- "up -d --wait postgres" || fail "prod-migrate: lệnh 1 phải là 'up -d --wait postgres'"
+sed -n 2p "$tmp/docker.log" | grep -F -q -- "exec -T postgres sshtrust-migrate" || fail "prod-migrate: lệnh 2 phải là migrate"
+run "migrate: env thiếu BIND :80 bị chặn trước docker" fail - "$tmp/env_80_nobind.env" "$tmp/ca_ok.yaml" prod-migrate SSHTRUST_HTTP_BIND=0.0.0.0
+nodocker
+run "up: không migrate khi kiểm lỗi" fail - "$tmp/env_80_bad.env" "$tmp/ca_ok.yaml" prod-up
+nodocker
+
+# --- R6-04 (CA reviewer): POSTGRES_PASSWORD ghép vào DSN, chỉ A-Za-z0-9 >= 16 ---
+printf '%s\nSSHTRUST_SITE=trust.example.com\nSSHTRUST_HTTP_BIND=0.0.0.0\n' "$(printf '%s' "$common" | sed 's|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=ab/cdefghijklmnopq|')" >"$tmp/env_pg_slash.env"
+printf '%s\nSSHTRUST_SITE=trust.example.com\nSSHTRUST_HTTP_BIND=0.0.0.0\n' "$(printf '%s' "$common" | sed 's|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=short1|')" >"$tmp/env_pg_short.env"
+run "up POSTGRES_PASSWORD có / (DSN)" fail - "$tmp/env_pg_slash.env" "$tmp/ca_ok.yaml" prod-up
+nodocker
+run "prod-check POSTGRES_PASSWORD ngắn" fail - "$tmp/env_pg_short.env" "$tmp/ca_ok.yaml" prod-check
+nodocker
+run "migrate POSTGRES_PASSWORD có /" fail - "$tmp/env_pg_slash.env" "$tmp/ca_ok.yaml" prod-migrate
 nodocker
 
 # --- prod-build: allowlist và quote ---

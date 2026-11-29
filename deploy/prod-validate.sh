@@ -28,6 +28,11 @@ export LC_ALL
 . deploy/envcheck.sh
 
 : "${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY trong $_pv_env}" "${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong $_pv_env}"
+# R6-04 (CA reviewer): mật khẩu được ghép thẳng vào DSN postgres://...@postgres:5432 của service ca: chỉ A-Za-z0-9, >= 16 ký tự.
+if ! pg_password_ok "$POSTGRES_PASSWORD"; then
+  echo "POSTGRES_PASSWORD trong $_pv_env phải có >= 16 ký tự, chỉ gồm chữ và số (A-Za-z0-9): nó được ghép vào DSN của CA. Tạo: openssl rand -hex 24." >&2
+  exit 1
+fi
 
 _pv_site="${SSHTRUST_SITE:-}"
 if ! site_ok "$_pv_site"; then

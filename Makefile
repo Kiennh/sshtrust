@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate
 
 all: test build
 
@@ -33,6 +33,10 @@ check-install:
 	# compose_tmpfs_test.sh (R5-01): service read_only trong docker-compose.prod.yml phải có tmpfs /tmp (CA dựng KRL ở /tmp).
 	sh -n deploy/compose_tmpfs_test.sh
 	sh deploy/compose_tmpfs_test.sh
+	# R6-01/R6-02/R6-03: test tĩnh compose prod (logging, không publish 8200/postgres, stop_grace CA, cấm anchor/merge/extends).
+	sh -n deploy/compose_lib.sh
+	sh -n deploy/compose_prod_test.sh
+	sh deploy/compose_prod_test.sh
 	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
 	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
 	# R5-06: test vector PoP phải giống nhau giữa Go và Swift (SSHTrustKit), lệch thì make lint đỏ (sửa bằng cp từ internal/api/testdata).
@@ -212,13 +216,13 @@ clean:
 # Keycloak DEV độc lập (deploy/docker-compose.keycloak.yml): Keycloak + Postgres riêng, import realm evg-dev.
 # Không đọc .env; biến ghi đè (KC_PORT, KC_ADMIN_PASSWORD...) lấy từ môi trường shell.
 KC_COMPOSE = docker compose -f deploy/docker-compose.keycloak.yml
-# R5-03: từ chối khi KC_PUBLIC_URL không phải localhost (tức sắp phơi ra ngoài qua tunnel) mà KC_ADMIN_PASSWORD
-# chưa đặt hoặc vẫn là admin (kc_public_ok trong deploy/envcheck.sh, có test trong make lint).
+# R5-03/R6-04: từ chối khi KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là admin, MỌI KC_PUBLIC_URL (kể cả localhost: tunnel có thể
+# được dựng tới 127.0.0.1:8180 mà quên đổi KC_PUBLIC_URL). Dev cục bộ: export KC_ADMIN_PASSWORD=<mật khẩu khác admin> một lần.
 keycloak-up:
 	@set -e; LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
-	kc_public_ok "$${KC_PUBLIC_URL:-}" "$${KC_ADMIN_PASSWORD:-}" || { echo "Từ chối: KC_PUBLIC_URL ($${KC_PUBLIC_URL:-}) không phải localhost, nên Keycloak dev sẽ bị phơi ra ngoài, nhưng KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là 'admin'. Đặt KC_ADMIN_PASSWORD mạnh, và xóa/đổi user mẫu 'kien' + chặn /admin ở tunnel (deploy/docker-compose.keycloak.yml)."; exit 1; }; \
+	kc_public_ok "$${KC_PUBLIC_URL:-}" "$${KC_ADMIN_PASSWORD:-}" || { echo "Từ chối: KC_ADMIN_PASSWORD chưa đặt hoặc vẫn là 'admin'. Keycloak dev luôn kiểm mật khẩu này (R6-04). Đặt một lần rồi chạy lại: export KC_ADMIN_PASSWORD='<mật khẩu khác admin>'. Khi phơi ra ngoài (KC_PUBLIC_URL khác localhost) còn phải xóa/đổi user mẫu 'kien' và chặn /admin ở tunnel (deploy/docker-compose.keycloak.yml)."; exit 1; }; \
 	$(KC_COMPOSE) up -d --wait
-	@echo "Keycloak: http://localhost:$${KC_PORT:-8180}  (admin/admin)  issuer: http://localhost:$${KC_PORT:-8180}/realms/evg-dev"
+	@echo "Keycloak: http://localhost:$${KC_PORT:-8180}  (user: $${KC_ADMIN_USER:-admin}, mật khẩu: KC_ADMIN_PASSWORD bạn đã đặt)  issuer: http://localhost:$${KC_PORT:-8180}/realms/evg-dev"
 
 keycloak-logs:
 	$(KC_COMPOSE) logs -f keycloak
@@ -270,14 +274,26 @@ prod-check:
 	@set -e; set -- "$(abspath $(PROD_ENV))" "$(PROD_CA)"; . deploy/prod-validate.sh; \
 	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$SSHTRUST_SITE, SSHTRUST_HTTP_BIND=$$SSHTRUST_HTTP_BIND)."
 
-# prod-up: kiểm (prod-validate.sh) rồi `up -d` TRONG CÙNG shell. Biến đã kiểm được truyền tường minh cho compose:
+# prod-migrate: áp migrations/*.sql lên Postgres của compose PROD (deploy/postgres/migrate.sh chạy trong container postgres).
+# Migration đọc từ ../migrations của máy chạy compose: checkout phải đúng phiên bản của image đang triển khai.
+# prod-up gọi bước này TRƯỚC `up -d` (CA dừng khi schema thiếu migration). Postgres được đưa lên và chờ healthy trước.
+prod-migrate:
+	@set -e; set -- "$(abspath $(PROD_ENV))" "$(PROD_CA)"; . deploy/prod-validate.sh; \
+	pc() { SSHTRUST_SITE="$$SSHTRUST_SITE" SSHTRUST_HTTP_BIND="$$SSHTRUST_HTTP_BIND" docker compose --env-file $(abspath $(PROD_ENV)) -f deploy/docker-compose.prod.yml "$$@"; }; \
+	pc up -d --wait postgres; \
+	pc exec -T postgres sshtrust-migrate
+
+# prod-up: kiểm (prod-validate.sh) rồi: postgres lên và healthy -> sshtrust-migrate -> up -d, TRONG CÙNG shell (R6-01).
+# Quên migrate khi nâng cấp: CA dừng khi khởi động với thông báo rõ. Biến đã kiểm được truyền tường minh cho compose:
 # compose ưu tiên biến môi trường của shell hơn --env-file, nên shell export sẵn (hoặc `make prod-up SSHTRUST_HTTP_BIND=...`)
 # không được phép lệch khỏi giá trị đã kiểm.
 prod-up:
 	@set -e; set -- "$(abspath $(PROD_ENV))" "$(PROD_CA)"; . deploy/prod-validate.sh; \
 	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$SSHTRUST_SITE, SSHTRUST_HTTP_BIND=$$SSHTRUST_HTTP_BIND)."; \
-	SSHTRUST_SITE="$$SSHTRUST_SITE" SSHTRUST_HTTP_BIND="$$SSHTRUST_HTTP_BIND" \
-	docker compose --env-file $(abspath $(PROD_ENV)) -f deploy/docker-compose.prod.yml up -d
+	pc() { SSHTRUST_SITE="$$SSHTRUST_SITE" SSHTRUST_HTTP_BIND="$$SSHTRUST_HTTP_BIND" docker compose --env-file $(abspath $(PROD_ENV)) -f deploy/docker-compose.prod.yml "$$@"; }; \
+	pc up -d --wait postgres; \
+	pc exec -T postgres sshtrust-migrate; \
+	pc up -d
 
 prod-push:
 	@set -e; set -a; . $(abspath $(PROD_ENV)); set +a; : "$${SSHTRUST_REGISTRY:?}"; \

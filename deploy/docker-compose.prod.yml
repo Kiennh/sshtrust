@@ -35,6 +35,11 @@ services:
       interval: 5s
       retries: 20
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   # Vault chuẩn (raft, không dev-mode): khóa CA nằm trong volume vault_data, mã hóa bằng unseal key.
   # Sau MỖI lần container khởi động lại Vault ở trạng thái sealed: phải unseal thủ công (deploy/vault/README.md).
@@ -50,14 +55,19 @@ services:
       - vault_data:/vault/file
       - vault_logs:/vault/logs
       - ./vault/vault.hcl:/vault/config/vault.hcl:ro
-    # Chỉ loopback của host (để admin chạy init/unseal/setup.sh); không bao giờ 0.0.0.0. CA đi qua mạng compose.
-    ports: ["127.0.0.1:8200:8200"]
+    # R6-03: KHÔNG publish cổng 8200 ra host (kể cả loopback: user cục bộ không đặc quyền có thể init Vault trước admin).
+    # Admin chạy init/unseal/setup qua `docker compose exec vault ...` (deploy/vault/README.md mục 0). CA đi qua mạng compose.
     healthcheck:
       # Không đỏ khi sealed/chưa init (mã 200 cho cả hai); chỉ đỏ khi tiến trình không trả lời.
       test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200' >/dev/null || exit 1"]
       interval: 10s
       retries: 5
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   ca:
     image: ${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY}/sshtrust-ca:${SSHTRUST_TAG:-latest}
@@ -89,6 +99,13 @@ services:
       interval: 10s
       retries: 5
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+    # R6-01/CA: CA tắt graceful (drain request, flush audit) trong 30s trước khi SIGKILL.
+    stop_grace_period: 30s
 
   admin:
     image: ${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY}/sshtrust-admin:${SSHTRUST_TAG:-latest}
@@ -100,6 +117,11 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   # Cổng vào duy nhất: /v1, /healthz, /install.sh, /i, /dl -> ca; còn lại -> admin (deploy/prod/Caddyfile).
   caddy:
@@ -126,6 +148,11 @@ services:
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 networks:
   # Subnet CỐ ĐỊNH giữa Caddy và CA (chỉ hai container này, IP ghim: caddy .2, ca .3). ca.yaml tin đúng 198.18.250.2/32

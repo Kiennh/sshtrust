@@ -8,7 +8,7 @@ Các file liên quan: `deploy/vault/vault.hcl` (cấu hình server), `deploy/vau
 ## Tóm tắt kiến trúc và đánh đổi
 
 - Vault chạy trong mạng compose, CA gọi qua `http://vault:8200`.
-- **Listener không TLS (đánh đổi có chủ đích).** CA dùng http client mặc định của Go, không có tùy chọn CA cert riêng, nên Vault dùng TLS với chứng chỉ tự ký sẽ bị CA từ chối. Vì vậy cổng 8200 chỉ tới được (a) từ container trong mạng compose và (b) từ `127.0.0.1` của host (admin chạy init/unseal). Compose publish `127.0.0.1:8200:8200`; **không bao giờ đổi thành `0.0.0.0`**, không đặt reverse proxy công khai trước cổng này.
+- **Listener không TLS (đánh đổi có chủ đích).** CA dùng http client mặc định của Go, không có tùy chọn CA cert riêng, nên Vault dùng TLS với chứng chỉ tự ký sẽ bị CA từ chối. Vì vậy cổng 8200 chỉ tới được từ container trong mạng compose (CA). **Compose KHÔNG publish cổng 8200 ra host, kể cả loopback (R6-03):** user cục bộ không đặc quyền có thể `PUT 127.0.0.1:8200/v1/sys/init` trong khoảng giữa lúc Vault lên và lúc admin init, và lấy unseal key + root token. Admin chạy init/unseal/setup bằng `docker compose exec vault ...` (mục 0). Không thêm `ports:` cho `vault`, không đặt reverse proxy trước cổng này (test tĩnh `deploy/compose_prod_test.sh` giữ điều này).
   Hệ quả: ai có quyền trên host (hoặc trong mạng compose) đều thấy token Vault của CA trên đường truyền nội bộ. Bù lại bằng: token chỉ có policy `sshtrust-ca` (ký + đọc public key), audit device bật, host được khóa chặt.
 - **Bật TLS khi cần:** dùng chứng chỉ của CA công khai hợp lệ cho một hostname mà container CA phân giải được, đặt `tls_cert_file`/`tls_key_file` (và bỏ `tls_disable`) trong `vault.hcl`, rồi đổi `signer.vault.addr` trong `ca.yaml` thành `https://<hostname>:8200`. Không khuyến nghị đặt `SSL_CERT_FILE` trỏ tới bundle riêng trong container CA: biến này thay TOÀN BỘ root CA hệ thống nên các kết nối TLS công khai khác của CA (vd Keycloak/OIDC) sẽ hỏng.
 - `ui = false`, `disable_mlock = true`: mlock tắt có chủ ý vì raft dùng mmap và `mlock` báo `cannot allocate memory` khi giới hạn memlock của container thấp. Hệ quả: **host bắt buộc tắt swap** (`swapoff -a`, bỏ dòng swap trong `/etc/fstab`) **hoặc mã hóa swap**, nếu không khóa CA đang unseal có thể bị ghi ra đĩa.
@@ -17,17 +17,21 @@ Các file liên quan: `deploy/vault/vault.hcl` (cấu hình server), `deploy/vau
 ## 0. Yêu cầu
 
 - Docker Compose; `deploy/prod/.env` và `deploy/prod/ca.yaml` đã chuẩn bị theo đầu file `deploy/docker-compose.prod.yml`.
-- Máy admin có CLI `vault` (khuyến nghị) và truy cập shell vào host chạy compose. Nếu host không có CLI `vault`, mọi lệnh dưới đây chạy được trong container: thay `vault ...` bằng
-  `docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml exec -T -e VAULT_ADDR=http://127.0.0.1:8200 vault vault ...`
-  (thêm `-e VAULT_TOKEN=...` khi cần token; để token không nằm trong lịch sử shell, đọc bằng `read -rs VAULT_TOKEN`).
-- Mọi lệnh admin đặt trước: `export VAULT_ADDR=http://127.0.0.1:8200`.
+- Máy admin có shell vào host chạy compose. **Không có cổng 8200 trên host (R6-03)**: mọi lệnh `vault` chạy TRONG container `vault`
+  qua `docker compose exec`. Không cần CLI `vault` trên host và không đặt `VAULT_ADDR` trên host. Đặt một lần (sh/bash):
+  ```sh
+  V="docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN vault vault"
+  ```
+  Dùng `$V <lệnh vault>` (vd `$V status`). `-e VAULT_TOKEN` (không gán giá trị) lấy token từ biến môi trường của host, nên token
+  không nằm trong dòng lệnh; đọc bằng `read -rs VAULT_TOKEN` rồi `export VAULT_TOKEN` khi cần. `exec` không có `-T` nên có TTY:
+  đủ cho `operator init` và `operator unseal` (nhập key khi được hỏi). Lệnh không cần TTY (đưa stdin từ file) thì thêm `-T`.
 
 ## 1. Khởi động Vault
 
 ```sh
 docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml up -d vault
 docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml ps vault   # healthy
-vault status      # Initialized false, Sealed true là bình thường
+$V status         # Initialized false, Sealed true là bình thường
 ```
 
 Healthcheck dùng `/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200` nên **không đỏ** khi Vault chưa init hoặc đang sealed; nó chỉ đỏ khi tiến trình không trả lời.
@@ -35,7 +39,7 @@ Healthcheck dùng `/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200` 
 ## 2. Init (một lần duy nhất)
 
 ```sh
-vault operator init -key-shares=5 -key-threshold=3
+$V operator init -key-shares=5 -key-threshold=3
 ```
 
 Lệnh in 5 unseal key và 1 initial root token **một lần duy nhất**, Vault không lưu lại bản rõ nào. Ngay lập tức:
@@ -50,16 +54,16 @@ Lệnh in 5 unseal key và 1 initial root token **một lần duy nhất**, Vaul
 Mỗi người giữ key nhập lần lượt (3 lần, mỗi lần một key khác nhau):
 
 ```sh
-vault operator unseal      # nhập key khi được hỏi (không đưa key vào đối số lệnh)
-vault status               # Sealed false
+$V operator unseal         # nhập key khi được hỏi (không đưa key vào đối số lệnh); lặp 3 lần, mỗi lần một key
+$V status                  # Sealed false
 ```
 
 ## 4. Cấu hình secrets engine, role, policy
 
 ```sh
-export VAULT_TOKEN=<initial root token>     # đọc bằng `read -rs VAULT_TOKEN` rồi export
-bash deploy/vault/setup.sh
-# Không có CLI vault trên host: chạy script ngay trong container (đã kiểm tra chạy được bằng sh):
+read -rs VAULT_TOKEN && export VAULT_TOKEN   # initial root token, không ghi vào lịch sử shell
+# Script chạy TRONG container vault (không có cổng trên host; stdin lấy từ file trên host). Đã kiểm tra chạy được bằng sh
+# trong image trước đây; CHƯA kiểm chứng lại sau khi bỏ cổng (R6-03). Nếu sh của image không hỗ trợ pipefail, báo lại:
 #   docker compose --env-file deploy/prod/.env -f deploy/docker-compose.prod.yml exec -T \
 #     -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN vault sh -s < deploy/vault/setup.sh
 ```
@@ -70,7 +74,7 @@ Sửa `allowed_domains` của role `sshtrust-host` trong `setup.sh` cho đúng m
 
 **Chạy lại trên Vault đã có** (ví dụ để áp role đã thu hẹp, M3): `setup.sh` giờ idempotent. Mount đã có thì bỏ qua,
 `config/ca` chỉ được ghi khi CA chưa có khóa (không bao giờ thay khóa CA), role và policy được ghi lại. Vẫn chạy
-`export VAULT_ADDR=...; VAULT_TOKEN=<token có quyền>` trước; với container, dùng lệnh `exec -T ... vault sh -s < deploy/vault/setup.sh`
+với `VAULT_TOKEN=<token có quyền>` trong môi trường host (`read -rs`), rồi dùng lệnh `exec -T ... vault sh -s < deploy/vault/setup.sh`
 ở mục 4.
 
 **Role nào cho phép gì** (đối chiếu với những gì CA gửi, xem chú thích đầu `setup.sh`):
@@ -131,7 +135,7 @@ vault token create -orphan -policy=sshtrust-ca -period=768h -display-name=sshtru
 - ERROR có msg bắt đầu `vault token renewal failed`, `vault token lookup-self failed`, `vault rejected the CA token`;
 - mọi dòng WARN có `vault token`.
 
-Kiểm tra tay: `VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=<token CA> vault token lookup` (xem `ttl`; sau lần gia hạn đầu `ttl` quay về 768h).
+Kiểm tra tay (token CA đặt trong `VAULT_TOKEN` của host, xem mục 0): `$V token lookup` (xem `ttl`; sau lần gia hạn đầu `ttl` quay về 768h).
 
 **Thay token env bằng file hoặc AppRole (hướng dẫn; CA hiện chưa hỗ trợ):** CA hiện đọc token CHỈ từ biến môi trường
 `SSHTRUST_VAULT_TOKEN` (`cmd/sshtrust-ca/main.go`), nên `.env` vẫn là nơi chứa token. Để giảm rủi ro lộ qua `.env`/`docker inspect`:

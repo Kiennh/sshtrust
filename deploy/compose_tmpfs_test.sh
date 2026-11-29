@@ -10,7 +10,9 @@
 #  - volume tmpfs long syntax (type: tmpfs + target: /tmp, dạng khối hoặc { ... }) cũng được nhận. Một volumes flow
 #    [...] trên một dòng được coi là MỘT item.
 #  - comment: bỏ dòng bắt đầu bằng # và phần ` #...` sau khoảng trắng.
-#  - KHÔNG hỗ trợ anchor/alias YAML, service khai báo dạng flow `ca: {...}`, chuỗi chứa ` #`, hay key lồng khác mức.
+#  - tmpfs /tmp với option ro/readonly (dạng chuỗi "/tmp:ro" hoặc volume read_only: true) KHÔNG tính là đạt (R6-02).
+#  - KHÔNG hỗ trợ anchor/alias/merge YAML, extends/include (compose_lib.sh: file prod bị cấm các cú pháp này, test đỏ),
+#    service khai báo dạng flow `ca: {...}`, chuỗi chứa ` #`, hay key lồng khác mức.
 #    Gặp cú pháp ngoài các dạng này thì sửa parser, đừng nới test.
 set -u
 dir="$(cd "$(dirname "$0")" && pwd)" || exit 1
@@ -25,18 +27,22 @@ function unq(s) { gsub(/["']/, "", s); sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "",
 # item volume có type: tmpfs và target: /tmp (khối hoặc { ... }).
 function item_tmp(s) {
   gsub(/["']/, "", s)
+  # R6-02: volume tmpfs có read_only: true là /tmp chỉ đọc: không tính.
+  if (s ~ /read_only:[ \t]*(true|yes|on)([ \t,}]|$)/) return 0
   return (s ~ /type:[ \t]*tmpfs([ \t,}]|$)/ && s ~ /target:[ \t]*\/tmp\/?([ \t,}]|$)/)
 }
 # giá trị tmpfs: có token /tmp (bỏ option sau ':'); "-" của block list bị bỏ qua.
-function tmpfs_tmp(s,   n, a, i, t) {
+# R6-02: /tmp với option ro/readonly (vd "/tmp:ro") là CHỈ ĐỌC: không tính là /tmp ghi được.
+function tmpfs_tmp(s,   n, a, i, t, o) {
   gsub(/["']/, "", s)
   gsub(/[][,{}]/, " ", s)
   n = split(s, a, /[ \t]+/)
   for (i = 1; i <= n; i++) {
     t = a[i]
     if (t == "-" || t == "") continue
+    o = t; sub(/^[^:]*/, "", o)
     sub(/:.*$/, "", t)
-    if (t == "/tmp" || t == "/tmp/") return 1
+    if (t == "/tmp" || t == "/tmp/") return (o ~ /[:,](ro|readonly)(,|$)/) ? 0 : 1
   }
   return 0
 }
@@ -110,6 +116,30 @@ expect() {
 mk() {
   { printf 'services:\n'; cat; printf 'networks:\n  proxy: {}\n'; } > "$tmp/$1.yml"
 }
+
+# 0) Cú pháp bị cấm (R6-02): file prod không được có merge/anchor/alias/extends/include. Parser không hiểu hết các dạng này,
+# nên một file dùng chúng có thể báo xanh sai (vd `ca: { <<: *hardened }` làm mất read_only của ca).
+. "$dir/compose_lib.sh"
+forb=$(compose_forbidden "$prod")
+[ -z "$forb" ] || { echo "compose_tmpfs_test: $prod có cú pháp YAML bị cấm (merge/anchor/alias/extends/include):" >&2; echo "$forb" >&2; rc=1; }
+# forbidden_fixture NAME: fixture PHẢI bị compose_forbidden bắt.
+forbidden_fixture() {
+  if [ -z "$(compose_forbidden "$2")" ]; then
+    echo "compose_tmpfs_test: $1: cú pháp bị cấm nhưng không bị bắt" >&2; rc=1
+  fi
+}
+printf 'services:\n  ca:\n    read_only: true\n    <<: *hardened\nx-hardened: &hardened\n  read_only: true\n' >"$tmp/bad_merge_alias.yml"
+forbidden_fixture bad_merge_alias "$tmp/bad_merge_alias.yml"
+printf 'x-h: &h {read_only: true}\nservices:\n  ca:\n    read_only: true\n' >"$tmp/bad_anchor.yml"
+forbidden_fixture bad_anchor "$tmp/bad_anchor.yml"
+printf 'services:\n  ca:\n    image: x\n    cap_drop: *caps\n' >"$tmp/bad_alias.yml"
+forbidden_fixture bad_alias "$tmp/bad_alias.yml"
+printf 'services:\n  ca:\n    extends:\n      file: other.yml\n      service: base\n' >"$tmp/bad_extends.yml"
+forbidden_fixture bad_extends "$tmp/bad_extends.yml"
+printf 'include:\n  - other.yml\nservices:\n  ca:\n    read_only: true\n' >"$tmp/bad_include.yml"
+forbidden_fixture bad_include "$tmp/bad_include.yml"
+printf 'services:\n  ca:\n    read_only: true  # ví dụ <<: và &x chỉ trong comment\n    tmpfs: [/tmp]\n' >"$tmp/ok_comment_syntax.yml"
+[ -z "$(compose_forbidden "$tmp/ok_comment_syntax.yml")" ] || { echo "compose_tmpfs_test: ok_comment_syntax: comment bị coi là cú pháp cấm" >&2; rc=1; }
 
 # 1) File thật: phải đạt, và ca phải được parse là read_only + tmpfs /tmp.
 expect pass real "$prod"
@@ -192,7 +222,39 @@ mk ok_not_ro <<'EOF'
 EOF
 expect pass ok_not_ro "$tmp/ok_not_ro.yml"
 
+mk ok_tmpfs_rw <<'EOF'
+  ca:
+    read_only: true
+    tmpfs: ["/tmp:rw,size=64m,noexec"]
+EOF
+expect pass ok_tmpfs_rw "$tmp/ok_tmpfs_rw.yml"
+
 # 4) Vi phạm phải bị bắt.
+mk bad_tmpfs_ro <<'EOF'
+  ca:
+    read_only: true
+    tmpfs: ["/tmp:ro,size=64m"]
+EOF
+expect fail bad_tmpfs_ro "$tmp/bad_tmpfs_ro.yml"
+
+mk bad_tmpfs_ro_block <<'EOF'
+  ca:
+    read_only: true
+    tmpfs:
+      - /tmp:readonly
+EOF
+expect fail bad_tmpfs_ro_block "$tmp/bad_tmpfs_ro_block.yml"
+
+mk bad_longvol_ro <<'EOF'
+  ca:
+    read_only: true
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        read_only: true
+EOF
+expect fail bad_longvol_ro "$tmp/bad_longvol_ro.yml"
+
 mk bad_none <<'EOF'
   ca:
     read_only: true
