@@ -97,6 +97,12 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The URL is opened by the OS (open, xdg-open, FileProtocolHandler): only
+	// the transports Keycloak may use are accepted, nothing like file: or a
+	// custom scheme (R5-04).
+	if _, err := checkKeycloakEndpoint("authorization_endpoint", cfg.Endpoint.AuthURL); err != nil {
+		return nil, err
+	}
 	verifier := oauth2.GenerateVerifier()
 	state := randString()
 	url := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
@@ -165,9 +171,17 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 	if err != nil {
 		return nil, explainLoginError(err)
 	}
-	l.Out("Truy cập %s và nhập mã: %s\n", da.VerificationURI, da.UserCode)
+	// Both URLs are printed for the user to open: the same transport rule as the
+	// browser login applies, and the text is cleaned (R5-03).
+	if _, err := checkKeycloakEndpoint("verification_uri", da.VerificationURI); err != nil {
+		return nil, err
+	}
+	l.Out("Truy cập %s và nhập mã: %s\n", Clean(da.VerificationURI), Clean(da.UserCode))
 	if da.VerificationURIComplete != "" {
-		l.Out("(hoặc mở thẳng: %s)\n", da.VerificationURIComplete)
+		if _, err := checkKeycloakEndpoint("verification_uri_complete", da.VerificationURIComplete); err != nil {
+			return nil, err
+		}
+		l.Out("(hoặc mở thẳng: %s)\n", Clean(da.VerificationURIComplete))
 	}
 	tok, err := cfg.DeviceAccessToken(ctx, da)
 	return tok, explainLoginError(err)
@@ -421,8 +435,12 @@ func (l *Login) revoke(ctx context.Context, endpoint, clientID, refreshToken str
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	// Use the same HTTP client go-oidc/oauth2 would (honours ctx overrides).
-	resp, err := httpClientFrom(ctx).Do(req)
+	// Use the same HTTP client go-oidc/oauth2 would (honours ctx overrides), but
+	// never follow a redirect: a 307/308 would resend this form, with the refresh
+	// token, to wherever it points (R5-04).
+	hc := *httpClientFrom(ctx)
+	hc.CheckRedirect = refuseRedirect
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}

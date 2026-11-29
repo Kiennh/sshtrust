@@ -37,6 +37,25 @@ type fakeOIDC struct {
 	noLogoutMeta bool
 	revokeStatus int
 	revokeCalls  []url.Values
+
+	// authEndpoint and verificationURI, when set, replace the advertised
+	// authorization_endpoint and the device verification_uri (R5-04 tests).
+	authEndpoint    string
+	verificationURI string
+}
+
+func (f *fakeOIDC) authURL() string {
+	if f.authEndpoint != "" {
+		return f.authEndpoint
+	}
+	return f.URL + "/auth"
+}
+
+func (f *fakeOIDC) verificationURIOr() string {
+	if f.verificationURI != "" {
+		return f.verificationURI
+	}
+	return f.URL + "/activate"
 }
 
 func newFakeOIDC(t *testing.T) *fakeOIDC {
@@ -46,7 +65,7 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		doc := map[string]any{
 			"issuer":                        f.URL,
-			"authorization_endpoint":        f.URL + "/auth",
+			"authorization_endpoint":        f.authURL(),
 			"token_endpoint":                f.URL + "/token",
 			"device_authorization_endpoint": f.URL + "/device",
 			"jwks_uri":                      f.URL + "/jwks",
@@ -88,7 +107,7 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 	})
 	mux.HandleFunc("/device", func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"device_code": "dev-1", "user_code": "ABCD-EFGH", "verification_uri": f.URL + "/activate",
+			"device_code": "dev-1", "user_code": "ABCD-EFGH", "verification_uri": f.verificationURIOr(),
 			"expires_in": 60, "interval": 1,
 		})
 	})
