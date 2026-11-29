@@ -175,13 +175,14 @@ public struct CAClient: Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try APIDate.makeEncoder().encode(AnyEncodable(body))
         }
-        let data: Data, resp: URLResponse
+        let data: Data, http: HTTPURLResponse
         do {
-            (data, resp) = try await session.data(for: req)
+            (data, http) = try await HTTPGuard.data(for: req, session: session)
+        } catch let e as HTTPGuardError {
+            throw CAError.invalidResponse(e.message)
         } catch {
             throw CAError.network((error as? URLError)?.localizedDescription ?? error.localizedDescription)
         }
-        guard let http = resp as? HTTPURLResponse else { throw CAError.invalidResponse("không phải HTTP") }
         guard (200..<300).contains(http.statusCode) else {
             let msg = (try? JSONDecoder().decode(ErrorResponse.self, from: data.prefix(64 << 10)))?.error ?? ""
             throw CAError.http(method: method, path: path, status: http.statusCode, message: msg)

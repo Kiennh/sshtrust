@@ -115,20 +115,20 @@ public enum CADiscovery {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let data: Data
-        let resp: URLResponse
+        let http: HTTPURLResponse
         do {
-            (data, resp) = try await session.data(for: req)
+            (data, http) = try await HTTPGuard.data(for: req, session: session, maxBytes: maxBodyBytes)
+        } catch let e as HTTPGuardError {
+            throw ConnectError(message: "CA trả phản hồi không hợp lệ khi lấy host_pattern (\(e.message)); không kết nối.")
         } catch {
             throw ConnectError(message: "Không kết nối được CA để lấy host_pattern (\(error.localizedDescription)); không kết nối.")
         }
-        guard let http = resp as? HTTPURLResponse else { throw ConnectError(message: "CA trả phản hồi không hợp lệ khi lấy host_pattern.") }
         if http.statusCode == 404 {
             throw ConnectError(message: "CA không có /v1/client-config (CA cũ), nên app không biết host_pattern; không kết nối.")
         }
         guard http.statusCode == 200 else {
             throw ConnectError(message: "CA trả HTTP \(http.statusCode) khi lấy host_pattern; thử lại sau.")
         }
-        guard data.count <= maxBodyBytes else { throw ConnectError(message: "cấu hình từ CA quá lớn (tối đa 64 KB).") }
         struct Body: Decodable {
             let hostPattern: String?
             enum CodingKeys: String, CodingKey { case hostPattern = "host_pattern" }

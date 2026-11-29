@@ -26,6 +26,10 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         } else { body = request.httpBody }
         let (status, headers, data) = Self.handler!(request, body)
         let resp = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        // 3xx có Location: báo chuyển hướng như mạng thật (URLSession quyết định có theo hay không).
+        if (300..<400).contains(status), let loc = headers["Location"], let next = URL(string: loc, relativeTo: request.url) {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: next), redirectResponse: resp)
+        }
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

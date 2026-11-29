@@ -279,13 +279,15 @@ public struct OIDCFlow: Sendable {
                         expiry: tr.expires_in.map { now().addingTimeInterval($0) })
     }
 
+    /// Discovery, token, revoke đều không cần chuyển hướng: Keycloak trả thẳng ở các endpoint này.
+    /// Chuyển hướng bị từ chối (xem `HTTPGuard`), thân có giới hạn.
     private func fetch(_ req: URLRequest, wrap: (String) -> OIDCError) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (d, r) = try await session.data(for: req)
-            guard let h = r as? HTTPURLResponse else { throw wrap("không phải HTTP") }
-            return (d, h)
+            return try await HTTPGuard.data(for: req, session: session)
         } catch let e as OIDCError {
             throw e
+        } catch let e as HTTPGuardError {
+            throw wrap(e.message)
         } catch {
             throw wrap(error.localizedDescription)
         }

@@ -69,13 +69,19 @@ final class KnownHostsLineTests: XCTestCase {
 final class ClientConfigStub: URLProtocol {
     nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, Data))?
     nonisolated(unsafe) static var requested: [URL] = []
+    /// Đặt khi test chuyển hướng: trả 3xx kèm Location.
+    nonisolated(unsafe) static var location: String?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         if let u = request.url { Self.requested.append(u) }
         let (code, body) = Self.handler?(request) ?? (500, Data())
-        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let headers = Self.location.map { ["Location": $0] }
+        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: headers)!
+        if (300..<400).contains(code), let loc = Self.location, let next = URL(string: loc, relativeTo: request.url) {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: next), redirectResponse: resp)
+        }
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
@@ -93,6 +99,7 @@ final class CADiscoveryTests: XCTestCase {
     override func setUp() {
         ClientConfigStub.handler = nil
         ClientConfigStub.requested = []
+        ClientConfigStub.location = nil
     }
 
     private func fetch() async throws -> String {
@@ -127,6 +134,20 @@ final class CADiscoveryTests: XCTestCase {
     func testOversizedBodyIsRefused() async {
         ClientConfigStub.handler = { _ in (200, Data(repeating: 0x20, count: CADiscovery.maxBodyBytes + 1)) }
         do { _ = try await fetch(); XCTFail() } catch is ConnectError {} catch { XCTFail("\(error)") }
+    }
+
+    /// R5-01: chuyển hướng từ CA không được theo (kể cả sang host khác để lấy host_pattern giả).
+    func testRedirectIsRefusedAndNotFollowed() async {
+        ClientConfigStub.location = "https://evil.example/v1/client-config?platform=desktop"
+        ClientConfigStub.handler = { _ in (302, Data(#"{"host_pattern":"*"}"#.utf8)) }
+        do {
+            _ = try await fetch()
+            XCTFail("phải từ chối chuyển hướng")
+        } catch let e as ConnectError {
+            XCTAssertTrue(e.message.contains("302"), e.message)
+            XCTAssertFalse(e.message.contains("evil.example"))
+        } catch { XCTFail("\(error)") }
+        XCTAssertEqual(ClientConfigStub.requested.map(\.host), ["ca.example"], "không được gọi tới địa chỉ đích")
     }
 }
 
