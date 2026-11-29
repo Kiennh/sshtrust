@@ -9,7 +9,8 @@
 #   - một test PG đã biết KHÔNG có "--- PASS:" (không chạy, thiếu, hoặc đổi tên: cố ý làm job đỏ, cập nhật danh sách);
 #   - nhánh "/postgres" của stores() không PASS nào (PG không được dùng).
 # Skip khác KHÔNG liên quan PG thì không làm đỏ job.
-# Danh sách PG_TESTS = mọi test đọc SSHTRUST_TEST_PG_DSN trực tiếp (grep trong internal/registry/*_test.go).
+# Danh sách PG_TESTS = mọi hàm Test* đọc SSHTRUST_TEST_PG_DSN trực tiếp trong internal/registry/*_test.go.
+# check-pg-tests_test.sh (make lint) so khớp hai bên và ĐỎ khi lệch (R4-03): thêm test đọc DSN mà quên đây thì job đỏ.
 set -u
 
 log="${1:-}"
@@ -27,6 +28,7 @@ TestMigration0015ServerGroupsUpgrade
 TestPostgresGroupLockSeesConcurrentMember
 TestRecheckWaitsForServerMutation
 TestPostgresServerMutationRollsBackWhenHostCertRevocationFails
+TestPostgresServerRecheckWaitsForMutation
 TestPostgresDeviceRecheckWaitsForUnattest"
 
 # Nhánh PG bắt buộc của test dùng stores() (t.Run("postgres")).
