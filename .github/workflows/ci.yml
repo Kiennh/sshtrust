@@ -42,14 +42,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
-      # Không được skip: nếu DSN không dùng được, test skip và job vẫn xanh. Chặn điều đó bằng cách kiểm log.
+      # Không được skip và không được che lỗi: `shell: bash` chạy `bash -eo pipefail`, nên mã thoát của go test
+      # (không phải của tee) quyết định bước này (R3-01). deploy/check-pg-tests.sh kiểm thêm: mọi test PG phải PASS
+      # trên Postgres thật, không SKIP, và nhánh /postgres phải chạy.
       - name: go test ./internal/registry (Postgres thật)
+        shell: bash
         run: |
-          go test -race -count=1 -v ./internal/registry/... | tee registry-test.log
-          if grep -q 'SSHTRUST_TEST_PG_DSN not set' registry-test.log; then
-            echo "Test Postgres bị skip: DSN không được đặt." >&2
-            exit 1
-          fi
+          set -o pipefail
+          go test -race -count=1 -v ./internal/registry/... 2>&1 | tee registry-test.log
+          bash deploy/check-pg-tests.sh registry-test.log
 
   # Admin portal: không cần secret (VITE_* chỉ dùng khi chạy thật). Khớp Node của deploy/admin/Dockerfile.
   admin:
