@@ -59,8 +59,13 @@ ReadWritePaths=/etc/ssh/sshtrust
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
-# Đọc /var/log/auth.log và journald cần root hoặc nhóm adm/systemd-journal. Nếu đổi sang
-# User= không phải root thì thư mục /etc/ssh/sshtrust phải thuộc user đó và sshd vẫn đọc được.
+# Node PHẢI chạy root (unit này không có User=). Lý do: đọc khóa host /etc/ssh/ssh_host_ecdsa_key (0600 root), chạy
+# "sshd -t" và reload sshd; và sshd (StrictModes yes, mặc định) chỉ chấp nhận file principals/CA khi chủ sở hữu là root
+# hoặc chính user đăng nhập, không ghi được bởi nhóm/người khác, kể cả mọi thư mục cha tới /.
+# KHÔNG đổi chủ thư mục /etc/ssh/sshtrust sang user khác: sshd báo "bad ownership or modes" và mọi đăng nhập bằng chứng chỉ
+# bị từ chối. Trao user CA, KRL và principals cho user non-root cũng tương đương quyền root qua SSH.
+# Muốn giảm quyền: dùng hardening của systemd (deploy/README-node.md, mục "Hardening có thể thêm (chưa kiểm chứng)"), không đổi chủ thư mục.
+# Đọc /var/log/auth.log và journald cần root hoặc nhóm adm/systemd-journal (không dùng để đổi chủ thư mục).
 #SupplementaryGroups=systemd-journal adm
 
 [Install]

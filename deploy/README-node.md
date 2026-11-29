@@ -232,7 +232,7 @@ systemctl daemon-reload && systemctl enable --now sshtrust-node
 
 App iOS chỉ kết nối tới máy trình chứng chỉ host `ecdsa-sha2-nistp256-cert-v01@openssh.com` do host CA ký; server cài mà không có `HostCertificate` thì app báo "máy chủ không có chứng chỉ host P-256". Node tự cấp và gia hạn chứng chỉ đó (nhiệm vụ 5), installer bật sẵn toàn bộ luồng (`SSHTRUST_HOST_CERT=1` mặc định).
 
-**Luồng.** Node đọc khóa host riêng `-host-key` (mặc định `/etc/ssh/ssh_host_ecdsa_key`; **chỉ ECDSA P-256**, khóa khác bị từ chối với thông báo rõ; nội dung khóa không bao giờ vào log) và gọi `POST /v1/hosts/sign` bằng token service account: thân JSON có `host_public_key`, `hostnames`, `timestamp` và `proof` là chữ ký SSH của chính khóa host trên `HostSignMessage` (chứng minh node giữ khóa; **không** chứng minh node sở hữu hostname, nên hostname do phía CA khống chế: hostname của server trong registry + mẫu hostname được phép (`policy.host_allow` trong YAML hợp mẫu admin thêm ở portal), hoặc `policy.hosts`). Chứng chỉ CA trả về được **xác minh trước khi ghi** (fail-closed): là host certificate, đúng khóa host, `ValidPrincipals` đúng bằng tên đã xin (không thừa), không có critical option, hạn hữu hạn và còn hiệu lực, chữ ký CA hợp lệ, và (nếu ghim) khóa CA khớp một vân tay trong `-host-ca-fingerprint`. Sai một điều là từ chối, **không ghi gì**, giữ chứng chỉ cũ. Ghi atomic vào `<dir>/ssh_host_ecdsa_key-cert.pub` (`0644`; node chỉ ghi được trong `/etc/ssh/sshtrust`). Khi file đổi thật: `sshd -t` (`-host-cert-check-cmd`) rồi `systemctl reload ssh|sshd` (`-host-cert-reload-cmd`, argv không qua shell; `none` = không reload). Lỗi reload chỉ log ERROR và thử lại ở các chu kỳ sau, **không bao giờ xóa chứng chỉ** (chứng chỉ cũ còn hợp lệ tới hạn). Trạng thái "cần reload" nằm trong bộ nhớ, nên **mỗi lần node khởi động**, ở lần kiểm tra đầu tiên, nếu chứng chỉ trong file hợp lệ thì node reload sshd một lần (sau `sshd -t`; idempotent): bảo đảm sshd không trình chứng chỉ cũ chỉ vì tiến trình trước chết giữa lúc ghi và reload. Chứng chỉ bị từ chối nếu có extension (host cert không có), nếu ký bằng chính khóa host, hoặc có critical option. Không có endpoint CA nào trả host CA pub cho node, nên vân tay host CA phải do admin cấp (`ssh-keygen -l -f host_ca.pub` từ khóa host CA của CA) qua `SSHTRUST_HOST_CA_FINGERPRINT`; không đặt thì node chỉ cảnh báo "host CA not pinned".
+**Luồng.** Node đọc khóa host riêng `-host-key` (mặc định `/etc/ssh/ssh_host_ecdsa_key`; **chỉ ECDSA P-256**, khóa khác bị từ chối với thông báo rõ; nội dung khóa không bao giờ vào log) và gọi `POST /v1/hosts/sign` bằng token service account: thân JSON có `host_public_key`, `hostnames`, `timestamp` và `proof` là chữ ký SSH của chính khóa host trên `HostSignMessage` (chứng minh node giữ khóa; **không** chứng minh node sở hữu hostname, nên hostname do phía CA khống chế: hostname của server trong registry + mẫu hostname được phép (`policy.host_allow` trong YAML hợp mẫu admin thêm ở portal), hoặc `policy.hosts`). Chứng chỉ CA trả về được **xác minh trước khi ghi** (fail-closed): là host certificate, đúng khóa host, `ValidPrincipals` đúng bằng tên đã xin (không thừa), không có critical option, hạn hữu hạn và còn hiệu lực, chữ ký CA hợp lệ, và (nếu ghim) khóa CA khớp một vân tay trong `-host-ca-fingerprint`. Sai một điều là từ chối, **không ghi gì**, giữ chứng chỉ cũ. Ghi atomic vào `<dir>/ssh_host_ecdsa_key-cert.pub` (`0644`; node chỉ ghi được trong `/etc/ssh/sshtrust`). Khi file đổi thật: node kiểm trạng thái unit bằng `systemctl is-active <unit>` (R6-04). Nếu unit **inactive/failed/unknown** thì KHÔNG chạy `sshd -t`, KHÔNG reload, không báo lỗi và không backoff: chứng chỉ đã nằm trên đĩa nên sshd khởi động sau sẽ đọc (kể cả khi dùng socket activation `ssh.socket`, vì `sshd -i` đọc chứng chỉ theo từng kết nối). Nếu unit **active** thì `sshd -t` (`-host-cert-check-cmd`) rồi `systemctl reload ssh|sshd` (`-host-cert-reload-cmd`, argv không qua shell), đúng một lần. Lỗi `systemctl` không rõ nguyên nhân thì giữ trạng thái "chờ reload" và thử lại ở chu kỳ sau. Hai cờ `-host-cert-reload-cmd`/`-host-cert-check-cmd` tùy chỉnh giữ nguyên hành vi: không gọi `is-active`; `none` = không reload. Lỗi reload chỉ log ERROR và thử lại ở các chu kỳ sau, **không bao giờ xóa chứng chỉ** (chứng chỉ cũ còn hợp lệ tới hạn). Trạng thái "cần reload" nằm trong bộ nhớ, nên **mỗi lần node khởi động**, ở lần kiểm tra đầu tiên, nếu chứng chỉ trong file hợp lệ và sshd đang active thì node reload sshd một lần (sau `sshd -t`; idempotent): bảo đảm sshd không trình chứng chỉ cũ chỉ vì tiến trình trước chết giữa lúc ghi và reload. **Cảnh báo vận hành:** vì vậy khi sshd đang active, mỗi lần node khởi động (kể cả khi node crash-loop với `RestartSec`) sshd bị HUP thêm một lần; node sẽ ghi một dòng cảnh báo về việc này. Nếu thấy node restart lặp, sửa lỗi khởi động trước, đừng để reload sshd lặp theo. Chứng chỉ bị từ chối nếu có extension (host cert không có), nếu ký bằng chính khóa host, hoặc có critical option. Không có endpoint CA nào trả host CA pub cho node, nên vân tay host CA phải do admin cấp (`ssh-keygen -l -f host_ca.pub` từ khóa host CA của CA) qua `SSHTRUST_HOST_CA_FINGERPRINT`; không đặt thì node chỉ cảnh báo "host CA not pinned".
 
 **Khi nào xin chứng chỉ mới.** Kiểm tra mỗi chu kỳ đồng bộ (mặc định 1 phút) và xin mới khi: chưa có file; chứng chỉ hết hạn, hỏng, ký bởi CA không còn được ghim, hoặc không khớp khóa host hay danh sách tên đã cấu hình; hoặc phần đời còn lại `< 1/3` tổng đời (`ValidBefore - ValidAfter`; với `host_ttl: 720h` nghĩa là còn dưới ~10 ngày). Lỗi CA không chặn User CA/KRL/principals; sau lỗi node chờ backoff 1, 2, 4, 8 rồi 15 phút giữa các lần xin (CA giới hạn `hosts.sign` 10 lần/phút/sub). Với `-once` chỉ cấp một lần.
 
@@ -271,7 +271,7 @@ policy:
 - **Khóa host có sẵn không phải P-256** (`ssh_host_ecdsa_key` là P-384/P-521): installer **dừng ngay từ đầu, chưa đổi gì**. Chạy lại với `SSHTRUST_HOST_CERT=0`, hoặc tự thay khóa bằng P-256 sau khi sao lưu khóa cũ (máy khách đã lưu khóa cũ sẽ báo đổi khóa host). Installer không bao giờ ghi đè hay xóa khóa host.
 - sshd **bỏ qua** `HostCertificate` trỏ tới file chưa có (đã kiểm chứng với OpenSSH 9.x: `sshd -t` thoát 0 và chỉ in `Could not load host certificate`; sshd vẫn chạy, nhưng không trình chứng chỉ); installer vẫn chỉ bật sau khi đã có file.
 
-**Chưa kiểm chứng:** (1) trên systemd thật, `sshd -t` và `systemctl reload` chạy từ trong sandbox của dịch vụ (`ProtectSystem=strict`, `NoNewPrivileges`); installtest dùng systemctl giả, và với `RELOAD_CMD=none` nên node không reload trong kịch bản; (2) SELinux Enforcing (nhãn của khóa host do installer tạo và của file chứng chỉ); (3) kết nối từ app iOS thật tới server đã cài. Khi node khởi động lúc cài (dịch vụ đã bật nhưng sshd chưa có `HostCertificate`), reload khởi động nói trên chạy một lần "vô ích" rồi installer tự reload sau khi ghi cấu hình sshd.
+**Chưa kiểm chứng:** (1) trên systemd thật, `sshd -t` và `systemctl reload` chạy từ trong sandbox của dịch vụ (`ProtectSystem=strict`, `NoNewPrivileges`); installtest dùng systemctl giả, và với `RELOAD_CMD=none` nên node không reload trong kịch bản; (2) SELinux Enforcing (nhãn của khóa host do installer tạo và của file chứng chỉ); (3) kết nối từ app iOS thật tới server đã cài. Khi node khởi động lúc cài (dịch vụ đã bật, sshd đang active nhưng chưa có `HostCertificate`), reload khởi động nói trên chạy một lần "vô ích" rồi installer tự reload sau khi ghi cấu hình sshd. Nếu sshd chưa active, node không reload gì (xem mục Luồng).
 
 **Cài thủ công.** Chạy `sshtrust-node -once -host-cert -host-names <tên>` (cùng biến client như mục 3) để có file, rồi bỏ comment `HostCertificate` trong drop-in và `systemctl reload ssh|sshd`; đặt `SSHTRUST_HOST_CERT=1` trong unit để node tự gia hạn.
 
@@ -298,7 +298,7 @@ Máy khách tin host CA bằng một dòng `known_hosts`: `@cert-authority <tên
 | `host key ... is ..., not ECDSA P-256` | Khóa host không phải P-256 | Xem trên; đặt `-host-key` trỏ tới khóa P-256 |
 | `rejecting the CA's host certificate (nothing written): ...` | Chứng chỉ trả về sai (principals khác tên đã xin, sai khóa, loại user, hết hạn, chữ ký sai) hoặc ký bởi khóa không có trong `SSHTRUST_HOST_CA_FINGERPRINT` | Kiểm tra cấu hình host CA ở CA; khi xoay host CA thì ghim cả vân tay cũ và mới |
 | `not reloading sshd, "sshd -t" failed` / `reloading sshd ... failed` | Cấu hình sshd đang lỗi, hoặc `systemctl reload` lỗi | Sửa cấu hình sshd; node thử lại reload ở chu kỳ sau, file chứng chỉ vẫn được giữ |
-| `reading host key: permission denied` | Node không đọc được khóa host | Node chạy root (unit mặc định); nếu đổi `User=` thì phải cho phép đọc khóa host |
+| `reading host key: permission denied` | Node không đọc được khóa host | Node PHẢI chạy root (unit không có `User=`): khóa host là `0600 root:root`. Không chuyển sang user khác và không đổi chủ `/etc/ssh/sshtrust` (xem comment trong `sshtrust-node.service`) |
 
 ## Xoay User CA khi ghim vân tay (runbook)
 
@@ -483,6 +483,8 @@ Lưu ý: nếu `ssh-ops` là role composite thì scope mapping cũng cho các ro
 | `.../ship.state` | `0600` | Vị trí đã gửi tới đâu (khởi động lại không gửi lặp/không mất) |
 | `.../revoked.krl.state` | `0600` | Phiên bản KRL đã áp dụng (chống lùi) |
 
+**Node chạy root, không đổi chủ thư mục (R6-05).** Unit không có `User=`. Đừng chạy node bằng user khác rồi chown `/etc/ssh/sshtrust` cho user đó: `StrictModes yes` (mặc định) của sshd kiểm file principals và mọi thư mục cha tới `/`, chủ phải là root hoặc chính user đăng nhập, không ghi được bởi nhóm/người khác. Vi phạm thì sshd báo `bad ownership or modes` và **mọi đăng nhập bằng chứng chỉ bị từ chối**. Ngoài ra user non-root không đọc được `/etc/ssh/ssh_host_ecdsa_key` (0600 root), không reload được sshd, và được trao user CA/KRL/principals thì tương đương root qua SSH. Muốn giảm quyền: xem "Hardening có thể thêm" bên dưới, không đổi chủ thư mục.
+
 **Principal không bao giờ được gộp giữa các server** (một principal `<server>:<account>` là thứ gắn cert với server; gộp thì cert của server dev đăng nhập được server prod). Quy tắc:
 
 - CA trả hơn một server mà `-server` rỗng: node báo lỗi, **giữ nguyên mọi file** (với `-once` thoát mã 1).
@@ -493,6 +495,24 @@ Hành vi principals: tên account phải khớp `^[a-z_][a-z0-9_-]{0,31}$` và p
 không bị bỏ qua và ghi log lỗi. Lỗi mạng, HTTP hoặc JSON hỏng thì **giữ nguyên** file hiện có. Khi CA trả thành công mà account
 không còn principal nào thì file của account đó bị xóa (thu hồi quyền có hiệu lực ở lần đồng bộ kế tiếp, tối đa ~1 phút).
 File đã có sẵn trước khi dùng node (viết tay) phải được xóa/đổi tên để node tiếp quản.
+
+## Hardening có thể thêm (chưa kiểm chứng)
+
+Các tùy chọn systemd dưới đây do reviewer đề xuất, **CHƯA thêm vào `deploy/sshtrust-node.service`** vì chưa chạy được trên Linux thật.
+Thêm từng cái vào unit, rồi thử trên node thật (trên một server thử nghiệm): `systemctl daemon-reload`, `systemctl restart sshtrust-node`,
+kiểm `journalctl -u sshtrust-node` (không lỗi `Permission denied`/`Operation not permitted`), kiểm `sshd -t` và một đăng nhập bằng chứng chỉ.
+Không áp hàng loạt.
+
+- `PrivateDevices=yes`
+- `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectKernelLogs=yes`
+- `ProtectControlGroups=yes`, `ProtectClock=yes`
+- `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (node cần mạng tới CA và Keycloak; AF_NETLINK có thể cần tùy hệ điều hành)
+- `RestrictSUIDSGID=yes`, `LockPersonality=yes`
+- `MemoryDenyWriteExecute=yes`
+- `RestrictNamespaces=yes`
+
+Không khuyến nghị `CapabilityBoundingSet=` rỗng khi chưa thử: nó áp cho cả tiến trình con `sshd -t` và `systemctl reload`, có thể làm
+reload thất bại. Đổi chủ thư mục `/etc/ssh/sshtrust` hoặc chạy node bằng user khác **không** là cách hardening (xem mục "Quyền file").
 
 ## Gửi log đăng nhập
 
