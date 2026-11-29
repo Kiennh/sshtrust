@@ -388,8 +388,8 @@ func (d *Discoverer) Get(ctx context.Context, force bool) (*ClientDiscovery, err
 			return nil, fmt.Errorf("%w; `login` không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được)", err)
 		}
 		if d.Warn != nil {
-			d.Warn(fmt.Sprintf("cảnh báo: không làm mới được cấu hình từ CA %s (%v); dùng bản đã lưu cách đây %s (tối đa %d ngày)",
-				d.CAURL, err, age.Round(time.Minute), int(DiscoveryMaxStale/(24*time.Hour))))
+			d.Warn(CleanLines(fmt.Sprintf("cảnh báo: không làm mới được cấu hình từ CA %s (%v); dùng bản đã lưu cách đây %s (tối đa %d ngày)",
+				d.CAURL, err, age.Round(time.Minute), int(DiscoveryMaxStale/(24*time.Hour)))))
 		}
 		return &cache.ClientDiscovery, nil
 	}

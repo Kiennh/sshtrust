@@ -162,16 +162,16 @@ func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
 		runSSHAgent: agent.RunSSHWithSEAgent,
 	}
 	a.chooseKS = func(ctx context.Context) (agent.DesktopKeyStore, error) {
-		return agent.ChooseEnrollKeyStore(ctx, dir, func(msg string) { fmt.Fprintln(a.errw, msg) })
+		return agent.ChooseEnrollKeyStore(ctx, dir, func(msg string) { fmt.Fprintln(a.errw, agent.CleanLines(msg)) })
 	}
 	a.discoverer = &agent.Discoverer{Dir: dir, CAURL: caURL,
 		Now:  func() time.Time { return a.now() },
-		Warn: func(msg string) { fmt.Fprintln(a.errw, msg) }}
+		Warn: func(msg string) { fmt.Fprintln(a.errw, agent.CleanLines(msg)) }}
 	// Taken before anything asks the CA in this process (see apply).
 	a.priorDisc = a.discoverer.Cached()
 	a.hostKRL = &agent.HostKRLStore{Dir: dir, CAURL: caURL,
 		Now:  func() time.Time { return a.now() },
-		Warn: func(msg string) { fmt.Fprintln(a.errw, msg) }}
+		Warn: func(msg string) { fmt.Fprintln(a.errw, agent.CleanLines(msg)) }}
 	a.legacyIssuer = cfg.legacyIssuer
 	a.token = func(ctx context.Context) (string, error) {
 		if err := a.ensureConfig(ctx, false); err != nil {
@@ -277,7 +277,7 @@ func (a *app) discoveryError() error {
 	if errors.Is(a.discErr, agent.ErrDiscoveryUnsupported) {
 		return fmt.Errorf("CA %s không cung cấp /v1/client-config: cần CA mới (API ≥ 0.11.0)", a.cfg.CAURL)
 	}
-	return fmt.Errorf("không lấy được cấu hình từ CA %s: %v", a.cfg.CAURL, a.discErr)
+	return fmt.Errorf("không lấy được cấu hình từ CA %s: %s", agent.Clean(a.cfg.CAURL), agent.Clean(a.discErr.Error()))
 }
 
 func run(ctx context.Context, args []string, out, errw io.Writer) int {
@@ -314,7 +314,7 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	}
 	p, err := agent.ParseArgs(spec, rest)
 	if err != nil {
-		fmt.Fprintf(errw, "lỗi: %v\n(xem `%s %s --help`)\n", err, progName, strings.Join(path, " "))
+		fmt.Fprintf(errw, "lỗi: %s\n(xem `%s %s --help`)\n", agent.Clean(err.Error()), progName, strings.Join(path, " "))
 		return 2
 	}
 	if p.Help || (len(spec.Subs) > 0 && !hasHandler(path)) {
@@ -331,7 +331,7 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	} else {
 		cfg, cerr := loadConfig(dir)
 		if cerr != nil {
-			fmt.Fprintln(errw, cerr)
+			fmt.Fprintln(errw, agent.Clean(cerr.Error()))
 			return 2
 		}
 		a := newApp(dir, cfg, out, errw)
@@ -353,7 +353,7 @@ func report(errw io.Writer, err error) int {
 		fmt.Fprintln(errw, "Đã hủy.")
 		return 130
 	case errors.As(err, &eu):
-		fmt.Fprintln(errw, "lỗi:", eu.msg)
+		fmt.Fprintln(errw, "lỗi:", agent.CleanLines(eu.msg))
 		return 2
 	}
 	fmt.Fprintln(errw, "lỗi:", agent.Explain(err))
@@ -397,7 +397,7 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 			// The Keycloak session can only be ended when the issuer is known;
 			// without it (no cache, CA unreachable) fall back to a local logout.
 			if err := a.ensureConfig(ctx, false); err != nil {
-				fmt.Fprintf(a.errw, "cảnh báo: %v\nchỉ đăng xuất cục bộ (không kết thúc phiên Keycloak).\n", err)
+				fmt.Fprintf(a.errw, "cảnh báo: %s\nchỉ đăng xuất cục bộ (không kết thúc phiên Keycloak).\n", agent.Clean(err.Error()))
 				local = true
 			}
 		}
@@ -523,14 +523,14 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	untrustedAgent := errors.Is(err, agent.ErrUntrustedAgent)
 	if untrustedAgent {
 		// The cert file is already on disk; only the agent load was refused.
-		fmt.Fprintf(a.errw, "cảnh báo: %v\n%s\n", err, agent.UntrustedAgentHint(a.ks.UserKeyPath()))
+		fmt.Fprintf(a.errw, "cảnh báo: %s\n%s\n", agent.Clean(err.Error()), agent.UntrustedAgentHint(a.ks.UserKeyPath()))
 		loaded, err = false, nil
 	}
 	if err != nil {
 		return err
 	}
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được chứng chỉ theo server: %v\n", err)
+		fmt.Fprintf(a.errw, "cảnh báo: không lưu được chứng chỉ theo server: %s\n", agent.Clean(err.Error()))
 	}
 	fmt.Fprintf(a.out, "Chứng chỉ %s, principals %v, hết hạn %s\n", agent.Clean(cert.KeyId), cleanAll(resp.Principals), resp.ValidUntil.Local().Format(time.DateTime))
 	if loaded {
@@ -543,8 +543,8 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	// The Host CA KRL is refreshed here as well as by ssh and sync-config, so
 	// that the file the user is told to configure is current (R2-02).
 	krl := a.hostKRL.Refresh(ctx)
-	if kh, serr := a.syncKnownHosts(resp.HostCA, cert); serr != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr)
+	if kh, serr := a.syncKnownHosts(a.errw, resp.HostCA, cert); serr != nil {
+		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %s\n", agent.Clean(serr.Error()))
 	} else if kh != "" {
 		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)
 	}
@@ -735,7 +735,7 @@ func (a *app) forgetDevice(ctx context.Context, revoked bool) error {
 	}
 	oldID := a.cfg.DeviceID
 	if err := a.ks.Forget(ctx); err != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không xóa hết được khóa: %v\n", err)
+		fmt.Fprintf(a.errw, "cảnh báo: không xóa hết được khóa: %s\n", agent.Clean(err.Error()))
 	}
 	_ = os.RemoveAll(filepath.Join(a.dir, "certs"))
 	a.cfg.DeviceID, a.cfg.KeyProtection = "", ""

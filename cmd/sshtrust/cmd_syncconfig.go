@@ -155,7 +155,7 @@ func (a *app) installInclude(line string, aliases []string, yes bool) error {
 		fmt.Fprintf(a.errw, "cảnh báo: %s có mẫu Host/Match khớp alias sshtrust (%s); kiểm tra rằng chúng không đổi hướng kết nối ngoài ý muốn.\n", cfgPath, strings.Join(sc.wild, ", "))
 	}
 	for _, w := range sc.warn {
-		fmt.Fprintf(a.errw, "cảnh báo: %s\n", w)
+		fmt.Fprintf(a.errw, "cảnh báo: %s\n", agent.Clean(w))
 	}
 	if !yes && !a.confirm(fmt.Sprintf("Thêm `%s` vào đầu %s (bản cũ được sao lưu)?", line, cfgPath), false) {
 		fmt.Fprintln(a.out, "Không thay đổi ~/.ssh/config.")

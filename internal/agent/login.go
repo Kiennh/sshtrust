@@ -51,6 +51,27 @@ func (l *Login) store() TokenStore {
 	return FileTokenStore{Dir: l.Dir}
 }
 
+// keycloakHTTPTimeout bounds each request to Keycloak: discovery, token, device
+// authorization and every device-flow poll. It is per request, not for the whole
+// wait, so a Keycloak that accepts the TCP connection and then says nothing
+// cannot hang `sshtrust ssh/cert/status` until Ctrl-C (R6-02). A variable so the
+// tests can shorten it.
+var keycloakHTTPTimeout = 30 * time.Second
+
+// keycloakCtx returns ctx with the HTTP client every Keycloak call of this file
+// uses (go-oidc, oauth2): the client already in ctx (none in production, so the
+// default one) with a timeout when it has none, and with redirects refused. A
+// redirect would resend the refresh token, the authorization code or the PKCE
+// verifier to wherever it points (R6-02). The client is copied, never changed.
+func keycloakCtx(ctx context.Context) context.Context {
+	hc := *httpClientFrom(ctx)
+	if hc.Timeout == 0 {
+		hc.Timeout = keycloakHTTPTimeout
+	}
+	hc.CheckRedirect = refuseRedirect
+	return context.WithValue(ctx, oauth2.HTTPClient, &hc)
+}
+
 func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, error) {
 	p, err := oidc.NewProvider(ctx, l.Issuer)
 	if err != nil {
@@ -58,6 +79,11 @@ func (l *Login) oauth(ctx context.Context, redirect string) (*oauth2.Config, err
 	}
 	scopes := append([]string{oidc.ScopeOpenID, "offline_access"}, l.Scopes...)
 	ep := p.Endpoint()
+	// The refresh token and the authorization code are sent to the token endpoint
+	// (checked like the revocation endpoint, R6-02).
+	if _, err := checkKeycloakEndpoint("token_endpoint", ep.TokenURL); err != nil {
+		return nil, err
+	}
 	// sshtrust-client is a public client (no secret). Pin the style: with
 	// AuthStyleAutoDetect oauth2 retries a failed token request with the other
 	// style, and since an authorization code is single-use the retry turns the
@@ -87,6 +113,7 @@ func explainLoginError(err error) error {
 
 // Browser runs Authorization Code + PKCE with a loopback redirect.
 func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
+	ctx = keycloakCtx(ctx)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -139,7 +166,9 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 	go srv.Serve(ln)
 	defer srv.Close()
 
-	l.Out("Mở trình duyệt để đăng nhập:\n  %s\n", url)
+	// Printed cleaned (R6-02): the URL is Keycloak's text, and the browser still
+	// gets the exact one.
+	l.Out("Mở trình duyệt để đăng nhập:\n  %s\n", Clean(url))
 	if l.OpenURL != nil {
 		l.OpenURL(url)
 	} else {
@@ -161,12 +190,17 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 
 // Device runs the OAuth Device Authorization Grant (headless / jump hosts).
 func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
+	ctx = keycloakCtx(ctx)
 	cfg, err := l.oauth(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	// Keycloak's discovery document carries device_authorization_endpoint;
-	// go-oidc maps it into Endpoint.DeviceAuthURL.
+	// go-oidc maps it into Endpoint.DeviceAuthURL. The device code is requested
+	// there and the polling goes to the token endpoint, so it is checked first.
+	if _, err := checkKeycloakEndpoint("device_authorization_endpoint", cfg.Endpoint.DeviceAuthURL); err != nil {
+		return nil, err
+	}
 	da, err := cfg.DeviceAuth(ctx)
 	if err != nil {
 		return nil, explainLoginError(err)
@@ -193,6 +227,7 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 // obtained from (see checkBinding): after the effective issuer changed it is
 // deleted and a new login is required, nothing is sent to the new issuer.
 func (l *Login) Token(ctx context.Context) (string, error) {
+	ctx = keycloakCtx(ctx)
 	tok, err := l.store().Load()
 	if err != nil {
 		if errors.Is(err, ErrNoToken) {
@@ -209,7 +244,7 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	}
 	fresh, err := cfg.TokenSource(ctx, tok).Token()
 	if err != nil {
-		return "", &loginRequiredError{msg: fmt.Sprintf("phiên hết hạn, chạy lại `sshtrust login`: %v", err), err: err}
+		return "", &loginRequiredError{msg: "phiên hết hạn, chạy lại `sshtrust login`: " + Clean(err.Error()), err: err}
 	}
 	// A refresh response may omit id_token; keep the old one (an expired
 	// id_token_hint is still fine for logout).
@@ -223,7 +258,7 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if changed || !hasBinding(tok) {
 		if err := l.Save(fresh); err != nil {
 			// Still usable for this invocation; the next one will refresh again.
-			l.Out("cảnh báo: không lưu được token mới: %v\n", err)
+			l.Out("cảnh báo: không lưu được token mới: %s\n", Clean(err.Error()))
 		}
 	}
 	return fresh.AccessToken, nil
@@ -245,10 +280,12 @@ type errBinding struct {
 }
 
 func (e *errBinding) Error() string {
+	// The issuer and client_id come from the CA's answer and from the token file:
+	// cleaned here, since Logout prints this text (R6-01).
 	if e.field == "" {
-		return fmt.Sprintf("token đã lưu (phiên bản cũ) chưa ghi nhận issuer/client_id và chưa xác nhận được với cấu hình CA hiện tại (%s), chạy lại `sshtrust login`", clip(e.newVal))
+		return Clean(fmt.Sprintf("token đã lưu (phiên bản cũ) chưa ghi nhận issuer/client_id và chưa xác nhận được với cấu hình CA hiện tại (%s), chạy lại `sshtrust login`", clip(e.newVal)))
 	}
-	return fmt.Sprintf("%s đổi từ %s sang %s, chạy lại `sshtrust login`", e.field, clip(e.oldVal), clip(e.newVal))
+	return Clean(fmt.Sprintf("%s đổi từ %s sang %s, chạy lại `sshtrust login`", e.field, clip(e.oldVal), clip(e.newVal)))
 }
 
 // hasBinding reports whether tok records both the issuer and the client_id it
@@ -292,7 +329,7 @@ func (l *Login) checkBinding(tok *oauth2.Token) *errBinding {
 func (l *Login) bindingFailure(e *errBinding) error {
 	msg := e.Error()
 	if err := l.store().Delete(); err != nil {
-		msg += fmt.Sprintf(" (không xóa được token cục bộ: %v)", err)
+		msg += " (không xóa được token cục bộ: " + Clean(err.Error()) + ")"
 	} else {
 		msg += " (đã xóa token cục bộ; không gửi token tới issuer hiện tại)"
 	}
@@ -330,11 +367,11 @@ const ssoWarning = "không kết thúc được phiên Keycloak (%s); lần đă
 // endRemoteSession revokes the refresh token and asks the browser to end the
 // Keycloak SSO session. It reports its outcome via l.Out and never fails.
 func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
-	ctx, cancel := context.WithTimeout(ctx, logoutTimeout)
+	ctx, cancel := context.WithTimeout(keycloakCtx(ctx), logoutTimeout)
 	defer cancel()
 	p, err := oidc.NewProvider(ctx, l.Issuer)
 	if err != nil {
-		l.Out("cảnh báo: "+ssoWarning, err)
+		l.Out("cảnh báo: "+ssoWarning, Clean(err.Error()))
 		return
 	}
 	var meta struct {
@@ -342,7 +379,7 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 		Revocation string `json:"revocation_endpoint"`
 	}
 	if err := p.Claims(&meta); err != nil {
-		l.Out("cảnh báo: "+ssoWarning, err)
+		l.Out("cảnh báo: "+ssoWarning, Clean(err.Error()))
 		return
 	}
 
@@ -358,12 +395,12 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 		revoked = revokeErr == nil
 	}
 	if revokeErr != nil {
-		l.Out("cảnh báo: không thu hồi được refresh token trên Keycloak (%v)\n", revokeErr)
+		l.Out("cảnh báo: không thu hồi được refresh token trên Keycloak (%s)\n", Clean(revokeErr.Error()))
 	}
 
 	target, err := endSessionURL(meta.EndSession, l.ClientID, idTokenOf(tok))
 	if err != nil {
-		l.Out("cảnh báo: "+ssoWarning, err)
+		l.Out("cảnh báo: "+ssoWarning, Clean(err.Error()))
 		return
 	}
 	var openErr error
@@ -374,7 +411,7 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 	}
 	if openErr != nil {
 		// Do not echo target: it carries the id_token_hint.
-		l.Out("cảnh báo: "+ssoWarning, fmt.Errorf("không mở được trình duyệt: %w", openErr))
+		l.Out("cảnh báo: "+ssoWarning, Clean("không mở được trình duyệt: "+openErr.Error()))
 		return
 	}
 	if revoked {

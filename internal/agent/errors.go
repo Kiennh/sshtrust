@@ -47,8 +47,12 @@ type NetworkError struct {
 	Err error
 }
 
+// Error cleans the text it carries. The cause comes from the network stack and
+// can contain names from the peer's certificate (a x509 hostname mismatch lists
+// the certificate's DNS names, which may hold ESC; R6-01), so every caller that
+// prints it is covered, not only those that remember to call Clean.
 func (e *NetworkError) Error() string {
-	return "không kết nối được CA " + e.URL + ": " + e.Err.Error()
+	return "không kết nối được CA " + Clean(e.URL) + ": " + Clean(e.Err.Error())
 }
 func (e *NetworkError) Unwrap() error { return e.Err }
 

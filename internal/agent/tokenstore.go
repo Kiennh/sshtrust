@@ -89,9 +89,9 @@ var (
 
 func warnFileFallback(primary error) {
 	fallbackWarnOnce.Do(func() {
-		fmt.Fprintf(fallbackWarnOut, "cảnh báo: không lưu được token vào kho bảo mật của hệ điều hành (%v); "+
+		fmt.Fprintf(fallbackWarnOut, "cảnh báo: không lưu được token vào kho bảo mật của hệ điều hành (%s); "+
 			"tạm lưu dạng tệp token.json (quyền 0600, không mã hóa). "+
-			"Hãy mở khóa/sửa kho bảo mật rồi chạy lại `sshtrust login`.\n", primary)
+			"Hãy mở khóa/sửa kho bảo mật rồi chạy lại `sshtrust login`.\n", Clean(fmt.Sprint(primary)))
 	})
 }
 

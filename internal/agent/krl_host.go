@@ -209,9 +209,11 @@ func (s *HostKRLStore) now() time.Time {
 	return time.Now()
 }
 
+// warn passes a warning on. The text can carry the CA's or the network's words
+// (an error of the download), so it is cleaned as a whole (R6-01).
 func (s *HostKRLStore) warn(format string, a ...any) {
 	if s.Warn != nil {
-		s.Warn(fmt.Sprintf(format, a...))
+		s.Warn(CleanLines(fmt.Sprintf(format, a...)))
 	}
 }
 

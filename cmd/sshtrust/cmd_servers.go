@@ -78,7 +78,9 @@ func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, er
 	if err != nil {
 		var ne *agent.NetworkError
 		if cache != nil && errors.As(err, &ne) {
-			fmt.Fprintf(a.errw, "cảnh báo: %v — dùng danh sách đã lưu lúc %s\n", ne, cache.FetchedAt.Local().Format(time.DateTime))
+			// ne's text comes from the network stack (a certificate's names may hold
+			// control characters, R6-01): cleaned before it reaches the terminal.
+			fmt.Fprintf(a.errw, "cảnh báo: %s — dùng danh sách đã lưu lúc %s\n", agent.Clean(ne.Error()), cache.FetchedAt.Local().Format(time.DateTime))
 			return cache.Servers, nil
 		}
 		return nil, err
@@ -106,7 +108,7 @@ func (a *app) fetchServers(ctx context.Context, tok string, warn bool) ([]api.My
 func (a *app) saveServers(servers []api.MyServer) {
 	err := agent.SaveServerCache(a.dir, &agent.ServerCache{CAURL: a.cfg.CAURL, FetchedAt: a.now(), Servers: servers})
 	if err != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không ghi được cache server: %v\n", err)
+		fmt.Fprintf(a.errw, "cảnh báo: không ghi được cache server: %s\n", agent.Clean(err.Error()))
 	}
 }
 

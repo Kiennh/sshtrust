@@ -291,11 +291,11 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string, 
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
 		return "", fmt.Errorf("không lưu được chứng chỉ: %w", err)
 	}
-	if _, serr := a.syncKnownHosts(resp.HostCA, cert); serr != nil {
+	if _, serr := a.syncKnownHosts(a.errw, resp.HostCA, cert); serr != nil {
 		if force {
 			return "", fmt.Errorf("không lưu được Host CA: %w", serr)
 		}
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr) // best effort: the caller checks again
+		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %s\n", agent.Clean(serr.Error())) // best effort: the caller checks again
 	}
 	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", agent.Clean(principal), resp.ValidUntil.Local().Format("15:04:05 02/01"))
 	return resp.HostCA, nil

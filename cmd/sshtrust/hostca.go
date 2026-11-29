@@ -83,28 +83,43 @@ func (a *app) hostCAMayExist() bool {
 	return age < 0 || age >= hostCARecheckAfter
 }
 
-// syncKnownHosts stores the Host CA in <state>/known_hosts for the CA's
-// host_pattern, or removes the file when the CA publishes none (see
-// agent.SyncKnownHosts). With an unknown answer nothing changes. It returns the
-// file path when one remains. cert is the certificate the CA has just signed;
-// its signing key goes into the record (see signedByRecordedCA).
+// syncKnownHosts brings <state>/known_hosts in line with the answer of a sign:
+// the Host CA is stored for the CA's host_pattern, or removed when the answer has
+// none. It returns the file path when one remains. cert is the certificate the
+// CA has just signed; its signing key goes into the record (see
+// signedByRecordedCA). Warnings go to w.
+//
+// It is called only with the answer of a sign, which is the CA's own word. An
+// empty hostCA there means the CA publishes no Host CA now, so the key stored
+// before is removed, not kept: a key the CA stopped publishing must not stay
+// trusted for ever (R6-03). The read-only paths (knownHostsPath) never remove a
+// key, since they have no answer from the CA. A file that is not sshtrust's own
+// is set aside (agent.SyncKnownHosts). When the removal fails, the record is
+// left as it was, so that the next run asks again.
 //
 // When this CA has no Host CA and the record is not its own (another ca_url), a
 // key stored here is not kept: it belongs to another CA (R5-02). knownHostsPath
 // has already removed it in that case, so this is the same removal.
 //
-// The Host CA record is written after the sync, whatever its outcome: a CA that
-// answered with a Host CA is recorded as having one even when the file could
-// not be written, so the next run asks for it again instead of trusting TOFU.
-func (a *app) syncKnownHosts(hostCA string, cert *ssh.Certificate) (string, error) {
+// The Host CA record is written after a successful sync, and also after a sync
+// that could not write the file for a CA answering with a Host CA: the next run
+// asks for it again instead of trusting TOFU.
+func (a *app) syncKnownHosts(w io.Writer, hostCA string, cert *ssh.Certificate) (string, error) {
 	pat, known := a.hostPatternState()
 	if !known {
 		return "", nil
 	}
+	prev := a.hostCAState()
 	var p string
 	var err error
-	if hostCA == "" && a.hostCAState() == nil {
+	if hostCA == "" {
 		p, err = agent.SyncKnownHosts(a.dir, "", "")
+		if err != nil {
+			return "", err
+		}
+		if prev != nil && prev.HasHostCA {
+			fmt.Fprintln(w, "cảnh báo: CA không còn công bố Host CA (lần ký này không trả host_ca): khóa Host CA cũ đã được gỡ khỏi known_hosts của sshtrust; host được chứng nhận sẽ dùng TOFU như host chưa có chứng chỉ cho tới khi CA công bố lại Host CA")
+		}
 	} else {
 		p, err = agent.SyncKnownHosts(a.dir, pat, hostCA)
 	}
@@ -194,7 +209,7 @@ func (a *app) checkKnownHosts(w io.Writer, hosts []string, err error) error {
 			return fmt.Errorf("không dùng được Host CA đã lưu, từ chối kết nối tới %s (không chuyển sang TOFU): %w", agent.Clean(h), err)
 		}
 	}
-	fmt.Fprintf(w, "cảnh báo: %v\n", err)
+	fmt.Fprintf(w, "cảnh báo: %s\n", agent.Clean(err.Error()))
 	return nil
 }
 
