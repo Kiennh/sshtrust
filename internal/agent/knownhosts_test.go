@@ -217,3 +217,91 @@ func TestWriteKnownHostsAtomicNoLeftovers(t *testing.T) {
 		t.Fatalf("known_hosts = %q", got)
 	}
 }
+
+// setAside never overwrites an existing known_hosts.bak, whether it is a file
+// or a directory: the foreign file gets the next free numbered name (R3-02).
+func TestSetAsideNeverOverwritesBak(t *testing.T) {
+	for _, bakIsDir := range []bool{false, true} {
+		dir := t.TempDir()
+		kh := filepath.Join(dir, "known_hosts")
+		const foreign = "hello\n"
+		mustWriteFile(t, kh, foreign)
+		bak := kh + ".bak"
+		if bakIsDir {
+			if err := os.Mkdir(bak, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mustWriteFile(t, filepath.Join(bak, "inside"), "keep")
+		} else {
+			mustWriteFile(t, bak, "OLD")
+		}
+		if _, err := SyncKnownHosts(dir, "*.example.com", ""); err != nil {
+			t.Fatalf("bakIsDir=%v: %v", bakIsDir, err)
+		}
+		if _, ok := readKnownHosts(t, dir); ok {
+			t.Fatalf("bakIsDir=%v: foreign file still in place", bakIsDir)
+		}
+		if bakIsDir {
+			if got := mustReadFile(t, filepath.Join(bak, "inside")); got != "keep" {
+				t.Fatalf("directory .bak changed: %q", got)
+			}
+		} else if got := mustReadFile(t, bak); got != "OLD" {
+			t.Fatalf(".bak overwritten: %q", got)
+		}
+		if got := mustReadFile(t, kh+".bak.1"); got != foreign {
+			t.Fatalf("bakIsDir=%v: .bak.1 = %q, want the foreign file", bakIsDir, got)
+		}
+	}
+}
+
+// A state dir that is ~/.SSH on a case-insensitive file system is the user's
+// ~/.ssh: it is refused like ~/.ssh itself (R3-02). Comparing strings missed it.
+func TestKnownHostsRefusesCaseVariantOfUserSSHDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	variant := filepath.Join(home, ".SSH")
+	fa, errA := os.Stat(sshDir)
+	fb, errB := os.Stat(variant)
+	if errA != nil || errB != nil || !os.SameFile(fa, fb) {
+		t.Skip("file system is case-sensitive: ~/.SSH is not ~/.ssh here")
+	}
+	kh := filepath.Join(sshDir, "known_hosts")
+	const own = "github.com ssh-ed25519 AAAAOWN\n"
+	mustWriteFile(t, kh, own)
+	if _, err := WriteKnownHosts(variant, "*.example.com", testHostCA); err == nil {
+		t.Fatal("write into ~/.SSH accepted")
+	}
+	if _, err := SyncKnownHosts(variant, "", ""); err == nil {
+		t.Fatal("removal in ~/.SSH accepted")
+	}
+	if got := mustReadFile(t, kh); got != own {
+		t.Fatalf("user known_hosts changed: %q", got)
+	}
+}
+
+func TestSameDirIdentity(t *testing.T) {
+	home := t.TempDir()
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(home, "state")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !sameDir(sshDir, sshDir+string(filepath.Separator)+".") {
+		t.Error("same directory not recognised")
+	}
+	if sameDir(other, sshDir) {
+		t.Error("different directories reported as the same")
+	}
+	// Missing directory: fall back to the resolved path, which differs here.
+	if sameDir(filepath.Join(home, "missing"), sshDir) {
+		t.Error("missing directory reported as ~/.ssh")
+	}
+}

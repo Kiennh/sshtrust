@@ -162,10 +162,29 @@ func readKnownHostsFile(path string) (raw []byte, found bool, err error) {
 	return raw, true, nil
 }
 
+// maxSetAside bounds the numbered .bak names tried by setAside.
+const maxSetAside = 100
+
 // setAside moves a known_hosts that is not sshtrust's line to known_hosts.bak.
 // It is renamed, never deleted: the file may hold something the user wrote.
+// An existing .bak (a file or a directory) is never overwritten: the first free
+// name of known_hosts.bak, known_hosts.bak.1, known_hosts.bak.2, ... is used
+// (R3-02).
 func setAside(path string) error {
-	return os.Rename(path, path+".bak")
+	for i := 0; i < maxSetAside; i++ {
+		bak := path + ".bak"
+		if i > 0 {
+			bak = fmt.Sprintf("%s.bak.%d", path, i)
+		}
+		_, err := os.Lstat(bak)
+		if errors.Is(err, os.ErrNotExist) {
+			return os.Rename(path, bak)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("%s.bak… đã tồn tại đủ %d tên; hãy dọn các file .bak cũ rồi chạy lại", path, maxSetAside)
 }
 
 // refuseSSHDir refuses to write or remove <dir>/known_hosts when that file lies
@@ -183,7 +202,17 @@ func refuseSSHDir(path string) error {
 	return nil
 }
 
+// sameDir reports whether a and b are the same directory. When both exist the
+// answer is the file identity (os.SameFile), so a case-insensitive file system
+// (APFS on macOS: ~/.SSH is ~/.ssh) and symlinks are recognised. Only when a
+// directory does not exist is the resolved path compared, case-insensitively
+// on Windows (R3-02).
 func sameDir(a, b string) bool {
+	if fa, err := os.Stat(a); err == nil {
+		if fb, err := os.Stat(b); err == nil {
+			return os.SameFile(fa, fb)
+		}
+	}
 	ra, rb := resolveDir(a), resolveDir(b)
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(ra, rb)
