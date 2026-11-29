@@ -25,7 +25,18 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	if err != nil {
 		return err
 	}
-	kh := a.knownHostsPath()
+	kh, khErr := a.knownHostsPath()
+	hosts := make([]string, 0, len(servers))
+	for _, s := range servers {
+		if agent.ValidServer(s) == nil {
+			hosts = append(hosts, s.Hostname)
+		}
+	}
+	// Refuse before writing: a config that lets plain ssh TOFU a certified host
+	// must not be produced silently (R3-01).
+	if err := a.checkKnownHosts(a.errw, hosts, khErr); err != nil {
+		return err
+	}
 	krl := a.hostKRL.Refresh(ctx)
 	// Plain ssh reads the KRL file without sshtrust, so an old file stays in use
 	// until the next sshtrust run: say so when it is old (R2-02).
@@ -49,7 +60,9 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	}
 	if pat, known := a.hostPatternState(); known && pat == "" {
 		a.noteNoHostPattern(a.errw, "cảnh báo:")
-	} else if kh == "" {
+	} else if khErr == nil && kh == "" {
+		// Only when the file is simply absent: a file that exists but is unusable
+		// has its own warning above (R3-01).
 		fmt.Fprintln(a.out, "Chưa có host CA (known_hosts): chạy `sshtrust cert` một lần để lưu, rồi chạy lại lệnh này.")
 	}
 	line, err := agent.IncludeLine(includePath(path, userHome()))

@@ -149,7 +149,10 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	if err := a.ensureCert(ctx, srv, account); err != nil {
 		return err
 	}
-	kh := a.knownHostsPath()
+	kh, khErr := a.knownHostsPath()
+	if err := a.checkKnownHosts(a.errw, []string{srv.Hostname}, khErr); err != nil {
+		return err
+	}
 	a.noteNoHostPattern(a.errw, "cảnh báo:")
 	krl := a.hostKRL.Refresh(ctx)
 	if se, ok := a.ks.(*agent.SecureEnclaveKeyStore); ok {
