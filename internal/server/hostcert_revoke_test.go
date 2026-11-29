@@ -218,3 +218,30 @@ func TestOpenAPIDocumentsHostKRL(t *testing.T) {
 		}
 	}
 }
+
+// failHostIssueAudit fails only the host_cert.issue audit event.
+type failHostIssueAudit struct{ *registry.MemoryStore }
+
+func (s failHostIssueAudit) AppendAudit(ctx context.Context, e *registry.AuditEvent) (bool, error) {
+	if e.Action == api.ActionHostCertIssue {
+		return false, errors.New("db down")
+	}
+	return s.MemoryStore.AppendAudit(ctx, e)
+}
+
+// R4-04: a host certificate whose host_cert.issue audit event cannot be
+// stored is not returned, and is revoked all the same (as /v1/ssh/sign does),
+// so no live host certificate exists without its audit event.
+func TestHostSignAuditFailureRevokesCert(t *testing.T) {
+	f := newHostRegFixture(t)
+	f.mustDo(t, http.StatusCreated, "POST", "/v1/admin/servers", "admin", provReq("db1", "sshtrust-node-db1"))
+	f.nodeToken("db1", "sshtrust-node-db1", f.kc.ByClientID("sshtrust-node-db1").ServiceAccountUserID)
+	f.srv.Store = failHostIssueAudit{f.store}
+	rec := f.mustDo(t, http.StatusInternalServerError, "POST", "/v1/hosts/sign", "db1", hostReq(t, signer(t), []string{"db1.evg.internal"}, f.now.Unix()))
+	if strings.Contains(rec.Body.String(), "cert-v01") {
+		t.Fatalf("certificate leaked: %s", rec.Body)
+	}
+	if got := hostSerialSet(t, f); len(got) != 1 {
+		t.Fatalf("unaudited host cert not revoked: %v", got)
+	}
+}

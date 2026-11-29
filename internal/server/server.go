@@ -964,6 +964,11 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
 		Server: dec.Server,
 		Detail: hostIssueDetail(id, dec, fp, validUntil)}); err != nil {
+		// The cert never leaves the CA, but revoke it all the same (R4-04):
+		// same as /v1/ssh/sign, no live cert without its audit event.
+		if rerr := s.Store.RevokeHostSerial(context.WithoutCancel(r.Context()), cert.Serial); rerr != nil {
+			s.Log.Error("revoke unaudited host cert failed", "serial", cert.Serial, "err", rerr)
+		}
 		s.internal(w, err)
 		return
 	}
