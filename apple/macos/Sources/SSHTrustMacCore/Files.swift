@@ -2,22 +2,72 @@ import Foundation
 import SSHTrustKit
 
 /// Ghi file nguyên tử (tệp tạm cùng thư mục rồi rename), quyền được đặt rõ ràng.
+///
+/// Không dùng `FileManager.createFile(attributes:)`: nó tạo file theo umask (644) rồi mới chmod, nên với khóa riêng
+/// (0600) có một khoảnh khắc file đọc được bởi người khác (đã đo được). Ở đây tệp tạm được tạo bằng `open(2)`
+/// với mode 0600, `O_EXCL|O_NOFOLLOW` (không ghi đè và không theo symlink), rồi mới `fchmod` theo `mode` và ghi nội dung.
 public enum FileIO {
     public static func writeAtomic(_ data: Data, to url: URL, mode: Int16) throws {
+        try writeAtomic(data, to: url, mode: mode, makeTempName: { UUID().uuidString })
+    }
+
+    /// `makeTempName` chỉ để test (ép tên tệp tạm để kiểm tra symlink); sản xuất luôn dùng UUID ngẫu nhiên.
+    static func writeAtomic(_ data: Data, to url: URL, mode: Int16, makeTempName: () -> String) throws {
         let fm = FileManager.default
         let dir = url.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let tmp = dir.appendingPathComponent(url.lastPathComponent + ".tmp-" + UUID().uuidString)
-        guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: Int(mode)]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        let tmp = dir.appendingPathComponent(url.lastPathComponent + ".tmp-" + makeTempName()).path
+        // Lỗi nếu tên đã tồn tại (kể cả symlink): không bao giờ ghi qua file/symlink lạ.
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw posixError(errno) }
         do {
-            if fm.fileExists(atPath: url.path) { _ = try fm.replaceItemAt(url, withItemAt: tmp) }
-            else { try fm.moveItem(at: tmp, to: url) }
+            // fchmod không chịu umask; đặt mode trước khi ghi nội dung.
+            if fchmod(fd, mode_t(mode & 0o777)) != 0 { throw posixError(errno) }
+            try writeAll(fd, data)
+            if fsync(fd) != 0 { throw posixError(errno) }
         } catch {
-            try? fm.removeItem(at: tmp)
+            close(fd)
+            unlink(tmp)
             throw error
         }
+        if close(fd) != 0 {
+            let e = errno
+            unlink(tmp)
+            throw posixError(e)
+        }
+        // rename(2) thay thế đích nguyên tử, không theo symlink ở đích.
+        if rename(tmp, url.path) != 0 {
+            let e = errno
+            unlink(tmp)
+            throw posixError(e)
+        }
+        fsyncDirectory(dir)
+    }
+
+    private static func writeAll(_ fd: Int32, _ data: Data) throws {
+        try data.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let n = write(fd, raw.baseAddress!.advanced(by: offset), raw.count - offset)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw posixError(errno)
+                }
+                offset += n
+            }
+        }
+    }
+
+    /// Bền vững hóa mục rename trên đĩa; lỗi bỏ qua (rename đã thành công).
+    private static func fsyncDirectory(_ dir: URL) {
+        let fd = open(dir.path, O_RDONLY)
+        guard fd >= 0 else { return }
+        fsync(fd)
+        close(fd)
+    }
+
+    private static func posixError(_ code: Int32) -> Error {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 }
 
