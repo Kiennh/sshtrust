@@ -22,9 +22,3 @@ func peerIsSelfOrRoot(c net.Conn) bool {
 	uid, ok := peerUID(c)
 	return ok && peerOwnerAllowed(uid, uint32(os.Geteuid()))
 }
-
-// peerOwnerAllowed is the pure acceptance rule: the same uid or root. An
-// unverifiable peer (ok false) is refused by the caller (fail closed).
-func peerOwnerAllowed(uid, self uint32) bool {
-	return uid == self || uid == 0
-}

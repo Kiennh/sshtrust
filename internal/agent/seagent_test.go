@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,9 @@ import (
 
 func startSE(t *testing.T) (*SEAgentServer, *ssh.Certificate, ssh.Signer, sshagent.ExtendedAgent) {
 	t.Helper()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("the SE agent accepts only peers whose uid it can read (darwin, linux): R4-04")
+	}
 	ks, _ := newSEStore(t)
 	signer, _, err := ks.UserKey()
 	if err != nil {

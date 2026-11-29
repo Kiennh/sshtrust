@@ -7,8 +7,32 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// On a system where the peer uid cannot be read, dialAgent refuses every unix
+// socket (R4-04): nothing is sent to a socket whose owner is unknown.
+func TestDialAgentRefusesWhenPeerUnverifiable(t *testing.T) {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		t.Skip("peer uid is readable here")
+	}
+	dir, err := os.MkdirTemp("", "sa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "agent.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix socket: %v", err)
+	}
+	defer ln.Close()
+	go func() { _, _ = ln.Accept() }()
+	if _, err := dialAgent(sock); !errors.Is(err, ErrUntrustedAgent) {
+		t.Fatalf("err = %v, want ErrUntrustedAgent", err)
+	}
+}
 
 // peerOwnerAllowed: the agent we dial must be served by our uid or by root.
 func TestPeerOwnerAllowed(t *testing.T) {
@@ -37,6 +61,9 @@ func TestPeerOwnerAllowed(t *testing.T) {
 // ssh-agent, launchd or forwarded, which runs as the user). The peer uid of the
 // accepted connection is ours.
 func TestDialAgentAcceptsOwnSocket(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("the peer uid of a unix socket is not readable on this OS: dialAgent refuses (R4-04)")
+	}
 	dir, err := os.MkdirTemp("", "sa")
 	if err != nil {
 		t.Fatal(err)
