@@ -121,16 +121,66 @@ duration_ok() {
   return 0
 }
 
-# ca_trusted_proxy_ok FILE IP: FILE (ca.yaml) có dòng trusted_proxies chứa "IP/32" hoặc "IP" (có nháy kép), không tính
-# comment cuối dòng. Thiếu khóa, rỗng ([]) hoặc IP khác đều trả 1. IP chỉ gồm chữ số và '.' (lấy từ docker-compose.prod.yml).
+# ca_trusted_proxy_ok FILE IP: FILE (ca.yaml) có trusted_proxies NẰM TRONG khối top-level "http:" và chứa "IP/32" hoặc
+# "IP". Hỗ trợ: dạng flow một dòng (http: { trusted_proxies: ["IP/32"] } hoặc trusted_proxies: ["IP/32"] dưới http:),
+# dạng block nhiều dòng (trusted_proxies: rồi các dòng "- IP/32"). Bỏ qua comment (#...), khóa ở cột 0 ngoài http
+# (vd trusted_proxies: ở cột 0), khóa gõ sai (htpp:). Thiếu, rỗng ([]) hoặc IP khác đều trả 1. IP chỉ gồm chữ số và '.'
+# (lấy từ docker-compose.prod.yml).
+# GIỚI HẠN: đây KHÔNG phải parser YAML. Không hỗ trợ flow nhiều dòng (danh sách "[" mở trên dòng này, "]" ở dòng sau:
+# trả 1 = từ chối, an toàn), khóa lồng sâu hơn một mức trong http bị coi như trong http, và nháy đơn/không nháy đều
+# được bỏ nháy để so. Chương trình awk chỉ dùng POSIX (chạy được BSD awk trên macOS và mawk/gawk trên Ubuntu).
 ca_trusted_proxy_ok() {
   case "$2" in
     ""|*[!0-9.]*) return 1 ;;
   esac
-  _envcheck_tp="$(awk '/^[ \t]*trusted_proxies:/ { sub(/[ \t]*#.*$/, ""); print; exit }' "$1")"
-  case "$_envcheck_tp" in
-    *"\"$2/32\""*|*"\"$2\""*) return 0 ;;
-  esac
+  if awk -v ip="$2" '
+    # has_ip: có token nào đúng IP hoặc IP/32 sau khi bỏ [ ] { } , " và nháy đơn.
+    function has_ip(s,   q, n, a, i) {
+      q = sprintf("%c", 39)
+      gsub(/[][{},"]/, " ", s)
+      gsub("[" q "]", " ", s)
+      n = split(s, a, /[ \t]+/)
+      for (i = 1; i <= n; i++) {
+        if (a[i] == ip || a[i] == ip "/32") return 1
+      }
+      return 0
+    }
+    # key: tìm khóa trusted_proxies: trong s (dòng đã bỏ comment). Không có giá trị = danh sách block theo sau.
+    function key(s,   v) {
+      s = " " s
+      if (match(s, /[ \t{,]trusted_proxies:/) == 0) return
+      v = substr(s, RSTART + RLENGTH)
+      sub(/^[ \t]+/, "", v)
+      if (v == "") { inlist = 1; return }
+      if (substr(v, 1, 1) != "[") return
+      e = index(v, "]")
+      if (e == 0) return
+      if (has_ip(substr(v, 1, e))) found = 1
+    }
+    {
+      line = $0
+      sub(/^[ \t]*#.*$/, "", line)
+      sub(/[ \t]+#.*$/, "", line)
+    }
+    line ~ /^[ \t]*$/ { next }
+    line ~ /^[^ \t]/ {
+      inlist = 0
+      inhttp = (line ~ /^http:/)
+      if (inhttp) key(line)
+      next
+    }
+    !inhttp { next }
+    inlist && line ~ /^[ \t]+-/ {
+      item = line
+      sub(/^[ \t]+-/, "", item)
+      if (has_ip(item)) found = 1
+      next
+    }
+    { inlist = 0; key(line) }
+    END { exit !found }
+  ' "$1"; then
+    return 0
+  fi
   return 1
 }
 

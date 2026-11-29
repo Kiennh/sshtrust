@@ -60,6 +60,43 @@ expect 1 ca_trusted_proxy_ok "$tmp/tp_missing.yaml" 198.18.250.2
 expect 1 ca_trusted_proxy_ok "$tmp/tp_ok.yaml" ''
 expect 1 ca_trusted_proxy_ok "$tmp/tp_ok.yaml" '198.18.250.2;x'
 
+# R4-02: khối http: theo dõi đúng cấp (top-level), dạng flow một dòng, dạng block nhiều dòng, comment, sai tên khối.
+printf 'http: { trusted_proxies: ["198.18.250.2/32"] }\n' >"$tmp/tp_flow_inline.yaml"
+printf 'http:\n  trusted_proxies: ["10.0.0.1/32", "198.18.250.2/32"]\n' >"$tmp/tp_flow_multi_item.yaml"
+printf 'http:\n  trusted_proxies:\n    - "198.18.250.2/32"\n' >"$tmp/tp_block.yaml"
+printf 'http:\n  trusted_proxies:\n    - "10.0.0.1/32"\n    - "10.0.0.2/32"\n' >"$tmp/tp_block_other.yaml"
+printf 'http:\n  trusted_proxies:\n    - "10.0.0.1/32"\n  rate_limits: {}\n    - "198.18.250.2/32"\n' >"$tmp/tp_block_ended.yaml"
+printf 'http:\n  trusted_proxies:\n    # - "198.18.250.2/32"\n    - "10.0.0.1/32"\n' >"$tmp/tp_block_commented_item.yaml"
+printf 'http: {}\ntrusted_proxies: ["198.18.250.2/32"]\n' >"$tmp/tp_outside_http.yaml"
+printf 'http:\n  rate_limits: {}\ntrusted_proxies: ["198.18.250.2/32"]\n' >"$tmp/tp_col0_after_http.yaml"
+printf 'htpp:\n  trusted_proxies: ["198.18.250.2/32"]\n' >"$tmp/tp_typo_block.yaml"
+printf 'htpp: { trusted_proxies: ["198.18.250.2/32"] }\n' >"$tmp/tp_typo_flow.yaml"
+printf '# http: { trusted_proxies: ["198.18.250.2/32"] }\nhttp: {}\n' >"$tmp/tp_comment_flow.yaml"
+printf 'http:\n  # trusted_proxies: ["198.18.250.2/32"]\n  rate_limits: {}\n' >"$tmp/tp_comment_indented.yaml"
+printf 'http:\n  trusted_proxies: ["198.18.250.2/320"]\n' >"$tmp/tp_suffix.yaml"
+printf 'http:\n  trusted_proxies: [\n    "198.18.250.2/32"\n  ]\n' >"$tmp/tp_flow_multiline.yaml"
+printf 'http:\n  trusted_proxies: [198.18.250.2/32]\n' >"$tmp/tp_unquoted.yaml"
+printf 'http:\n  trusted_proxies:\n  - "198.18.250.2/32"\n' >"$tmp/tp_block_flush.yaml"
+expect 0 ca_trusted_proxy_ok "$tmp/tp_flow_inline.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_flow_multi_item.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_block.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_unquoted.yaml" 198.18.250.2
+expect 0 ca_trusted_proxy_ok "$tmp/tp_block_flush.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_block_other.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_block_ended.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_block_commented_item.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_outside_http.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_col0_after_http.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_typo_block.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_typo_flow.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_comment_flow.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_comment_indented.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_suffix.yaml" 198.18.250.2
+# Giới hạn đã ghi trong envcheck.sh: flow nhiều dòng không được hỗ trợ, từ chối (fail closed) thay vì đoán.
+expect 1 ca_trusted_proxy_ok "$tmp/tp_flow_multiline.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_missing.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "/nonexistent/ca.yaml" 198.18.250.2 2>/dev/null
+
 printf 'cors_origins: []\n' >"$tmp/cors_empty.yaml"
 printf 'cors_origins:\n\naudit:\n  retention_days: 365\n' >"$tmp/cors_novalue.yaml"
 printf 'cors_origins: ["https://admin.example.com"]\n' >"$tmp/cors_inline.yaml"
