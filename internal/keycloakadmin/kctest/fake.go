@@ -58,6 +58,8 @@ type Client struct {
 		Config         map[string]string `json:"config"`
 	} `json:"protocolMappers,omitempty"`
 	Secret string `json:"-"`
+	// Rotated: the previous secret kept alive by SecretRotationPolicy.
+	Rotated string `json:"-"`
 	// ServiceAccountUserID: ID (token sub) of the client's service-account
 	// user, set on creation when serviceAccountsEnabled.
 	ServiceAccountUserID string `json:"-"`
@@ -80,6 +82,16 @@ type Fake struct {
 	FailFind   bool
 	FailDelete bool
 	FailRotate bool
+	// SecretRotationPolicy emulates a realm with the secret-rotation client
+	// policy: a rotation keeps the previous secret as Client.Rotated, valid
+	// (see SecretValid) until DELETE .../client-secret/rotated.
+	SecretRotationPolicy bool
+	// FailPurge answers DELETE .../client-secret/rotated with 500; PurgeStatus,
+	// if non-zero, answers it with that status (404/405: no such endpoint)
+	// without deleting anything.
+	FailPurge   bool
+	PurgeStatus int
+	PurgeCalls  int
 	// FailServiceAccount answers GET .../service-account-user with 500;
 	// ServiceAccountUsername, if set, replaces the username it returns.
 	FailServiceAccount     bool
@@ -170,6 +182,19 @@ func (f *Fake) ByClientID(clientID string) *Client {
 		}
 	}
 	return nil
+}
+
+// SecretValid reports whether Keycloak would still accept secret for the
+// client: the current secret, or the rotated one until it is purged.
+func (f *Fake) SecretValid(clientID, secret string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.Clients {
+		if c.ClientID == clientID {
+			return secret != "" && (c.Secret == secret || c.Rotated == secret)
+		}
+	}
+	return false
 }
 
 func (f *Fake) Set(fn func(f *Fake)) {
@@ -289,11 +314,26 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "boom", 500)
 			return
 		}
+		if f.SecretRotationPolicy {
+			c.Rotated = c.Secret
+		}
 		c.Secret = randHex(16)
 		if f.RotatedSecret != "" {
 			c.Secret = f.RotatedSecret
 		}
 		writeJSON(w, 200, map[string]string{"type": "secret", "value": c.Secret})
+	case strings.HasSuffix(rest, "/client-secret/rotated") && r.Method == http.MethodDelete:
+		f.PurgeCalls++
+		c := f.Clients[strings.TrimSuffix(strings.TrimPrefix(rest, "/"), "/client-secret/rotated")]
+		switch {
+		case f.FailPurge || c == nil:
+			http.Error(w, "boom", 500)
+		case f.PurgeStatus != 0:
+			http.Error(w, "no such endpoint", f.PurgeStatus)
+		default:
+			c.Rotated = ""
+			w.WriteHeader(http.StatusNoContent)
+		}
 	case r.Method == http.MethodDelete:
 		if f.FailDelete {
 			http.Error(w, "boom", 500)

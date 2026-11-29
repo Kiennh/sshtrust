@@ -2,6 +2,7 @@ package keycloakadmin_test
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -109,5 +110,81 @@ func TestReadNodeClientSecretOnlyManaged(t *testing.T) {
 	kc.Set(func(f *kctest.Fake) { f.FailSecret = true })
 	if _, err := c.ReadNodeClientSecret(ctx, "mine", "srv1"); err == nil {
 		t.Error("read failure must be an error")
+	}
+}
+
+// R3-03: with the secret-rotation client policy the old secret stays valid
+// after a rotation until its "rotated secret" is deleted.
+func TestPurgeRotatedSecret(t *testing.T) {
+	kc := kctest.New()
+	defer kc.Close()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
+	kc.Set(func(f *kctest.Fake) { f.SecretRotationPolicy = true })
+	kc.Add("hand-made", nil)
+	old, err := c.CreateNodeClient(ctx, "mine", "srv1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := c.RotateNodeClientSecret(ctx, "mine", "srv1")
+	if err != nil || fresh == old {
+		t.Fatalf("rotate: %q %v", fresh, err)
+	}
+	if !kc.SecretValid("mine", old) {
+		t.Fatal("fake: the old secret should survive the rotation under the secret-rotation policy")
+	}
+	if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err != nil {
+		t.Fatal(err)
+	}
+	if kc.SecretValid("mine", old) || !kc.SecretValid("mine", fresh) {
+		t.Fatalf("after purge: old valid=%v new valid=%v", kc.SecretValid("mine", old), kc.SecretValid("mine", fresh))
+	}
+
+	// Only managed clients, and the right server.
+	before := kc.PurgeCalls
+	for _, tc := range [][2]string{{"hand-made", "srv1"}, {"absent", "srv1"}, {"mine", "srv2"}} {
+		if err := c.PurgeRotatedSecret(ctx, tc[0], tc[1]); !errors.Is(err, keycloakadmin.ErrNotManaged) {
+			t.Errorf("PurgeRotatedSecret(%q, %q) = %v, want ErrNotManaged", tc[0], tc[1], err)
+		}
+	}
+	if kc.PurgeCalls != before {
+		t.Errorf("an unmanaged client reached the purge endpoint: %d calls", kc.PurgeCalls-before)
+	}
+	for _, bad := range [][2]string{{"", "srv1"}, {"mine", ""}, {"../x", "srv1"}} {
+		if err := c.PurgeRotatedSecret(ctx, bad[0], bad[1]); err == nil {
+			t.Errorf("PurgeRotatedSecret(%q, %q) accepted", bad[0], bad[1])
+		}
+	}
+}
+
+// No endpoint (404, 405) is not an error; any other failure is, and never
+// carries the Keycloak body.
+func TestPurgeRotatedSecretStatuses(t *testing.T) {
+	kc := kctest.New()
+	defer kc.Close()
+	c := newClient(t, kc, nil)
+	ctx := adminCtx()
+	if _, err := c.CreateNodeClient(ctx, "mine", "srv1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		kc.Set(func(f *kctest.Fake) { f.PurgeStatus = st })
+		if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err != nil {
+			t.Errorf("status %d treated as an error: %v", st, err)
+		}
+	}
+	for _, st := range []int{http.StatusBadRequest, http.StatusInternalServerError, http.StatusBadGateway} {
+		kc.Set(func(f *kctest.Fake) { f.PurgeStatus = st })
+		if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil || strings.Contains(err.Error(), "no such endpoint") {
+			t.Errorf("status %d: %v", st, err)
+		}
+	}
+	kc.Set(func(f *kctest.Fake) { f.PurgeStatus, f.FailPurge = 0, true })
+	if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil {
+		t.Error("500 treated as success")
+	}
+	kc.Set(func(f *kctest.Fake) { f.FailPurge, f.FailFind = false, true })
+	if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil || errors.Is(err, keycloakadmin.ErrNotManaged) {
+		t.Errorf("lookup failure: %v", err)
 	}
 }

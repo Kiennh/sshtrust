@@ -38,6 +38,11 @@ type NodeClientManager interface {
 	// only if the client is marked as created for serverID; otherwise
 	// keycloakadmin.ErrNotManaged and nothing changes.
 	RotateNodeClientSecret(ctx context.Context, clientID, serverID string) (string, error)
+	// PurgeRotatedSecret deletes the previous secret Keycloak may keep valid
+	// after a rotation (client policy secret-rotation, R3-03); ErrNotManaged
+	// for a client not created for serverID. Called after a successful
+	// RotateNodeClientSecret; its failure never loses the new secret.
+	PurgeRotatedSecret(ctx context.Context, clientID, serverID string) error
 }
 
 // keycloakOpTimeout bounds the Keycloak calls of one admin request.

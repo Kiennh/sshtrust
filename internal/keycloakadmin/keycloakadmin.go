@@ -548,6 +548,31 @@ func (c *Client) ReadNodeClientSecret(ctx context.Context, clientID, serverID st
 	return c.clientSecret(ctx, rep.ID)
 }
 
+// PurgeRotatedSecret deletes the "rotated secret" of client clientID, only if
+// the client carries ManagedAttribute == serverID (otherwise ErrNotManaged),
+// via DELETE /clients/{id}/client-secret/rotated (R3-03). A realm with the
+// client policy executor secret-rotation (Keycloak >= 21) keeps the previous
+// secret valid for a grace period after RotateNodeClientSecret, so whoever
+// held it could still ask for new tokens. 404 and 405 (an older Keycloak
+// without the endpoint, or nothing to delete) are not errors. Any other
+// failure is returned: the caller must report it (the new secret is not
+// lost; the rotated one has to be removed by hand). Needs manage-clients.
+func (c *Client) PurgeRotatedSecret(ctx context.Context, clientID, serverID string) error {
+	rep, err := c.managedClient(ctx, clientID, serverID)
+	if err != nil {
+		return err
+	}
+	status, _, _, err := c.adminDo(ctx, http.MethodDelete, "/clients/"+rep.ID+"/client-secret/rotated", nil)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusOK, http.StatusNoContent, http.StatusNotFound, http.StatusMethodNotAllowed:
+		return nil
+	}
+	return fmt.Errorf("keycloak admin: xóa rotated secret của client trả về HTTP %d", status)
+}
+
 // RotateNodeClientSecret generates a new secret for client clientID and
 // returns it, only if the client carries ManagedAttribute == serverID (same
 // rule as DeleteNodeClient); otherwise it returns ErrNotManaged and changes

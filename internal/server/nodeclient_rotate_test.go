@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
@@ -97,5 +98,55 @@ func TestRotateNodeClientSecretRefused(t *testing.T) {
 		f.kc.ByClientID("sshtrust-node-other").Secret != other.Secret ||
 		f.kc.ByClientID("sshtrust-node-db1").Secret != sv.NodeClientSecret {
 		t.Fatalf("a refused request rotated a secret (%d)", f.kc.RotateCalls)
+	}
+}
+
+// R3-03: under the secret-rotation client policy the rotation also deletes
+// the old ("rotated") secret, so the old secret stops working at once.
+func TestRotateNodeClientSecretPurgesRotatedSecret(t *testing.T) {
+	f := newSessFixture(t)
+	f.kc.Set(func(k *kctest.Fake) { k.SecretRotationPolicy = true })
+	sv := f.provisioned(t, "db1")
+	rec := f.mustDo(t, http.StatusOK, "POST", rotatePath(sv.ID), "admin", nil)
+	resp := decode[api.NodeClientSecretResponse](t, rec)
+	if f.kc.PurgeCalls != 1 || f.kc.SecretValid("sshtrust-node-db1", sv.NodeClientSecret) || !f.kc.SecretValid("sshtrust-node-db1", resp.NodeClientSecret) {
+		t.Fatalf("purge calls %d, old secret valid %v", f.kc.PurgeCalls, f.kc.SecretValid("sshtrust-node-db1", sv.NodeClientSecret))
+	}
+	ev := f.lastAudit(t, api.ActionNodeClientRotateSecret)
+	if ev.Detail["rotated_secret_purge_failed"] != nil {
+		t.Fatalf("audit %+v", ev.Detail)
+	}
+}
+
+// A purge failure never loses the new secret: it is logged and audited, and
+// the rotation (mark, revocation) is still recorded. 404/405 are silent.
+func TestRotateNodeClientSecretPurgeFailureIsReported(t *testing.T) {
+	f := newSessFixture(t)
+	f.kc.Set(func(k *kctest.Fake) { k.SecretRotationPolicy, k.FailPurge = true, true })
+	sv := f.provisioned(t, "db1")
+	rec := f.mustDo(t, http.StatusOK, "POST", rotatePath(sv.ID), "admin", nil)
+	resp := decode[api.NodeClientSecretResponse](t, rec)
+	if resp.NodeClientSecret == "" || resp.NodeClientSecret != f.kc.ByClientID("sshtrust-node-db1").Secret {
+		t.Fatalf("new secret lost: %+v", resp)
+	}
+	ev := f.lastAudit(t, api.ActionNodeClientRotateSecret)
+	if ev.Result != registry.ResultOK || ev.Detail["rotated_secret_purge_failed"] != true || ev.Detail["rotated_secret_purge_error"] == nil ||
+		!strings.Contains(f.log.String(), "purge rotated secret failed") {
+		t.Fatalf("audit %+v", ev)
+	}
+	f.assertNoSecret(t, resp.NodeClientSecret)
+	if got, _ := f.store.GetServer(context.Background(), sv.ID); got.NodeClientRotatedAt.IsZero() {
+		t.Fatal("the rotation mark was not recorded after a purge failure")
+	}
+
+	// An endpoint Keycloak does not have (404/405): not reported.
+	for _, st := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		f.kc.Set(func(k *kctest.Fake) { k.FailPurge, k.PurgeStatus = false, st })
+		f.now = f.now.Add(time.Hour)
+		f.relogin("admin")
+		f.mustDo(t, http.StatusOK, "POST", rotatePath(sv.ID), "admin", nil)
+		if ev := f.lastAudit(t, api.ActionNodeClientRotateSecret); ev.Detail["rotated_secret_purge_failed"] != nil {
+			t.Fatalf("status %d reported: %+v", st, ev.Detail)
+		}
 	}
 }
