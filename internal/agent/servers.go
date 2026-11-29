@@ -186,14 +186,27 @@ func EarliestExpiry(s api.MyServer, now time.Time) *time.Time {
 
 // Clean makes CA-supplied text safe to print on a terminal: control
 // characters (including ESC, which starts terminal escape sequences) become
-// spaces, so a malicious description cannot rewrite the screen.
+// spaces, so a malicious description cannot rewrite the screen. Format
+// characters (Unicode category Cf: bidi overrides and isolates, zero-width and
+// invisible marks) become spaces too, so text cannot be reordered or hidden
+// (R5-03). Letters, combining marks and emoji are kept, Vietnamese included.
 func Clean(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
 			return ' '
 		}
 		return r
 	}, s)
+}
+
+// CleanLines is Clean for a text with line breaks (an error message): every line
+// is cleaned and the line breaks are kept, so the layout of the message stays.
+func CleanLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = Clean(l)
+	}
+	return strings.Join(lines, "\n")
 }
 
 var hostnameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$`)

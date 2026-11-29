@@ -91,9 +91,10 @@ func (c *CAClient) request(ctx context.Context, method, path, token string, in a
 		defer resp.Body.Close()
 		var e api.ErrorResponse
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
-		// The message is the CA's text: cleaned here, so that no path that prints
-		// it can carry control sequences to the terminal (R4-05).
-		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: resp.Status, Message: Clean(e.Error)}
+		// The message is the CA's text, and so is the reason phrase (a proxy writes
+		// its own): both are cleaned here, so that no path that prints them can
+		// carry control sequences to the terminal (R4-05, R5-03).
+		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: Clean(resp.Status), Message: Clean(e.Error)}
 	}
 	return resp, nil
 }

@@ -55,7 +55,14 @@ func (e *NetworkError) Unwrap() error { return e.Err }
 // Explain turns an error into a Vietnamese message with a suggested next step.
 // Errors it does not recognise are returned unchanged. The CA's own message is
 // always kept in parentheses so nothing is hidden from the user.
+//
+// The whole text is cleaned (CleanLines), whatever its source: an error from
+// Keycloak or from the network may carry server text (R5-03).
 func Explain(err error) string {
+	return CleanLines(explain(err))
+}
+
+func explain(err error) string {
 	if err == nil {
 		return ""
 	}
