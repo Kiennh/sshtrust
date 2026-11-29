@@ -14,7 +14,7 @@ import { ServerTagsCard } from '../components/ServerTagsCard';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
 import { describeRevokedHostCerts } from '../lib/hostCerts';
 import { canRotateNodeSecret, describeCancelledSessions } from '../lib/nodeSecret';
-import { describeRotatedSecretPurgeFailed } from '../lib/rotatedSecret';
+import { describeOldSecretStatus, describeRotatedSecretPurgeFailed } from '../lib/rotatedSecret';
 import { describeClientRemoval } from '../lib/provision';
 import { fmtTime } from '../lib/format';
 import { subjectView } from '../lib/grantSubject';
@@ -294,7 +294,7 @@ export function ServerDetailPage() {
                     </p>
                   )}
                   <p className="mb-2">
-                    Đã tạo secret mới cho client <code>{r.node_client}</code>. Secret cũ đã mất hiệu lực. {describeCancelledSessions(r)}
+                    Đã tạo secret mới cho client <code>{r.node_client}</code>. {describeOldSecretStatus(r)} {describeCancelledSessions(r)}
                   </p>
                   {describeRevokedHostCerts(r.revoked_host_certs) && <p className="mb-2">{describeRevokedHostCerts(r.revoked_host_certs)}</p>}
                   <p className="mb-2">

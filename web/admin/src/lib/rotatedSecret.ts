@@ -10,6 +10,18 @@ export function rotatedSecretPurgeFailed(r: Pick<NodeClientSecretResponse, 'rota
 }
 
 /**
+ * Câu nêu trạng thái secret CŨ sau khi tạo secret mới (tiếng Việt).
+ * Khi có cảnh báo purge thì KHÔNG được khẳng định "đã mất hiệu lực" (realm có thể còn cho dùng rotated secret),
+ * nên trả câu trỏ tới cảnh báo ở trên thay vì câu khẳng định.
+ */
+export function describeOldSecretStatus(r: Pick<NodeClientSecretResponse, 'rotated_secret_purge_failed'>): string {
+  if (rotatedSecretPurgeFailed(r)) {
+    return 'Secret cũ CHƯA chắc đã mất hiệu lực — xem cảnh báo ở trên và xóa rotated secret trong Keycloak.';
+  }
+  return 'Secret cũ đã mất hiệu lực.';
+}
+
+/**
  * Nội dung cảnh báo (tiếng Việt) khi không xóa được rotated secret; null khi không cần cảnh báo.
  * Hiển thị cạnh secret mới trong hộp kết quả, không tự ẩn.
  */
