@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -159,23 +160,56 @@ func main() {
 	go server.RunInstallSessionCleanup(ctx, store, server.InstallSessionCleanupInterval, time.Now, log)
 	httpSrv := newHTTPServer(cfg.Listen, srv.Handler())
 
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(sctx)
-	}()
-
 	log.Info("sshtrust-ca listening", "addr", cfg.Listen, "signer", cfg.Signer.Type)
+	listen := func() error { return httpSrv.ListenAndServe() }
 	if cfg.TLS.Cert != "" {
-		err = httpSrv.ListenAndServeTLS(cfg.TLS.Cert, cfg.TLS.Key)
+		listen = func() error { return httpSrv.ListenAndServeTLS(cfg.TLS.Cert, cfg.TLS.Key) }
 	} else {
 		log.Warn("TLS disabled — put a TLS-terminating proxy in front")
-		err = httpSrv.ListenAndServe()
 	}
-	if err != nil && err != http.ErrServerClosed {
+	// Returns only after in-flight requests finished (or shutdownTimeout):
+	// the deferred pg.Close below runs after them (R6-02).
+	if err := serve(ctx, httpSrv, listen, shutdownTimeout, log); err != nil {
 		fatal(log, "http", err)
 	}
+}
+
+// shutdownTimeout bounds the wait for in-flight requests after SIGTERM/SIGINT.
+// The compose service needs stop_grace_period above it (docs/keys.md section 8).
+const shutdownTimeout = 15 * time.Second
+
+// serve runs listen (a blocking ListenAndServe*) until it fails or ctx is
+// done. On ctx.Done it calls srv.Shutdown and WAITS for it to return before
+// returning itself, so in-flight requests (e.g. a node secret rotation that
+// already rotated at Keycloak but has not yet recorded the rotation time,
+// revoked certs or returned the secret) complete before the process exits.
+// ListenAndServe returns ErrServerClosed as soon as Shutdown is called, so
+// waiting for it alone does not wait for requests (R6-02). If Shutdown runs
+// past timeout the remaining connections are closed and an error returned.
+func serve(ctx context.Context, srv *http.Server, listen func() error, timeout time.Duration, log *slog.Logger) error {
+	errc := make(chan error, 1)
+	go func() { errc <- listen() }()
+	select {
+	case err := <-errc:
+		if err == nil || errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down: waiting for in-flight requests", "timeout", timeout.String())
+	sctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := srv.Shutdown(sctx)
+	if err != nil {
+		_ = srv.Close()
+	}
+	<-errc // ListenAndServe has returned ErrServerClosed
+	if err != nil {
+		return fmt.Errorf("tắt máy: request đang chạy chưa xong sau %s, đã đóng cưỡng bức: %w", timeout, err)
+	}
+	log.Info("shutdown complete")
+	return nil
 }
 
 // HTTP server timeouts. No WriteTimeout on purpose: /dl/{name} streams
