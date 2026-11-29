@@ -499,10 +499,15 @@ File đã có sẵn trước khi dùng node (viết tay) phải được xóa/đ
 Bật `LogLevel VERBOSE` trong sshd (đã có trong `deploy/sshd/sshtrust.conf`) để dòng đăng nhập có `ID <key_id> (serial N) CA ...`.
 Node đọc:
 
-- **journald (khuyến nghị):** `journalctl -u ssh -f -o json`. Thời gian và unit do journald gán, người dùng cục bộ không giả mạo được. Chạy
-  node với root hoặc nhóm `systemd-journal`.
+- **journald (khuyến nghị):** `journalctl -u ssh -f -o json`. Thời gian và unit do journald gán, an toàn hơn file syslog, NHƯNG chỉ
+  khi node lọc theo `_COMM` là `sshd` hoặc `sshd-session` (R4-06: dòng thiếu `_COMM` bị bỏ qua, fail closed). Lý do: `journalctl -u ssh`
+  còn khớp tiến trình cục bộ nằm trong ssh.service khi phiên không có scope riêng (thiếu pam_systemd). Giới hạn còn lại: `_COMM` là
+  tên tiến trình và `prctl(PR_SET_NAME)` đổi được, nên chặn được `logger` hay script thường nhưng KHÔNG chặn giả mạo có chủ ý.
+  Chạy node với root hoặc nhóm `systemd-journal`.
+  **Trước khi bật `-ship-logins`, kiểm trên node:** `journalctl -u ssh -o json --output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM -n 3`.
+  Nếu `_COMM` không xuất hiện trong kết quả thì node sẽ KHÔNG ship sự kiện đăng nhập nào (fail closed), không phải lỗi mạng.
 - **file:** `-auth-log /var/log/auth.log` (rsyslog; nhận cả dấu thời gian RFC 3339 và dạng truyền thống). Chạy root hoặc nhóm `adm`.
-  Người dùng cục bộ có thể ghi dòng giả vào syslog (`logger -t sshd`); CA chỉ đánh dấu `verified` khi serial khớp chứng chỉ nó đã cấp.
+  Nguồn file KHÔNG đáng tin: ai cũng ghi được dòng kiểu sshd (`logger -t sshd`); CA chỉ đánh dấu `verified` khi serial khớp chứng chỉ nó đã cấp.
   Log xoay vòng (đổi inode hoặc cắt) được xử lý; cắt tại chỗ (copytruncate) chỉ phát hiện ở lần poll kế tiếp (1 giây).
 
 Chỉ đăng nhập bằng **chứng chỉ** được báo là `login`; khóa thường/mật khẩu bị bỏ qua. Đăng nhập thất bại được báo là `login_failed`. Sự kiện được gửi
