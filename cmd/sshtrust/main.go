@@ -543,7 +543,7 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	// The Host CA KRL is refreshed here as well as by ssh and sync-config, so
 	// that the file the user is told to configure is current (R2-02).
 	krl := a.hostKRL.Refresh(ctx)
-	if kh, serr := a.syncKnownHosts(resp.HostCA); serr != nil {
+	if kh, serr := a.syncKnownHosts(resp.HostCA, cert); serr != nil {
 		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr)
 	} else if kh != "" {
 		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)

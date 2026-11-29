@@ -19,11 +19,16 @@ const hostCAStateFile = "host_ca.json"
 // the CA had none. HostPattern keeps the pattern in force for the case where
 // the CA cannot be asked and discovery.json is gone. CAURL ties the record to
 // one CA; another CA's record is ignored.
+//
+// UserCA is the user CA key (authorized_keys form) that signed the certificates
+// of this CA. A certificate that is not signed by it is not reused, even when it
+// still covers the principal (R5-02). Empty in records written by older versions.
 type HostCAState struct {
 	CAURL       string    `json:"ca_url"`
 	HasHostCA   bool      `json:"has_host_ca"`
 	HostPattern string    `json:"host_pattern,omitempty"`
 	CheckedAt   time.Time `json:"checked_at"`
+	UserCA      string    `json:"user_ca,omitempty"`
 }
 
 // LoadHostCAState returns the record in dir, or nil when there is none or it is

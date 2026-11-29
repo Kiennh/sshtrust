@@ -267,8 +267,10 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string, 
 	if err != nil {
 		return "", err
 	}
+	// A certificate from another CA (the ca_url changed) is not reused, though it
+	// may still cover the principal (R5-02).
 	if c, err := agent.ReadCert(agent.ServerCertPath(a.dir, srv.Name, account)); !force && err == nil &&
-		agent.CertCovers(c, signer.PublicKey(), principal, a.now(), agent.MinCertLife) {
+		agent.CertCovers(c, signer.PublicKey(), principal, a.now(), agent.MinCertLife) && a.signedByRecordedCA(c) {
 		return "", nil
 	}
 	if a.cfg.DeviceID == "" {
@@ -289,7 +291,7 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string, 
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
 		return "", fmt.Errorf("không lưu được chứng chỉ: %w", err)
 	}
-	if _, serr := a.syncKnownHosts(resp.HostCA); serr != nil {
+	if _, serr := a.syncKnownHosts(resp.HostCA, cert); serr != nil {
 		if force {
 			return "", fmt.Errorf("không lưu được Host CA: %w", serr)
 		}
