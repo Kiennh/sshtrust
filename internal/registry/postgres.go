@@ -305,6 +305,11 @@ func (p *PostgresStore) RevokeHostCerts(ctx context.Context, hostnames []string,
 	return revokeHostCertsExec(ctx, p.db, hostnames, nodeClient, now)
 }
 
+func (p *PostgresStore) RevokeHostSerial(ctx context.Context, serial uint64) error {
+	_, err := p.db.Exec(ctx, `UPDATE host_certs SET revoked=TRUE WHERE serial = $1::numeric`, u64str(serial))
+	return err
+}
+
 // hostCertExecer is what pool and transaction both offer.
 type hostCertExecer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)

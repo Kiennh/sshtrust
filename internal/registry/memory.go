@@ -304,6 +304,17 @@ func (m *MemoryStore) RevokeHostCerts(_ context.Context, hostnames []string, nod
 	return m.revokeHostCertsLocked(hostnames, nodeClient, now), nil
 }
 
+func (m *MemoryStore) RevokeHostSerial(_ context.Context, serial uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.hosts {
+		if c.Serial == serial {
+			c.Revoked = true
+		}
+	}
+	return nil
+}
+
 // revokeHostCertsLocked: see Store.RevokeHostCerts. Caller holds m.mu.
 func (m *MemoryStore) revokeHostCertsLocked(hostnames []string, nodeClient string, now time.Time) int64 {
 	var n int64
@@ -419,6 +430,11 @@ func (m *MemoryStore) GetServer(_ context.Context, id string) (*Server, error) {
 		return nil, ErrNotFound
 	}
 	return cloneServer(s), nil
+}
+
+// GetServerForRecheck: the mutex already serialises every server change.
+func (m *MemoryStore) GetServerForRecheck(ctx context.Context, id string) (*Server, error) {
+	return m.GetServer(ctx, id)
 }
 
 func (m *MemoryStore) ListServers(_ context.Context) ([]*Server, error) {

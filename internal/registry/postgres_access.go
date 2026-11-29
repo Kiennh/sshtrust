@@ -148,6 +148,13 @@ func (p *PostgresStore) GetServer(ctx context.Context, id string) (*Server, erro
 	return scanServer(p.db.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1`, id))
 }
 
+// GetServerForRecheck: see AccessStore.GetServerForRecheck. FOR SHARE locks
+// the servers row only (the correlated subselects of serverCols read other
+// tables without locking).
+func (p *PostgresStore) GetServerForRecheck(ctx context.Context, id string) (*Server, error) {
+	return scanServer(p.db.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1 FOR SHARE OF s`, id))
+}
+
 func (p *PostgresStore) ListServers(ctx context.Context) ([]*Server, error) {
 	rows, err := p.db.Query(ctx, `SELECT `+serverCols+` FROM servers s ORDER BY s.name`)
 	if err != nil {

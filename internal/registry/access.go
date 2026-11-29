@@ -362,6 +362,16 @@ type AccessStore interface {
 	// ErrNodeClientInUse if a non-empty NodeClient is taken.
 	CreateServer(ctx context.Context, s *Server) error
 	GetServer(ctx context.Context, id string) (*Server, error)
+	// GetServerForRecheck is GetServer for the post-issuance re-check of
+	// /v1/hosts/sign (R3-02). On PostgreSQL it reads the row with SELECT ...
+	// FOR SHARE: UpdateServer, DeleteServer and RotateNodeClient all
+	// UPDATE/DELETE this row before their host cert sweep, so the read waits
+	// for such a transaction and then sees its result (a plain read under
+	// READ COMMITTED would return the old row), while a change that starts
+	// after the read sweeps a cert recorded before it. The lock lasts for the
+	// statement only (autocommit): callers hold no other lock while calling.
+	// ErrNotFound if the server is gone.
+	GetServerForRecheck(ctx context.Context, id string) (*Server, error)
 	ListServers(ctx context.Context) ([]*Server, error) // ordered by name
 	// PinNodeClientSub records sub as NodeClientSub of server id, only if its
 	// NodeClient is still nodeClient (non-empty); otherwise ErrNotFound.

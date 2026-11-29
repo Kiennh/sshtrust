@@ -936,6 +936,29 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	// Re-check after the cert is on record (R3-02): a concurrent delete or
+	// change of the server, or a secret rotation, may have swept host certs
+	// just before RecordHostCert committed, so its revocation could not see
+	// this one. The servers row is read FOR SHARE, which every such change
+	// updates first: the change is either visible here or commits after and
+	// revokes the recorded cert itself.
+	why, rerr := s.recheckHostSign(r.Context(), id, dec.Hostnames, svs)
+	if rerr != nil || why != "" {
+		// Fail closed: an unreadable server row revokes the cert as well.
+		if err := s.Store.RevokeHostSerial(context.WithoutCancel(r.Context()), cert.Serial); err != nil {
+			s.Log.Error("revoke host cert after failed re-check failed", "serial", cert.Serial, "err", err)
+			s.internal(w, err)
+			return
+		}
+		if rerr != nil {
+			s.internal(w, rerr)
+			return
+		}
+		hostDeny("server changed during issuance: "+why, map[string]any{"serial": strconv.FormatUint(cert.Serial, 10),
+			"server": dec.Server, "hostnames": dec.Hostnames, "host_key": fp})
+		writeErr(w, http.StatusConflict, "cấu hình server vừa thay đổi trong lúc cấp chứng chỉ host; hãy xin lại")
+		return
+	}
 	// Fail-closed: no host certificate leaves the CA without its audit event.
 	if err := s.audit(r, registry.AuditEvent{Action: api.ActionHostCertIssue, TargetType: "host_cert",
 		TargetID: strconv.FormatUint(cert.Serial, 10), Serial: serialPtr(cert.Serial),
@@ -961,6 +984,49 @@ func hostIssueDetail(id *authn.Identity, dec *policy.HostDecision, fp string, va
 }
 
 // ---- helpers ----
+
+// recheckHostSign re-reads, FOR SHARE (Store.GetServerForRecheck), every
+// server that took part in the decision of /v1/hosts/sign (R3-02): the one
+// whose node_client is the token's azp and those whose hostname is among the
+// certified ones (svs is the snapshot the decision used). It returns a
+// non-empty reason when the certificate must not be handed out: the server
+// is gone, its hostname or node_client changed, or the node no longer owns
+// it or its token now predates a secret rotation. Each read is its own
+// statement, so no lock is held across reads (no lock-order deadlocks).
+func (s *Server) recheckHostSign(ctx context.Context, id *authn.Identity, hostnames []string, svs []*registry.Server) (string, error) {
+	for _, old := range svs {
+		if !policy.NodeOwnsServer(id, old) && !serverNamesHost(old, hostnames) {
+			continue
+		}
+		cur, err := s.Store.GetServerForRecheck(ctx, old.ID)
+		if errors.Is(err, registry.ErrNotFound) {
+			return "server " + old.Name + " deleted", nil
+		} else if err != nil {
+			return "", err
+		}
+		switch {
+		case !strings.EqualFold(cur.Hostname, old.Hostname):
+			return "server " + old.Name + " hostname changed", nil
+		case cur.NodeClient != old.NodeClient:
+			return "server " + old.Name + " node_client changed", nil
+		case policy.NodeOwnsServer(id, old) && !policy.NodeOwnsServer(id, cur):
+			return "server " + old.Name + " no longer owned by this node", nil
+		case policy.NodeOwnsServer(id, old) && policy.NodeTokenPredatesRotation(id, cur):
+			return "node client secret rotated", nil
+		}
+	}
+	return "", nil
+}
+
+// serverNamesHost reports whether sv's hostname is one of hostnames
+// (case-insensitive, hostnames already normalised).
+func serverNamesHost(sv *registry.Server, hostnames []string) bool {
+	host, err := policy.NormalizeHostname(sv.Hostname)
+	if err != nil {
+		host = sv.Hostname // legacy row: as stored
+	}
+	return slices.ContainsFunc(hostnames, func(h string) bool { return strings.EqualFold(h, host) })
+}
 
 // recheckIssuance re-runs the policy for an issued decision and returns a
 // non-empty reason if the certificate must not be handed out: the decision

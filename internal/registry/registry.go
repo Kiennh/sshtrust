@@ -261,6 +261,10 @@ type DeviceStore interface {
 	// and DeleteServer do this inside their own transaction; this is for the
 	// other callers (node client secret rotation).
 	RevokeHostCerts(ctx context.Context, hostnames []string, nodeClient string, now time.Time) (int64, error)
+	// RevokeHostSerial marks one host cert revoked (no-op if unknown): the
+	// post-issuance re-check of /v1/hosts/sign undoes a cert recorded just
+	// before a server change (R3-02).
+	RevokeHostSerial(ctx context.Context, serial uint64) error
 
 	// RevokeCertsWithPrincipal marks revoked every cert still valid at now
 	// whose principals contain principal. username != "" restricts it to
