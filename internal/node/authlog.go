@@ -193,14 +193,33 @@ type journalEntry struct {
 	Timestamp  string          `json:"__REALTIME_TIMESTAMP"` // microseconds since the epoch
 	Cursor     string          `json:"__CURSOR"`
 	Identifier string          `json:"SYSLOG_IDENTIFIER"`
+	// Comm is _COMM, the sender's process name (kernel comm). It is a trusted
+	// field: journald reads it from the sender's credentials, not from the
+	// message. It is raw so that a missing or non-string value is refused
+	// without losing the entry's cursor.
+	Comm json.RawMessage `json:"_COMM"`
 }
+
+// sshdComms are the trusted _COMM values of sshd's own processes: "sshd" (the
+// listener and, before OpenSSH 9.8, the session children) and "sshd-session"
+// (OpenSSH 9.8 and later). Anything else, including `logger -t sshd` whose
+// SYSLOG_IDENTIFIER is also "sshd", is not an sshd login.
+var sshdComms = map[string]bool{"sshd": true, "sshd-session": true}
 
 // ParseJournalLine parses one JSON line from `journalctl -u <unit> -o json`
 // and returns the event (if any) and the entry's cursor. MESSAGE is a string,
 // or an array of byte values when it is not clean UTF-8 (then it contains
 // control characters or invalid bytes; it is decoded and validated like any
-// other). The timestamp is the journal's own (__REALTIME_TIMESTAMP), which
-// userspace cannot forge.
+// other). The timestamp is the journal's own (__REALTIME_TIMESTAMP).
+//
+// The source is checked with _COMM, which journald sets from the sending
+// process. -u matches every entry of the unit's cgroup, including a
+// `logger -t sshd` run from an SSH session (that process is in ssh.service
+// when logind does not move the session to its own scope), so the identifier
+// alone is not enough. An entry without a trusted _COMM of sshd or
+// sshd-session is refused (fail closed). Limit: _COMM is the process name,
+// which a local process can set itself with prctl(PR_SET_NAME), so this stops
+// lines written by ordinary tools (logger, scripts), not a deliberate forgery.
 func ParseJournalLine(line []byte) (ev Event, cursor string, ok bool) {
 	if len(line) > maxLogLine {
 		return Event{}, "", false
@@ -211,6 +230,10 @@ func ParseJournalLine(line []byte) (ev Event, cursor string, ok bool) {
 	}
 	cursor = je.Cursor
 	if je.Identifier != "" && !strings.HasPrefix(je.Identifier, "sshd") {
+		return Event{}, cursor, false
+	}
+	var comm string
+	if err := json.Unmarshal(je.Comm, &comm); err != nil || !sshdComms[comm] {
 		return Event{}, cursor, false
 	}
 	var msg string

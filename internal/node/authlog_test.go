@@ -125,14 +125,26 @@ func TestParseSyslogLine(t *testing.T) {
 	}
 }
 
-func journalLine(t *testing.T, msg any, ts, cursor, ident string) []byte {
+// journalFields marshals a journalctl -o json entry with the given fields.
+func journalFields(t *testing.T, m map[string]any) []byte {
 	t.Helper()
-	m := map[string]any{"MESSAGE": msg, "__REALTIME_TIMESTAMP": ts, "__CURSOR": cursor, "SYSLOG_IDENTIFIER": ident}
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// journalLine is an entry from sshd (_COMM=sshd) with the given identifier.
+func journalLine(t *testing.T, msg any, ts, cursor, ident string) []byte {
+	t.Helper()
+	return journalLineComm(t, msg, ts, cursor, ident, "sshd")
+}
+
+// journalLineComm is an entry with an explicit trusted _COMM.
+func journalLineComm(t *testing.T, msg any, ts, cursor, ident string, comm any) []byte {
+	t.Helper()
+	return journalFields(t, map[string]any{"MESSAGE": msg, "__REALTIME_TIMESTAMP": ts, "__CURSOR": cursor, "SYSLOG_IDENTIFIER": ident, "_COMM": comm})
 }
 
 func TestParseJournalLine(t *testing.T) {
@@ -144,9 +156,9 @@ func TestParseJournalLine(t *testing.T) {
 	if !ev.At.Equal(time.UnixMicro(1795600000123456)) || ev.AtStr != time.UnixMicro(1795600000123456).UTC().Format(time.RFC3339Nano) {
 		t.Fatalf("at %v %q", ev.At, ev.AtStr)
 	}
-	// sshd-session identifier (OpenSSH >= 9.8) is accepted.
-	if _, _, ok := ParseJournalLine(journalLine(t, msg, "1795600000123456", "c", "sshd-session")); !ok {
-		t.Error("sshd-session rejected")
+	// sshd-session (OpenSSH >= 9.8) is accepted by its trusted _COMM.
+	if _, _, ok := ParseJournalLine(journalLineComm(t, msg, "1795600000123456", "c", "sshd-session", "sshd-session")); !ok {
+		t.Error("_COMM sshd-session rejected")
 	}
 	// Binary MESSAGE (array of byte values): decoded and still validated.
 	arr := []int{}
@@ -166,14 +178,32 @@ func TestParseJournalLine(t *testing.T) {
 		"byte out of range": journalLine(t, []int{300}, "1", "c", "sshd"),
 		"unrelated":         journalLine(t, "Server listening on 0.0.0.0 port 22.", "1795600000123456", "c", "sshd"),
 		"overlong":          append([]byte(`{"MESSAGE":"`), []byte(strings.Repeat("x", maxLogLine))...),
+		// R4-06: `logger -t sshd "Accepted publickey ..."` from a session inside
+		// ssh.service has SYSLOG_IDENTIFIER=sshd and _SYSTEMD_UNIT=ssh.service, but
+		// _COMM=logger, so it is refused.
+		"logger -t sshd (R4-06)": journalLineComm(t, msg, "1795600000123456", "c", "sshd", "logger"),
+		"bash session":           journalLineComm(t, msg, "1795600000123456", "c", "sshd", "bash"),
+		"comm sshd with suffix":  journalLineComm(t, msg, "1795600000123456", "c", "sshd", "sshd-evil"),
+		"comm case differs":      journalLineComm(t, msg, "1795600000123456", "c", "sshd", "SSHD"),
+		"comm empty":             journalLineComm(t, msg, "1795600000123456", "c", "sshd", ""),
+		"comm not a string":      journalLineComm(t, msg, "1795600000123456", "c", "sshd", []int{115, 115, 104, 100}),
+		// Missing _COMM: fail closed.
+		"missing _COMM": journalFields(t, map[string]any{"MESSAGE": msg, "__REALTIME_TIMESTAMP": "1795600000123456", "__CURSOR": "c", "SYSLOG_IDENTIFIER": "sshd"}),
 	} {
 		if _, _, ok := ParseJournalLine(line); ok {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	// Cursor is still reported for lines without an event (resume position).
+	// Cursor is still reported for lines without an event (resume position),
+	// including a refused line whose _COMM is missing or from logger.
 	if _, cur, ok := ParseJournalLine(journalLine(t, "Server listening", "1795600000123456", "s=z", "sshd")); ok || cur != "s=z" {
 		t.Errorf("cursor of non-event: %q %v", cur, ok)
+	}
+	if _, cur, ok := ParseJournalLine(journalLineComm(t, msg, "1795600000123456", "s=r", "sshd", "logger")); ok || cur != "s=r" {
+		t.Errorf("cursor of refused logger line: %q %v", cur, ok)
+	}
+	if _, cur, ok := ParseJournalLine(journalFields(t, map[string]any{"MESSAGE": msg, "__REALTIME_TIMESTAMP": "1795600000123456", "__CURSOR": "s=m", "SYSLOG_IDENTIFIER": "sshd"})); ok || cur != "s=m" {
+		t.Errorf("cursor of refused missing-_COMM line: %q %v", cur, ok)
 	}
 }
 

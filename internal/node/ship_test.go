@@ -391,9 +391,9 @@ func TestFileSourceMissingFileAndOverlongLine(t *testing.T) {
 
 func TestJournalSource(t *testing.T) {
 	msg := "Accepted publickey for ubuntu-dev from 10.0.0.5 port 50022 ssh2: " + certInfo("kien@dev1")
-	l1, _ := json.Marshal(map[string]any{"MESSAGE": msg, "__REALTIME_TIMESTAMP": "1795600000000001", "__CURSOR": "c1", "SYSLOG_IDENTIFIER": "sshd"})
-	l2, _ := json.Marshal(map[string]any{"MESSAGE": "Server listening", "__REALTIME_TIMESTAMP": "1795600000000002", "__CURSOR": "c2", "SYSLOG_IDENTIFIER": "sshd"})
-	l3, _ := json.Marshal(map[string]any{"MESSAGE": "Failed password for invalid user x from 1.2.3.4 port 1 ssh2", "__REALTIME_TIMESTAMP": "1795600000000003", "__CURSOR": "c3", "SYSLOG_IDENTIFIER": "sshd"})
+	l1, _ := json.Marshal(map[string]any{"MESSAGE": msg, "__REALTIME_TIMESTAMP": "1795600000000001", "__CURSOR": "c1", "SYSLOG_IDENTIFIER": "sshd", "_COMM": "sshd-session"})
+	l2, _ := json.Marshal(map[string]any{"MESSAGE": "Server listening", "__REALTIME_TIMESTAMP": "1795600000000002", "__CURSOR": "c2", "SYSLOG_IDENTIFIER": "sshd", "_COMM": "sshd"})
+	l3, _ := json.Marshal(map[string]any{"MESSAGE": "Failed password for invalid user x from 1.2.3.4 port 1 ssh2", "__REALTIME_TIMESTAMP": "1795600000000003", "__CURSOR": "c3", "SYSLOG_IDENTIFIER": "sshd", "_COMM": "sshd"})
 
 	var mu sync.Mutex
 	var argLists [][]string

@@ -10,9 +10,15 @@ import (
 	"time"
 )
 
-// JournalSource follows `journalctl -u <unit> -o json`. Entries carry their
-// own trustworthy timestamp and unit, which user-space cannot forge (unlike
-// lines written to a syslog file).
+// JournalSource follows `journalctl -u <unit> -o json`. Entries carry a
+// timestamp and trusted fields (_COMM) set by journald from the sending
+// process, so a line written to a syslog file (which any local user can do with
+// logger -t sshd) is not treated like one. This holds only because
+// ParseJournalLine requires _COMM to be sshd or sshd-session: -u alone also
+// matches entries from processes inside ssh.service (a login session without
+// its own systemd scope, e.g. no pam_systemd, UsePAM no, some containers).
+// The _COMM check is not a hard boundary: a local process can rename itself
+// with prctl(PR_SET_NAME).
 type JournalSource struct {
 	Unit  string
 	Log   *slog.Logger
@@ -34,7 +40,8 @@ func (j *JournalSource) Initial(context.Context) (Pos, error) {
 }
 
 func (j *JournalSource) args(p Pos) []string {
-	a := []string{"-u", j.Unit, "-o", "json", "--no-pager", "-q", "-f", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER"}
+	// _COMM is required by ParseJournalLine; without it every entry is refused.
+	a := []string{"-u", j.Unit, "-o", "json", "--no-pager", "-q", "-f", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM"}
 	switch {
 	case p.Cursor != "":
 		a = append(a, "--after-cursor="+p.Cursor)

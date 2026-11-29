@@ -48,8 +48,8 @@ func main() {
 		"file holding the client secret (env SSHTRUST_CLIENT_SECRET_FILE), mode 0600, RECOMMENDED. Alternatively env SSHTRUST_CLIENT_SECRET, which is weaker: the node unsets it at startup, but the kernel keeps the initial environment readable by root via /proc/<pid>/environ. There is deliberately no flag for the secret itself")
 	principalsDir := flag.String("principals-dir", "", "directory for AuthorizedPrincipalsFile files (default <dir>/principals); synced only when the client credentials are configured")
 	server := flag.String("server", os.Getenv("SSHTRUST_SERVER"), "name of the server this host is (env SSHTRUST_SERVER). Principals of different servers are never merged: if the CA lists several servers for this client this flag is required (the CA normally binds a client to one server); a name the CA does not list is an error and leaves the files untouched")
-	ship := flag.Bool("ship-logins", envBool("SSHTRUST_SHIP_LOGINS"), "send sshd login events to the CA (env SSHTRUST_SHIP_LOGINS=1); needs the client credentials and sshd LogLevel VERBOSE")
-	authLog := flag.String("auth-log", os.Getenv("SSHTRUST_AUTH_LOG"), "read login events from this syslog file, e.g. /var/log/auth.log (env SSHTRUST_AUTH_LOG); default: journald")
+	ship := flag.Bool("ship-logins", envBool("SSHTRUST_SHIP_LOGINS"), "send sshd login events to the CA (env SSHTRUST_SHIP_LOGINS=1); needs the client credentials and sshd LogLevel VERBOSE. Default source is journald, where only entries from sshd/sshd-session (trusted _COMM) count")
+	authLog := flag.String("auth-log", os.Getenv("SSHTRUST_AUTH_LOG"), "read login events from this syslog file, e.g. /var/log/auth.log (env SSHTRUST_AUTH_LOG); default: journald. A syslog file can be written by any local user (logger -t sshd), so events from it are unverified; prefer journald")
 	journalUnit := flag.String("journal-unit", envDefault("SSHTRUST_JOURNAL_UNIT", "ssh"), "systemd unit of sshd for journald (ssh on Debian/Ubuntu, sshd on RHEL; env SSHTRUST_JOURNAL_UNIT)")
 	shipState := flag.String("ship-state", "", "file remembering how far the log was shipped (default <dir>/ship.state)")
 
