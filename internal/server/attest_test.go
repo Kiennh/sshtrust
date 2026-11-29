@@ -117,7 +117,9 @@ func TestAdminAttestSuccessAndProdAccess(t *testing.T) {
 		t.Fatalf("prod after attestation: %d %s", rec2.Code, rec2.Body)
 	}
 	sr := decode[api.SignResponse](t, rec2)
-	if !slices.Equal(sr.Principals, []string{"db1:app"}) || sr.ValidUntil.Sub(f.now) > f.srv.Policy.SensitiveTTL {
+	// TTL is measured from the issuance instant the cert records, not f.now:
+	// LocalIssuer signs at the real clock, which may run past f.now under load.
+	if !slices.Equal(sr.Principals, []string{"db1:app"}) || sr.ValidUntil.Sub(issuedAt(t, sr.Certificate)) > f.srv.Policy.SensitiveTTL {
 		t.Fatalf("sign: %+v", sr)
 	}
 	if ev := f.lastAudit(t, api.ActionCertIssue); ev.Detail["hardware_backed"] != true || ev.Detail["attestation_method"] != "admin" {
