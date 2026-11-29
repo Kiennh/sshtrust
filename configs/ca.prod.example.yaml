@@ -75,7 +75,9 @@ cors_origins: []
 # (thay <company-realm> ở trên bằng tên realm thật trước khi bỏ comment).
 # public_url: "https://ca.evgcorp.net"
 # Thư mục tuyệt đối chứa sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS (make node-dist).
-# node_dist_dir: /opt/sshtrust/dist
+# Trong compose prod thư mục này được mount tại /dist (volume ${SSHTRUST_NODE_DIST:-../bin/dist}:/dist:ro): giữ nguyên
+# /dist; đặt đường dẫn khác thì /dl/* trả 404 và install-node.sh không tải được binary.
+# node_dist_dir: /dist
 # Reverse proxy đứng trước CA (production luôn có Caddy). Mặc định rỗng = KHÔNG tin X-Forwarded-For: khi đó mọi request
 # tới CA mang địa chỉ của Caddy, nên giới hạn tần suất theo IP thành MỘT ngân sách chung cho cả Internet và cột audit
 # remote_addr (và issued_certs.remote_addr) chỉ ghi IP container Caddy. Liệt kê CIDR (hoặc IP đơn) của proxy do bạn
