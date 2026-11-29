@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -95,9 +96,36 @@ func (v *Verifier) logger() *slog.Logger {
 	return slog.Default()
 }
 
+// DiscoveryTimeout bounds every HTTP request of the verifier to Keycloak
+// (discovery and JWKS fetch). go-oidc otherwise uses http.DefaultClient, which
+// has no timeout: a hung Keycloak or proxy would hang the CA at startup (a
+// restart policy does not restart a container that is merely "unhealthy") or
+// hang the JWKS refresh forever, so tokens with a new kid would stay refused
+// until a restart (R6-03).
+const DiscoveryTimeout = 10 * time.Second
+
+// oidcClient is the HTTP client of discovery and JWKS requests: a timeout,
+// and redirects are never followed (Keycloak answers these endpoints
+// directly; a redirect is a misconfigured proxy or an attack and the 3xx then
+// fails go-oidc's status check).
+func oidcClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // NewVerifier discovers the realm (issuer = https://sso.evg.../realms/<realm>)
 // and checks that tokens carry `aud: <audience>` (sshtrust-ca).
 func NewVerifier(ctx context.Context, issuer, audience string) (*Verifier, error) {
+	return newVerifier(ctx, issuer, audience, DiscoveryTimeout)
+}
+
+// newVerifier is NewVerifier with an injectable timeout (tests). The client
+// rides in the context given to NewProvider; go-oidc keeps it for the JWKS
+// fetches of the verifier it builds.
+func newVerifier(ctx context.Context, issuer, audience string, timeout time.Duration) (*Verifier, error) {
+	ctx = oidc.ClientContext(ctx, oidcClient(timeout))
 	p, err := oidc.NewProvider(ctx, issuer)
 	if err != nil {
 		return nil, err
