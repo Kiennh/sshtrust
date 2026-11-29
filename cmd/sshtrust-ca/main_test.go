@@ -1,8 +1,11 @@
 package main
 
 import (
+	"flag"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,5 +56,73 @@ func TestUnsetEnv(t *testing.T) {
 	unsetEnv("SSHTRUST_TEST_DSN", "SSHTRUST_TEST_ABSENT")
 	if _, set := os.LookupEnv("SSHTRUST_TEST_DSN"); set {
 		t.Fatal("variable not removed")
+	}
+}
+
+// helperMainEnv makes the test binary run main() with the config in that
+// variable (see TestStartupFailsWhenKRLCannotBeBuilt).
+const helperMainEnv = "SSHTRUST_CA_TEST_MAIN_CONFIG"
+
+func TestHelperMainProcess(t *testing.T) {
+	cfg := os.Getenv(helperMainEnv)
+	if cfg == "" {
+		t.Skip("helper process only")
+	}
+	os.Args = []string{"sshtrust-ca", "-config", cfg}
+	flag.CommandLine = flag.NewFlagSet("sshtrust-ca", flag.ExitOnError)
+	main()
+}
+
+// R5-01: the CA refuses to start (before listening, before any network
+// access) when it cannot build a KRL, and says why, in Vietnamese.
+func TestStartupFailsWhenKRLCannotBeBuilt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	if _, err := os.Stat("/usr/bin/ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen not installed in /usr/bin")
+	}
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "ca.yaml")
+	cfg := `listen: "127.0.0.1:0"
+keycloak:
+  issuer: "http://127.0.0.1:1/realms/x"
+  audience: "sshtrust-ca"
+  admin_portal_client: "sshtrust-admin"
+signer:
+  type: local
+  local:
+    user_ca_key: ` + filepath.Join(dir, "user_ca") + `
+    host_ca_key: ` + filepath.Join(dir, "host_ca") + `
+admin_group: "/sshtrust/admins"
+policy:
+  required_acr: "none"
+`
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperMainProcess$")
+	cmd.Env = append(os.Environ(), helperMainEnv+"="+cfgPath, "TMPDIR="+ro)
+	done := make(chan struct{})
+	var out []byte
+	var err error
+	go func() { out, err = cmd.CombinedOutput(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("CA did not stop: it started with an unwritable temp dir")
+	}
+	if err == nil {
+		t.Fatalf("CA started with an unwritable temp dir:\n%s", out)
+	}
+	for _, want := range []string{`"msg":"krl"`, "thư mục tạm", "tmpfs: /tmp"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
 	}
 }

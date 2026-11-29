@@ -47,6 +47,12 @@ func main() {
 		}
 	}
 
+	// Fail closed (R5-01): if a KRL cannot be built (read-only temp dir, no
+	// ssh-keygen) every /v1/krl answers 500 and revocations never reach nodes.
+	if err := ca.CheckKRLBuild(ctx); err != nil {
+		fatal(log, "krl", err)
+	}
+
 	tokens, err := authn.NewVerifier(ctx, cfg.Keycloak.Issuer, cfg.Keycloak.Audience)
 	if err != nil {
 		fatal(log, "keycloak discovery", err)

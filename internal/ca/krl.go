@@ -1,7 +1,11 @@
 package ca
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +18,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
+
+// ErrKRLTempDir wraps the failure to create BuildKRL's scratch directory
+// (read-only root filesystem without a tmpfs, TMPDIR pointing nowhere).
+var ErrKRLTempDir = errors.New("không tạo được thư mục tạm cho KRL")
 
 // BuildKRL produces an OpenSSH Key Revocation List revoking the given cert
 // serials issued by caPub. It shells out to `ssh-keygen -k` (openssh-client
@@ -32,7 +40,7 @@ func BuildKRL(ctx context.Context, caPub ssh.PublicKey, serials []uint64, versio
 	}
 	dir, err := os.MkdirTemp("", "sshtrust-krl")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrKRLTempDir, err)
 	}
 	defer os.RemoveAll(dir)
 
@@ -100,4 +108,32 @@ func KRLVersion(t time.Time) uint64 {
 		return uint64(s)
 	}
 	return 1
+}
+
+// CheckKRLBuild builds a tiny KRL with a throwaway ECDSA P-256 key (never a
+// real CA key) and one valid serial, to prove at startup that BuildKRL works
+// in this environment (R5-01). Without it a read-only temp directory or a
+// missing ssh-keygen only shows as HTTP 500 on every /v1/krl, so revocations
+// silently never reach the nodes. The error is in Vietnamese, names the real
+// cause and says how to fix it.
+func CheckKRLBuild(ctx context.Context) error {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return fmt.Errorf("không sinh được khóa thử cho KRL: %w", err)
+	}
+	pub, err := ssh.NewPublicKey(&k.PublicKey)
+	if err != nil {
+		return fmt.Errorf("không dựng được khóa thử cho KRL: %w", err)
+	}
+	b, err := BuildKRL(ctx, pub, []uint64{1}, KRLVersion(time.Now()))
+	switch {
+	case errors.Is(err, ErrKRLTempDir):
+		return fmt.Errorf("CA không dựng được KRL nên thu hồi sẽ không bao giờ tới node: %v; thư mục tạm (TMPDIR, mặc định %s) phải ghi được: trong compose đặt `tmpfs: /tmp` cho service ca (rootfs chỉ đọc)", err, os.TempDir())
+	case err != nil:
+		return fmt.Errorf("CA không dựng được KRL nên thu hồi sẽ không bao giờ tới node: %v; kiểm tra ssh-keygen (openssh-keygen) có ở %s và thư mục tạm (TMPDIR, mặc định %s) ghi được", err, strings.Join(keygenDirs, ", "), os.TempDir())
+	}
+	if !bytes.HasPrefix(b, []byte("SSHKRL\n\x00")) {
+		return errors.New("CA dựng KRL thử nhưng kết quả không phải KRL hợp lệ (kiểm tra ssh-keygen trong image CA)")
+	}
+	return nil
 }

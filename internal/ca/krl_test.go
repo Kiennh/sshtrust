@@ -210,3 +210,81 @@ func TestBuildKRLWithoutKeygenFails(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// R5-01: the startup check builds a real (tiny) KRL.
+func TestCheckKRLBuildOK(t *testing.T) {
+	needSSHKeygen(t)
+	if err := CheckKRLBuild(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// R5-01: a temp directory that cannot be written (read-only rootfs without a
+// tmpfs) must fail with a message naming the cause and the compose fix, and
+// BuildKRL itself reports the same sentinel.
+func TestCheckKRLBuildTempDirNotWritable(t *testing.T) {
+	needSSHKeygen(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	ro := t.TempDir()
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	t.Setenv("TMPDIR", ro)
+
+	if _, err := BuildKRL(context.Background(), newSigner(t).PublicKey(), nil, 1); !errors.Is(err, ErrKRLTempDir) {
+		t.Fatalf("BuildKRL err = %v, want ErrKRLTempDir", err)
+	}
+	err := CheckKRLBuild(context.Background())
+	if err == nil {
+		t.Fatal("read-only temp dir accepted")
+	}
+	for _, want := range []string{"thư mục tạm", ro, "tmpfs: /tmp", "thu hồi"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+}
+
+// R5-01: a TMPDIR that does not exist fails the same way.
+func TestCheckKRLBuildTempDirMissing(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+	err := CheckKRLBuild(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "tmpfs: /tmp") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// R5-01: no ssh-keygen in the pinned directories fails the startup check and
+// names the directories searched.
+func TestCheckKRLBuildWithoutKeygen(t *testing.T) {
+	old := keygenDirs
+	keygenDirs = []string{t.TempDir()}
+	defer func() { keygenDirs = old }()
+	err := CheckKRLBuild(context.Background())
+	if err == nil {
+		t.Fatal("missing ssh-keygen accepted")
+	}
+	for _, want := range []string{"ssh-keygen", keygenDirs[0], "thu hồi"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+}
+
+// R5-01: a broken ssh-keygen (exits non-zero) fails the startup check.
+func TestCheckKRLBuildBrokenKeygen(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ssh-keygen"), []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := keygenDirs
+	keygenDirs = []string{dir}
+	defer func() { keygenDirs = old }()
+	err := CheckKRLBuild(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+}
