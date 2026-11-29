@@ -56,12 +56,40 @@ func BuildKRL(ctx context.Context, caPub ssh.PublicKey, serials []uint64, versio
 		return nil, err
 	}
 	out := filepath.Join(dir, "krl")
-	cmd := exec.CommandContext(ctx, "ssh-keygen", "-q", "-k", "-z", strconv.FormatUint(version, 10),
+	keygen, err := sshKeygenPath()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, keygen, "-q", "-k", "-z", strconv.FormatUint(version, 10),
 		"-f", out, "-s", caFile, specFile)
+	cmd.Env = keygenEnv()
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ssh-keygen -k: %v: %s", err, b)
 	}
 	return os.ReadFile(out)
+}
+
+// keygenDirs are the only places BuildKRL looks for ssh-keygen (R4-03): a
+// PATH of the CA process must not pick the binary. A variable so tests can
+// point it at a wrapper.
+var keygenDirs = []string{"/usr/bin", "/bin", "/usr/local/bin"}
+
+// sshKeygenPath returns the first executable ssh-keygen in keygenDirs.
+func sshKeygenPath() (string, error) {
+	for _, d := range keygenDirs {
+		p := filepath.Join(d, "ssh-keygen")
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("không tìm thấy ssh-keygen trong %s (cần openssh-keygen trong image CA)", strings.Join(keygenDirs, ", "))
+}
+
+// keygenEnv is the whole environment of ssh-keygen (R4-03): none of the CA's
+// variables (Vault token, DSN) reach the child. `ssh-keygen -k -s` only reads
+// and writes the temp files it is given, so it needs nothing else.
+func keygenEnv() []string {
+	return []string{"PATH=" + strings.Join(keygenDirs, ":"), "LC_ALL=C"}
 }
 
 // KRLVersion is the krl_version for a KRL generated at t: unix seconds.

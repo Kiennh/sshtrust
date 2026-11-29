@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,6 +35,17 @@ func main() {
 	}
 	// Risky but permitted settings (e.g. wildcard host rules shared by nodes).
 	cfg.LogWarnings(log)
+	// Secrets read from the environment are taken once and removed, so a
+	// child process (ssh-keygen) can never inherit them (R4-03). Config
+	// expansion has already used the DSN variable; the Vault token is read
+	// here and only when the vault signer is configured.
+	unsetEnv(cfg.DSNEnvVars()...)
+	var vaultToken string
+	if cfg.Signer.Type == "vault" {
+		if vaultToken, err = takeVaultToken(); err != nil {
+			fatal(log, "vault", err)
+		}
+	}
 
 	tokens, err := authn.NewVerifier(ctx, cfg.Keycloak.Issuer, cfg.Keycloak.Audience)
 	if err != nil {
@@ -45,7 +57,7 @@ func main() {
 	switch cfg.Signer.Type {
 	case "vault":
 		v := &ca.VaultIssuer{
-			Addr: cfg.Signer.Vault.Addr, Token: os.Getenv("SSHTRUST_VAULT_TOKEN"),
+			Addr: cfg.Signer.Vault.Addr, Token: vaultToken,
 			UserMount: cfg.Signer.Vault.UserMount, UserRole: cfg.Signer.Vault.UserRole,
 			HostMount: cfg.Signer.Vault.HostMount, HostRole: cfg.Signer.Vault.HostRole,
 			Log: log,
@@ -173,6 +185,34 @@ const (
 
 func newHTTPServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout, IdleTimeout: idleTimeout}
+}
+
+// vaultTokenEnv is the environment variable holding the CA's Vault token.
+const vaultTokenEnv = "SSHTRUST_VAULT_TOKEN"
+
+// takeEnv returns the value of name (whitespace trimmed: a token file piped
+// into the variable often ends in a newline) and removes it from the process
+// environment.
+func takeEnv(name string) string {
+	v := strings.TrimSpace(os.Getenv(name))
+	_ = os.Unsetenv(name)
+	return v
+}
+
+// takeVaultToken reads (and removes from the environment) the Vault token; an
+// empty one is an error: the CA must not start and fail at its first signing.
+func takeVaultToken() (string, error) {
+	t := takeEnv(vaultTokenEnv)
+	if t == "" {
+		return "", fmt.Errorf("%s rỗng hoặc chưa đặt: signer.type là vault nên CA cần token Vault (periodic, policy sshtrust-ca) để ký; đặt biến này rồi khởi động lại", vaultTokenEnv)
+	}
+	return t, nil
+}
+
+func unsetEnv(names ...string) {
+	for _, n := range names {
+		_ = os.Unsetenv(n)
+	}
 }
 
 func fatal(log *slog.Logger, msg string, err error) {

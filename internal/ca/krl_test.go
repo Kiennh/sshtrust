@@ -19,8 +19,8 @@ import (
 
 func needSSHKeygen(t *testing.T) {
 	t.Helper()
-	if _, err := exec.LookPath("ssh-keygen"); err != nil {
-		t.Skip("ssh-keygen not installed")
+	if _, err := sshKeygenPath(); err != nil {
+		t.Skip("ssh-keygen not installed in " + strings.Join(keygenDirs, ", "))
 	}
 }
 
@@ -146,4 +146,67 @@ func krlRevokesSerial(t *testing.T, krl []byte, signer ssh.Signer, serial uint64
 	}
 	t.Fatalf("ssh-keygen -Q: %v %s", err, out)
 	return false
+}
+
+// R4-03: ssh-keygen runs with a minimal environment (none of the CA's
+// secrets) and is found in fixed directories, never through the CA's PATH.
+func TestBuildKRLChildEnvironmentAndBinary(t *testing.T) {
+	needSSHKeygen(t)
+	real, err := sshKeygenPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSHTRUST_VAULT_TOKEN", "hvs.super-secret-token")
+	t.Setenv("SSHTRUST_DB_DSN", "postgres://u:dbpassword@db/x")
+
+	// A fake ssh-keygen planted first in the CA's PATH must never run.
+	planted := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "planted-ran")
+	if err := os.WriteFile(filepath.Join(planted, "ssh-keygen"), []byte("#!/bin/sh\ntouch "+marker+"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", planted+":"+os.Getenv("PATH"))
+
+	// Wrapper in the pinned directory: dump the environment, run the real one.
+	wrapDir := t.TempDir()
+	envDump := filepath.Join(t.TempDir(), "env")
+	script := "#!/bin/sh\n/usr/bin/env > " + envDump + "\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(wrapDir, "ssh-keygen"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := keygenDirs
+	keygenDirs = []string{wrapDir}
+	defer func() { keygenDirs = old }()
+
+	b, err := BuildKRL(context.Background(), newSigner(t).PublicKey(), []uint64{7}, 1767225600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := krlHeader(t, b); v != 1767225600 {
+		t.Fatalf("krl_version = %d", v)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ssh-keygen from the CA's PATH was executed")
+	}
+	dump, err := os.ReadFile(envDump)
+	if err != nil {
+		t.Fatalf("wrapper did not run: %v", err)
+	}
+	for _, bad := range []string{"SSHTRUST_VAULT_TOKEN", "hvs.super-secret-token", "SSHTRUST_DB_DSN", "dbpassword", planted} {
+		if strings.Contains(string(dump), bad) {
+			t.Errorf("child environment contains %q:\n%s", bad, dump)
+		}
+	}
+	if !strings.Contains(string(dump), "LC_ALL=C") || !strings.Contains(string(dump), "PATH="+wrapDir) {
+		t.Errorf("unexpected child environment:\n%s", dump)
+	}
+}
+
+func TestBuildKRLWithoutKeygenFails(t *testing.T) {
+	old := keygenDirs
+	keygenDirs = []string{t.TempDir()}
+	defer func() { keygenDirs = old }()
+	if _, err := BuildKRL(context.Background(), newSigner(t).PublicKey(), nil, 1); err == nil || !strings.Contains(err.Error(), "ssh-keygen") {
+		t.Fatalf("err = %v", err)
+	}
 }
