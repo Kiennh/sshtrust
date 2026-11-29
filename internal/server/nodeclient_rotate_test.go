@@ -113,8 +113,12 @@ func TestRotateNodeClientSecretPurgesRotatedSecret(t *testing.T) {
 		t.Fatalf("purge calls %d, old secret valid %v", f.kc.PurgeCalls, f.kc.SecretValid("sshtrust-node-db1", sv.NodeClientSecret))
 	}
 	ev := f.lastAudit(t, api.ActionNodeClientRotateSecret)
-	if ev.Detail["rotated_secret_purge_failed"] != nil {
-		t.Fatalf("audit %+v", ev.Detail)
+	if ev.Detail["rotated_secret_purge_failed"] != nil || ev.Detail["rotated_secret_purge_skipped"] != nil || resp.RotatedSecretPurgeFailed {
+		t.Fatalf("audit %+v, response %+v", ev.Detail, resp)
+	}
+	// omitempty: a clean rotation carries no flag at all.
+	if strings.Contains(rec.Body.String(), "rotated_secret_purge_failed") {
+		t.Fatalf("flag in a clean response: %s", rec.Body.String())
 	}
 }
 
@@ -129,6 +133,10 @@ func TestRotateNodeClientSecretPurgeFailureIsReported(t *testing.T) {
 	if resp.NodeClientSecret == "" || resp.NodeClientSecret != f.kc.ByClientID("sshtrust-node-db1").Secret {
 		t.Fatalf("new secret lost: %+v", resp)
 	}
+	// R4-01: the admin sees that a manual step is left.
+	if !resp.RotatedSecretPurgeFailed || !strings.Contains(rec.Body.String(), `"rotated_secret_purge_failed":true`) {
+		t.Fatalf("purge failure not in the response: %s", rec.Body.String())
+	}
 	ev := f.lastAudit(t, api.ActionNodeClientRotateSecret)
 	if ev.Result != registry.ResultOK || ev.Detail["rotated_secret_purge_failed"] != true || ev.Detail["rotated_secret_purge_error"] == nil ||
 		!strings.Contains(f.log.String(), "purge rotated secret failed") {
@@ -139,14 +147,20 @@ func TestRotateNodeClientSecretPurgeFailureIsReported(t *testing.T) {
 		t.Fatal("the rotation mark was not recorded after a purge failure")
 	}
 
-	// An endpoint Keycloak does not have (404/405): not reported.
+	// An endpoint Keycloak does not have (404/405): not a failure (no flag in
+	// the response) but audited as skipped, with the status (R4-01).
 	for _, st := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
 		f.kc.Set(func(k *kctest.Fake) { k.FailPurge, k.PurgeStatus = false, st })
 		f.now = f.now.Add(time.Hour)
 		f.relogin("admin")
-		f.mustDo(t, http.StatusOK, "POST", rotatePath(sv.ID), "admin", nil)
-		if ev := f.lastAudit(t, api.ActionNodeClientRotateSecret); ev.Detail["rotated_secret_purge_failed"] != nil {
-			t.Fatalf("status %d reported: %+v", st, ev.Detail)
+		rec := f.mustDo(t, http.StatusOK, "POST", rotatePath(sv.ID), "admin", nil)
+		if r := decode[api.NodeClientSecretResponse](t, rec); r.RotatedSecretPurgeFailed {
+			t.Fatalf("status %d: flagged as failed", st)
+		}
+		ev := f.lastAudit(t, api.ActionNodeClientRotateSecret)
+		if ev.Detail["rotated_secret_purge_failed"] != nil || ev.Detail["rotated_secret_purge_skipped"] != true ||
+			ev.Detail["rotated_secret_purge_status"] != float64(st) && ev.Detail["rotated_secret_purge_status"] != st {
+			t.Fatalf("status %d: audit %+v", st, ev.Detail)
 		}
 	}
 }

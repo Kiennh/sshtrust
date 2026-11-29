@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.13.2
+  version: 0.13.3
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -629,6 +629,13 @@ components:
         node_client_secret: { type: string }
         cancelled_install_sessions: { type: integer, format: int64, description: "Số phiên cài chưa dùng bị hủy (mang secret cũ)" }
         revoked_host_certs: { type: integer, format: int64, description: "(0.13.0) Số host cert của client này vừa đưa vào KRL của Host CA (secret cũ có thể đã lộ)" }
+        rotated_secret_purge_failed:
+          type: boolean
+          description: >
+            (0.13.3) Chỉ có (true) khi xóa "rotated secret" (client policy secret-rotation của realm) lỗi khác 404/405: secret
+            CŨ có thể còn hiệu lực trên Keycloak trong thời gian ân hạn. Admin phải xóa rotated secret bằng tay (Keycloak: client
+            > Credentials) hoặc xoay lại secret; portal nên cảnh báo rõ. Vắng khi xóa thành công hoặc khi Keycloak trả 404/405
+            (trường hợp sau chỉ ghi audit rotated_secret_purge_skipped). CA cũ không có trường này.
     ServerUpdateResponse:
       type: object
       required: [server, removed_accounts, revoked_certs]
@@ -1644,8 +1651,10 @@ paths:
         client cấp trước mốc (access token cũ vẫn hợp lệ offline tới exp); node phải lấy token mới bằng secret mới (đồng
         hồ CA và Keycloak phải đồng bộ NTP; từ 0.13.2 token có iat tới mốc + 60 giây đều bị từ chối, nên node có thể nhận 403 trong
         60 giây đầu sau khi xoay). (0.13.2) Realm có client policy secret-rotation giữ secret cũ làm "rotated secret": CA
-        gọi DELETE .../client-secret/rotated (bỏ qua 404/405) trước khi ghi mốc; lỗi khác chỉ ghi log và audit
-        rotated_secret_purge_failed (không làm mất secret mới; khi đó phải xóa rotated secret trên Keycloak bằng tay).
+        gọi DELETE .../client-secret/rotated trước khi ghi mốc; 404/405 (không có endpoint, hoặc proxy chặn) không phải lỗi nhưng
+        ghi audit rotated_secret_purge_skipped (kèm rotated_secret_purge_status); lỗi khác ghi log và audit
+        rotated_secret_purge_failed (không làm mất secret mới; khi đó phải xóa rotated secret trên Keycloak bằng tay) và
+        (0.13.3) phản hồi 200 mang rotated_secret_purge_failed: true để admin biết ngay.
         Secret mới chỉ có trong phản hồi này
         (Cache-Control: no-store), CA không lưu, không ghi log/audit. Ghi audit node_client.rotate_secret.
       security: [{ keycloak: [] }]

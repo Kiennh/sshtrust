@@ -40,9 +40,11 @@ type NodeClientManager interface {
 	RotateNodeClientSecret(ctx context.Context, clientID, serverID string) (string, error)
 	// PurgeRotatedSecret deletes the previous secret Keycloak may keep valid
 	// after a rotation (client policy secret-rotation, R3-03); ErrNotManaged
-	// for a client not created for serverID. Called after a successful
-	// RotateNodeClientSecret; its failure never loses the new secret.
-	PurgeRotatedSecret(ctx context.Context, clientID, serverID string) error
+	// for a client not created for serverID. skippedStatus is 404/405 when
+	// Keycloak has no such endpoint or secret (not an error, but audited,
+	// R4-01), else 0. Called after a successful RotateNodeClientSecret; its
+	// failure never loses the new secret.
+	PurgeRotatedSecret(ctx context.Context, clientID, serverID string) (skippedStatus int, err error)
 }
 
 // keycloakOpTimeout bounds the Keycloak calls of one admin request.

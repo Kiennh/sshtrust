@@ -69,13 +69,23 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 	// A realm with the secret-rotation client policy keeps the old secret
 	// valid for a grace period (R3-03): delete it BEFORE the mark below is
 	// taken, so any token made with it has iat <= mark. A failure is reported
-	// (log, audit) and never loses the new secret: the rotated secret has to
-	// be removed by hand (docs/keys.md section 9).
-	if err := s.NodeClients.PurgeRotatedSecret(ctx, sv.NodeClient, sv.ID); err != nil {
+	// (log, audit, and rotated_secret_purge_failed in the response, R4-01)
+	// and never loses the new secret: the rotated secret has to be removed by
+	// hand (docs/keys.md section 9). A 404/405 (no endpoint, or a proxy
+	// blocking the path) is not a failure but is audited as
+	// rotated_secret_purge_skipped, so operations can see it.
+	purgeFailed := false
+	if skipped, err := s.NodeClients.PurgeRotatedSecret(ctx, sv.NodeClient, sv.ID); err != nil {
 		s.Log.Error("keycloak: purge rotated secret failed; the old secret may still work until Keycloak drops it",
 			"node_client", sv.NodeClient, "server", sv.Name, "err", err)
+		purgeFailed = true
 		ev.Detail["rotated_secret_purge_failed"] = true
 		ev.Detail["rotated_secret_purge_error"] = err.Error() // keycloakadmin errors carry no secrets
+	} else if skipped != 0 {
+		s.Log.Warn("keycloak: rotated secret endpoint answered 404/405; if the realm has the secret-rotation client policy the old secret may still work (check a proxy blocking the path)",
+			"node_client", sv.NodeClient, "server", sv.Name, "status", skipped)
+		ev.Detail["rotated_secret_purge_skipped"] = true
+		ev.Detail["rotated_secret_purge_status"] = skipped
 	}
 	// The old secret may have leaked: whoever held it could have obtained a
 	// host certificate for a key of their own, and its access tokens stay
@@ -120,7 +130,7 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 	}
 	_ = s.audit(r, ev)
 	writeJSON(w, http.StatusOK, api.NodeClientSecretResponse{NodeClient: sv.NodeClient, NodeClientSecret: secret,
-		CancelledInstallSessions: n, RevokedHostCerts: revokedHost})
+		CancelledInstallSessions: n, RevokedHostCerts: revokedHost, RotatedSecretPurgeFailed: purgeFailed})
 }
 
 // pinNodeClient records the sub of sv's managed node client on the row,

@@ -554,23 +554,27 @@ func (c *Client) ReadNodeClientSecret(ctx context.Context, clientID, serverID st
 // client policy executor secret-rotation (Keycloak >= 21) keeps the previous
 // secret valid for a grace period after RotateNodeClientSecret, so whoever
 // held it could still ask for new tokens. 404 and 405 (an older Keycloak
-// without the endpoint, or nothing to delete) are not errors. Any other
-// failure is returned: the caller must report it (the new secret is not
-// lost; the rotated one has to be removed by hand). Needs manage-clients.
-func (c *Client) PurgeRotatedSecret(ctx context.Context, clientID, serverID string) error {
+// without the endpoint, a proxy blocking the path, or nothing to delete) are
+// not errors, but they are reported: skippedStatus is that HTTP status (0
+// when Keycloak answered 200/204), so the caller can audit it (R4-01). Any
+// other failure is returned: the caller must report it (the new secret is
+// not lost; the rotated one has to be removed by hand). Needs manage-clients.
+func (c *Client) PurgeRotatedSecret(ctx context.Context, clientID, serverID string) (skippedStatus int, err error) {
 	rep, err := c.managedClient(ctx, clientID, serverID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	status, _, _, err := c.adminDo(ctx, http.MethodDelete, "/clients/"+rep.ID+"/client-secret/rotated", nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	switch status {
-	case http.StatusOK, http.StatusNoContent, http.StatusNotFound, http.StatusMethodNotAllowed:
-		return nil
+	case http.StatusOK, http.StatusNoContent:
+		return 0, nil
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		return status, nil
 	}
-	return fmt.Errorf("keycloak admin: xóa rotated secret của client trả về HTTP %d", status)
+	return 0, fmt.Errorf("keycloak admin: xóa rotated secret của client trả về HTTP %d", status)
 }
 
 // RotateNodeClientSecret generates a new secret for client clientID and

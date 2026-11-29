@@ -446,6 +446,13 @@ type NodeClientSecretResponse struct {
 	// RevokedHostCerts (0.13.0): live host certificates requested by this
 	// node client, put on the Host CA's KRL (the old secret may have leaked).
 	RevokedHostCerts int64 `json:"revoked_host_certs"`
+	// RotatedSecretPurgeFailed (0.13.3): true when deleting the "rotated
+	// secret" (realm client policy secret-rotation) failed with an error other
+	// than 404/405: the old secret may stay valid in Keycloak for its grace
+	// period, so the admin must remove it by hand (Keycloak: client >
+	// Credentials) or rotate again. Omitted when the purge succeeded or
+	// Keycloak answered 404/405 (audited as rotated_secret_purge_skipped).
+	RotatedSecretPurgeFailed bool `json:"rotated_secret_purge_failed,omitempty"`
 }
 
 // Install session limits (POST /v1/admin/servers/{id}/install-sessions).

@@ -133,8 +133,8 @@ func TestPurgeRotatedSecret(t *testing.T) {
 	if !kc.SecretValid("mine", old) {
 		t.Fatal("fake: the old secret should survive the rotation under the secret-rotation policy")
 	}
-	if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err != nil {
-		t.Fatal(err)
+	if skipped, err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err != nil || skipped != 0 {
+		t.Fatalf("purge: skipped %d, %v", skipped, err)
 	}
 	if kc.SecretValid("mine", old) || !kc.SecretValid("mine", fresh) {
 		t.Fatalf("after purge: old valid=%v new valid=%v", kc.SecretValid("mine", old), kc.SecretValid("mine", fresh))
@@ -143,7 +143,7 @@ func TestPurgeRotatedSecret(t *testing.T) {
 	// Only managed clients, and the right server.
 	before := kc.PurgeCalls
 	for _, tc := range [][2]string{{"hand-made", "srv1"}, {"absent", "srv1"}, {"mine", "srv2"}} {
-		if err := c.PurgeRotatedSecret(ctx, tc[0], tc[1]); !errors.Is(err, keycloakadmin.ErrNotManaged) {
+		if _, err := c.PurgeRotatedSecret(ctx, tc[0], tc[1]); !errors.Is(err, keycloakadmin.ErrNotManaged) {
 			t.Errorf("PurgeRotatedSecret(%q, %q) = %v, want ErrNotManaged", tc[0], tc[1], err)
 		}
 	}
@@ -151,7 +151,7 @@ func TestPurgeRotatedSecret(t *testing.T) {
 		t.Errorf("an unmanaged client reached the purge endpoint: %d calls", kc.PurgeCalls-before)
 	}
 	for _, bad := range [][2]string{{"", "srv1"}, {"mine", ""}, {"../x", "srv1"}} {
-		if err := c.PurgeRotatedSecret(ctx, bad[0], bad[1]); err == nil {
+		if _, err := c.PurgeRotatedSecret(ctx, bad[0], bad[1]); err == nil {
 			t.Errorf("PurgeRotatedSecret(%q, %q) accepted", bad[0], bad[1])
 		}
 	}
@@ -169,22 +169,23 @@ func TestPurgeRotatedSecretStatuses(t *testing.T) {
 	}
 	for _, st := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
 		kc.Set(func(f *kctest.Fake) { f.PurgeStatus = st })
-		if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err != nil {
-			t.Errorf("status %d treated as an error: %v", st, err)
+		// Not an error, but the status is reported so the server can audit it (R4-01).
+		if skipped, err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err != nil || skipped != st {
+			t.Errorf("status %d: skipped %d, err %v", st, skipped, err)
 		}
 	}
 	for _, st := range []int{http.StatusBadRequest, http.StatusInternalServerError, http.StatusBadGateway} {
 		kc.Set(func(f *kctest.Fake) { f.PurgeStatus = st })
-		if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil || strings.Contains(err.Error(), "no such endpoint") {
+		if skipped, err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil || skipped != 0 || strings.Contains(err.Error(), "no such endpoint") {
 			t.Errorf("status %d: %v", st, err)
 		}
 	}
 	kc.Set(func(f *kctest.Fake) { f.PurgeStatus, f.FailPurge = 0, true })
-	if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil {
+	if _, err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil {
 		t.Error("500 treated as success")
 	}
 	kc.Set(func(f *kctest.Fake) { f.FailPurge, f.FailFind = false, true })
-	if err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil || errors.Is(err, keycloakadmin.ErrNotManaged) {
+	if _, err := c.PurgeRotatedSecret(ctx, "mine", "srv1"); err == nil || errors.Is(err, keycloakadmin.ErrNotManaged) {
 		t.Errorf("lookup failure: %v", err)
 	}
 }
