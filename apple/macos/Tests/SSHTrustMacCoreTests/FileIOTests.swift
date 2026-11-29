@@ -87,4 +87,23 @@ final class FileIOTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "2")
         XCTAssertEqual(try entries(), ["a"])
     }
+
+    /// R5-05: fd của tệp tạm có FD_CLOEXEC, nên tiến trình con (CLIRunner, ssh) spawn song song không thừa kế nó.
+    func testTempFileDescriptorIsCloseOnExec() throws {
+        let path = dir.appendingPathComponent("tmp-cloexec").path
+        let fd = try FileIO.openNewTemp(path)
+        defer { close(fd) }
+        let flags = fcntl(fd, F_GETFD)
+        XCTAssertNotEqual(flags, -1)
+        XCTAssertNotEqual(flags & FD_CLOEXEC, 0, "fd tệp tạm phải có O_CLOEXEC")
+        XCTAssertEqual(try perms(URL(fileURLWithPath: path)), 0o600)
+    }
+
+    /// Cùng cờ: tên đã tồn tại (kể cả symlink) thì lỗi, không mở đè.
+    func testOpenNewTempRefusesExistingName() throws {
+        let path = dir.appendingPathComponent("tmp-exists").path
+        let fd = try FileIO.openNewTemp(path)
+        close(fd)
+        XCTAssertThrowsError(try FileIO.openNewTemp(path))
+    }
 }

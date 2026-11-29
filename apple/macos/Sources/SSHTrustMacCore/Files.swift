@@ -17,9 +17,7 @@ public enum FileIO {
         let dir = url.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let tmp = dir.appendingPathComponent(url.lastPathComponent + ".tmp-" + makeTempName()).path
-        // Lỗi nếu tên đã tồn tại (kể cả symlink): không bao giờ ghi qua file/symlink lạ.
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw posixError(errno) }
+        let fd = try openNewTemp(tmp)
         do {
             // fchmod không chịu umask; đặt mode trước khi ghi nội dung.
             if fchmod(fd, mode_t(mode & 0o777)) != 0 { throw posixError(errno) }
@@ -42,6 +40,14 @@ public enum FileIO {
             throw posixError(e)
         }
         fsyncDirectory(dir)
+    }
+
+    /// Tạo tệp tạm mới (0600). `O_CLOEXEC` (R5-05): fd không được thừa kế sang tiến trình con (CLIRunner, ssh)
+    /// chạy song song; `O_EXCL|O_NOFOLLOW`: lỗi nếu tên đã tồn tại (kể cả symlink), không ghi qua file lạ.
+    static func openNewTemp(_ path: String) throws -> Int32 {
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw posixError(errno) }
+        return fd
     }
 
     private static func writeAll(_ fd: Int32, _ data: Data) throws {
