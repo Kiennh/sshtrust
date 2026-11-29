@@ -216,3 +216,33 @@ func TestEventJSONShape(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// R5-05: only sshd* entries whose _COMM is missing or not sshd/sshd-session are
+// counted as refused for their source; other entries are never counted.
+func TestJournalCommRefusal(t *testing.T) {
+	msg := "Failed password for invalid user x from 1.2.3.4 port 22 ssh2"
+	for _, c := range []struct {
+		name          string
+		line          []byte
+		refused, miss bool
+	}{
+		{"sshd without _COMM", journalFields(t, map[string]any{"MESSAGE": msg, "__CURSOR": "c", "SYSLOG_IDENTIFIER": "sshd"}), true, true},
+		{"sshd-session without _COMM", journalFields(t, map[string]any{"MESSAGE": msg, "__CURSOR": "c", "SYSLOG_IDENTIFIER": "sshd-session"}), true, true},
+		{"sshd with _COMM logger", journalLineComm(t, msg, "1", "c", "sshd", "logger"), true, false},
+		{"sshd with _COMM null", journalFields(t, map[string]any{"MESSAGE": msg, "__CURSOR": "c", "SYSLOG_IDENTIFIER": "sshd", "_COMM": nil}), true, false},
+		{"sshd with _COMM not a string", journalLineComm(t, msg, "1", "c", "sshd", []int{1}), true, false},
+		{"sshd with _COMM sshd-evil", journalLineComm(t, msg, "1", "c", "sshd", "sshd-evil"), true, false},
+		{"sshd with _COMM sshd", journalLineComm(t, msg, "1", "c", "sshd", "sshd"), false, false},
+		{"sshd-session with _COMM sshd-session", journalLineComm(t, msg, "1", "c", "sshd-session", "sshd-session"), false, false},
+		{"logger identifier, no _COMM", journalFields(t, map[string]any{"MESSAGE": msg, "__CURSOR": "c", "SYSLOG_IDENTIFIER": "logger"}), false, false},
+		{"logger identifier, _COMM logger", journalLineComm(t, msg, "1", "c", "logger", "logger"), false, false},
+		{"no identifier, no _COMM", journalFields(t, map[string]any{"MESSAGE": msg, "__CURSOR": "c"}), false, false},
+		{"not JSON", []byte("-- Journal begins at Mon"), false, false},
+		{"overlong sshd without _COMM", []byte(`{"SYSLOG_IDENTIFIER":"sshd","MESSAGE":"` + strings.Repeat("x", maxLogLine) + `"}`), false, false},
+	} {
+		refused, miss := journalCommRefusal(c.line)
+		if refused != c.refused || miss != c.miss {
+			t.Errorf("%s: refused=%v missing=%v, want %v %v", c.name, refused, miss, c.refused, c.miss)
+		}
+	}
+}

@@ -206,6 +206,30 @@ type journalEntry struct {
 // SYSLOG_IDENTIFIER is also "sshd", is not an sshd login.
 var sshdComms = map[string]bool{"sshd": true, "sshd-session": true}
 
+// journalCommRefusal reports whether a journal entry was refused for its source
+// alone: its SYSLOG_IDENTIFIER is sshd* but _COMM is missing (missing=true) or
+// is not one of sshdComms. Entries of other programs, and lines that are not
+// JSON objects or are too long, are never reported (they are not sshd logs with
+// an untrusted source). Used only to count and report refusals; it does not
+// change what ParseJournalLine accepts.
+func journalCommRefusal(line []byte) (refused, missing bool) {
+	if len(line) > maxLogLine {
+		return false, false
+	}
+	var je journalEntry
+	if err := json.Unmarshal(line, &je); err != nil || !strings.HasPrefix(je.Identifier, "sshd") {
+		return false, false
+	}
+	if len(je.Comm) == 0 {
+		return true, true
+	}
+	var comm string
+	if err := json.Unmarshal(je.Comm, &comm); err == nil && sshdComms[comm] {
+		return false, false
+	}
+	return true, false
+}
+
 // ParseJournalLine parses one JSON line from `journalctl -u <unit> -o json`
 // and returns the event (if any) and the entry's cursor. MESSAGE is a string,
 // or an array of byte values when it is not clean UTF-8 (then it contains

@@ -26,6 +26,44 @@ type JournalSource struct {
 	Now   func() time.Time
 	// Command builds the journalctl command; tests replace it.
 	Command func(ctx context.Context, args ...string) *exec.Cmd
+
+	// Refused sshd entries since the last warning (see noteCommRefusal). Only
+	// the follow goroutine (Run) touches them.
+	refMissing, refOther int
+	lastCommWarn         time.Time
+}
+
+// commWarnEvery is the minimum time between two "entries skipped" warnings.
+const commWarnEvery = 5 * time.Minute
+
+// noteCommRefusal counts one sshd journal entry refused because its _COMM is
+// missing (missing=true) or not sshd/sshd-session. A warning is logged at most
+// once per commWarnEvery, with the counts since the previous warning. Counts
+// that arrive inside the interval wait for the next warning, so a burst is
+// reported as one line, not one per entry.
+//
+// This is usually benign: journald reads _COMM from /proc/<pid> when it stores
+// the entry, and a sshd-session that fails before authentication can exit
+// before that happens, so its entry arrives without _COMM. The entry is not
+// accepted (fail closed), which means its login_failed event is not sent. The
+// warning is for the operator to judge, not a sign of an attack by itself.
+func (j *JournalSource) noteCommRefusal(missing bool) {
+	if missing {
+		j.refMissing++
+	} else {
+		j.refOther++
+	}
+	now := j.now()
+	if d := now.Sub(j.lastCommWarn); !j.lastCommWarn.IsZero() && d >= 0 && d < commWarnEvery {
+		return
+	}
+	if j.Log != nil {
+		j.Log.Warn("sshd journal entries skipped: _COMM missing or not sshd (no content logged; "+
+			"often normal, a process that exits very fast can lose its _COMM, so its login_failed events are not sent; "+
+			"check the source with: journalctl -u "+j.Unit+" -o json --output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM -n 20)",
+			"missing_comm", j.refMissing, "other_comm", j.refOther, "interval", commWarnEvery.String())
+	}
+	j.refMissing, j.refOther, j.lastCommWarn = 0, 0, now
 }
 
 func (j *JournalSource) now() time.Time {
@@ -114,6 +152,9 @@ func (j *JournalSource) follow(ctx context.Context, pos *Pos, out chan<- Item) e
 			pos.Cursor, pos.SinceUnix = cursor, 0
 		}
 		if !ok {
+			if refused, missing := journalCommRefusal(line); refused {
+				j.noteCommRefusal(missing)
+			}
 			continue
 		}
 		select {
