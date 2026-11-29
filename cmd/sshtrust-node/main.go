@@ -243,6 +243,10 @@ func newHostCertRenewer(log *slog.Logger, ca *node.CAClient, caURL, server, dir,
 	}
 	if strings.TrimSpace(reload) == "" {
 		reload = "systemctl reload " + unit
+		// Default only: a sshd that is not running (boot order, socket activation) has nothing to reload,
+		// and its check (sshd -t) can fail for a missing /run/sshd. A custom reload command keeps its exact
+		// behavior.
+		r.StateCmd = []string{"systemctl", "is-active", unit}
 	}
 	if r.ReloadCmd, err = node.ParseCommand(reload); err != nil {
 		fail("invalid -host-cert-reload-cmd", err)

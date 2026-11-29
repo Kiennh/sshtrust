@@ -169,6 +169,7 @@ type hcRig struct {
 	r                      *HostCertRenewer
 	runs                   [][]string // commands the runner saw, joined
 	runErr                 map[string]error
+	outs                   map[string]string // stdout per command (default "out")
 	logs                   *bytes.Buffer
 }
 
@@ -177,7 +178,7 @@ func newHCRig(t *testing.T, hostnames ...string) *hcRig {
 	e := newHCEnv(t)
 	dir := t.TempDir()
 	g := &hcRig{hcEnv: e, dir: dir, keyPath: filepath.Join(dir, "host_key"), certPath: filepath.Join(dir, "sshtrust", HostCertFileName),
-		runErr: map[string]error{}, logs: &bytes.Buffer{}}
+		runErr: map[string]error{}, outs: map[string]string{}, logs: &bytes.Buffer{}}
 	hk := newECDSAKey(t, elliptic.P256())
 	writeKey(t, g.keyPath, hk, "")
 	g.host, _ = ssh.NewSignerFromKey(hk)
@@ -194,7 +195,11 @@ func newHCRig(t *testing.T, hostnames ...string) *hcRig {
 		Runner: func(_ context.Context, argv []string) (string, error) {
 			c := strings.Join(argv, " ")
 			g.runs = append(g.runs, argv)
-			return "out", g.runErr[c]
+			out, ok := g.outs[c]
+			if !ok {
+				out = "out"
+			}
+			return out, g.runErr[c]
 		},
 	}
 	return g

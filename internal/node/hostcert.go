@@ -260,9 +260,14 @@ type HostCertRenewer struct {
 	// (no shell). An empty ReloadCmd means sshd is not reloaded.
 	CheckCmd  []string
 	ReloadCmd []string
-	Runner    CommandRunner                    // nil = ExecRunner
-	Now       func() time.Time                 // nil = time.Now
-	Backoff   func(failures int) time.Duration // nil = defaultBackoff
+	// StateCmd (optional, e.g. "systemctl is-active <unit>") is asked before a pending reload. When
+	// its output is "inactive", "failed" or "unknown" sshd is not running: nothing is reloaded and
+	// the pending reload is dropped, because sshd reads HostCertificate when it starts (and a
+	// socket-activated sshd reads it per connection). Empty = always check and reload.
+	StateCmd []string
+	Runner   CommandRunner                    // nil = ExecRunner
+	Now      func() time.Time                 // nil = time.Now
+	Backoff  func(failures int) time.Duration // nil = defaultBackoff
 
 	failures      int
 	nextTry       time.Time
@@ -444,6 +449,20 @@ func (r *HostCertRenewer) retryReload(ctx context.Context) error {
 	if len(r.ReloadCmd) == 0 {
 		r.reloadPending = false
 		return nil
+	}
+	if len(r.StateCmd) > 0 {
+		out, err := r.run(ctx, r.StateCmd)
+		state := strings.TrimSpace(out)
+		switch state {
+		case "inactive", "failed", "unknown":
+			// The certificate file is already written: a sshd started later reads it.
+			r.reloadPending = false
+			r.log().Info("sshd is not running: nothing to reload, it reads the host certificate when it starts", "state", state)
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("checking sshd with %q failed (certificate file kept, reload retried later): %w: %s", strings.Join(r.StateCmd, " "), err, out)
+		}
 	}
 	if len(r.CheckCmd) > 0 {
 		if out, err := r.run(ctx, r.CheckCmd); err != nil {
