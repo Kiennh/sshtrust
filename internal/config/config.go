@@ -19,6 +19,10 @@ import (
 )
 
 type CA struct {
+	// dsnEnv: names of the environment variables database.dsn referenced
+	// (filled by expandEnv); see DSNEnvVars.
+	dsnEnv []string
+
 	Listen string `yaml:"listen"` // ":8443"
 	TLS    struct {
 		Cert string `yaml:"cert"`
@@ -266,6 +270,9 @@ func (c *CA) expandEnv() error {
 		var missing []string
 		*f.v = envRef.ReplaceAllStringFunc(*f.v, func(m string) string {
 			name := m[2 : len(m)-1]
+			if f.name == "database.dsn" {
+				c.dsnEnv = append(c.dsnEnv, name)
+			}
 			val, ok := os.LookupEnv(name)
 			if !ok {
 				missing = append(missing, name)
@@ -343,6 +350,10 @@ func (c *CA) Warnings() []string {
 	if c.Keycloak.AdminElevatedClient == "" {
 		w = append(w, "keycloak.admin_elevated_client chưa đặt: thao tác admin nguy hiểm chỉ cần đăng nhập gần đây, "+
 			"không cần token của client nâng quyền; nên đặt")
+	}
+	if c.Signer.Type == "vault" && plainHTTPToRemote(c.Signer.Vault.Addr) {
+		w = append(w, "signer.vault.addr dùng http tới host không phải loopback hay tên service một nhãn: token Vault và yêu cầu ký đi qua mạng không mã hóa — "+
+			"chỉ chấp nhận trong mạng nội bộ tin cậy (vd compose); ngoài đó dùng https")
 	}
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.Keycloak.Issuer); err == nil && u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
@@ -490,11 +501,96 @@ func (c *CA) validateSigner() error {
 		if v.UserMount != "" && strings.Trim(v.UserMount, "/") == strings.Trim(v.HostMount, "/") {
 			return fmt.Errorf("signer.vault.user_mount và host_mount trùng nhau (%s): User CA và Host CA phải ở hai mount (hai khóa) khác nhau", v.UserMount)
 		}
+		return c.validateVault()
 	default:
 		return fmt.Errorf("signer.type phải là local | vault, nhận %q", c.Signer.Type)
 	}
 	return nil
 }
+
+// vaultMountRe: a Vault mount path (one or more segments); vaultRoleRe: a
+// role name (one segment). Neither can hold '/', '..', '?', '#' or spaces
+// that would change the request path the CA builds from them.
+var (
+	vaultMountRe = regexp.MustCompile(`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`)
+	vaultRoleRe  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+// validateVault checks signer.vault (R4-02) when signer.type is vault: addr
+// is an absolute http(s) URL with no userinfo, query, fragment or trailing
+// '/' (the CA appends "/v1/<mount>/..."), the mounts and roles are plain path
+// segments, and user_mount/user_role are set (host_mount is optional, but
+// then needs host_role). Plain http to a remote host is only a warning
+// (Warnings): the prod sample uses http inside the compose network.
+func (c *CA) validateVault() error {
+	v := c.Signer.Vault
+	if v.Addr == "" {
+		return fmt.Errorf("signer.vault.addr bắt buộc khi signer.type là vault (vd https://vault.example.net:8200)")
+	}
+	u, err := url.Parse(v.Addr)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "":
+		return fmt.Errorf("signer.vault.addr %q không hợp lệ: cần URL tuyệt đối http(s)://host[:port]", redactAddr(v.Addr))
+	case u.User != nil:
+		return fmt.Errorf("signer.vault.addr không được chứa userinfo (user:mật-khẩu@): token Vault lấy từ SSHTRUST_VAULT_TOKEN")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(v.Addr, "?#"):
+		return fmt.Errorf("signer.vault.addr %q không được có query hoặc fragment", v.Addr)
+	case strings.HasSuffix(u.Path, "/"):
+		return fmt.Errorf("signer.vault.addr %q không được kết thúc bằng '/': CA tự nối /v1/<mount>/...", v.Addr)
+	}
+	if v.UserMount == "" || v.UserRole == "" {
+		return fmt.Errorf("signer.vault.user_mount và user_role bắt buộc khi signer.type là vault")
+	}
+	if v.HostMount != "" && v.HostRole == "" {
+		return fmt.Errorf("signer.vault.host_role bắt buộc khi đặt signer.vault.host_mount")
+	}
+	for _, f := range []struct {
+		name, v string
+		re      *regexp.Regexp
+	}{
+		{"signer.vault.user_mount", v.UserMount, vaultMountRe},
+		{"signer.vault.user_role", v.UserRole, vaultRoleRe},
+		{"signer.vault.host_mount", v.HostMount, vaultMountRe},
+		{"signer.vault.host_role", v.HostRole, vaultRoleRe},
+	} {
+		if f.v != "" && !f.re.MatchString(f.v) {
+			return fmt.Errorf("%s %q không hợp lệ: chỉ gồm [A-Za-z0-9_-] (mount có thể nhiều đoạn cách nhau '/'), không có '..', '?', '#', khoảng trắng", f.name, f.v)
+		}
+	}
+	return nil
+}
+
+// redactAddr drops anything before '@' so a malformed addr with embedded
+// credentials never lands in an error message.
+func redactAddr(a string) string {
+	if i := strings.LastIndex(a, "@"); i >= 0 {
+		return "…" + a[i:]
+	}
+	return a
+}
+
+// plainHTTPToRemote reports whether rawURL is http:// to a host that is
+// neither loopback nor a single-label name (a compose/k8s service name such
+// as "vault"): a dotted name or an IP address crosses a real network.
+func plainHTTPToRemote(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	h := u.Hostname()
+	if h == "" || isLoopbackHost(h) {
+		return false
+	}
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return !ip.IsLoopback()
+	}
+	return strings.Contains(strings.TrimSuffix(h, "."), ".")
+}
+
+// DSNEnvVars lists the environment variables database.dsn referenced by
+// ${VAR}: secrets main unsets after loading so child processes cannot inherit
+// them (R4-03).
+func (c *CA) DSNEnvVars() []string { return c.dsnEnv }
 
 func (c *CA) validateAdminAPI() error {
 	k := c.Keycloak
