@@ -411,3 +411,50 @@ func TestHostKRLUnwritableStateDirPassesNothing(t *testing.T) {
 		t.Fatalf("warnings: %v", *k.warns)
 	}
 }
+
+// R3-03: concurrent adopts of different versions (as from two sshtrust processes
+// refreshing at once) end with the newest KRL and anchor on disk, and an older
+// KRL adopted after a newer one is not written. Without the lock the read of
+// the anchor and the save could interleave, letting an old KRL overwrite a new.
+func TestHostKRLConcurrentAdoptKeepsNewest(t *testing.T) {
+	dir := t.TempDir()
+	s := &HostKRLStore{Dir: dir, CAURL: "https://ca.example.com", Now: func() time.Time { return time.Unix(1000, 0) }}
+	const n = 40
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(v uint64) {
+			defer wg.Done()
+			s.adopt(testKRL(v, "c"), v, time.Unix(1000, 0))
+		}(uint64(1000 + (i*17)%n)) // a permutation of 1000..1039
+	}
+	wg.Wait()
+	c := s.load()
+	if c.meta == nil || c.meta.KRLVersion != 1039 {
+		t.Fatalf("anchor = %+v, want 1039", c.meta)
+	}
+	if got, _ := os.ReadFile(s.Path()); !bytes.Equal(got, testKRL(1039, "c")) {
+		t.Fatal("file on disk is not the newest KRL")
+	}
+}
+
+// An older KRL served after a newer one is kept out of the cache under the lock.
+func TestHostKRLAdoptRefusesOlderUnderLock(t *testing.T) {
+	var warns []string
+	s := &HostKRLStore{Dir: t.TempDir(), CAURL: "https://ca.example.com",
+		Warn: func(m string) { warns = append(warns, m) }}
+	now := time.Unix(1000, 0)
+	s.adopt(testKRL(1020, "new"), 1020, now)
+	if p := s.adopt(testKRL(1010, "old"), 1010, now); p != s.Path() {
+		t.Fatalf("path = %q", p)
+	}
+	if got, _ := os.ReadFile(s.Path()); !bytes.Equal(got, testKRL(1020, "new")) {
+		t.Fatal("older KRL overwrote the newer one")
+	}
+	if c := s.load(); c.meta == nil || c.meta.KRLVersion != 1020 {
+		t.Fatalf("anchor = %+v, want 1020", c.meta)
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "cũ hơn bản đã lưu") {
+		t.Fatalf("warnings: %v", warns)
+	}
+}

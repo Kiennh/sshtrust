@@ -341,18 +341,51 @@ func (s *HostKRLStore) Refresh(ctx context.Context) string {
 	return s.Path()
 }
 
+// hostKRLLockFile serializes writers of the cache in the state dir. Two sshtrust
+// processes (say an autocomplete __refresh running in the background and an
+// `sshtrust ssh`) can refresh at once; without the lock an older KRL read before
+// the other's save would overwrite the newer one, and the two meta writes could
+// interleave (R3-03).
+const hostKRLLockFile = "host_krl.lock"
+
 // adopt stores a KRL the CA just served and returns the file to pass to ssh.
 // A krl_version more than hostKRLMaxFutureSkew ahead of this clock is still
 // applied (it is the CA's current list), but the anchor only moves to
 // now+skew. Otherwise a CA clock that jumped forward would pin the anchor years
 // ahead and make every later KRL look like a rollback. The node does the same
 // (internal/node/krlstate.go).
+//
+// The anchor is checked again under an exclusive lock, against the cache as it
+// is then: a KRL older than the anchor another process already stored is not
+// written (R3-03). The lock is best effort: when it cannot be taken the write
+// goes ahead with a warning, and the anti-rollback check of Refresh still applies.
 func (s *HostKRLStore) adopt(b []byte, version uint64, now time.Time) string {
 	anchor := version
 	if limit := now.Add(hostKRLMaxFutureSkew).Unix(); limit > 0 && version > uint64(limit) {
 		anchor = uint64(limit)
 		s.warn("cảnh báo: krl_version %d của Host CA nằm quá 5 phút sau giờ máy (đồng hồ CA hoặc máy lệch?); mốc chống lùi chỉ đặt tới %d", version, anchor)
 	}
+	unlock := func() {}
+	// Without a state dir there is nothing to lock: the save below reports it.
+	if EnsurePrivateDir(s.Dir) == nil {
+		u, err := s.lock()
+		if err != nil {
+			s.warn("cảnh báo: không khóa được %s (%v); ghi KRL không có khóa", s.lockPath(), err)
+		} else {
+			unlock = u
+		}
+	}
+	defer unlock()
+
+	cur := s.load()
+	if version < cur.anchor() {
+		s.warn("cảnh báo: KRL của Host CA krl_version %d cũ hơn bản đã lưu (%d) do tiến trình khác vừa ghi; giữ bản đã lưu", version, cur.anchor())
+		if cur.b == nil {
+			return ""
+		}
+		return s.Path()
+	}
+
 	sum := sha256.Sum256(b)
 	next := hostKRLMeta{CAURL: s.CAURL, KRLVersion: anchor, SHA256: hex.EncodeToString(sum[:]), FetchedAt: now}
 	if err := s.save(b, next); err != nil {
@@ -364,4 +397,22 @@ func (s *HostKRLStore) adopt(b []byte, version uint64, now time.Time) string {
 		}
 	}
 	return s.Path()
+}
+
+func (s *HostKRLStore) lockPath() string { return filepath.Join(s.Dir, hostKRLLockFile) }
+
+// lock takes the exclusive cache lock and returns its release function.
+func (s *HostKRLStore) lock() (func(), error) {
+	f, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockExclusive(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() {
+		unlockFile(f)
+		f.Close()
+	}, nil
 }
