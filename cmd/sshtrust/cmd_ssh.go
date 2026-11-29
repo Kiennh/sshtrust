@@ -146,12 +146,39 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 		return fmt.Errorf("CA trả dữ liệu server không an toàn, từ chối kết nối: %w", err)
 	}
 	certPath := agent.ServerCertPath(a.dir, srv.Name, account)
-	if err := a.ensureCert(ctx, srv, account); err != nil {
-		return err
+	// The CA's configuration says which hosts the Host CA certifies. It is asked
+	// again here when the cache is gone; without any answer the host cannot be
+	// judged, and nothing is connected (R4-01).
+	_ = a.ensureConfig(ctx, false)
+	if _, known := a.hostPatternState(); !known {
+		return fmt.Errorf("không biết host_pattern của CA (CA không trả lời và chưa có bản đã lưu), từ chối kết nối tới %s để không TOFU host được Host CA chứng nhận: khi CA truy cập được, chạy `sshtrust status`", agent.Clean(srv.Hostname))
 	}
 	kh, khErr := a.knownHostsPath()
+	certified := agent.HostCertified(srv.Hostname, a.caHostPattern())
+	// A certified host with no usable known_hosts: the Host CA has to be learned
+	// again from the CA, with a fresh certificate, unless the record says the CA
+	// has none (R4-01). Without it ssh would accept the host on first use.
+	force := khErr == nil && kh == "" && certified && a.hostCAMayExist()
+	hostCA, err := a.ensureCert(ctx, srv, account, force)
+	if err != nil {
+		if force {
+			// Explain, not %w: it would replace this text with the cause's own
+			// explanation (a network error), and the fix must stay visible.
+			return fmt.Errorf("Host CA đã lưu của sshtrust thiếu và không lấy lại được từ CA, từ chối kết nối tới %s (không chuyển sang TOFU): %s\n  khi CA truy cập được, chạy `sshtrust cert -s %s`", agent.Clean(srv.Hostname), agent.Explain(err), agent.Clean(srv.Name))
+		}
+		return err
+	}
+	if khErr == nil {
+		kh, khErr = a.knownHostsPath() // the sign above may have stored the Host CA
+	}
 	if err := a.checkKnownHosts(a.errw, []string{srv.Hostname}, khErr); err != nil {
 		return err
+	}
+	if khErr == nil && kh == "" && certified {
+		if hostCA != "" {
+			return fmt.Errorf("CA đã trả Host CA nhưng không lưu được, từ chối kết nối tới %s (không chuyển sang TOFU); chạy `sshtrust cert -s %s` để thử lại", agent.Clean(srv.Hostname), agent.Clean(srv.Name))
+		}
+		fmt.Fprintln(a.errw, noHostCAWarning(srv.Hostname))
 	}
 	a.noteNoHostPattern(a.errw, "cảnh báo:")
 	krl := a.hostKRL.Refresh(ctx)
@@ -227,19 +254,25 @@ func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, accou
 
 // ensureCert guarantees certs/<server>__<account>-cert.pub holds a certificate
 // for the current key with exactly the principal <server>:<account> and at
-// least agent.MinCertLife left; otherwise it asks the CA for a new one.
-func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string) error {
+// least agent.MinCertLife left; otherwise it asks the CA for a new one. With
+// force the certificate is asked for even when a valid one exists (the Host CA
+// is only learned from a sign, R4-01).
+//
+// It returns the Host CA the CA answered with ("" when none, or when nothing was
+// signed). A failure to store the Host CA is fatal with force, a warning
+// otherwise.
+func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string, force bool) (string, error) {
 	principal := api.ServerPrincipal(srv.Name, account)
 	signer, _, err := a.ks.UserKey()
 	if err != nil {
-		return err
+		return "", err
 	}
-	if c, err := agent.ReadCert(agent.ServerCertPath(a.dir, srv.Name, account)); err == nil &&
+	if c, err := agent.ReadCert(agent.ServerCertPath(a.dir, srv.Name, account)); !force && err == nil &&
 		agent.CertCovers(c, signer.PublicKey(), principal, a.now(), agent.MinCertLife) {
-		return nil
+		return "", nil
 	}
 	if a.cfg.DeviceID == "" {
-		return errors.New("thiết bị chưa đăng ký — chạy `sshtrust enroll`")
+		return "", errors.New("thiết bị chưa đăng ký — chạy `sshtrust enroll`")
 	}
 	for _, ac := range srv.Accounts {
 		if ac.Account == account && ac.Sensitive {
@@ -248,19 +281,22 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string) 
 	}
 	resp, cert, _, err := a.signRetry(ctx, []string{principal})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !hasPrincipal(cert, principal) {
-		return fmt.Errorf("CA không cấp principal %s (chỉ cấp: %v) — quyền có thể vừa thay đổi, hoặc server prod chỉ cấp cho thiết bị được CA công nhận khóa phần cứng (khóa phần mềm, hay Secure Enclave chưa được quản trị viên xác nhận, không được cấp); chạy `sshtrust servers --refresh`", principal, cert.ValidPrincipals)
+		return "", fmt.Errorf("CA không cấp principal %s (chỉ cấp: %v) — quyền có thể vừa thay đổi, hoặc server prod chỉ cấp cho thiết bị được CA công nhận khóa phần cứng (khóa phần mềm, hay Secure Enclave chưa được quản trị viên xác nhận, không được cấp); chạy `sshtrust servers --refresh`", agent.Clean(principal), cleanAll(cert.ValidPrincipals))
 	}
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
-		return fmt.Errorf("không lưu được chứng chỉ: %w", err)
+		return "", fmt.Errorf("không lưu được chứng chỉ: %w", err)
 	}
-	if _, serr := a.syncKnownHosts(resp.HostCA); serr != nil { // host verification file, best effort
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr)
+	if _, serr := a.syncKnownHosts(resp.HostCA); serr != nil {
+		if force {
+			return "", fmt.Errorf("không lưu được Host CA: %w", serr)
+		}
+		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %v\n", serr) // best effort: the caller checks again
 	}
-	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", principal, resp.ValidUntil.Local().Format("15:04:05 02/01"))
-	return nil
+	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", agent.Clean(principal), resp.ValidUntil.Local().Format("15:04:05 02/01"))
+	return resp.HostCA, nil
 }
 
 func hasPrincipal(c *ssh.Certificate, p string) bool {

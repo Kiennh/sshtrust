@@ -74,6 +74,13 @@ type pickCall struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWith(t, nil)
+}
+
+// newTestEnvWith is newTestEnv with a hook that changes the CA's server before
+// it starts (for instance a CA without a Host CA).
+func newTestEnvWith(t *testing.T, mutate func(*server.Server)) *testEnv {
+	t.Helper()
 	t.Setenv("SSH_AUTH_SOCK", "")                // cert issuance must never touch the real agent
 	t.Setenv(agent.KeyProtectionEnv, "software") // tests never look for the Secure Enclave helper
 	home := t.TempDir()
@@ -92,6 +99,9 @@ func newTestEnv(t *testing.T) *testEnv {
 		Issuer: ca.NewLocalIssuerFromSigners(userCA, hostCA), HostCA: hostCA.PublicKey(),
 		Store: store, Policy: pol, AdminGroup: "/sshtrust/admins",
 		Log: slog.New(slog.DiscardHandler),
+	}
+	if mutate != nil {
+		mutate(srv)
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -187,6 +197,16 @@ func (e *testEnv) seed() {
 	e.addGrant(s2, "ubuntu", "kien", nil)
 	e.addGrant(web, "deploy", "kien", nil)
 	e.addGrant(prod, "ubuntu", "kien", nil)
+}
+
+// learnHostCA gets a certificate for sshd-1 once (as `sshtrust cert` does), so
+// that the Host CA is stored for the certified hosts of the seeded servers.
+func (e *testEnv) learnHostCA(t *testing.T) {
+	t.Helper()
+	if code := e.exec("cert", "-s", "sshd-1"); code != 0 {
+		t.Fatalf("cert: exit %d\nerr: %s", code, e.errw)
+	}
+	e.reset()
 }
 
 // exec runs a full command line (parse + dispatch + error report) and returns

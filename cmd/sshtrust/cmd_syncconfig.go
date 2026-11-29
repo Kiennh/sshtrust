@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/evgcorp/sshtrust/internal/agent"
+	"github.com/evgcorp/sshtrust/internal/api"
 )
 
 // cmdSyncConfig writes ~/.sshtrust/ssh_config (never ~/.ssh/config unless
@@ -37,6 +38,18 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	if err := a.checkKnownHosts(a.errw, hosts, khErr); err != nil {
 		return err
 	}
+	// Same rule for a certified host with no Host CA stored (R4-01): sync-config
+	// has no certificate to fetch the Host CA with, so when the CA may hold one
+	// the config is refused; when the record says the CA has none, the config is
+	// written with a warning.
+	if khErr == nil && kh == "" {
+		if s, ok := certifiedServer(servers, a.caHostPattern()); ok {
+			if a.hostCAMayExist() {
+				return fmt.Errorf("known_hosts của sshtrust không có Host CA mà CA có thể có: từ chối ghi ssh_config, vì ssh sẽ TOFU host %s (không chuyển sang TOFU); chạy `sshtrust cert -s %s` để lưu Host CA, rồi chạy lại", agent.Clean(s.Hostname), agent.Clean(s.Name))
+			}
+			fmt.Fprintln(a.errw, noHostCAWarning(s.Hostname))
+		}
+	}
 	krl := a.hostKRL.Refresh(ctx)
 	// Plain ssh reads the KRL file without sshtrust, so an old file stays in use
 	// until the next sshtrust run: say so when it is old (R2-02).
@@ -56,15 +69,9 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	written := len(servers) - len(skipped)
 	fmt.Fprintf(a.out, "Đã ghi %s (%d server).\n", path, written)
 	for _, s := range skipped {
-		fmt.Fprintf(a.errw, "bỏ qua server %q: %s\n", s.Name, s.Reason)
+		fmt.Fprintf(a.errw, "bỏ qua server %q: %s\n", agent.Clean(s.Name), agent.Clean(s.Reason))
 	}
-	if pat, known := a.hostPatternState(); known && pat == "" {
-		a.noteNoHostPattern(a.errw, "cảnh báo:")
-	} else if khErr == nil && kh == "" {
-		// Only when the file is simply absent: a file that exists but is unusable
-		// has its own warning above (R3-01).
-		fmt.Fprintln(a.out, "Chưa có host CA (known_hosts): chạy `sshtrust cert` một lần để lưu, rồi chạy lại lệnh này.")
-	}
+	a.noteNoHostPattern(a.errw, "cảnh báo:")
 	line, err := agent.IncludeLine(includePath(path, userHome()))
 	if err != nil {
 		return err
@@ -82,6 +89,17 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	fmt.Fprintf(a.out, "Sau đó dùng alias có hậu tố %s, ví dụ `ssh %s` (tên server gốc không được dùng làm Host nên không thể đè lên host thật như github.com);\n", agent.AliasSuffix, agent.SSHAlias("<server>"))
 	fmt.Fprintln(a.out, "chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).")
 	return nil
+}
+
+// certifiedServer returns the first valid server whose host the CA's pattern
+// certifies.
+func certifiedServer(servers []api.MyServer, pat string) (api.MyServer, bool) {
+	for _, s := range servers {
+		if agent.ValidServer(s) == nil && agent.HostCertified(s.Hostname, pat) {
+			return s, true
+		}
+	}
+	return api.MyServer{}, false
 }
 
 // includePath renders path as ~/relative when it lives under home.
