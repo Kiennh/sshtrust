@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -92,7 +93,7 @@ func TestHostCertsRevokedWhenServerChanges(t *testing.T) {
 	// The secret changed: tokens made before the rotation are refused, so the
 	// node proceeds with a token issued after it.
 	f.hostSign(t, http.StatusForbidden, "db1", "db1b.evg.internal")
-	f.nodeTokenIAT("db1", "sshtrust-node-db1", pinned, f.now.Unix()+1)
+	f.nodeTokenIAT("db1", "sshtrust-node-db1", pinned, f.now.Unix()+int64(policy.NodeTokenRotationSkew/time.Second)+1)
 
 	// node_client change: certs of the old client.
 	cert3 := f.hostSign(t, http.StatusOK, "db1", "db1b.evg.internal")

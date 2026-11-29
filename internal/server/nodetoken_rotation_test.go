@@ -49,10 +49,16 @@ func TestRotatedSecretRefusesEarlierTokens(t *testing.T) {
 		t.Fatalf("other server marked: %v", got.NodeClientRotatedAt)
 	}
 
+	// R3-01: Keycloak's clock may run ahead of the CA's, so a token made with
+	// the old secret just before the rotation can carry iat > mark: the margin
+	// NodeTokenRotationSkew is refused as well.
+	skew := int64(policy.NodeTokenRotationSkew / time.Second)
 	f.nodeTokenIAT("equal", "sshtrust-node-db1", sub, f.now.Unix())
-	f.nodeTokenIAT("fresh", "sshtrust-node-db1", sub, f.now.Unix()+1)
+	f.nodeTokenIAT("ahead1", "sshtrust-node-db1", sub, f.now.Unix()+1)
+	f.nodeTokenIAT("aheadmax", "sshtrust-node-db1", sub, f.now.Unix()+skew)
+	f.nodeTokenIAT("fresh", "sshtrust-node-db1", sub, f.now.Unix()+skew+1)
 	events := api.NodeEventsRequest{Events: []api.NodeEvent{}}
-	for _, tok := range []string{"old", "noiat", "equal"} {
+	for _, tok := range []string{"old", "noiat", "equal", "ahead1", "aheadmax"} {
 		for _, tc := range []struct{ method, path string }{
 			{"POST", "/v1/hosts/sign"}, {"GET", "/v1/node/principals"}, {"POST", "/v1/node/events"},
 		} {

@@ -15,14 +15,20 @@ func tokenAt(client, sub string, iat int64) *authn.Identity {
 	return &authn.Identity{Subject: sub, PreferredUsername: "service-account-" + client, AuthorizedParty: client, IssuedAt: iat}
 }
 
-// R2-01: tokens issued at or before the rotation of the node client's secret
-// (whole seconds, mark rounded down), and tokens without iat, are stale.
+// R2-01, R3-01: tokens issued at or before the rotation of the node client's
+// secret plus NodeTokenRotationSkew (whole seconds, mark rounded down), and
+// tokens without iat, are stale. The skew keeps a token made with the old
+// secret out when Keycloak's clock is ahead of the CA's.
 func TestNodeTokenPredatesRotation(t *testing.T) {
 	sv := regSrv("1", "db1", "db1.prod.evg.internal", "node-db1", "sa-node-db1")
 	never := *sv
 	rotated := *sv
 	rotated.NodeClientRotatedAt = rotatedAt
 	mark := rotatedAt.Unix()
+	skew := int64(NodeTokenRotationSkew / time.Second)
+	if skew != 60 {
+		t.Fatalf("skew %ds: update docs/keys.md section 9 with it", skew)
+	}
 	for _, tc := range []struct {
 		name string
 		id   *authn.Identity
@@ -34,7 +40,11 @@ func TestNodeTokenPredatesRotation(t *testing.T) {
 		{"issued long before", tokenAt("node-db1", "sa-node-db1", mark-3600), &rotated, true},
 		{"issued one second before", tokenAt("node-db1", "sa-node-db1", mark-1), &rotated, true},
 		{"issued in the second of the rotation", tokenAt("node-db1", "sa-node-db1", mark), &rotated, true},
-		{"issued one second after", tokenAt("node-db1", "sa-node-db1", mark+1), &rotated, false},
+		{"Keycloak one second ahead of the CA (R3-01)", tokenAt("node-db1", "sa-node-db1", mark+1), &rotated, true},
+		{"Keycloak a few seconds ahead of the CA", tokenAt("node-db1", "sa-node-db1", mark+5), &rotated, true},
+		{"iat = mark + skew: still refused", tokenAt("node-db1", "sa-node-db1", mark+skew), &rotated, true},
+		{"iat = mark + skew + 1s: accepted", tokenAt("node-db1", "sa-node-db1", mark+skew+1), &rotated, false},
+		{"long after", tokenAt("node-db1", "sa-node-db1", mark+3600), &rotated, false},
 		{"no iat after a rotation: fail closed", tokenAt("node-db1", "sa-node-db1", 0), &rotated, true},
 		{"negative iat", tokenAt("node-db1", "sa-node-db1", -5), &rotated, true},
 		{"nil identity", nil, &rotated, false},
@@ -54,8 +64,9 @@ func TestDecideHostRefusesTokenBeforeRotation(t *testing.T) {
 	svs := regServers()
 	svs[0].NodeClientRotatedAt = rotatedAt
 	mark := rotatedAt.Unix()
+	skew := int64(NodeTokenRotationSkew / time.Second)
 
-	for _, iat := range []int64{0, mark - 60, mark} {
+	for _, iat := range []int64{0, mark - 60, mark, mark + 1, mark + skew} {
 		_, err := c.DecideHostIn(tokenAt("node-db1", "sa-node-db1", iat), []string{"db1.prod.evg.internal"}, svs, c.HostAllow)
 		var he *HostError
 		if !errors.Is(err, ErrNodeTokenRotated) || !errors.As(err, &he) || he.Server != "db1" || he.Source != SourceServerRegistry {
@@ -66,7 +77,7 @@ func TestDecideHostRefusesTokenBeforeRotation(t *testing.T) {
 			t.Errorf("iat %d static hostname: %v", iat, err)
 		}
 	}
-	if _, err := c.DecideHostIn(tokenAt("node-db1", "sa-node-db1", mark+1), []string{"db1.prod.evg.internal"}, svs, c.HostAllow); err != nil {
+	if _, err := c.DecideHostIn(tokenAt("node-db1", "sa-node-db1", mark+skew+1), []string{"db1.prod.evg.internal"}, svs, c.HostAllow); err != nil {
 		t.Fatalf("fresh token: %v", err)
 	}
 	// A wrong sub gets the sub error, never the rotation hint.

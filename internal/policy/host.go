@@ -145,22 +145,34 @@ func NodeOwnsServer(id *authn.Identity, sv *registry.Server) bool {
 		(sv.NodeClientSub == "" || sv.NodeClientSub == id.Subject)
 }
 
+// NodeTokenRotationSkew is the safety margin of NodeTokenPredatesRotation
+// (R3-01). iat comes from Keycloak's clock, the rotation mark from the CA's.
+// When Keycloak runs ahead of the CA by d, a token made with the old secret
+// just before the rotation has iat up to mark+d, so comparing with the mark
+// alone would let it through (and certs requested with it after the
+// revocation sweep never reach the KRL). The margin errs on the strict side:
+// tokens issued up to this long after the mark are refused too, which only
+// costs a fresh token a short wait (the node asks again). 60s: far above the
+// millisecond skew of NTP-synchronised hosts, and short enough that the
+// price (a refused new token for about a minute after a rotation, which the
+// admin spends handing the new secret to the node anyway) stays small.
+const NodeTokenRotationSkew = 60 * time.Second
+
 // NodeTokenPredatesRotation reports whether id, a token of the node client of
-// sv, was issued before the secret of that client was last rotated
-// (sv.NodeClientRotatedAt, R2-01): an access token stays valid offline until
-// exp, so whoever held the old secret could otherwise keep using a token
-// obtained with it. False when sv was never rotated. Once it was, a token
-// without iat counts as stale (fail closed), and so does iat <= the mark in
-// whole seconds (the mark is rounded down, so a token issued in the second of
-// the rotation, possibly with the old secret, never slips through). There is
-// deliberately no tolerance on that side; CA and Keycloak clocks must be
-// NTP-synchronised, and skew only ever refuses a fresh token (the node retries).
+// sv, must be treated as issued before the secret of that client was last
+// rotated (sv.NodeClientRotatedAt, R2-01): an access token stays valid
+// offline until exp, so whoever held the old secret could otherwise keep
+// using a token obtained with it. False when sv was never rotated. Once it
+// was, a token without iat counts as stale (fail closed), and so does
+// iat <= floor(mark) + NodeTokenRotationSkew in whole seconds: the mark is
+// rounded down (a token issued in the second of the rotation never slips
+// through) and the skew covers a Keycloak clock ahead of the CA's (R3-01).
 // Callers check NodeOwnsServer first.
 func NodeTokenPredatesRotation(id *authn.Identity, sv *registry.Server) bool {
 	if id == nil || sv == nil || sv.NodeClientRotatedAt.IsZero() {
 		return false
 	}
-	return id.IssuedAt <= 0 || id.IssuedAt <= sv.NodeClientRotatedAt.Unix()
+	return id.IssuedAt <= 0 || id.IssuedAt <= sv.NodeClientRotatedAt.Unix()+int64(NodeTokenRotationSkew/time.Second)
 }
 
 // DecideHost is DecideHostWith without registry servers (policy.hosts only).
