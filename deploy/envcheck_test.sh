@@ -42,4 +42,40 @@ expect 1 prod_issuer_ok 'https://sso.example.com/realms/evg/'
 expect 1 prod_issuer_ok 'http://sso.example.com/realms/evg'
 expect 1 prod_issuer_ok ''
 
+# ca.yaml (R3-05): fixture trong thư mục tạm, xóa khi thoát.
+tmp="$(mktemp -d)" || exit 1
+trap 'rm -rf "$tmp"' EXIT
+printf 'http:\n  trusted_proxies: ["198.18.250.2/32"]\n' >"$tmp/tp_ok.yaml"
+printf 'http:\n  trusted_proxies: []\n' >"$tmp/tp_empty.yaml"
+printf 'http:\n  trusted_proxies: [] # "198.18.250.2/32"\n' >"$tmp/tp_comment.yaml"
+printf 'http:\n  trusted_proxies: ["10.0.0.1/32"]\n' >"$tmp/tp_other.yaml"
+printf '# trusted_proxies: ["198.18.250.2/32"]\nhttp: {}\n' >"$tmp/tp_commented_line.yaml"
+printf 'http:\n  rate_limits: {}\n' >"$tmp/tp_missing.yaml"
+expect 0 ca_trusted_proxy_ok "$tmp/tp_ok.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_empty.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_comment.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_other.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_commented_line.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_missing.yaml" 198.18.250.2
+expect 1 ca_trusted_proxy_ok "$tmp/tp_ok.yaml" ''
+expect 1 ca_trusted_proxy_ok "$tmp/tp_ok.yaml" '198.18.250.2;x'
+
+printf 'cors_origins: []\n' >"$tmp/cors_empty.yaml"
+printf 'cors_origins:\n\naudit:\n  retention_days: 365\n' >"$tmp/cors_novalue.yaml"
+printf 'cors_origins: ["https://admin.example.com"]\n' >"$tmp/cors_inline.yaml"
+printf 'cors_origins:\n  - "https://admin.example.com"\n' >"$tmp/cors_list.yaml"
+printf 'cors_origins: [] # "https://x"\n' >"$tmp/cors_comment.yaml"
+expect 0 ca_cors_empty_ok "$tmp/cors_empty.yaml"
+expect 0 ca_cors_empty_ok "$tmp/cors_novalue.yaml"
+expect 1 ca_cors_empty_ok "$tmp/cors_inline.yaml"
+expect 1 ca_cors_empty_ok "$tmp/cors_list.yaml"
+expect 0 ca_cors_empty_ok "$tmp/cors_comment.yaml"
+
+printf 'public_url: "https://trust.example.com"\n' >"$tmp/pu_ok.yaml"
+printf 'public_url: "https://other.example.com"\n' >"$tmp/pu_other.yaml"
+printf '# public_url: "https://trust.example.com"\n' >"$tmp/pu_commented.yaml"
+expect 0 ca_public_url_ok "$tmp/pu_ok.yaml" https://trust.example.com
+expect 1 ca_public_url_ok "$tmp/pu_other.yaml" https://trust.example.com
+expect 1 ca_public_url_ok "$tmp/pu_commented.yaml" https://trust.example.com
+
 exit $rc

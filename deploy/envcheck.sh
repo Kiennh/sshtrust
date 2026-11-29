@@ -120,3 +120,37 @@ duration_ok() {
   done
   return 0
 }
+
+# ca_trusted_proxy_ok FILE IP: FILE (ca.yaml) có dòng trusted_proxies chứa "IP/32" hoặc "IP" (có nháy kép), không tính
+# comment cuối dòng. Thiếu khóa, rỗng ([]) hoặc IP khác đều trả 1. IP chỉ gồm chữ số và '.' (lấy từ docker-compose.prod.yml).
+ca_trusted_proxy_ok() {
+  case "$2" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  _envcheck_tp="$(awk '/^[ \t]*trusted_proxies:/ { sub(/[ \t]*#.*$/, ""); print; exit }' "$1")"
+  case "$_envcheck_tp" in
+    *"\"$2/32\""*|*"\"$2\""*) return 0 ;;
+  esac
+  return 1
+}
+
+# ca_cors_empty_ok FILE: cors_origins trong FILE rỗng: "[]" (hoặc không có giá trị) và không có mục danh sách "- ...".
+# Trả 1 nếu có origin. Chỉ là cảnh báo ở prod-check: mẫu prod để rỗng vì admin và CA cùng origin qua Caddy.
+ca_cors_empty_ok() {
+  awk '
+    /^cors_origins:/ {
+      v = $0; sub(/^cors_origins:/, "", v); sub(/[ \t]*#.*$/, "", v); gsub(/[ \t]/, "", v)
+      incors = 1
+      if (v != "" && v != "[]") bad = 1
+      next
+    }
+    incors && /^[ \t]+-/ { bad = 1; next }
+    incors && /^[^ \t#]/ { incors = 0 }
+    END { exit bad }' "$1"
+}
+
+# ca_public_url_ok FILE URL: public_url trong FILE bằng đúng URL (bỏ nháy và comment cuối dòng). Thiếu khóa = trả 1.
+ca_public_url_ok() {
+  _envcheck_pu="$(awk '/^public_url:/ { sub(/^public_url:[ \t]*/, ""); sub(/[ \t]*#.*$/, ""); gsub(/"/, ""); print; exit }' "$1")"
+  [ "$_envcheck_pu" = "$2" ]
+}

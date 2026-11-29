@@ -18,11 +18,17 @@ lint: check-install
 
 # install-node.sh: cú pháp bash + khớp các dòng hardening của unit mẫu (deploy/sshtrust-node.service).
 # envcheck.sh: thư viện kiểm tra .env của real-config, phải là POSIX sh hợp lệ (dash/bash).
+# produp_test.sh chạy `make prod-check/prod-up/prod-build` với docker giả (không cần Docker); check-pg-tests_test.sh
+# kiểm bộ lọc log của job registry-pg (ci.yml).
 check-install:
 	bash -n deploy/install-node.sh
 	bash deploy/check-install.sh
 	sh -n deploy/envcheck.sh
 	sh deploy/envcheck_test.sh
+	sh -n deploy/prod-validate.sh
+	sh -n deploy/check-pg-tests.sh
+	sh deploy/check-pg-tests_test.sh
+	sh deploy/produp_test.sh
 	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
 	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
 
@@ -222,40 +228,45 @@ test-tunnel:
 #   make prod-push    # đẩy cả hai tag lên registry (cần `docker login` trước)
 # Build linux/amd64 (server prod); đổi bằng PLATFORM=linux/arm64.
 PROD_ENV ?= deploy/prod/.env
+PROD_CA ?= deploy/prod/ca.yaml
 PLATFORM ?= linux/amd64
+# Allowlist (deploy/envcheck.sh) cho giá trị nhúng vào bundle admin và CSP; quote khi truyền --build-arg.
 prod-build:
 	@set -e; test -f $(PROD_ENV) || { echo "Thiếu $(PROD_ENV)"; exit 1; }; set -a; . $(abspath $(PROD_ENV)); set +a; \
 	: "$${SSHTRUST_REGISTRY:?}" "$${KEYCLOAK_ISSUER:?}"; \
 	LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
 	prod_issuer_ok "$$KEYCLOAK_ISSUER" || { echo "KEYCLOAK_ISSUER phải là https://<sso>/realms/<realm> KHÔNG có '/' cuối (chỉ chữ, số, '.', '_', '-', '~', '%', ':', '/')."; exit 1; }; \
+	pc="$${ADMIN_CLIENT_ID:-sshtrust-admin}"; ec="$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated}"; \
+	adm="$${ADMIN_GROUP:-/sshtrust/admins}"; ca="$${ADMIN_CA_URL:-}"; \
+	ident_ok "$$pc" 100 || { echo "ADMIN_CLIENT_ID chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự)."; exit 1; }; \
+	ident_ok "$$ec" 100 || { echo "ADMIN_ELEVATED_CLIENT_ID chỉ gồm chữ, số, '.', '_', '-' (tối đa 100 ký tự)."; exit 1; }; \
+	path_ok "$$adm" 256 || { echo "ADMIN_GROUP chỉ gồm chữ, số, '.', '_', '-', '~', '%', ':', '/' (không khoảng trắng, tối đa 256 ký tự)."; exit 1; }; \
+	[ -z "$$ca" ] || path_ok "$$ca" 256 || { echo "ADMIN_CA_URL chỉ gồm chữ, số, '.', '_', '-', '~', '%', ':', '/' (không khoảng trắng, tối đa 256 ký tự), hoặc để trống."; exit 1; }; \
 	docker build --platform $(PLATFORM) --build-arg VERSION=$(VERSION) \
 	  -t $$SSHTRUST_REGISTRY/sshtrust-ca:$(VERSION) -t $$SSHTRUST_REGISTRY/sshtrust-ca:latest -f Dockerfile .; \
 	docker build --platform $(PLATFORM) \
-	  --build-arg VITE_OIDC_ISSUER=$$KEYCLOAK_ISSUER --build-arg VITE_CA_URL=$${ADMIN_CA_URL:-}\
-	  --build-arg VITE_OIDC_CLIENT_ID=$${ADMIN_CLIENT_ID:-sshtrust-admin} \
-	  --build-arg VITE_OIDC_ELEVATED_CLIENT_ID=$${ADMIN_ELEVATED_CLIENT_ID:-sshtrust-admin-elevated} \
-	  --build-arg VITE_ADMIN_GROUP=$${ADMIN_GROUP:-/sshtrust/admins} \
+	  --build-arg VITE_OIDC_ISSUER="$$KEYCLOAK_ISSUER" --build-arg VITE_CA_URL="$$ca" \
+	  --build-arg VITE_OIDC_CLIENT_ID="$$pc" \
+	  --build-arg VITE_OIDC_ELEVATED_CLIENT_ID="$$ec" \
+	  --build-arg VITE_ADMIN_GROUP="$$adm" \
 	  -t $$SSHTRUST_REGISTRY/sshtrust-admin:$(VERSION) -t $$SSHTRUST_REGISTRY/sshtrust-admin:latest \
 	  -f deploy/admin/Dockerfile web/admin
 
-# prod-check: kiểm PROD_ENV trước khi lên prod (prod-up gọi). Bắt SSHTRUST_HTTP_BIND khác loopback khi SSHTRUST_SITE là
-# ":80" (HTTP không TLS: bind 0.0.0.0 phơi HTTP thuần ra mọi giao diện, đi vòng WAF/Access của tunnel). Không kiểm được
-# mọi thứ: chạy `docker compose ... up` tay vẫn bỏ qua bước này, nên dùng `make prod-up`.
+# prod-check: kiểm PROD_ENV và PROD_CA (deploy/prod-validate.sh). Bắt SSHTRUST_HTTP_BIND khác loopback khi SSHTRUST_SITE
+# là ":80" (HTTP không TLS: bind 0.0.0.0 phơi HTTP thuần ra mọi giao diện, đi vòng WAF/Access của tunnel); kiểm
+# http.trusted_proxies chứa IP của Caddy. Không kiểm được mọi thứ: `docker compose ... up` tay vẫn bỏ qua bước này.
+# Logic kiểm nằm trong deploy/prod-validate.sh để prod-up dùng ĐÚNG cùng một lần kiểm (cùng shell với compose).
 prod-check:
-	@set -e; test -f $(PROD_ENV) || { echo "Thiếu $(PROD_ENV): cp deploy/prod/.env.example $(PROD_ENV) rồi điền giá trị."; exit 1; }; \
-	test -f deploy/prod/ca.yaml || { echo "Thiếu deploy/prod/ca.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.yaml rồi sửa (xem deploy/README-prod.md mục 6)."; exit 1; }; \
-	set -a; . $(abspath $(PROD_ENV)); set +a; \
-	LC_ALL=C; export LC_ALL; . deploy/envcheck.sh; \
-	: "$${SSHTRUST_REGISTRY:?Thiếu SSHTRUST_REGISTRY trong $(PROD_ENV)}" "$${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong $(PROD_ENV)}"; \
-	site="$${SSHTRUST_SITE:-}"; \
-	site_ok "$$site" || { echo "SSHTRUST_SITE phải là hostname công khai (vd trust.example.com) hoặc :80 (sau tunnel/LB); hiện: '$$site'."; exit 1; }; \
-	bind="$${SSHTRUST_HTTP_BIND:-127.0.0.1}"; \
-	http_bind_ok "$$site" "$$bind" || { echo "SSHTRUST_HTTP_BIND=$$bind không được phép: với SSHTRUST_SITE=:80 (HTTP thuần) chỉ dùng 127.0.0.1; hostname thì dùng IPv4 (vd 0.0.0.0)."; exit 1; }; \
-	case "$$site" in :80) ;; *) case "$$bind" in 127.0.0.1|localhost) echo "CẢNH BÁO: SSHTRUST_SITE=$$site là hostname nhưng bind loopback: Caddy không nhận được kết nối từ Internet để cấp TLS (chỉ ổn khi có reverse proxy trên host). Xem deploy/README-prod.md mục 7.";; esac;; esac; \
-	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$site, SSHTRUST_HTTP_BIND=$$bind)."
+	@set -e; . deploy/prod-validate.sh $(abspath $(PROD_ENV)) $(PROD_CA); \
+	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$SSHTRUST_SITE, SSHTRUST_HTTP_BIND=$$SSHTRUST_HTTP_BIND)."
 
-# prod-up: `up -d` của compose prod, luôn sau prod-check. Dùng file .env (--env-file) như prod-build.
-prod-up: prod-check
+# prod-up: kiểm (prod-validate.sh) rồi `up -d` TRONG CÙNG shell. Biến đã kiểm được truyền tường minh cho compose:
+# compose ưu tiên biến môi trường của shell hơn --env-file, nên shell export sẵn (hoặc `make prod-up SSHTRUST_HTTP_BIND=...`)
+# không được phép lệch khỏi giá trị đã kiểm.
+prod-up:
+	@set -e; . deploy/prod-validate.sh $(abspath $(PROD_ENV)) $(PROD_CA); \
+	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$SSHTRUST_SITE, SSHTRUST_HTTP_BIND=$$SSHTRUST_HTTP_BIND)."; \
+	SSHTRUST_SITE="$$SSHTRUST_SITE" SSHTRUST_HTTP_BIND="$$SSHTRUST_HTTP_BIND" \
 	docker compose --env-file $(abspath $(PROD_ENV)) -f deploy/docker-compose.prod.yml up -d
 
 prod-push:
