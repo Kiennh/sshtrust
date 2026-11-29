@@ -24,6 +24,11 @@ type CAClient struct {
 	HTTP    *http.Client
 }
 
+// maxCAResponseBytes bounds a successful answer of the CA API. The largest
+// legitimate answers (a signed certificate, a device or server list) are a few
+// KiB; anything beyond this is refused rather than buffered (R4-03).
+const maxCAResponseBytes = 4 << 20
+
 func (c *CAClient) do(ctx context.Context, method, path, token string, in, out any) error {
 	resp, err := c.request(ctx, method, path, token, in, "application/json")
 	if err != nil {
@@ -31,17 +36,40 @@ func (c *CAClient) do(ctx context.Context, method, path, token string, in, out a
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxCAResponseBytes+1))
+		if err != nil {
+			return &NetworkError{URL: c.BaseURL, Err: err}
+		}
+		if len(b) > maxCAResponseBytes {
+			return fmt.Errorf("phản hồi của CA lớn hơn %d MiB, từ chối", maxCAResponseBytes>>20)
+		}
+		return json.NewDecoder(bytes.NewReader(b)).Decode(out)
 	}
 	return nil
 }
 
-// request sends one authenticated call and returns the response for 2xx; any
-// other status becomes an *HTTPError carrying the CA message.
-func (c *CAClient) request(ctx context.Context, method, path, token string, in any, accept string) (*http.Response, error) {
-	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: 30 * time.Second}
+// refuseRedirect ends a redirect chain at the first answer. The CA API never
+// redirects. Following one would resend the bearer token and, for 307/308, the
+// request body (the sign request) to wherever the redirect points, including
+// a plain http URL (R4-03).
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// caHTTPClient is the client used for one CA call: c.HTTP (or the default), with
+// redirects refused. The caller's client is copied, never changed.
+func (c *CAClient) caHTTPClient() *http.Client {
+	base := c.HTTP
+	if base == nil {
+		base = &http.Client{Timeout: 30 * time.Second}
 	}
+	hc := *base
+	hc.CheckRedirect = refuseRedirect
+	return &hc
+}
+
+// request sends one authenticated call and returns the response for 2xx; any
+// other status (a redirect included) becomes an *HTTPError carrying the CA
+// message.
+func (c *CAClient) request(ctx context.Context, method, path, token string, in any, accept string) (*http.Response, error) {
 	var body bytes.Buffer
 	if in != nil {
 		_ = json.NewEncoder(&body).Encode(in)
@@ -55,7 +83,7 @@ func (c *CAClient) request(ctx context.Context, method, path, token string, in a
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.caHTTPClient().Do(req)
 	if err != nil {
 		return nil, &NetworkError{URL: c.BaseURL, Err: err}
 	}
@@ -63,7 +91,9 @@ func (c *CAClient) request(ctx context.Context, method, path, token string, in a
 		defer resp.Body.Close()
 		var e api.ErrorResponse
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
-		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: resp.Status, Message: e.Error}
+		// The message is the CA's text: cleaned here, so that no path that prints
+		// it can carry control sequences to the terminal (R4-05).
+		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: resp.Status, Message: Clean(e.Error)}
 	}
 	return resp, nil
 }

@@ -185,6 +185,16 @@ func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
 	return a
 }
 
+// cleanAll applies agent.Clean to every element (values from the CA or from a
+// certificate are printed only after this; R4-05).
+func cleanAll(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = agent.Clean(s)
+	}
+	return out
+}
+
 func firstNonEmpty(v ...string) string {
 	for _, s := range v {
 		if s != "" {
@@ -471,7 +481,7 @@ func (a *app) cmdEnroll(ctx context.Context, name string, asJSON bool) error {
 		a.refreshServersQuietWith(ctx, tok)
 		return writeJSON(a.out, d)
 	}
-	fmt.Fprintf(a.out, "Đã đăng ký thiết bị %s (%s), trạng thái: %s\n", d.Name, d.ID, d.Status)
+	fmt.Fprintf(a.out, "Đã đăng ký thiết bị %s (%s), trạng thái: %s\n", agent.Clean(d.Name), agent.Clean(d.ID), agent.Clean(d.Status))
 	if a.cfg.KeyProtection == agent.ProtectionSecureEnclave {
 		fmt.Fprintln(a.out, "Khóa thiết bị nằm trong Secure Enclave (không xuất được) và cũng là khóa của chứng chỉ SSH; mỗi lần xin chứng chỉ hoặc kết nối SSH sẽ hỏi Touch ID/mật khẩu.")
 		fmt.Fprintln(a.out, "CA chỉ công nhận khóa phần cứng (và cấp server prod) sau khi quản trị viên xác nhận thủ công thiết bị trên admin portal hoặc khi có attestation thật; trước đó thiết bị bị xử lý như khóa phần mềm.")
@@ -522,7 +532,7 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
 		fmt.Fprintf(a.errw, "cảnh báo: không lưu được chứng chỉ theo server: %v\n", err)
 	}
-	fmt.Fprintf(a.out, "Chứng chỉ %s, principals %v, hết hạn %s\n", cert.KeyId, resp.Principals, resp.ValidUntil.Local().Format(time.DateTime))
+	fmt.Fprintf(a.out, "Chứng chỉ %s, principals %v, hết hạn %s\n", agent.Clean(cert.KeyId), cleanAll(resp.Principals), resp.ValidUntil.Local().Format(time.DateTime))
 	if loaded {
 		fmt.Fprintln(a.out, "Đã nạp vào ssh-agent.")
 	} else if raw == nil {
@@ -560,11 +570,11 @@ func (a *app) cmdStatus(ctx context.Context) error {
 		if a.now().After(until) {
 			state = "HẾT HẠN"
 		}
-		fmt.Fprintf(a.out, "Chứng chỉ: %s %v, %s đến %s\n", c.KeyId, c.ValidPrincipals, state, until.Local().Format(time.DateTime))
+		fmt.Fprintf(a.out, "Chứng chỉ: %s %v, %s đến %s\n", agent.Clean(c.KeyId), cleanAll(c.ValidPrincipals), state, until.Local().Format(time.DateTime))
 	}
 	tok, err := a.token(ctx)
 	if err != nil {
-		fmt.Fprintln(a.out, err)
+		fmt.Fprintln(a.out, agent.Clean(err.Error()))
 		return nil
 	}
 	ds, err := a.ca.Devices(ctx, tok)
@@ -572,7 +582,7 @@ func (a *app) cmdStatus(ctx context.Context) error {
 		return err
 	}
 	for _, d := range ds {
-		line := fmt.Sprintf("  - %s  %-8s %-10s %-9s %s", d.ID, d.Platform, d.KeyProtection, d.Status, d.Name)
+		line := fmt.Sprintf("  - %s  %-8s %-10s %-9s %s", agent.Clean(d.ID), agent.Clean(d.Platform), agent.Clean(d.KeyProtection), agent.Clean(d.Status), agent.Clean(d.Name))
 		if l := attestationLabel(d); l != "" {
 			line += "  [" + l + "]"
 		}

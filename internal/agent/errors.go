@@ -69,7 +69,7 @@ func Explain(err error) string {
 	}
 	detail := ""
 	if he.Message != "" {
-		detail = " (CA: " + he.Message + ")"
+		detail = " (CA: " + Clean(he.Message) + ")"
 	}
 	switch he.Status {
 	case http.StatusUnauthorized:
