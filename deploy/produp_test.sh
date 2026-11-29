@@ -3,8 +3,33 @@
 # .env (R3-02) và với ca.yaml khác nhau (R3-05). Không cần Docker: `docker` giả đứng đầu PATH ghi SSHTRUST_SITE,
 # SSHTRUST_HTTP_BIND và dòng lệnh vào log. Các trường hợp phải dừng TRƯỚC khi gọi docker thì log phải rỗng.
 # Môi trường make được dựng lại bằng `env -i` để không rò biến từ shell của người chạy. Chạy qua `make check-install`.
+#
+# R4-01: recipe của make chạy bằng SHELL (mặc định /bin/sh = dash trên Debian/Ubuntu). Suite được chạy LẠI với từng
+# shell có sẵn (/bin/sh, /bin/dash, bash) bằng biến SHELL=... trên dòng lệnh make; shell nào thiếu thì in thông báo bỏ qua.
+# Mọi shell đều phải xanh.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
+
+# Vòng ngoài: không có PRODUP_SHELL thì chạy lại chính script với từng shell. Vòng trong: PRODUP_SHELL đã đặt.
+if [ -z "${PRODUP_SHELL:-}" ]; then
+  bash_bin="$(command -v bash 2>/dev/null || true)"
+  outer_rc=0
+  ran=0
+  for cand in /bin/sh /bin/dash "$bash_bin"; do
+    if [ -z "$cand" ] || [ ! -x "$cand" ]; then
+      echo "produp_test: bỏ qua shell '${cand:-bash}' (không tìm thấy trên máy này)." >&2
+      continue
+    fi
+    echo "produp_test: chạy với SHELL=$cand"
+    PRODUP_SHELL="$cand" sh "$0" || outer_rc=1
+    ran=$((ran + 1))
+  done
+  [ "$ran" -gt 0 ] || { echo "produp_test: không có shell nào để chạy." >&2; exit 1; }
+  [ "$outer_rc" = 0 ] || exit 1
+  echo "produp_test: OK (mọi shell)"
+  exit 0
+fi
+
 tmp="$(mktemp -d)" || exit 1
 trap 'rm -rf "$tmp"' EXIT
 make_bin="$(command -v make)" || { echo "produp_test: thiếu make" >&2; exit 1; }
@@ -66,7 +91,7 @@ run() {
   : >"$tmp/docker.log"
   # shellcheck disable=SC2086
   env -i PATH="$tmp/bin:/usr/bin:/bin" PRODUP_LOG="$tmp/docker.log" $senv \
-    "$make_bin" -C "$root" "$target" PROD_ENV="$envf" PROD_CA="$caf" "$@" >"$tmp/out.log" 2>&1
+    "$make_bin" -C "$root" "$target" SHELL="$PRODUP_SHELL" PROD_ENV="$envf" PROD_CA="$caf" "$@" >"$tmp/out.log" 2>&1
   got=$?
   # make trả 2 khi recipe lỗi: "fail" nghĩa là khác 0 (không ràng buộc mã cụ thể).
   if [ "$want" = fail ]; then
@@ -160,6 +185,6 @@ run "build ADMIN_ELEVATED_CLIENT_ID có \$" fail 'ADMIN_ELEVATED_CLIENT_ID=a$b' 
 nodocker
 
 if [ "$rc" = 0 ]; then
-  echo "produp_test: OK"
+  echo "produp_test: OK (SHELL=$PRODUP_SHELL)"
 fi
 exit $rc

@@ -18,8 +18,9 @@ lint: check-install
 
 # install-node.sh: cú pháp bash + khớp các dòng hardening của unit mẫu (deploy/sshtrust-node.service).
 # envcheck.sh: thư viện kiểm tra .env của real-config, phải là POSIX sh hợp lệ (dash/bash).
-# produp_test.sh chạy `make prod-check/prod-up/prod-build` với docker giả (không cần Docker); check-pg-tests_test.sh
-# kiểm bộ lọc log của job registry-pg (ci.yml).
+# produp_test.sh chạy `make prod-check/prod-up/prod-build` với docker giả (không cần Docker), lặp lại với mọi shell có sẵn
+# (/bin/sh, /bin/dash, bash: recipe make dùng SHELL, Ubuntu là dash; R4-01); check-pg-tests_test.sh kiểm bộ lọc log
+# của job registry-pg (ci.yml) và so PG_TESTS với test đọc SSHTRUST_TEST_PG_DSN (R4-03).
 check-install:
 	bash -n deploy/install-node.sh
 	bash deploy/check-install.sh
@@ -257,14 +258,14 @@ prod-build:
 # http.trusted_proxies chứa IP của Caddy. Không kiểm được mọi thứ: `docker compose ... up` tay vẫn bỏ qua bước này.
 # Logic kiểm nằm trong deploy/prod-validate.sh để prod-up dùng ĐÚNG cùng một lần kiểm (cùng shell với compose).
 prod-check:
-	@set -e; . deploy/prod-validate.sh $(abspath $(PROD_ENV)) $(PROD_CA); \
+	@set -e; set -- "$(abspath $(PROD_ENV))" "$(PROD_CA)"; . deploy/prod-validate.sh; \
 	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$SSHTRUST_SITE, SSHTRUST_HTTP_BIND=$$SSHTRUST_HTTP_BIND)."
 
 # prod-up: kiểm (prod-validate.sh) rồi `up -d` TRONG CÙNG shell. Biến đã kiểm được truyền tường minh cho compose:
 # compose ưu tiên biến môi trường của shell hơn --env-file, nên shell export sẵn (hoặc `make prod-up SSHTRUST_HTTP_BIND=...`)
 # không được phép lệch khỏi giá trị đã kiểm.
 prod-up:
-	@set -e; . deploy/prod-validate.sh $(abspath $(PROD_ENV)) $(PROD_CA); \
+	@set -e; set -- "$(abspath $(PROD_ENV))" "$(PROD_CA)"; . deploy/prod-validate.sh; \
 	echo "prod-check: $(PROD_ENV) hợp lệ (SSHTRUST_SITE=$$SSHTRUST_SITE, SSHTRUST_HTTP_BIND=$$SSHTRUST_HTTP_BIND)."; \
 	SSHTRUST_SITE="$$SSHTRUST_SITE" SSHTRUST_HTTP_BIND="$$SSHTRUST_HTTP_BIND" \
 	docker compose --env-file $(abspath $(PROD_ENV)) -f deploy/docker-compose.prod.yml up -d

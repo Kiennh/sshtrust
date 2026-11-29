@@ -1,5 +1,7 @@
 # prod-validate.sh — kiểm .env prod và deploy/prod/ca.yaml trước `make prod-check` / `make prod-up` (R3-02, R3-05).
-# Dùng: `. deploy/prod-validate.sh <đường-dẫn-.env> [<ca.yaml>]` (POSIX sh). PHẢI được NGUỒN từ recipe Makefile, trong
+# Dùng (POSIX sh): `set -- <đường-dẫn-.env> <ca.yaml>; . deploy/prod-validate.sh`. POSIX không cho `.` nhận tham số
+# (dash bỏ qua, bash thì nhận): nên tham số phải đặt bằng `set --` TRƯỚC khi nguồn (R4-01). Thiếu tham số thứ hai
+# thì mặc định deploy/prod/ca.yaml. PHẢI được NGUỒN từ recipe Makefile, trong
 # CÙNG shell với `docker compose up`: sau khi nguồn, biến trong .env đã được export (set -a) và SSHTRUST_SITE,
 # SSHTRUST_HTTP_BIND đã kiểm được đặt lại, nên compose (ưu tiên biến môi trường của shell hơn --env-file) dùng đúng
 # giá trị đã kiểm, kể cả khi shell đã export giá trị khác từ trước.
