@@ -4,21 +4,19 @@ package agent
 
 import (
 	"net"
-	"os"
 
 	"golang.org/x/sys/unix"
 )
 
-// peerIsSelf reports whether the process on the other end of a unix socket
-// runs as our user (SO_PEERCRED).
-func peerIsSelf(c net.Conn) bool {
+// peerUID returns the uid of the process on the other end of a unix socket (SO_PEERCRED).
+func peerUID(c net.Conn) (uint32, bool) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
-		return false
+		return 0, false
 	}
 	raw, err := uc.SyscallConn()
 	if err != nil {
-		return false
+		return 0, false
 	}
 	var uid uint32
 	var gerr error
@@ -30,7 +28,7 @@ func peerIsSelf(c net.Conn) bool {
 		}
 		uid = u.Uid
 	}); err != nil || gerr != nil {
-		return false
+		return 0, false
 	}
-	return int(uid) == os.Geteuid()
+	return uid, true
 }
