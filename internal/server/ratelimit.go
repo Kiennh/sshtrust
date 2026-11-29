@@ -56,6 +56,12 @@ type Limits struct {
 	// KRLPerMinute: GET /v1/krl and /v1/krl/host together (public; a node
 	// polls them every few minutes, and many nodes may share one NAT address).
 	KRLPerMinute int
+	// AuthFailedPerMinute: requests that FAIL bearer authentication (no
+	// bearer, bad or expired token) per client IP (same key as the routes
+	// above), on every endpoint behind s.auth. Past it the failed request
+	// gets 429 instead of 401; requests with a valid token are never counted
+	// or refused (authfail.go). Default 120; negative = off.
+	AuthFailedPerMinute int
 }
 
 const (
@@ -73,6 +79,7 @@ const (
 	defaultClientConfigPerMin  = 120
 	defaultBinaryPerMinute     = 10
 	defaultKRLPerMinute        = 120
+	defaultAuthFailedPerMinute = 120
 
 	// defaultMaxKeys caps the buckets held by one limiter. Authenticated
 	// limiters are keyed by Keycloak sub / node client, so real deployments
@@ -106,6 +113,7 @@ func (l *Limits) applyDefaults() {
 	set(&l.ClientConfigPerMinute, defaultClientConfigPerMin)
 	set(&l.BinaryPerMinute, defaultBinaryPerMinute)
 	set(&l.KRLPerMinute, defaultKRLPerMinute)
+	set(&l.AuthFailedPerMinute, defaultAuthFailedPerMinute)
 }
 
 // windowLimiter is a fixed-window counter per key, holding at most maxKeys
@@ -235,6 +243,11 @@ type limiters struct {
 	install, binary, clientConfig *windowLimiter
 	// krl: GET /v1/krl and /v1/krl/host, keyed by ipKey, own budget.
 	krl *windowLimiter
+	// authFailed: failed bearer authentication, keyed by ipKey, capped at
+	// publicMaxKeys. authLog / authLogAll gate the log line of those
+	// failures per IP and globally (authfail.go).
+	authFailed          *windowLimiter
+	authLog, authLogAll *logGate
 	// node event budgets: [0] ssh.login, [1] ssh.login_failed
 	nodeMinute, nodeHour [2]*windowLimiter
 }
@@ -271,6 +284,9 @@ func newLimiters(l Limits) *limiters {
 		binary:       newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
 		clientConfig: newWindowLimiterCap(l.ClientConfigPerMinute, time.Minute, publicMaxKeys),
 		krl:          newWindowLimiterCap(l.KRLPerMinute, time.Minute, publicMaxKeys),
+		authFailed:   newWindowLimiterCap(l.AuthFailedPerMinute, time.Minute, publicMaxKeys),
+		authLog:      newLogGate(authLogPerIP, authLogWindow, publicMaxKeys),
+		authLogAll:   newLogGate(authLogGlobal, authLogWindow, 1),
 		nodeMinute:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
 		nodeHour:     [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}

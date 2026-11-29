@@ -75,3 +75,22 @@ func TestHostPatternWarnings(t *testing.T) {
 		t.Errorf("policy.hosts set: err %v, warnings %q", err, c.Warnings())
 	}
 }
+
+// rate_limits.auth_failed_per_minute (R6-01a): per-IP budget of failed
+// bearer authentications; 0 = default, negative = off, bounded like the rest.
+func TestAuthFailedPerMinute(t *testing.T) {
+	c, err := loadBody(t, "rate_limits:\n  auth_failed_per_minute: 60\n")
+	if err != nil || c.RateLimits.AuthFailedPerMinute != 60 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	if c, err = loadBody(t, ""); err != nil || c.RateLimits.AuthFailedPerMinute != 0 {
+		t.Fatalf("unset: %v %v", c, err)
+	}
+	if c, err = loadBody(t, "rate_limits:\n  auth_failed_per_minute: -1\n"); err != nil || c.RateLimits.AuthFailedPerMinute != -1 {
+		t.Fatalf("negative must be accepted (off): %v %v", c, err)
+	}
+	_, err = loadBody(t, "rate_limits:\n  auth_failed_per_minute: 100001\n")
+	if err == nil || !strings.Contains(err.Error(), "rate_limits.auth_failed_per_minute") {
+		t.Errorf("over bound accepted: %v", err)
+	}
+}

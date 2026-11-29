@@ -297,16 +297,14 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := authn.BearerToken(r)
 		if !ok {
-			s.Log.Debug("missing bearer token", "path", r.URL.Path, "method", r.Method, "remote", s.clientIP(r))
-			writeErr(w, http.StatusUnauthorized, "thiếu bearer token")
+			s.authFailed(w, r, slog.LevelDebug, "missing bearer token", "", "thiếu bearer token")
 			return
 		}
 		id, err := s.Tokens.Verify(r.Context(), raw)
 		if err != nil {
-			// Server-side only: the client gets a generic message.
-			s.Log.Warn("token rejected", "err", tokenErrString(err, raw),
-				"path", r.URL.Path, "method", r.Method, "remote", s.clientIP(r))
-			writeErr(w, http.StatusUnauthorized, "token không hợp lệ")
+			// Server-side only: the client gets a generic message. Logged
+			// through the per-IP gate (R6-01a), 429 once the IP keeps failing.
+			s.authFailed(w, r, slog.LevelWarn, "token rejected", tokenErrString(err, raw), "token không hợp lệ")
 			return
 		}
 		// The raw token rides along only inside this request (s.admin hands

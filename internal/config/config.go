@@ -153,6 +153,11 @@ type CA struct {
 		NodeBinaryPerMinute int `yaml:"node_binary_per_minute"`
 		// KRLPerMinute: GET /v1/krl and /v1/krl/host together (default 120).
 		KRLPerMinute int `yaml:"krl_per_minute"`
+		// AuthFailedPerMinute: requests failing bearer authentication per
+		// client IP, on every endpoint behind auth (default 120). Past it a
+		// failed request gets 429 instead of 401; a valid token is never
+		// refused (docs/keys.md section 12).
+		AuthFailedPerMinute int `yaml:"auth_failed_per_minute"`
 	} `yaml:"rate_limits"`
 
 	// ExposeHostPattern: whether GET /v1/client-config (public, no token)
@@ -745,6 +750,7 @@ func (c *CA) Validate() error {
 		{"rate_limits.client_config_per_minute", c.RateLimits.ClientConfigPerMinute},
 		{"rate_limits.node_binary_per_minute", c.RateLimits.NodeBinaryPerMinute},
 		{"rate_limits.krl_per_minute", c.RateLimits.KRLPerMinute},
+		{"rate_limits.auth_failed_per_minute", c.RateLimits.AuthFailedPerMinute},
 	} {
 		if l.v > MaxRateLimitPerMinute {
 			return fmt.Errorf("%s phải ≤ %d (0 = mặc định, số âm = tắt giới hạn), nhận %d", l.name, MaxRateLimitPerMinute, l.v)

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.13.3
+  version: 0.13.4
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -1044,7 +1044,12 @@ components:
       description: "Lặp được (?action=a&action=b); giá trị kết thúc bằng '.' là tiền tố (vd. grant.)"
   responses:
     BadRequest: { description: Đầu vào không hợp lệ, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    Unauthorized: { description: Thiếu hoặc sai token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unauthorized:
+      description: >
+        Thiếu hoặc sai token. (0.13.4) Mọi endpoint sau xác thực có thể trả 429 (xem TooManyRequests) thay cho 401 khi
+        địa chỉ IP của client đã có quá nhiều request THẤT BẠI xác thực trong phút này; request có token đúng không bao
+        giờ bị từ chối vì lý do đó.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     Forbidden: { description: Không đủ quyền, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     ReauthRequired:
       description: >
@@ -1078,6 +1083,12 @@ components:
         trusted_proxies, mọi client dùng chung một ngân sách (một client ẩn danh có thể làm người khác nhận 429) —
         hãy đặt trusted_proxies, hoặc giới hạn ở proxy/LB (vd. Cloudflare). Cùng địa chỉ này được ghi vào remote_addr
         của audit và chứng chỉ. Khi quá nhiều IP khác nhau, IP mới dùng chung một ngân sách tới khi khóa cũ hết hạn.
+
+        (0.13.4) Lỗi xác thực: mọi endpoint sau xác thực (/v1/devices, /v1/ssh/sign, /v1/admin/*, ...) đếm các request
+        THẤT BẠI xác thực (thiếu bearer, token sai hoặc hết hạn) theo IP (cùng cách lấy IP như trên), mặc định 120/phút/IP
+        (rate_limits.auth_failed_per_minute; số âm = tắt). Quá ngân sách thì request thất bại đó nhận 429 kèm Retry-After
+        (60) thay vì 401. Chỉ request thất bại bị ảnh hưởng: token đúng luôn được xác minh và phục vụ, kể cả từ IP đã vượt
+        ngân sách. Client nhận 429 ở bước xác thực nên đợi Retry-After rồi mới làm mới token.
       headers: { Retry-After: { schema: { type: integer } } }
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 paths:
