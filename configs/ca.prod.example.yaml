@@ -74,10 +74,10 @@ cors_origins: []
 # Khi bật, keycloak.issuer cũng được nhúng vào script nên chỉ được chứa [A-Za-z0-9:/._+=-]
 # (thay <company-realm> ở trên bằng tên realm thật trước khi bỏ comment).
 # public_url: "https://ca.evgcorp.net"
-# Thư mục tuyệt đối chứa sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS (make node-dist).
-# Trong compose prod thư mục này được mount tại /dist (volume ${SSHTRUST_NODE_DIST:-../bin/dist}:/dist:ro): giữ nguyên
-# /dist; đặt đường dẫn khác thì /dl/* trả 404 và install-node.sh không tải được binary.
-# node_dist_dir: /dist
+# Thư mục tuyệt đối chứa sshtrust-node-linux-amd64, sshtrust-node-linux-arm64, SHA256SUMS. Image CA (Dockerfile) đóng gói
+# sẵn ba file này tại /opt/sshtrust/dist, cùng lần build với CA: giữ nguyên giá trị này. prod-check từ chối giá trị khác.
+# Không còn mount từ máy host. Chi tiết: deploy/README-prod.md mục 8.
+node_dist_dir: /opt/sshtrust/dist
 # Reverse proxy đứng trước CA (production luôn có Caddy). Mặc định rỗng = KHÔNG tin X-Forwarded-For: khi đó mọi request
 # tới CA mang địa chỉ của Caddy, nên giới hạn tần suất theo IP thành MỘT ngân sách chung cho cả Internet và cột audit
 # remote_addr (và issued_certs.remote_addr) chỉ ghi IP container Caddy. Liệt kê CIDR (hoặc IP đơn) của proxy do bạn

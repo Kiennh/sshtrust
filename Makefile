@@ -37,6 +37,9 @@ check-install:
 	sh -n deploy/compose_lib.sh
 	sh -n deploy/compose_prod_test.sh
 	sh deploy/compose_prod_test.sh
+	# sshtrust-node + SHA256SUMS đóng gói trong image CA (Dockerfile stage node-dist), compose prod không mount /dist từ host.
+	sh -n deploy/image_dist_test.sh
+	sh deploy/image_dist_test.sh
 	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
 	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
 	# R5-06: test vector PoP phải giống nhau giữa Go và Swift (SSHTrustKit), lệch thì make lint đỏ (sửa bằng cp từ internal/api/testdata).
@@ -74,7 +77,7 @@ dev-keys:
 ENV_FILE ?= .env
 COMPOSE = docker compose --env-file $(abspath $(ENV_FILE)) -f deploy/docker-compose.yml
 
-# node-dist: CA phục vụ bin/dist ở /dl/; thiếu bước này server cài lại node bản cũ (không có bản vá mới).
+# node-dist: chỉ cho DEV (compose dev mount bin/dist vào CA ở /dist). Prod không dùng bin/dist: binary node nằm trong image CA.
 up: dev-keys real-config node-dist
 	@set -e; \
 	set -a; . $(abspath $(ENV_FILE)); set +a; \
@@ -237,7 +240,8 @@ test-tunnel:
 	bash deploy/test-tunnel.sh
 
 # Image PRODUCTION (deploy/docker-compose.prod.yml). Cần deploy/prod/.env (SSHTRUST_REGISTRY, KEYCLOAK_ISSUER, ADMIN_CA_URL...).
-#   make prod-build   # build sshtrust-ca và sshtrust-admin, tag $(VERSION) và latest (KEYCLOAK_ISSUER không có '/' cuối)
+#   make prod-build   # build sshtrust-ca (kèm sshtrust-node + SHA256SUMS trong /opt/sshtrust/dist) và sshtrust-admin,
+#                     # tag $(VERSION) và latest (KEYCLOAK_ISSUER không có '/' cuối). Không cần make node-dist.
 #   make prod-check   # kiểm .env: SITE, BIND (loopback khi :80), KEYCLOAK_ISSUER... (prod-up tự chạy)
 #   make prod-up      # docker compose up -d sau prod-check (README-prod.md mục 7)
 #   make prod-push    # đẩy cả hai tag lên registry (cần `docker login` trước)

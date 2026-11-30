@@ -62,6 +62,7 @@ http:
   trusted_proxies: ["198.18.250.2/32"]
 cors_origins: []
 public_url: "https://trust.example.com"
+node_dist_dir: /opt/sshtrust/dist
 '
 printf '%s' "$ca_ok_body" >"$tmp/ca_ok.yaml"
 printf '%s' "$ca_ok_body" | sed 's|trusted_proxies: \["198.18.250.2/32"\]|trusted_proxies: []|' >"$tmp/ca_tp_empty.yaml"
@@ -69,6 +70,9 @@ printf '%s' "$ca_ok_body" | sed '/trusted_proxies/d' >"$tmp/ca_tp_missing.yaml"
 printf '%s' "$ca_ok_body" | sed 's|trusted_proxies: \["198.18.250.2/32"\]|trusted_proxies: ["10.9.9.9/32"]|' >"$tmp/ca_tp_other.yaml"
 printf '%s' "$ca_ok_body" | sed 's|^cors_origins: \[\]|cors_origins: ["https://admin.example.com"]|' >"$tmp/ca_cors.yaml"
 printf '%s' "$ca_ok_body" | sed 's|^public_url: .*|public_url: "https://other.example.com"|' >"$tmp/ca_pub_other.yaml"
+# node_dist_dir (image CA, /opt/sshtrust/dist): ca.yaml bản cũ trỏ /dist (mount đã bỏ), hoặc bật public_url mà thiếu dòng này.
+printf '%s' "$ca_ok_body" | sed 's|^node_dist_dir: .*|node_dist_dir: /dist|' >"$tmp/ca_dist_old.yaml"
+printf '%s' "$ca_ok_body" | sed '/^node_dist_dir:/d' >"$tmp/ca_dist_missing.yaml"
 
 rc=0
 name=""
@@ -165,6 +169,13 @@ outhas "trusted_proxies phải chứa"
 
 run "prod-check cors_origins không rỗng: cảnh báo" 0 - "$tmp/env_host_any.env" "$tmp/ca_cors.yaml" prod-check
 outhas "cors_origins không rỗng"
+run "prod-check node_dist_dir /dist (ca.yaml cũ): lỗi" fail - "$tmp/env_host_any.env" "$tmp/ca_dist_old.yaml" prod-check
+outhas "node_dist_dir phải là /opt/sshtrust/dist"
+run "prod-check public_url bật, thiếu node_dist_dir: lỗi" fail - "$tmp/env_host_any.env" "$tmp/ca_dist_missing.yaml" prod-check
+outhas "thiếu node_dist_dir"
+run "up ca.yaml node_dist_dir cũ: không gọi docker" fail - "$tmp/env_host_any.env" "$tmp/ca_dist_old.yaml" prod-up
+nodocker
+run "prod-check node_dist_dir đúng: hợp lệ" 0 - "$tmp/env_host_any.env" "$tmp/ca_ok.yaml" prod-check
 run "prod-check public_url khác SITE: cảnh báo" 0 - "$tmp/env_host_any.env" "$tmp/ca_pub_other.yaml" prod-check
 outhas "public_url phải là https://trust.example.com"
 run "prod-check hợp lệ không gọi docker" 0 - "$tmp/env_80_loop.env" "$tmp/ca_ok.yaml" prod-check

@@ -70,6 +70,19 @@ if ! ca_trusted_proxy_ok "$_pv_ca" "$_pv_caddy_ip"; then
   echo "$_pv_ca: http.trusted_proxies phải chứa \"$_pv_caddy_ip/32\" (IP cố định của Caddy trong docker-compose.prod.yml). Thiếu hoặc rỗng thì CA không đọc X-Forwarded-For: rate limit thành một ngân sách chung và audit chỉ ghi IP của Caddy. Xem deploy/README-prod.md mục 6." >&2
   exit 1
 fi
+# node_dist_dir: image CA đóng gói sshtrust-node + SHA256SUMS tại /opt/sshtrust/dist (Dockerfile); compose prod không còn
+# mount thư mục host vào /dist. ca.yaml cũ còn "node_dist_dir: /dist" thì /dl/* trả 404 (CA chỉ ghi WARN): chặn ở đây.
+_pv_dist="$(sed -n 's/^node_dist_dir:[[:space:]]*//p' "$_pv_ca" | sed 's/[[:space:]]*#.*$//' | tr -d "\"' \t" | head -n 1)"
+_pv_public_on=0
+if grep -q '^public_url:[[:space:]]*[^[:space:]#]' "$_pv_ca"; then _pv_public_on=1; fi
+if [ -n "$_pv_dist" ] && [ "$_pv_dist" != /opt/sshtrust/dist ]; then
+  echo "$_pv_ca: node_dist_dir phải là /opt/sshtrust/dist (thư mục node đóng gói trong image CA; hiện: '$_pv_dist'). Compose prod không còn mount /dist từ host: đặt đúng giá trị này, rồi make prod-up. Xem deploy/README-prod.md mục 8." >&2
+  exit 1
+fi
+if [ -z "$_pv_dist" ] && [ "$_pv_public_on" = 1 ]; then
+  echo "$_pv_ca: public_url đã bật nhưng thiếu node_dist_dir: /opt/sshtrust/dist (không có nó thì /dl/* trả 404 và install-node.sh không tải được binary). Xem deploy/README-prod.md mục 8." >&2
+  exit 1
+fi
 if ! ca_cors_empty_ok "$_pv_ca"; then
   echo "CẢNH BÁO: $_pv_ca: cors_origins không rỗng. Mẫu prod để rỗng: admin portal và CA dùng chung một origin qua Caddy." >&2
 fi

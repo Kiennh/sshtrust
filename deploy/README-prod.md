@@ -9,6 +9,9 @@ và `deploy/README-tunnel.md`. Các mục dưới là kết quả rà soát bả
   `apple`, `mobile`, `gateway`, `docs`, `**/*.pem|key|p12|pfx`. Đây là lưới an toàn thứ hai.
 - `Dockerfile` (CA) và `deploy/sshd/Dockerfile` chỉ `COPY` đường dẫn Go cần thiết (allowlist), không `COPY . .`.
   Image CA cần `deploy/embed.go` và `deploy/install-node.sh` (package `deploy` nhúng script cài đặt).
+- Image CA cũng chứa binary `sshtrust-node` (linux amd64 và arm64, tĩnh) và `SHA256SUMS` tại `/opt/sshtrust/dist`, build
+  trong stage `node-dist` của `Dockerfile` từ cùng commit với CA. `/dl/*` của CA phục vụ từ đó. Stage này cần
+  `cmd/sshtrust-node` và `internal/`. Thư mục `bin/dist` của máy host KHÔNG còn được dùng cho prod.
 - Khi thêm package Go mới đọc file từ repo lúc build, thêm đường dẫn đó vào allowlist. Build sẽ lỗi rõ ràng nếu quên.
 - `deploy/admin/Dockerfile` dùng `deploy/admin/Dockerfile.dockerignore` (`.env*`, `node_modules`, `dist`).
 
@@ -151,6 +154,17 @@ Thứ tự bắt buộc khi có phiên bản mới:
 2. Checkout đúng commit của phiên bản đó trên máy chạy compose. **Migration đọc từ `../migrations` của checkout trên host** (không nằm trong image), nên checkout phải khớp image.
 3. `make prod-migrate`: kiểm `.env`/`ca.yaml` như `prod-up`, đưa `postgres` lên và chờ healthy, rồi chạy `sshtrust-migrate` trong container (áp các file `migrations/*.sql` chưa áp, idempotent).
 4. `make prod-up`: lại chạy migrate (an toàn, không làm gì nếu đã đủ), rồi `up -d` toàn bộ.
+
+**Node và `node_dist_dir` (đổi từ bản trước):** trước đây compose prod mount `${SSHTRUST_NODE_DIST:-../bin/dist}` vào `/dist`,
+nên binary node phụ thuộc vào thư mục trên máy chạy compose và có thể cũ hơn CA. Giờ binary nằm trong image (cùng lần build), nên:
+- `ca.yaml` phải có `node_dist_dir: /opt/sshtrust/dist` (mẫu `configs/ca.prod.example.yaml` đã đặt sẵn). Copy mẫu mới hoặc sửa tay
+  `deploy/prod/ca.yaml`. `make prod-check` và `make prod-up` từ chối `node_dist_dir: /dist` (ca.yaml cũ) và từ chối `public_url`
+  bật mà thiếu dòng này.
+- Biến `SSHTRUST_NODE_DIST` trong `.env` không còn tác dụng: xóa khỏi `deploy/prod/.env` nếu có.
+- Muốn cài node bản mới cho server: build và đẩy image CA mới (`make prod-build prod-push`), rồi `make prod-up`. Không cần
+  `make node-dist` trên máy prod.
+- Kiểm sau khi lên: `docker compose -f deploy/docker-compose.prod.yml exec ca sh -c 'cd /opt/sshtrust/dist && sha256sum -c SHA256SUMS'`
+  (phải in `OK` cho cả hai binary) và `curl -fsS https://<site>/dl/SHA256SUMS` (khi `public_url` đã bật).
 
 Quên bước 3 (CA mới với DB cũ): CA kiểm schema khi khởi động, thiếu migration thì **dừng với thông báo rõ** và `restart: unless-stopped` thử lại. Không có dữ liệu bị hỏng; làm lại `make prod-migrate`. Nâng cấp DB có sẵn không cần `make down`.
 

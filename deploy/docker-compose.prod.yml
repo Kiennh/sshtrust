@@ -84,8 +84,8 @@ services:
       SSHTRUST_VAULT_TOKEN: "${SSHTRUST_VAULT_TOKEN:-}"
     volumes:
       - ./prod/ca.yaml:/etc/sshtrust/ca.yaml:ro
-      # Tùy chọn: sshtrust-node + SHA256SUMS cho /dl/ (make node-dist; node_dist_dir: /dist trong ca.yaml).
-      - ${SSHTRUST_NODE_DIST:-../bin/dist}:/dist:ro
+      # sshtrust-node + SHA256SUMS cho /dl/ nằm TRONG image (/opt/sshtrust/dist, Dockerfile): không mount từ host,
+      # nên không phụ thuộc thư mục bin/dist của máy chạy compose. Không thêm mount vào đây (compose_prod_test.sh kiểm).
     # Không publish cổng: chỉ Caddy truy cập (cùng origin với admin).
     read_only: true
     # R5-01: KRL dựng bằng ssh-keygen -k trong os.MkdirTemp("", ...) (= /tmp). Không có /tmp ghi được thì mọi GET /v1/krl
