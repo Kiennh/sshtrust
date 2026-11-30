@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate prod-sync
 
 all: test build
 
@@ -305,3 +305,20 @@ prod-push:
 	for img in sshtrust-ca sshtrust-admin; do \
 	  docker push $$SSHTRUST_REGISTRY/$$img:$(VERSION); docker push $$SSHTRUST_REGISTRY/$$img:latest; \
 	done
+
+# prod-sync: đồng bộ CHỈ phần compose prod cần chạy lên server (chỉ đẩy lên, không xóa gì trên server; không đụng
+# file khác trên server như bin/). Server đọc từ DEPLOY_HOST trong .env (vd DEPLOY_HOST=ads1, tên trong ~/.ssh/config);
+# DEPLOY_DIR (mặc định ~/sshtrust) cũng đọc từ .env được. Ghi đè: make prod-sync DEPLOY_HOST=...
+# deploy/prod/.env và ca.yaml (bí mật, bị .gitignore) chỉ được đẩy khi có ở local; không có thì giữ bản trên server.
+# KHÔNG gồm dev-secrets/.generated.
+# Server không có make: sau khi sync, chạy tay các bước của prod-up (README-prod.md mục 7). DRY=1 để xem trước.
+DEPLOY_HOST ?= $(shell sed -n 's/^DEPLOY_HOST=//p' .env 2>/dev/null | tail -1)
+DEPLOY_DIR ?= $(or $(shell sed -n 's/^DEPLOY_DIR=//p' .env 2>/dev/null | tail -1),~/sshtrust)
+PROD_SYNC_FILES := deploy/docker-compose.prod.yml deploy/prod-validate.sh deploy/envcheck.sh \
+	deploy/postgres/migrate.sh deploy/vault/vault.hcl deploy/vault/README.md deploy/README-prod.md \
+	deploy/prod/Caddyfile migrations
+PROD_SYNC_OPT := $(wildcard deploy/prod/.env deploy/prod/ca.yaml)
+prod-sync:
+	@test -n "$(DEPLOY_HOST)" || { echo "Thiếu DEPLOY_HOST: thêm DEPLOY_HOST=<host> vào .env (vd DEPLOY_HOST=ads1)."; exit 1; }
+	@for f in $(PROD_SYNC_FILES); do test -e $$f || { echo "Thiếu $$f "; exit 1; }; done
+	rsync -avR $(if $(DRY),-n) --exclude '.DS_Store' $(PROD_SYNC_FILES) $(PROD_SYNC_OPT) $(DEPLOY_HOST):$(DEPLOY_DIR)/
