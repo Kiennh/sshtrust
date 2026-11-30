@@ -39,7 +39,7 @@ sequenceDiagram
   participant Node as Server (node)
   Note over Admin,KC: A. Admin đăng nhập (token thường)
   Admin->>KC: đăng nhập + MFA (client portal thường)
-  KC-->>Admin: access token thường (auth_time, nhóm admin, view-users; không có manage-clients)
+  KC-->>Admin: access token thường (auth_time, nhóm admin, view-users, không có manage-clients)
   Note over Admin,CA: B. Tạo server (cần token nâng quyền)
   Admin->>KC: đăng nhập lại (client nâng quyền, prompt=login + MFA)
   KC-->>Admin: token ngắn hạn mang manage-clients
@@ -62,7 +62,7 @@ sequenceDiagram
   Node->>CA: GET /i/{token} (không cần xác thực)
   CA->>CA: dùng phiên một lần, giải mã secret (không gọi Keycloak)
   CA-->>Node: script cài đã nhúng secret
-  Node->>Node: cài User CA, KRL, sshd drop-in, principals, systemd; xin host certificate; secret vào file 0600
+  Node->>Node: cài User CA, KRL, sshd drop-in, principals, systemd, xin host certificate, secret vào file 0600
   Note over Node,CA: E. Node vận hành
   Node->>KC: xin token (client_credentials)
   KC-->>Node: access token
