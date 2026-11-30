@@ -38,10 +38,11 @@ func knownHostsPattern(hostPattern string) string {
 // or key with a newline or control character could add lines of its own (e.g.
 // trust another key for every host), so such values are refused.
 //
-// The file is replaced atomically, which never writes through a symlink. A file
-// that is not sshtrust's own single line is moved aside to known_hosts.bak
-// first, not deleted. Nothing is written into the user's real ~/.ssh (see
-// refuseSSHDir).
+// The file is replaced atomically, which never writes through a symlink. An
+// existing file is checked first (takeOwnLine): foreign lines beside the CA line
+// are moved to known_hosts.bak, and a file without exactly one CA line is moved
+// aside as a whole. Nothing is deleted. Nothing is written into the user's real
+// ~/.ssh (see refuseSSHDir).
 func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 	if hostCA == "" {
 		return "", nil
@@ -67,8 +68,8 @@ func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, _, ours := caLine(raw); found && !ours {
-		if err := setAside(path); err != nil {
+	if found {
+		if _, _, _, err := takeOwnLine(path, raw); err != nil {
 			return "", err
 		}
 	}
@@ -84,7 +85,7 @@ func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 //     no Host CA is trusted. A file left by an older version, which fell back to
 //     "*", is removed too. Any other content is moved to known_hosts.bak.
 //   - hostCA "": the stored key is kept; only a stale pattern is corrected.
-//     Content that is not sshtrust's line is moved to known_hosts.bak.
+//     Foreign lines beside the CA line are moved to known_hosts.bak (takeOwnLine).
 //   - otherwise the file is written with hostPattern and hostCA.
 //
 // A known_hosts that is a symlink, a directory or any other non-regular file is
@@ -103,7 +104,7 @@ func SyncKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 		if err := refuseSSHDir(path); err != nil {
 			return "", err
 		}
-		if _, _, ours := caLine(raw); ours {
+		if _, _, foreign, ok := parseKnownHosts(raw); ok && len(foreign) == 0 {
 			return "", os.Remove(path)
 		}
 		return "", setAside(path)
@@ -112,14 +113,14 @@ func SyncKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 		if !found {
 			return "", nil
 		}
-		pattern, key, ours := caLine(raw)
-		if !ours {
+		pattern, key, foreign, ok := parseKnownHosts(raw)
+		if !ok {
 			if err := refuseSSHDir(path); err != nil {
 				return "", err
 			}
 			return "", setAside(path)
 		}
-		if pattern == knownHostsPattern(hostPattern) {
+		if pattern == knownHostsPattern(hostPattern) && len(foreign) == 0 {
 			return path, nil
 		}
 		hostCA = key
@@ -127,15 +128,60 @@ func SyncKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 	return WriteKnownHosts(dir, hostPattern, hostCA)
 }
 
-// caLine parses the single line sshtrust writes: "@cert-authority <pattern>
-// <key>". ours is false for anything else (empty, several lines, other markers).
-func caLine(b []byte) (pattern, key string, ours bool) {
-	line := strings.TrimSpace(string(b))
-	f := strings.Fields(line)
-	if strings.ContainsAny(line, "\r\n") || len(f) < 4 || f[0] != "@cert-authority" {
-		return "", "", false
+// parseKnownHosts splits the content of sshtrust's known_hosts into its
+// "@cert-authority <pattern> <key>" line and every other non-blank line
+// (foreign). ok is false unless the file has exactly one @cert-authority line
+// with a pattern and a key and no stray carriage return; then nothing in the
+// file can be trusted as the Host CA.
+//
+// Foreign lines are never trusted: ssh would read a plain host key line as
+// trust for that host, and a host certified by the CA must not be verified by
+// anything but the CA line.
+func parseKnownHosts(b []byte) (pattern, key string, foreign []string, ok bool) {
+	var cas []string
+	for _, l := range strings.Split(string(b), "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" {
+			continue
+		}
+		if f := strings.Fields(t); len(f) > 0 && f[0] == "@cert-authority" {
+			cas = append(cas, t)
+		} else {
+			foreign = append(foreign, t)
+		}
 	}
-	return f[1], strings.Join(f[2:], " "), true
+	if len(cas) != 1 || strings.ContainsRune(cas[0], '\r') {
+		return "", "", nil, false
+	}
+	f := strings.Fields(cas[0])
+	if len(f) < 4 {
+		return "", "", nil, false
+	}
+	return f[1], strings.Join(f[2:], " "), foreign, true
+}
+
+// takeOwnLine prepares an existing known_hosts for sshtrust to rewrite. When the
+// file has no exactly-one CA line (parseKnownHosts), the whole file is moved to
+// known_hosts.bak. Otherwise the foreign lines are moved to a new known_hosts.bak
+// and the file is rewritten with the CA line alone, so that nothing foreign
+// stays in the file ssh reads. Nothing is deleted.
+func takeOwnLine(path string, raw []byte) (pattern, key string, ok bool, err error) {
+	pattern, key, foreign, ok := parseKnownHosts(raw)
+	if !ok {
+		return "", "", false, setAside(path)
+	}
+	if len(foreign) == 0 {
+		return pattern, key, true, nil
+	}
+	bak, err := freeBakName(path)
+	if err != nil {
+		return "", "", false, err
+	}
+	if err := WriteFileAtomic(bak, []byte(strings.Join(foreign, "\n")+"\n"), 0o644); err != nil {
+		return "", "", false, err
+	}
+	line := fmt.Sprintf("@cert-authority %s %s\n", pattern, key)
+	return pattern, key, true, WriteFileAtomic(path, []byte(line), 0o644)
 }
 
 // readKnownHostsFile reads path. found is false when there is no file. A
@@ -167,10 +213,18 @@ const maxSetAside = 100
 
 // setAside moves a known_hosts that is not sshtrust's line to known_hosts.bak.
 // It is renamed, never deleted: the file may hold something the user wrote.
-// An existing .bak (a file or a directory) is never overwritten: the first free
-// name of known_hosts.bak, known_hosts.bak.1, known_hosts.bak.2, ... is used
-// (R3-02).
 func setAside(path string) error {
+	bak, err := freeBakName(path)
+	if err != nil {
+		return err
+	}
+	return os.Rename(path, bak)
+}
+
+// freeBakName returns the first free name of known_hosts.bak,
+// known_hosts.bak.1, known_hosts.bak.2, ... An existing .bak (a file or a
+// directory) is never overwritten (R3-02).
+func freeBakName(path string) (string, error) {
 	for i := 0; i < maxSetAside; i++ {
 		bak := path + ".bak"
 		if i > 0 {
@@ -178,13 +232,13 @@ func setAside(path string) error {
 		}
 		_, err := os.Lstat(bak)
 		if errors.Is(err, os.ErrNotExist) {
-			return os.Rename(path, bak)
+			return bak, nil
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
-	return fmt.Errorf("%s.bak… đã tồn tại đủ %d tên; hãy dọn các file .bak cũ rồi chạy lại", path, maxSetAside)
+	return "", fmt.Errorf("%s.bak… đã tồn tại đủ %d tên; hãy dọn các file .bak cũ rồi chạy lại", path, maxSetAside)
 }
 
 // refuseSSHDir refuses to write or remove <dir>/known_hosts when that file lies

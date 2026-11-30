@@ -305,3 +305,74 @@ func TestSameDirIdentity(t *testing.T) {
 		t.Error("missing directory reported as ~/.ssh")
 	}
 }
+
+// A known_hosts that holds sshtrust's CA line plus lines that are not its own
+// (a host key ssh learned on first use, say) keeps the CA line: the foreign
+// lines are moved to a new known_hosts.bak* and never trusted, and the Host CA
+// is not lost (SyncKnownHosts with no CA given).
+func TestSyncKnownHostsKeepsCALineAndMovesForeignLines(t *testing.T) {
+	const pattern = "*.example.com"
+	dir := t.TempDir()
+	foreign := "[103.171.92.211]:2356 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBI3=\n"
+	mustWriteFile(t, filepath.Join(dir, "known_hosts"),
+		"@cert-authority "+knownHostsPattern(pattern)+" "+testHostCA+"\n"+foreign)
+	mustWriteFile(t, filepath.Join(dir, "known_hosts.bak"), "older\n")
+
+	p, err := SyncKnownHosts(dir, pattern, "")
+	if err != nil || p != filepath.Join(dir, "known_hosts") {
+		t.Fatalf("path=%q err=%v", p, err)
+	}
+	want := "@cert-authority " + knownHostsPattern(pattern) + " " + testHostCA + "\n"
+	if got, _ := readKnownHosts(t, dir); got != want {
+		t.Fatalf("known_hosts = %q, want only the CA line %q", got, want)
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "known_hosts.bak")); got != "older\n" {
+		t.Errorf("existing .bak overwritten: %q", got)
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "known_hosts.bak.1")); got != foreign {
+		t.Errorf("foreign lines in .bak.1 = %q, want %q", got, foreign)
+	}
+}
+
+// Writing a new Host CA over a file with foreign lines drops them from the
+// file ssh reads (they go to .bak), and keeps only the new CA line.
+func TestWriteKnownHostsDropsForeignLinesFromFile(t *testing.T) {
+	const pattern = "*.example.com"
+	dir := t.TempDir()
+	foreign := "plainhost.example.com ecdsa-sha2-nistp256 AAAA\n"
+	mustWriteFile(t, filepath.Join(dir, "known_hosts"),
+		"@cert-authority "+knownHostsPattern(pattern)+" "+testHostCA+"\n"+foreign)
+
+	if _, err := WriteKnownHosts(dir, pattern, testHostCA); err != nil {
+		t.Fatal(err)
+	}
+	want := "@cert-authority " + knownHostsPattern(pattern) + " " + testHostCA + "\n"
+	if got, _ := readKnownHosts(t, dir); got != want {
+		t.Fatalf("known_hosts = %q, want %q", got, want)
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "known_hosts.bak")); got != foreign {
+		t.Errorf("foreign line not kept in .bak: %q", got)
+	}
+}
+
+// Two @cert-authority lines are not a file sshtrust can vouch for: the whole
+// file is set aside, and a CA line in it is never used. Foreign lines beside
+// a second marker can therefore never be trusted either.
+func TestSyncKnownHostsTwoCALinesSetAsideWhole(t *testing.T) {
+	const pattern = "*.example.com"
+	dir := t.TempDir()
+	content := "@cert-authority " + knownHostsPattern(pattern) + " " + testHostCA + "\n" +
+		"@cert-authority * " + testHostCA + "\n" + "h.example.com ecdsa-sha2-nistp256 AAAA\n"
+	mustWriteFile(t, filepath.Join(dir, "known_hosts"), content)
+
+	p, err := SyncKnownHosts(dir, pattern, "")
+	if err != nil || p != "" {
+		t.Fatalf("path=%q err=%v", p, err)
+	}
+	if _, ok := readKnownHosts(t, dir); ok {
+		t.Fatal("file with two CA lines still in place")
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "known_hosts.bak")); got != content {
+		t.Errorf(".bak = %q, want the original", got)
+	}
+}
