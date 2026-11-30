@@ -208,7 +208,7 @@ func TestRunCompleteReadsCacheOnly(t *testing.T) {
 	complete := func(args ...string) string {
 		var out strings.Builder
 		start := time.Now()
-		runComplete(e.a.dir, args, &out)
+		runComplete(e.root, args, &out)
 		if d := time.Since(start); d > time.Second {
 			t.Errorf("completion took %v", d)
 		}

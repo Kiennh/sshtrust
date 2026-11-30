@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -153,67 +154,6 @@ func (a *app) cmdRefresh() {
 	quiet.Refresh(ctx)
 }
 
-func (a *app) cmdServers(ctx context.Context, p *agent.Parsed) error {
-	servers, err := a.loadServers(ctx, p.Bool("refresh"))
-	if err != nil {
-		return err
-	}
-	if len(p.Pos) > 0 {
-		servers = agent.FilterServers(servers, strings.Join(p.Pos, " "))
-	}
-	if p.Bool("json") {
-		enc := json.NewEncoder(a.out)
-		enc.SetIndent("", "  ")
-		if servers == nil {
-			servers = []api.MyServer{}
-		}
-		return enc.Encode(servers)
-	}
-	if len(servers) == 0 {
-		if len(p.Pos) > 0 {
-			fmt.Fprintln(a.out, "Không có server nào khớp.")
-		} else {
-			fmt.Fprintln(a.out, "Bạn chưa được cấp quyền vào server nào. Nhờ quản trị viên cấp quyền (grant).")
-		}
-		return nil
-	}
-	renderServers(a.out, servers, a.now())
-	return nil
-}
-
-func renderServers(w interface{ Write([]byte) (int, error) }, servers []api.MyServer, now time.Time) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "TÊN\tENV\tHOST:PORT\tACCOUNT\tCỜ\tHẠN\tMÔ TẢ")
-	for _, s := range servers {
-		var accs, flags []string
-		mfa, hw := false, false
-		for _, ac := range agent.UsableAccounts(s, now) {
-			label := agent.Clean(ac.Account)
-			if ac.Sensitive {
-				label += "[MFA]"
-				mfa = true
-			}
-			if ac.HardwareKeyRequired {
-				hw = true
-			}
-			accs = append(accs, label)
-		}
-		if mfa {
-			flags = append(flags, "MFA")
-		}
-		if hw {
-			flags = append(flags, "HW")
-		}
-		expiry := "-"
-		if t := agent.EarliestExpiry(s, now); t != nil {
-			expiry = "còn " + agent.HumanDuration(t.Sub(now))
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s:%d\t%s\t%s\t%s\t%s\n", agent.Clean(s.Name), strings.ToUpper(agent.Clean(s.Env)),
-			agent.Clean(s.Hostname), s.Port, strings.Join(accs, ", "), strings.Join(flags, ","), expiry, agent.Clean(s.Description))
-	}
-	tw.Flush()
-}
-
 // principalsFor expands `server[:account]` specs (cert -s) into principals.
 // A spec naming only a server yields every usable account on it.
 func principalsFor(servers []api.MyServer, specs []string, now time.Time) ([]string, error) {
@@ -287,4 +227,99 @@ func nameList(m []api.MyServer) string {
 func userHome() string {
 	h, _ := os.UserHomeDir()
 	return h
+}
+
+// serverJSON is one element of `servers --json`: the server as the CA sent it,
+// plus the profile it came from (omitted for an app without a profile).
+type serverJSON struct {
+	CA string `json:"ca,omitempty"`
+	api.MyServer
+}
+
+// cmdServers lists the servers of every CA of the fleet (one, with --ca).
+func (a *app) cmdServers(ctx context.Context, p *agent.Parsed) error {
+	sets, err := a.loadFleet(ctx, p.Bool("refresh"))
+	if err != nil {
+		return err
+	}
+	q := strings.Join(p.Pos, " ")
+	var rows []owned
+	for _, s := range sets {
+		srvs := s.servers
+		if q != "" {
+			srvs = agent.FilterServers(srvs, q)
+		}
+		for _, srv := range srvs {
+			rows = append(rows, owned{app: s.app, srv: srv})
+		}
+	}
+	if p.Bool("json") {
+		out := make([]serverJSON, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, serverJSON{CA: r.app.name, MyServer: r.srv})
+		}
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+	if len(rows) == 0 {
+		if q != "" {
+			fmt.Fprintln(a.out, "Không có server nào khớp.")
+		} else {
+			fmt.Fprintln(a.out, "Bạn chưa được cấp quyền vào server nào. Nhờ quản trị viên cấp quyền (grant).")
+		}
+		return nil
+	}
+	renderRows(a.out, rows, a.now(), len(a.members()) > 1)
+	return nil
+}
+
+func renderServers(w io.Writer, servers []api.MyServer, now time.Time) {
+	rows := make([]owned, len(servers))
+	for i, s := range servers {
+		rows[i] = owned{srv: s}
+	}
+	renderRows(w, rows, now, false)
+}
+
+// renderRows prints the server table; withCA adds the column of the CA.
+func renderRows(w io.Writer, rows []owned, now time.Time, withCA bool) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	if withCA {
+		fmt.Fprintln(tw, "CA\tTÊN\tENV\tHOST:PORT\tACCOUNT\tCỜ\tHẠN\tMÔ TẢ")
+	} else {
+		fmt.Fprintln(tw, "TÊN\tENV\tHOST:PORT\tACCOUNT\tCỜ\tHẠN\tMÔ TẢ")
+	}
+	for _, r := range rows {
+		s := r.srv
+		var accs, flags []string
+		mfa, hw := false, false
+		for _, ac := range agent.UsableAccounts(s, now) {
+			label := agent.Clean(ac.Account)
+			if ac.Sensitive {
+				label += "[MFA]"
+				mfa = true
+			}
+			if ac.HardwareKeyRequired {
+				hw = true
+			}
+			accs = append(accs, label)
+		}
+		if mfa {
+			flags = append(flags, "MFA")
+		}
+		if hw {
+			flags = append(flags, "HW")
+		}
+		expiry := "-"
+		if t := agent.EarliestExpiry(s, now); t != nil {
+			expiry = "còn " + agent.HumanDuration(t.Sub(now))
+		}
+		if withCA {
+			fmt.Fprintf(tw, "%s\t", agent.Clean(r.app.name))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s:%d\t%s\t%s\t%s\t%s\n", agent.Clean(s.Name), strings.ToUpper(agent.Clean(s.Env)),
+			agent.Clean(s.Hostname), s.Port, strings.Join(accs, ", "), strings.Join(flags, ","), expiry, agent.Clean(s.Description))
+	}
+	tw.Flush()
 }

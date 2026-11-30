@@ -52,17 +52,60 @@ func StripAlias(s string) string { return strings.TrimSuffix(s, AliasSuffix) }
 // written has been matched against a conservative regexp, so no value can
 // contain a newline, a space or a quote.
 func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
+	return RenderSSHConfigFleet([]SSHConfigGroup{{Params: p}})
+}
+
+// SSHConfigGroup is the part of ssh_config that belongs to one CA. Label, when
+// set, is written as a comment above the group's Host blocks (the CA's profile
+// name); every group keeps its own identity files, known_hosts and KRL.
+type SSHConfigGroup struct {
+	Label  string
+	Params SSHConfigParams
+}
+
+// RenderSSHConfigFleet renders one ssh_config for several CAs: the header once,
+// then each group's blocks in order. With a single group without Label the
+// output is exactly RenderSSHConfig's. Servers are rendered as RenderSSHConfig
+// documents; the caller removes the servers that must not get a Host block
+// (for instance a name shared by two CAs).
+func RenderSSHConfigFleet(groups []SSHConfigGroup) (string, []SkippedServer, error) {
 	var b strings.Builder
 	var skipped []SkippedServer
+	anyKRL := false
+	for _, g := range groups {
+		if g.Params.RevokedHostKeys != "" {
+			anyKRL = true
+		}
+	}
+	b.WriteString("# Tạo bởi `sshtrust sync-config` — đừng sửa tay, lệnh sẽ ghi đè file này.\n")
+	b.WriteString("# Chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).\n")
+	if anyKRL {
+		// ssh alone (not through sshtrust) reads the KRL file as it was last
+		// written; only a sshtrust run (ssh, cert, sync-config, __refresh) updates it.
+		b.WriteString("# KRL của Host CA (RevokedHostKeys) chỉ mới bằng lần chạy sshtrust gần nhất; ssh thuần không tự làm mới nó.\n")
+	}
+	for _, g := range groups {
+		if g.Label != "" {
+			fmt.Fprintf(&b, "\n# CA %s\n", Clean(g.Label))
+		}
+		if err := renderGroup(&b, g.Params, &skipped); err != nil {
+			return "", nil, err
+		}
+	}
+	return b.String(), skipped, nil
+}
+
+// renderGroup writes the Host blocks of one CA (the body of RenderSSHConfig).
+func renderGroup(b *strings.Builder, p SSHConfigParams, skipped *[]SkippedServer) error {
 	key, err := sshValue(p.KeyPath)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
 	kh := ""
 	if p.KnownHosts != "" {
 		v, err := sshValue(p.KnownHosts)
 		if err != nil {
-			return "", nil, err
+			return err
 		}
 		// Our file first: its @cert-authority line verifies host certificates.
 		kh = v + " ~/.ssh/known_hosts"
@@ -70,24 +113,17 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 	rk := ""
 	if p.RevokedHostKeys != "" {
 		if rk, err = sshValue(p.RevokedHostKeys); err != nil {
-			return "", nil, err
+			return err
 		}
-	}
-	b.WriteString("# Tạo bởi `sshtrust sync-config` — đừng sửa tay, lệnh sẽ ghi đè file này.\n")
-	b.WriteString("# Chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).\n")
-	if rk != "" {
-		// ssh alone (not through sshtrust) reads the KRL file as it was last
-		// written; only a sshtrust run (ssh, cert, sync-config, __refresh) updates it.
-		b.WriteString("# KRL của Host CA (RevokedHostKeys) chỉ mới bằng lần chạy sshtrust gần nhất; ssh thuần không tự làm mới nó.\n")
 	}
 	for _, s := range p.Servers {
 		if err := ValidServer(s); err != nil {
-			skipped = append(skipped, SkippedServer{Name: Clean(s.Name), Reason: err.Error()})
+			*skipped = append(*skipped, SkippedServer{Name: Clean(s.Name), Reason: err.Error()})
 			continue
 		}
 		accounts := UsableAccounts(s, p.Now)
 		if len(accounts) == 0 {
-			skipped = append(skipped, SkippedServer{Name: s.Name, Reason: "không còn account nào dùng được"})
+			*skipped = append(*skipped, SkippedServer{Name: s.Name, Reason: "không còn account nào dùng được"})
 			continue
 		}
 		certs := make([]string, len(accounts))
@@ -99,31 +135,31 @@ func RenderSSHConfig(p SSHConfigParams) (string, []SkippedServer, error) {
 			}
 		}
 		if bad {
-			return "", nil, err
+			return err
 		}
-		fmt.Fprintf(&b, "\nHost %s\n    HostName %s\n    Port %d\n", SSHAlias(s.Name), s.Hostname, s.Port)
+		fmt.Fprintf(b, "\nHost %s\n    HostName %s\n    Port %d\n", SSHAlias(s.Name), s.Hostname, s.Port)
 		if len(accounts) == 1 {
-			fmt.Fprintf(&b, "    User %s\n    CertificateFile %s\n", accounts[0].Account, certs[0])
+			fmt.Fprintf(b, "    User %s\n    CertificateFile %s\n", accounts[0].Account, certs[0])
 		}
-		fmt.Fprintf(&b, "    IdentityFile %s\n    IdentitiesOnly yes\n", key)
+		fmt.Fprintf(b, "    IdentityFile %s\n    IdentitiesOnly yes\n", key)
 		if kh != "" {
-			fmt.Fprintf(&b, "    UserKnownHostsFile %s\n", kh)
+			fmt.Fprintf(b, "    UserKnownHostsFile %s\n", kh)
 			if HostCertified(s.Hostname, p.CAHostPattern) {
 				b.WriteString("    StrictHostKeyChecking yes\n")
 			}
 		}
 		if rk != "" {
-			fmt.Fprintf(&b, "    RevokedHostKeys %s\n", rk)
+			fmt.Fprintf(b, "    RevokedHostKeys %s\n", rk)
 		}
 		if len(accounts) > 1 {
 			// One certificate per account; Match picks the right one from the
 			// user given as `account@server` or -l, without offering the others.
 			for i, a := range accounts {
-				fmt.Fprintf(&b, "\nMatch originalhost %s user %s\n    CertificateFile %s\n", SSHAlias(s.Name), a.Account, certs[i])
+				fmt.Fprintf(b, "\nMatch originalhost %s user %s\n    CertificateFile %s\n", SSHAlias(s.Name), a.Account, certs[i])
 			}
 		}
 	}
-	return b.String(), skipped, nil
+	return nil
 }
 
 // IncludeLine is the line to add to ~/.ssh/config for the generated file.

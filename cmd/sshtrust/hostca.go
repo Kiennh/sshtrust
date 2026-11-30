@@ -109,6 +109,13 @@ func (a *app) syncKnownHosts(w io.Writer, hostCA string, cert *ssh.Certificate) 
 	if !known {
 		return "", nil
 	}
+	if hostCA != "" {
+		// Storing a Host CA trusts it for the host_pattern: not when another CA
+		// of this machine may certify the same hosts (profiles.go).
+		if err := a.hostPatternClash(); err != nil {
+			return "", err
+		}
+	}
 	prev := a.hostCAState()
 	var p string
 	var err error

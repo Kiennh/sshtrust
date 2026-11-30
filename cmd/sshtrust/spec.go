@@ -5,7 +5,7 @@ import "github.com/evgcorp/sshtrust/internal/agent"
 // commandTree is the single source of truth for argument parsing, --help and
 // shell completion. Handlers are looked up by command path in app.dispatch.
 func commandTree() *agent.CmdSpec {
-	return &agent.CmdSpec{Subs: []agent.CmdSpec{
+	root := &agent.CmdSpec{Subs: []agent.CmdSpec{
 		{Name: "ssh", Desc: "Kết nối SSH tới server theo tên (tự xin chứng chỉ nếu cần)",
 			Usage: "[account@]server [--print] [-- tham số ssh]",
 			Long: `Tìm server theo tên (khớp chính xác, rồi tiền tố, rồi chứa), chọn account,
@@ -30,7 +30,7 @@ Tham số sau "--" được chuyển nguyên cho ssh: các tùy chọn (-L, -v, 
 			}},
 		{Name: "servers", Desc: "Liệt kê server bạn được vào",
 			Usage: "[lọc] [--json] [--refresh]",
-			Long:  "Dùng cache cục bộ (~/.sshtrust/servers.json); cache quá 10 phút hoặc --refresh thì hỏi lại CA.",
+			Long:  "Dùng cache cục bộ (~/.sshtrust/profiles/<CA>/servers.json, mỗi CA một cache); cache quá 10 phút hoặc --refresh thì hỏi lại CA.\nCó nhiều CA thì liệt kê server của mọi CA, có cột CA (--ca <tên> chỉ một CA).",
 			Args:  []agent.ArgKind{agent.ArgServer},
 			Flags: []agent.FlagSpec{
 				{Name: "json", Desc: "xuất JSON"},
@@ -102,5 +102,44 @@ Sau đó chạy "sshtrust enroll" để đăng ký lại (thiết bị mới c�
 		{Name: "version", Desc: "In phiên bản"},
 		{Name: "__complete", Hidden: true, Variadic: true, Args: []agent.ArgKind{agent.ArgFree}},
 		{Name: "__refresh", Hidden: true},
+		caGroup,
 	}}
+	for i := range root.Subs {
+		if caScoped[root.Subs[i].Name] {
+			root.Subs[i].Flags = append(root.Subs[i].Flags, caFlag)
+		}
+	}
+	return root
 }
+
+// caFlag selects the CA a command acts on (profiles.go, cmd_ca.go).
+var caFlag = agent.FlagSpec{Name: "ca", Desc: "CA mà lệnh dùng (tên profile hoặc địa chỉ https); không có thì dùng CA mặc định hoặc CA duy nhất", Takes: true, Meta: "TÊN|URL"}
+
+// caScoped are the commands that take --ca: the ones that act on one CA, and the
+// ones that read a chosen set of CAs (servers, ssh, connect).
+var caScoped = map[string]bool{
+	"ssh": true, "connect": true, "servers": true, "cert": true, "log": true, "status": true,
+	"login": true, "enroll": true, "unenroll": true, "logout": true,
+}
+
+// caGroup is `sshtrust ca ...`.
+var caGroup = agent.CmdSpec{Name: "ca", Desc: "Quản lý các CA mà sshtrust kết nối (mỗi CA là một profile)",
+	Long: `Mỗi CA có tên (profile), token, khóa thiết bị và chứng chỉ riêng; cùng một máy có thể dùng nhiều CA.
+Tên mặc định lấy từ tên máy của ca_url (trust-dev.example.com -> trust-dev), trùng thì thêm -2.
+Lệnh chỉ làm việc với một CA (login, enroll, cert, status, unenroll, logout, log) dùng --ca <tên|url>,
+hoặc biến SSHTRUST_CA, hoặc CA mặc định; có đúng một CA thì dùng nó.
+servers, ssh, connect gộp server của mọi CA.`,
+	Subs: []agent.CmdSpec{
+		{Name: "add", Desc: "Thêm một CA", Usage: "<ca_url> [--name TÊN]", Args: []agent.ArgKind{agent.ArgFree},
+			Long:  "Lấy host_pattern từ CA ngay; nếu trùng host_pattern với một CA khác thì từ chối (không ghi gì).\nCA không trả lời thì vẫn thêm và kiểm tra ở lần đăng nhập sau.",
+			Flags: []agent.FlagSpec{{Name: "name", Desc: "tên profile (chữ thường, số, '-'; tối đa 32 ký tự)", Takes: true, Meta: "TÊN"}}},
+		{Name: "list", Desc: "Liệt kê các CA", Flags: []agent.FlagSpec{{Name: "json", Desc: "xuất JSON"}}},
+		{Name: "remove", Desc: "Xóa một CA khỏi máy này (thu hồi thiết bị ở CA trước, rồi xóa khóa, token, chứng chỉ)", Usage: "<tên> [--local] [--yes]",
+			Args: []agent.ArgKind{agent.ArgFree},
+			Long: "Như `unenroll` rồi xóa profile. CA không thu hồi được thì không xóa gì. --local chỉ xóa cục bộ.",
+			Flags: []agent.FlagSpec{
+				{Name: "local", Desc: "không liên hệ CA: chỉ xóa cục bộ"},
+				{Name: "yes", Short: "y", Desc: "không hỏi xác nhận (bắt buộc khi không có terminal)"},
+			}},
+		{Name: "default", Desc: "Đặt CA mặc định", Usage: "<tên>", Args: []agent.ArgKind{agent.ArgFree}},
+	}}

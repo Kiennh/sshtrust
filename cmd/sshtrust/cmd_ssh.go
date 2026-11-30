@@ -23,76 +23,18 @@ func (a *app) cmdSSH(ctx context.Context, name string, p *agent.Parsed) error {
 	if target == "" && !a.interactive() {
 		return errUsage{"không có terminal tương tác để chọn server. Dùng tên cụ thể: `sshtrust ssh [account@]server` (xem danh sách bằng `sshtrust servers`)"}
 	}
-	servers, err := a.loadServers(ctx, p.Bool("refresh"))
+	sets, err := a.loadFleet(ctx, p.Bool("refresh"))
 	if err != nil {
 		return err
 	}
-	if len(servers) == 0 {
+	if fleetTotal(sets) == 0 {
 		return errors.New("bạn chưa được cấp quyền vào server nào — nhờ quản trị viên cấp quyền (grant)")
 	}
-	srv, account, err := a.chooseTarget(servers, target)
+	o, account, err := a.chooseFleetTarget(sets, target)
 	if err != nil {
 		return err
 	}
-	return a.connect(ctx, srv, account, p.Rest, p.Bool("print"))
-}
-
-// chooseTarget turns what the user typed (possibly nothing) into one server
-// and one account, asking interactively where the answer is ambiguous.
-func (a *app) chooseTarget(servers []api.MyServer, target string) (api.MyServer, string, error) {
-	now := a.now()
-	var t agent.Target
-	if target != "" {
-		var err error
-		if t, err = agent.ParseTarget(target); err != nil {
-			return api.MyServer{}, "", errUsage{err.Error()}
-		}
-	}
-	var srv api.MyServer
-	switch {
-	case target == "":
-		i, err := a.pick("Chọn server", serverItems(servers, now), "")
-		if err != nil {
-			return srv, "", err
-		}
-		srv = servers[i]
-	default:
-		m := matchTyped(servers, t.Server)
-		switch len(m) {
-		case 0:
-			return srv, "", fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(t.Server))
-		case 1:
-			srv = m[0]
-		default:
-			if !a.interactive() {
-				return srv, "", fmt.Errorf("%q khớp nhiều server: %s — gõ rõ hơn", agent.Clean(t.Server), nameList(m))
-			}
-			fmt.Fprintf(a.errw, "%q khớp %d server, hãy chọn:\n", agent.Clean(t.Server), len(m))
-			i, err := a.pick("Chọn server", serverItems(m, now), "")
-			if err != nil {
-				return srv, "", err
-			}
-			srv = m[i]
-		}
-	}
-	acc, err := agent.PickAccount(srv, t.Account, now)
-	if errors.Is(err, agent.ErrNeedAccountChoice) {
-		if !a.interactive() {
-			return srv, "", fmt.Errorf("server %s có nhiều account (%s) — chỉ rõ bằng `sshtrust ssh <account>@%s`",
-				agent.Clean(srv.Name), accountNames(srv, now), agent.Clean(srv.Name))
-		}
-		accs := agent.UsableAccounts(srv, now)
-		i, perr := a.pick("Chọn account trên "+agent.Clean(srv.Name), accountItems(srv, accs, now), "")
-		if perr != nil {
-			return srv, "", perr
-		}
-		acc = accs[i]
-		err = nil
-	}
-	if err != nil {
-		return srv, "", err
-	}
-	return srv, acc.Account, nil
+	return o.app.connect(ctx, o.srv, account, p.Rest, p.Bool("print"))
 }
 
 func accountNames(s api.MyServer, now time.Time) string {

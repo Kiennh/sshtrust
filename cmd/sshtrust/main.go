@@ -8,6 +8,7 @@
 //	sshtrust sync-config           sinh ~/.sshtrust/ssh_config để `ssh <server>` thuần OpenSSH chạy được
 //	sshtrust completion <shell>    script autocomplete bash|zsh|fish|powershell (xem `sshtrust completion --help`)
 //	sshtrust log                   nhật ký của chính bạn (--limit, --since)
+//	sshtrust ca add|list|remove|default   quản lý nhiều CA: mỗi CA là một profile, xem bên dưới
 //
 // Thiết lập một lần:
 //
@@ -23,16 +24,25 @@
 //
 // Quản trị (thiết bị, server, grant, audit) chỉ làm trên admin portal; CLI không còn lệnh `admin`.
 //
-// Cấu hình: chỉ cần ca_url (~/.sshtrust/config.json hoặc SSHTRUST_CA_URL). issuer, client_id, host_pattern
-// chỉ lấy từ CA (GET /v1/client-config, cache ở ~/.sshtrust/discovery.json 12 giờ; `sshtrust login` luôn lấy mới).
-// Không có cách nào đặt tay các giá trị này ở phía client. CA phải cho https (hoặc http với localhost) và các
-// giá trị phải đúng mẫu. Khi CA lỗi tạm thời (mạng, 5xx) bản cache cũ được dùng tối đa 7 ngày; CA cũ (404) thì
-// phải nâng cấp. Token đăng nhập gắn với issuer + client_id đã cấp nó: issuer đổi thì token bị xóa và phải
-// `sshtrust login` lại. Các khóa issuer/client_id/host_pattern trong config.json và các biến SSHTRUST_ISSUER /
+// Nhiều CA: mỗi CA là một profile (~/.sshtrust/profiles.json), có token, khóa thiết bị, chứng chỉ, cache
+// và Host CA riêng trong ~/.sshtrust/profiles/<tên>/. Thêm bằng `sshtrust ca add <ca_url> [--name TÊN]`,
+// xem bằng `sshtrust ca list`, đặt mặc định bằng `sshtrust ca default <tên>`, xóa bằng `sshtrust ca remove <tên>`.
+// Lệnh làm việc với một CA (login, enroll, cert, status, unenroll, logout, log) chọn CA bằng cờ --ca <tên|url>
+// hoặc biến SSHTRUST_CA, rồi đến SSHTRUST_CA_URL (chọn, hoặc tạo profile nếu chưa có), rồi CA mặc định; có
+// đúng một CA thì dùng nó. servers, connect, ssh gộp server của mọi CA (cột CA; `ssh <server>` trùng tên ở
+// nhiều CA cần --ca); sync-config ghi một ssh_config (~/.sshtrust/ssh_config) cho mọi CA. Hai CA có
+// host_pattern chồng nhau bị từ chối khi ghi Host CA. Trạng thái một-CA cũ tự chuyển vào profile khi chạy lần đầu.
+//
+// Cấu hình của mỗi CA: chỉ cần ca_url (trong profiles.json và config.json của profile). issuer, client_id,
+// host_pattern chỉ lấy từ CA (GET /v1/client-config, cache ở profiles/<tên>/discovery.json 12 giờ; `sshtrust login`
+// luôn lấy mới). Không có cách nào đặt tay các giá trị này ở phía client. CA phải cho https (hoặc http với
+// localhost) và các giá trị phải đúng mẫu. Khi CA lỗi tạm thời (mạng, 5xx) bản cache cũ được dùng tối đa 7 ngày;
+// CA cũ (404) thì phải nâng cấp. Token đăng nhập gắn với issuer + client_id đã cấp nó: issuer đổi thì token bị xóa
+// và phải `sshtrust login` lại. Các khóa issuer/client_id/host_pattern trong config.json và các biến SSHTRUST_ISSUER /
 // SSHTRUST_CLIENT_ID / SSHTRUST_HOST_PATTERN của bản cũ bị bỏ qua.
 // Thư mục trạng thái đổi bằng SSHTRUST_HOME; SSHTRUST_KEY_PROTECTION=software tắt khóa Secure Enclave lúc enroll (macOS);
-// SSHTRUST_SE_HELPER trỏ tới sshtrust-se ở chỗ khác (mặc định: cạnh sshtrust). Danh sách server được cache ở ~/.sshtrust/servers.json (0600).
-// Chứng chỉ theo từng <server>:<account> nằm ở ~/.sshtrust/certs/.
+// SSHTRUST_SE_HELPER trỏ tới sshtrust-se ở chỗ khác (mặc định: cạnh sshtrust). Danh sách server được cache ở
+// profiles/<tên>/servers.json (0600). Chứng chỉ theo từng <server>:<account> nằm ở profiles/<tên>/certs/.
 package main
 
 import (
@@ -117,6 +127,16 @@ type app struct {
 	warnedEnv    bool // the retired variables were already reported
 	// hostKRL keeps the Host CA KRL (RevokedHostKeys) of this ca_url.
 	hostKRL *agent.HostKRLStore
+
+	// Several CAs (see profiles.go). name is the profile ("" when the app has
+	// none, as in the tests); home is the state root holding profiles.json and
+	// ssh_config ("" means dir); peers are the other profiles, for the
+	// host_pattern overlap check; fleet is the set of CAs that a command reads
+	// together (nil: this app alone).
+	name  string
+	home  string
+	peers []profile
+	fleet []*app
 }
 
 func main() {
@@ -150,7 +170,7 @@ func newApp(dir string, cfg *clientConfig, out, errw io.Writer) *app {
 	caURL := strings.TrimRight(cfg.CAURL, "/")
 	a := &app{
 		dir: dir, cfg: cfg,
-		login: &agent.Login{Dir: dir, Store: agent.DefaultTokenStore(dir),
+		login: &agent.Login{Dir: dir, Store: tokenStoreFor(dir),
 			Out: func(f string, a ...any) { fmt.Fprintf(out, f, a...) }},
 		ks:  agent.KeyStoreFor(dir, enrolledProtection(cfg)),
 		ca:  &agent.CAClient{BaseURL: caURL},
@@ -301,7 +321,7 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 		fmt.Fprintf(errw, "lệnh không hợp lệ: %s\n\n%s", agent.Clean(args[0]), topHelp(root))
 		return 2
 	}
-	dir := stateDir()
+	home := stateDir()
 
 	// Commands that must work without configuration and never fail loudly.
 	switch strings.Join(path, " ") {
@@ -309,7 +329,7 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 		fmt.Fprintln(out, version)
 		return 0
 	case "__complete":
-		runComplete(dir, rest, out)
+		runComplete(home, rest, out)
 		return 0
 	}
 	p, err := agent.ParseArgs(spec, rest)
@@ -327,17 +347,9 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 		return code
 	}
 	if strings.Join(path, " ") == "completion" {
-		err = cmdCompletion(out, p)
-	} else {
-		cfg, cerr := loadConfig(dir)
-		if cerr != nil {
-			fmt.Fprintln(errw, agent.Clean(cerr.Error()))
-			return 2
-		}
-		a := newApp(dir, cfg, out, errw)
-		err = a.dispatch(ctx, path, p)
+		return report(errw, cmdCompletion(out, p))
 	}
-	return report(errw, err)
+	return report(errw, runProfiles(ctx, home, path, p, out, errw))
 }
 
 // report prints err in Vietnamese and maps it to an exit code.
@@ -363,12 +375,18 @@ func report(errw io.Writer, err error) int {
 // hasHandler tells commands with subcommands that also run by themselves from
 // pure groups (which only print help). No such group exists at the moment, so
 // every resolved command has a handler.
-func hasHandler(path []string) bool { return len(path) > 0 }
+func hasHandler(path []string) bool {
+	if len(path) == 1 && path[0] == "ca" {
+		return false // `sshtrust ca` alone prints the help of its subcommands
+	}
+	return len(path) > 0
+}
 
 func topHelp(root *agent.CmdSpec) string {
 	r := *root
 	r.Desc = "SSH bằng chứng chỉ ngắn hạn: không cần nhớ lệnh hay tên server."
 	r.Long = `Bắt đầu: sshtrust login  →  sshtrust enroll  →  (quản trị viên duyệt)  →  sshtrust connect
+Nhiều CA: sshtrust ca add <ca_url> (mỗi CA một profile); chọn CA bằng --ca <tên> hoặc SSHTRUST_CA (xem sshtrust ca --help).
 Chi tiết từng lệnh: sshtrust <lệnh> --help`
 	return agent.HelpText(progName, &r, nil)
 }
@@ -421,7 +439,7 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 	case "log":
 		return a.cmdLog(ctx, p)
 	case "__refresh":
-		a.cmdRefresh()
+		a.refreshAll()
 		return nil
 	}
 	return fmt.Errorf("lệnh chưa được cài đặt: %s", strings.Join(path, " "))
@@ -599,6 +617,7 @@ func (a *app) cmdStatus(ctx context.Context) error {
 // Fields are stable: add, never rename. issuer, client_id and host_pattern are
 // the values in force, as resolved from the CA.
 type statusJSON struct {
+	CA            string               `json:"ca,omitempty"` // profile name (several CAs)
 	CAURL         string               `json:"ca_url"`
 	Issuer        string               `json:"issuer"`
 	ClientID      string               `json:"client_id"`
@@ -627,9 +646,18 @@ func writeJSON(w io.Writer, v any) error {
 // logged_in=false with exit 0, so the GUI can poll it. Other CA errors are
 // returned (exit 1) and the GUI keeps its previous state.
 func (a *app) cmdStatusJSON(ctx context.Context) error {
+	st, err := a.statusReport(ctx)
+	if err != nil {
+		return err
+	}
+	return writeJSON(a.out, st)
+}
+
+// statusReport is the value of `status --json` for this CA.
+func (a *app) statusReport(ctx context.Context) (statusJSON, error) {
 	// Resolve the CA's configuration for the output; failure is reported by a.token below.
 	_ = a.ensureConfig(ctx, false)
-	st := statusJSON{CAURL: a.cfg.CAURL, Issuer: a.login.Issuer, ClientID: a.login.ClientID, HostPattern: a.caHostPattern(),
+	st := statusJSON{CA: a.name, CAURL: a.cfg.CAURL, Issuer: a.login.Issuer, ClientID: a.login.ClientID, HostPattern: a.caHostPattern(),
 		DeviceID: a.cfg.DeviceID, Devices: []api.DeviceResponse{}}
 	if a.cfg.DeviceID != "" {
 		st.KeyProtection = a.ks.Protection()
@@ -641,19 +669,19 @@ func (a *app) cmdStatusJSON(ctx context.Context) error {
 	tok, err := a.token(ctx)
 	if err != nil {
 		if errors.Is(err, agent.ErrLoginRequired) {
-			return writeJSON(a.out, st)
+			return st, nil
 		}
-		return err
+		return st, err
 	}
 	ds, err := a.ca.Devices(ctx, tok)
 	if err != nil {
-		return err
+		return st, err
 	}
 	st.LoggedIn = true
 	if ds != nil {
 		st.Devices = ds
 	}
-	return writeJSON(a.out, st)
+	return st, nil
 }
 
 // ---- config ----

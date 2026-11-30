@@ -14,12 +14,16 @@ import (
 // key, so the user can retry; --local skips the CA (the device then stays
 // registered there until the owner or an admin revokes it).
 func (a *app) cmdUnenroll(ctx context.Context, p *agent.Parsed) error {
+	return a.unenroll(ctx, p.Bool("local"), p.Bool("yes"))
+}
+
+// unenroll is cmdUnenroll with its flags as arguments (`ca remove` uses it too).
+func (a *app) unenroll(ctx context.Context, local, yes bool) error {
 	if a.cfg.DeviceID == "" && a.cfg.KeyProtection == "" {
 		fmt.Fprintln(a.out, "Máy này chưa đăng ký thiết bị, không có gì để hủy.")
 		return nil
 	}
-	local := p.Bool("local")
-	if !p.Bool("yes") {
+	if !yes {
 		if !a.interactive() {
 			return errUsage{"không có terminal tương tác để xác nhận; thêm --yes để hủy đăng ký thiết bị không cần hỏi"}
 		}

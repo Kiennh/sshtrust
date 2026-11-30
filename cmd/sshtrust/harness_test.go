@@ -50,6 +50,7 @@ func p256(t *testing.T) ssh.Signer {
 // the OS keychain or other processes.
 type testEnv struct {
 	t        *testing.T
+	root     string // state root shared with the other CAs of a test (profiles.json)
 	api      *httptest.Server
 	store    *registry.MemoryStore // what the admin portal would write to
 	pol      *policy.Config        // the CA policy (shared with the server: change it before a request)
@@ -80,7 +81,15 @@ func newTestEnv(t *testing.T) *testEnv {
 // newTestEnvWith is newTestEnv with a hook that changes the CA's server before
 // it starts (for instance a CA without a Host CA).
 func newTestEnvWith(t *testing.T, mutate func(*server.Server)) *testEnv {
+	return newTestEnvIn(t, "", "", mutate)
+}
+
+// newTestEnvIn is newTestEnvWith for a CA that shares a state root with others
+// (root "": a fresh one) and is the profile called name ("": "test"). Only a
+// named app takes part in the multi-CA logic (its name and home are set).
+func newTestEnvIn(t *testing.T, root, name string, mutate func(*server.Server)) *testEnv {
 	t.Helper()
+	callerName := name
 	t.Setenv("SSH_AUTH_SOCK", "")                // cert issuance must never touch the real agent
 	t.Setenv(agent.KeyProtectionEnv, "software") // tests never look for the Secure Enclave helper
 	home := t.TempDir()
@@ -106,8 +115,15 @@ func newTestEnvWith(t *testing.T, mutate func(*server.Server)) *testEnv {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	dir := t.TempDir() + "/state"
-	e := &testEnv{t: t, api: ts, store: store, pol: pol, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
+	if root == "" {
+		root = t.TempDir() + "/state"
+	}
+	if name == "" {
+		name = "test"
+	}
+	dir := profileDir(root, name)
+	addTestProfile(t, root, name, ts.URL)
+	e := &testEnv{t: t, root: root, api: ts, store: store, pol: pol, out: &bytes.Buffer{}, errw: &bytes.Buffer{}, tok: "user"}
 	cfg := &clientConfig{CAURL: ts.URL}
 	a := newApp(dir, cfg, e.out, e.errw)
 	a.login.Store = agent.FileTokenStore{Dir: dir}
@@ -140,8 +156,33 @@ func newTestEnvWith(t *testing.T, mutate func(*server.Server)) *testEnv {
 		ClientDiscovery: agent.ClientDiscovery{Issuer: "https://sso.example/r", ClientID: "c", HostPattern: harnessHostPattern}}); err != nil {
 		t.Fatal(err)
 	}
+	if callerName != "" {
+		a.name, a.home = callerName, root
+	}
 	e.a = a
 	return e
+}
+
+// addTestProfile lists the CA at url as profile name in the state root (the
+// default when there is none yet).
+func addTestProfile(t *testing.T, root, name, url string) {
+	t.Helper()
+	pf, err := readProfiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf == nil {
+		pf = &profileFile{Version: profilesVersion}
+	}
+	if pf.find(name) == nil {
+		pf.Profiles = append(pf.Profiles, profile{Name: name, CAURL: url})
+	}
+	if pf.Default == "" {
+		pf.Default = name
+	}
+	if err := writeProfiles(root, pf); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // harnessHostPattern is the host_pattern the test CA publishes: the names and

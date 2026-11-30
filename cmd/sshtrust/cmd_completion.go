@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/agent"
@@ -30,16 +31,32 @@ var spawnRefresh = spawnBackgroundRefresh
 // runComplete is the hidden `__complete <words...>`. It reads only local
 // files (the server cache), never prints an error, never panics out, and
 // always exits 0 so that a broken setup can never hang or spam the user's shell.
-func runComplete(dir string, args []string, out io.Writer) {
+func runComplete(home string, args []string, out io.Writer) {
 	defer func() { _ = recover() }()
-	cfg := readConfig(dir)
-	data := agent.CompleteData{Now: time.Now()}
-	cache, _ := agent.LoadServerCache(dir, cfg.CAURL)
-	if cache != nil {
-		data.Servers = cache.Servers
+	pf, err := openState(home, io.Discard)
+	if err != nil {
+		return
 	}
-	if !cache.Fresh(data.Now, agent.CacheTTL) && cfg.CAURL != "" {
-		spawnRefresh(dir)
+	data := agent.CompleteData{Now: time.Now()}
+	stale := false
+	seen := map[string]bool{}
+	// The server names of every CA's cache; a name listed twice is offered once.
+	for _, p := range pf.Profiles {
+		cache, _ := agent.LoadServerCache(profileDir(home, p.Name), p.CAURL)
+		if cache != nil {
+			for _, s := range cache.Servers {
+				if key := strings.ToLower(s.Name); !seen[key] {
+					seen[key] = true
+					data.Servers = append(data.Servers, s)
+				}
+			}
+		}
+		if !cache.Fresh(data.Now, agent.CacheTTL) {
+			stale = true
+		}
+	}
+	if stale && len(pf.Profiles) > 0 {
+		spawnRefresh(home)
 	}
 	for _, c := range agent.Complete(commandTree(), args, data) {
 		if c.Desc != "" {

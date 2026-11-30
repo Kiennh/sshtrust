@@ -13,84 +13,6 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 )
 
-// cmdSyncConfig writes ~/.sshtrust/ssh_config (never ~/.ssh/config unless
-// --install is given and confirmed).
-func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
-	if a.ks.Protection() == agent.ProtectionSecureEnclave {
-		// The generated Host blocks name a private key file; a Secure Enclave
-		// key has none and ssh would fail the login. ssh only gets signatures
-		// from the agent that `sshtrust ssh` serves while it runs.
-		return errors.New("khóa Secure Enclave không dùng được với `ssh <server>.sshtrust` thuần OpenSSH (ssh cần agent tạm do sshtrust mở): dùng `sshtrust ssh <server>`")
-	}
-	servers, err := a.loadServers(ctx, p.Bool("refresh"))
-	if err != nil {
-		return err
-	}
-	kh, khErr := a.knownHostsPath()
-	hosts := make([]string, 0, len(servers))
-	for _, s := range servers {
-		if agent.ValidServer(s) == nil {
-			hosts = append(hosts, s.Hostname)
-		}
-	}
-	// Refuse before writing: a config that lets plain ssh TOFU a certified host
-	// must not be produced silently (R3-01).
-	if err := a.checkKnownHosts(a.errw, hosts, khErr); err != nil {
-		return err
-	}
-	// Same rule for a certified host with no Host CA stored (R4-01): sync-config
-	// has no certificate to fetch the Host CA with, so when the CA may hold one
-	// the config is refused; when the record says the CA has none, the config is
-	// written with a warning.
-	if khErr == nil && kh == "" {
-		if s, ok := certifiedServer(servers, a.caHostPattern()); ok {
-			if a.hostCAMayExist() {
-				return fmt.Errorf("known_hosts của sshtrust không có Host CA mà CA có thể có: từ chối ghi ssh_config, vì ssh sẽ TOFU host %s (không chuyển sang TOFU); chạy `sshtrust cert -s %s` để lưu Host CA, rồi chạy lại", agent.Clean(s.Hostname), agent.Clean(s.Name))
-			}
-			fmt.Fprintln(a.errw, noHostCAWarning(s.Hostname))
-		}
-	}
-	krl := a.hostKRL.Refresh(ctx)
-	// Plain ssh reads the KRL file without sshtrust, so an old file stays in use
-	// until the next sshtrust run: say so when it is old (R2-02).
-	if age, ok := a.hostKRL.CacheAge(); krl != "" && ok && age > agent.HostKRLStaleAfter {
-		fmt.Fprintf(a.errw, "cảnh báo: KRL của Host CA trong ssh_config đã cũ %.0f giờ; ssh thuần (không qua sshtrust) sẽ dùng bản này cho tới lần chạy sshtrust kế tiếp\n", age.Hours())
-	}
-	content, skipped, err := agent.RenderSSHConfig(agent.SSHConfigParams{
-		Servers: servers, Dir: a.dir, KeyPath: a.ks.UserKeyPath(), KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Now: a.now(),
-	})
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(a.dir, "ssh_config")
-	if err := agent.WriteFileAtomic(path, []byte(content), 0o600); err != nil {
-		return err
-	}
-	written := len(servers) - len(skipped)
-	fmt.Fprintf(a.out, "Đã ghi %s (%d server).\n", path, written)
-	for _, s := range skipped {
-		fmt.Fprintf(a.errw, "bỏ qua server %q: %s\n", agent.Clean(s.Name), agent.Clean(s.Reason))
-	}
-	a.noteNoHostPattern(a.errw, "cảnh báo:")
-	line, err := agent.IncludeLine(includePath(path, userHome()))
-	if err != nil {
-		return err
-	}
-	var aliases []string
-	for _, s := range servers {
-		if agent.ValidServer(s) == nil && len(agent.UsableAccounts(s, a.now())) > 0 {
-			aliases = append(aliases, agent.SSHAlias(s.Name))
-		}
-	}
-	if p.Bool("install") {
-		return a.installInclude(line, aliases, p.Bool("yes"))
-	}
-	fmt.Fprintf(a.out, "\nThêm dòng sau vào ĐẦU ~/.ssh/config (hoặc chạy lại với --install):\n  %s\n", line)
-	fmt.Fprintf(a.out, "Sau đó dùng alias có hậu tố %s, ví dụ `ssh %s` (tên server gốc không được dùng làm Host nên không thể đè lên host thật như github.com);\n", agent.AliasSuffix, agent.SSHAlias("<server>"))
-	fmt.Fprintln(a.out, "chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).")
-	return nil
-}
-
 // certifiedServer returns the first valid server whose host the CA's pattern
 // certifies.
 func certifiedServer(servers []api.MyServer, pat string) (api.MyServer, bool) {
@@ -310,4 +232,127 @@ func (sc *hostScan) include(ref, sshDir string, aliases []string, depth int) {
 		}
 		sc.scan(b, sshDir, aliases, depth+1)
 	}
+}
+
+// cmdSyncConfig writes ssh_config in the state root (never ~/.ssh/config unless
+// --install is given and confirmed). It covers every CA of the fleet: one group
+// of Host blocks per CA, each with its own identity files and known_hosts. The
+// same server name listed by two CAs gets no Host block (plain ssh would take
+// the first one), and two CAs whose host_pattern overlap are refused.
+func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
+	members := a.members()
+	multi := len(members) > 1
+	for _, m := range members {
+		if m.ks.Protection() == agent.ProtectionSecureEnclave {
+			// The generated Host blocks name a private key file; a Secure Enclave
+			// key has none and ssh would fail the login. ssh only gets signatures
+			// from the agent that `sshtrust ssh` serves while it runs.
+			return errors.New("khóa Secure Enclave không dùng được với `ssh <server>.sshtrust` thuần OpenSSH (ssh cần agent tạm do sshtrust mở): dùng `sshtrust ssh <server>`")
+		}
+	}
+	for _, m := range members {
+		if err := m.hostPatternClash(); err != nil {
+			return err
+		}
+	}
+	sets, err := a.loadFleet(ctx, p.Bool("refresh"))
+	if err != nil {
+		return err
+	}
+	// A server name listed by several CAs cannot be a Host alias: plain ssh would
+	// use the first block for both.
+	count := map[string][]string{}
+	for _, s := range sets {
+		for _, srv := range s.servers {
+			key := strings.ToLower(srv.Name)
+			count[key] = append(count[key], s.app.name)
+		}
+	}
+	var groups []agent.SSHConfigGroup
+	var skipped []agent.SkippedServer
+	var aliases []string
+	written := 0
+	for _, s := range sets {
+		m := s.app
+		var keep []api.MyServer
+		for _, srv := range s.servers {
+			if others := count[strings.ToLower(srv.Name)]; len(others) > 1 {
+				skipped = append(skipped, agent.SkippedServer{Name: agent.Clean(srv.Name),
+					Reason: fmt.Sprintf("trùng tên ở CA %s: không có Host trong ssh_config; dùng `sshtrust ssh --ca <CA> %s`", agent.Clean(strings.Join(others, ", ")), agent.Clean(srv.Name))})
+				continue
+			}
+			keep = append(keep, srv)
+		}
+		kh, khErr := m.knownHostsPath()
+		hosts := make([]string, 0, len(keep))
+		for _, srv := range keep {
+			if agent.ValidServer(srv) == nil {
+				hosts = append(hosts, srv.Hostname)
+			}
+		}
+		// Refuse before writing: a config that lets plain ssh TOFU a certified host
+		// must not be produced silently (R3-01).
+		if err := m.checkKnownHosts(m.errw, hosts, khErr); err != nil {
+			return err
+		}
+		// Same rule for a certified host with no Host CA stored (R4-01): sync-config
+		// has no certificate to fetch the Host CA with, so when the CA may hold one
+		// the config is refused; when the record says the CA has none, the config is
+		// written with a warning.
+		if khErr == nil && kh == "" {
+			if srv, ok := certifiedServer(keep, m.caHostPattern()); ok {
+				if m.hostCAMayExist() {
+					return fmt.Errorf("known_hosts của sshtrust không có Host CA mà CA có thể có: từ chối ghi ssh_config, vì ssh sẽ TOFU host %s (không chuyển sang TOFU); chạy `sshtrust cert -s %s` để lưu Host CA, rồi chạy lại", agent.Clean(srv.Hostname), agent.Clean(srv.Name))
+				}
+				fmt.Fprintln(a.errw, noHostCAWarning(srv.Hostname))
+			}
+		}
+		krl := m.hostKRL.Refresh(ctx)
+		// Plain ssh reads the KRL file without sshtrust, so an old file stays in use
+		// until the next sshtrust run: say so when it is old (R2-02).
+		if age, ok := m.hostKRL.CacheAge(); krl != "" && ok && age > agent.HostKRLStaleAfter {
+			fmt.Fprintf(a.errw, "cảnh báo: KRL của Host CA trong ssh_config đã cũ %.0f giờ; ssh thuần (không qua sshtrust) sẽ dùng bản này cho tới lần chạy sshtrust kế tiếp\n", age.Hours())
+		}
+		label := ""
+		if multi {
+			label = m.name
+		}
+		groups = append(groups, agent.SSHConfigGroup{Label: label, Params: agent.SSHConfigParams{
+			Servers: keep, Dir: m.dir, KeyPath: m.ks.UserKeyPath(), KnownHosts: kh, CAHostPattern: m.caHostPattern(),
+			RevokedHostKeys: krl, Now: m.now(),
+		}})
+		written += len(keep)
+		for _, srv := range keep {
+			if agent.ValidServer(srv) == nil && len(agent.UsableAccounts(srv, m.now())) > 0 {
+				aliases = append(aliases, agent.SSHAlias(srv.Name))
+			}
+		}
+	}
+	content, rendered, err := agent.RenderSSHConfigFleet(groups)
+	if err != nil {
+		return err
+	}
+	skipped = append(skipped, rendered...)
+	path := filepath.Join(a.configHome(), "ssh_config")
+	if err := agent.WriteFileAtomic(path, []byte(content), 0o600); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "Đã ghi %s (%d server).\n", path, written-len(rendered))
+	for _, s := range skipped {
+		fmt.Fprintf(a.errw, "bỏ qua server %q: %s\n", agent.Clean(s.Name), agent.Clean(s.Reason))
+	}
+	for _, m := range members {
+		m.noteNoHostPattern(a.errw, "cảnh báo:")
+	}
+	line, err := agent.IncludeLine(includePath(path, userHome()))
+	if err != nil {
+		return err
+	}
+	if p.Bool("install") {
+		return a.installInclude(line, aliases, p.Bool("yes"))
+	}
+	fmt.Fprintf(a.out, "\nThêm dòng sau vào ĐẦU ~/.ssh/config (hoặc chạy lại với --install):\n  %s\n", line)
+	fmt.Fprintf(a.out, "Sau đó dùng alias có hậu tố %s, ví dụ `ssh %s` (tên server gốc không được dùng làm Host nên không thể đè lên host thật như github.com);\n", agent.AliasSuffix, agent.SSHAlias("<server>"))
+	fmt.Fprintln(a.out, "chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).")
+	return nil
 }

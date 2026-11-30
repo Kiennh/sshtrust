@@ -74,7 +74,7 @@ func explain(err error) string {
 	if !errors.As(err, &he) {
 		var ne *NetworkError
 		if errors.As(err, &ne) {
-			return ne.Error() + "\n  gợi ý: kiểm tra mạng/VPN và `ca_url` trong ~/.sshtrust/config.json"
+			return ne.Error() + "\n  gợi ý: kiểm tra mạng/VPN và ca_url của CA này (`sshtrust ca list`)"
 		}
 		return err.Error()
 	}
