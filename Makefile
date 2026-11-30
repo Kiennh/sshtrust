@@ -74,7 +74,8 @@ dev-keys:
 ENV_FILE ?= .env
 COMPOSE = docker compose --env-file $(abspath $(ENV_FILE)) -f deploy/docker-compose.yml
 
-up: dev-keys real-config
+# node-dist: CA phục vụ bin/dist ở /dl/; thiếu bước này server cài lại node bản cũ (không có bản vá mới).
+up: dev-keys real-config node-dist
 	@set -e; \
 	set -a; . $(abspath $(ENV_FILE)); set +a; \
 	if [ "$(TUNNEL)" = "quick" ]; then \
