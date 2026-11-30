@@ -176,7 +176,12 @@ func sshValue(p string) (string, error) {
 //	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
 //	[-o UserKnownHostsFile=K ~/.ssh/known_hosts [-o StrictHostKeyChecking=yes]]
 //	[-o RevokedHostKeys=R]
-//	<ssh options> -- HOSTNAME [remote command]
+//	[-o HostKeyAlias=HOSTNAME]
+//	<ssh options> -- HOSTNAME|ADDRESS [remote command]
+//
+// The destination is the server's address when the CA gave one (then
+// HostKeyAlias carries the hostname, for host certificate and known_hosts
+// checks); otherwise it is the hostname.
 //
 // With AgentSock (Secure Enclave key) there is no private key file and no
 // CertificateFile: the options are
@@ -243,9 +248,16 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		}
 		args = append(args, "-o", "RevokedHostKeys="+rk)
 	}
+	dest := p.Server.Hostname
+	if p.Server.Address != "" {
+		// Connect to the address, but identify the host by its hostname: the
+		// host certificate and known_hosts carry the hostname as principal.
+		args = append(args, "-o", "HostKeyAlias="+p.Server.Hostname)
+		dest = p.Server.Address
+	}
 	opts, cmd := SplitSSHArgs(p.Extra)
 	args = append(args, opts...)
-	args = append(args, "--", p.Server.Hostname)
+	args = append(args, "--", dest)
 	return append(args, cmd...), nil
 }
 

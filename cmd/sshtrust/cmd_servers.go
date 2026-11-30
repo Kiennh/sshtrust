@@ -318,8 +318,8 @@ func renderRows(w io.Writer, rows []owned, now time.Time, withCA bool) {
 		if withCA {
 			fmt.Fprintf(tw, "%s\t", agent.Clean(r.app.name))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s:%d\t%s\t%s\t%s\t%s\n", agent.Clean(s.Name), strings.ToUpper(agent.Clean(s.Env)),
-			agent.Clean(s.Hostname), s.Port, strings.Join(accs, ", "), strings.Join(flags, ","), expiry, agent.Clean(s.Description))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", agent.Clean(s.Name), strings.ToUpper(agent.Clean(s.Env)),
+			agent.Endpoint(s), strings.Join(accs, ", "), strings.Join(flags, ","), expiry, agent.Clean(s.Description))
 	}
 	tw.Flush()
 }

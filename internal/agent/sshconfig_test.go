@@ -81,7 +81,8 @@ func TestRenderSSHConfigSkipsHostileServers(t *testing.T) {
 	}
 	// Every non-comment line is a known directive: no surprise keywords.
 	allowed := map[string]bool{"Host": true, "HostName": true, "Port": true, "User": true, "CertificateFile": true,
-		"IdentityFile": true, "IdentitiesOnly": true, "UserKnownHostsFile": true, "Match": true}
+		"IdentityFile": true, "IdentitiesOnly": true, "UserKnownHostsFile": true, "Match": true,
+		"HostKeyAlias": true}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {

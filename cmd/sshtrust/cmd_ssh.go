@@ -52,7 +52,7 @@ func accountNames(s api.MyServer, now time.Time) string {
 func serverItems(servers []api.MyServer, now time.Time) []agent.PickItem {
 	items := make([]agent.PickItem, len(servers))
 	for i, s := range servers {
-		detail := fmt.Sprintf("%s:%d", s.Hostname, s.Port)
+		detail := agent.Endpoint(s)
 		if s.Description != "" {
 			detail += " — " + s.Description
 		}
@@ -65,7 +65,7 @@ func serverItems(servers []api.MyServer, now time.Time) []agent.PickItem {
 			warn = "cần MFA"
 		}
 		items[i] = agent.PickItem{Label: s.Name, Env: s.Env, Detail: detail, Warn: warn,
-			Search: strings.Join([]string{s.Name, s.Hostname, s.Description, s.Env, strings.Join(names, " ")}, " ")}
+			Search: strings.Join([]string{s.Name, s.Hostname, s.Address, s.Description, s.Env, strings.Join(names, " ")}, " ")}
 	}
 	return items
 }
@@ -139,7 +139,7 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s:%d)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), srv.Hostname, srv.Port)
+	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), agent.Endpoint(srv))
 	if printOnly {
 		fmt.Fprintln(a.out, agent.DisplayCommand("ssh", args))
 		return nil
@@ -174,7 +174,7 @@ func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, accou
 	params := func(sock string) agent.SSHParams {
 		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Extra: extra}
 	}
-	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s:%d)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), srv.Hostname, srv.Port)
+	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), agent.Endpoint(srv))
 	if printOnly {
 		args, err := agent.SSHArgs(params(printAgentSock))
 		if err != nil {

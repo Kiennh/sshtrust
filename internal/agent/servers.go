@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -25,8 +26,8 @@ const (
 )
 
 // MatchServers resolves a user-typed name. It returns the matches of the best
-// tier that has any: exact name, then name prefix, then substring of name or
-// hostname (case-insensitive). More than one result means "ambiguous": the
+// tier that has any: exact name, then name prefix, then substring of name,
+// hostname or address (case-insensitive). More than one result means "ambiguous": the
 // caller lists them and asks.
 func MatchServers(servers []api.MyServer, q string) (MatchTier, []api.MyServer) {
 	q = strings.ToLower(strings.TrimSpace(q))
@@ -35,13 +36,13 @@ func MatchServers(servers []api.MyServer, q string) (MatchTier, []api.MyServer) 
 	}
 	var exact, prefix, contains []api.MyServer
 	for _, s := range servers {
-		n, h := strings.ToLower(s.Name), strings.ToLower(s.Hostname)
+		n, h, a := strings.ToLower(s.Name), strings.ToLower(s.Hostname), strings.ToLower(s.Address)
 		switch {
 		case n == q:
 			exact = append(exact, s)
 		case strings.HasPrefix(n, q):
 			prefix = append(prefix, s)
-		case strings.Contains(n, q) || strings.Contains(h, q):
+		case strings.Contains(n, q) || strings.Contains(h, q) || strings.Contains(a, q):
 			contains = append(contains, s)
 		}
 	}
@@ -57,8 +58,8 @@ func MatchServers(servers []api.MyServer, q string) (MatchTier, []api.MyServer) 
 }
 
 // FilterServers is the looser filter of the list view and the picker: every
-// whitespace-separated word must appear in name, hostname, description, env
-// or an account name (case-insensitive). An empty query keeps everything.
+// whitespace-separated word must appear in name, hostname, address, description,
+// env or an account name (case-insensitive). An empty query keeps everything.
 func FilterServers(servers []api.MyServer, q string) []api.MyServer {
 	words := strings.Fields(strings.ToLower(q))
 	if len(words) == 0 {
@@ -66,7 +67,7 @@ func FilterServers(servers []api.MyServer, q string) []api.MyServer {
 	}
 	var out []api.MyServer
 	for _, s := range servers {
-		hay := strings.ToLower(s.Name + "\n" + s.Hostname + "\n" + s.Description + "\n" + s.Env)
+		hay := strings.ToLower(s.Name + "\n" + s.Hostname + "\n" + s.Address + "\n" + s.Description + "\n" + s.Env)
 		for _, a := range s.Accounts {
 			hay += "\n" + strings.ToLower(a.Account)
 		}
@@ -216,6 +217,40 @@ var hostnameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$`)
 // quotes or other characters that ssh_config would interpret.
 func SafeHostname(h string) bool { return hostnameRe.MatchString(h) }
 
+var addressNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
+
+// SafeAddress reports whether a server address (the CA's optional connect
+// address, see api.MyServer) can be handed to ssh and written to ssh_config.
+// It is an IP literal or a DNS name: no port (a "host:22" is refused), no
+// leading '-', no whitespace or quotes. "" is not an address (connect to the
+// hostname) and is not accepted here; callers check for it first.
+func SafeAddress(a string) bool {
+	if ip := net.ParseIP(a); ip != nil {
+		return true
+	}
+	return addressNameRe.MatchString(a)
+}
+
+// ConnectHost is the name ssh connects to: the CA's address when it gave one,
+// otherwise the hostname. The hostname stays the identity: host certificates,
+// known_hosts and host_pattern are checked against it (see SSHArgs).
+func ConnectHost(s api.MyServer) string {
+	if s.Address != "" {
+		return s.Address
+	}
+	return s.Hostname
+}
+
+// Endpoint describes where a connection goes, for people: "host:port", or
+// "address:port, host hostname" when the CA gave an address. The result is
+// cleaned for display.
+func Endpoint(s api.MyServer) string {
+	if s.Address == "" {
+		return Clean(fmt.Sprintf("%s:%d", s.Hostname, s.Port))
+	}
+	return Clean(fmt.Sprintf("%s:%d, host %s", s.Address, s.Port, s.Hostname))
+}
+
 // ValidServer checks every field the CA gave us before it reaches a command
 // line or an ssh_config file. The CA is trusted for *what* we may access, not
 // for the bytes of what we execute.
@@ -225,6 +260,8 @@ func ValidServer(s api.MyServer) error {
 		return fmt.Errorf("tên server không hợp lệ: %q", Clean(s.Name))
 	case !SafeHostname(s.Hostname):
 		return fmt.Errorf("hostname của %s không hợp lệ: %q", Clean(s.Name), Clean(s.Hostname))
+	case s.Address != "" && !SafeAddress(s.Address):
+		return fmt.Errorf("address của %s không hợp lệ (IP hoặc tên miền, không kèm port): %q", Clean(s.Name), Clean(s.Address))
 	case s.Port < 1 || s.Port > 65535:
 		return fmt.Errorf("port của %s không hợp lệ: %d", Clean(s.Name), s.Port)
 	}

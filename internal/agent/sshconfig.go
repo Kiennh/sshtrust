@@ -137,7 +137,11 @@ func renderGroup(b *strings.Builder, p SSHConfigParams, skipped *[]SkippedServer
 		if bad {
 			return err
 		}
-		fmt.Fprintf(b, "\nHost %s\n    HostName %s\n    Port %d\n", SSHAlias(s.Name), s.Hostname, s.Port)
+		fmt.Fprintf(b, "\nHost %s\n    HostName %s\n    Port %d\n", SSHAlias(s.Name), ConnectHost(s), s.Port)
+		if s.Address != "" {
+			// Host certificates and known_hosts use the hostname, not the address.
+			fmt.Fprintf(b, "    HostKeyAlias %s\n", s.Hostname)
+		}
 		if len(accounts) == 1 {
 			fmt.Fprintf(b, "    User %s\n    CertificateFile %s\n", accounts[0].Account, certs[0])
 		}
