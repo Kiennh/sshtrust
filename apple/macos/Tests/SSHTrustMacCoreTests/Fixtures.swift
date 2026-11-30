@@ -45,6 +45,7 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var deviceList: [DeviceResponse] = []
     var serverList: [MyServer] = []
     var serversUnrecognized = false
+    var serversError: Error?
     var serversDeviceIDs: [String] = []
     var enrolledID = "dev-1"
     var signCalls: [String] = []
@@ -76,6 +77,7 @@ final class FakeBackend: Backend, @unchecked Sendable {
     func devices() async throws -> [DeviceResponse] { if let e = devicesError { throw e }; return deviceList }
     func servers(deviceID: String) async throws -> ServerListing {
         serversDeviceIDs.append(deviceID)
+        if let e = serversError { throw e }
         return ServerListing(servers: serverList, deviceUnrecognized: serversUnrecognized)
     }
     func sign(deviceID: String, principal: String) async throws -> IssuedCert {

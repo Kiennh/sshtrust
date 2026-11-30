@@ -41,24 +41,3 @@ public struct ConfigFile: Sendable {
         try FileIO.writeAtomic(d, to: url, mode: 0o600)
     }
 }
-
-/// Cách AppModel nạp/lưu cấu hình. Mặc định UserDefaults; chế độ CLI dùng thêm `config.json` dùng chung.
-public struct SettingsIO: Sendable {
-    public var load: @Sendable () -> AppSettings
-    public var save: @Sendable (AppSettings) -> Void
-
-    public init(load: @escaping @Sendable () -> AppSettings, save: @escaping @Sendable (AppSettings) -> Void) {
-        self.load = load; self.save = save
-    }
-
-    public static func defaults(_ ud: UserDefaults) -> SettingsIO {
-        nonisolated(unsafe) let d = ud // UserDefaults an toàn luồng
-        return SettingsIO(load: { AppSettings.load(d) }, save: { $0.save(d) })
-    }
-
-    public static func shared(file: ConfigFile, defaults ud: UserDefaults) -> SettingsIO {
-        nonisolated(unsafe) let d = ud
-        return SettingsIO(load: { file.overlay(AppSettings.load(d)) },
-                   save: { $0.save(d); try? file.write($0) })
-    }
-}

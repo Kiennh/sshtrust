@@ -47,7 +47,8 @@ public enum KeyStoreSelection {
                                          authenticationReasons: .init(device: "SSHTrust: đăng ký thiết bị hoặc xin chứng chỉ",
                                                                       user: "SSHTrust: đăng nhập SSH"))
         case .software:
-            return SoftwareKeychainKeyStore()
+            // Mục Keychain theo CA: hai profile không dùng chung khóa phần mềm.
+            return SoftwareKeychainKeyStore(service: SoftwareKeychainKeyStore.defaultService + "." + dir.scopeID)
         }
     }
 }

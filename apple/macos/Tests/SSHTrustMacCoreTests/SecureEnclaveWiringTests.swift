@@ -198,6 +198,7 @@ final class SecureEnclaveConnectorTests: XCTestCase {
 
 @MainActor
 final class SecureEnclaveAppModelTests: XCTestCase {
+    var home: URL!
     var dir: StateDir!
     var be: FakeBackend!
     var agent: FakeAgent!
@@ -205,18 +206,22 @@ final class SecureEnclaveAppModelTests: XCTestCase {
     var defaults: UserDefaults!
 
     override func setUp() async throws {
-        dir = tempDir(); be = FakeBackend(); agent = FakeAgent(); launcher = FakeLauncher()
+        home = tempHome()
+        try writeProfiles(home, [(name: "trust", url: "https://ca.example")], default: "trust")
+        dir = ProfileLayout.stateDir(home: home, profile: "trust")
+        be = FakeBackend(); agent = FakeAgent(); launcher = FakeLauncher()
         defaults = UserDefaults(suiteName: "t-" + UUID().uuidString)
     }
-    override func tearDown() async throws { dir.wipe(); try? FileManager.default.removeItem(at: dir.url) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: home) }
 
     func model(_ makes: (() -> Void)? = nil) -> AppModel {
-        let b = be!
-        return AppModel(makeBackend: { _ in makes?(); return b }, dir: dir, launcher: launcher, agent: agent, defaults: defaults,
+        let b = be!, ag = agent!
+        return AppModel(makeBackend: { _, _ in makes?(); return b }, home: home, launcher: launcher,
+                        makeAgent: { _ in ag }, defaults: defaults,
                         hostPattern: { _ in fixtureHostPattern }, revocation: fixtureRevocation, now: { fixtureNow })
     }
 
-    func testEnrollRecordsKeyProtectionAndAgentStartsOnlyForSE() async {
+    func testEnrollRecordsKeyProtectionAndAgentStartsOnlyForSE() async throws {
         be.session = true; be.keyProtection = .secureEnclave
         be.deviceList = [device("dev-1", "pending")]
         let m = model()
@@ -225,11 +230,11 @@ final class SecureEnclaveAppModelTests: XCTestCase {
         XCTAssertEqual(agent.providerSet, 1)
         await m.enroll(name: "Mac")
         XCTAssertEqual(m.settings.keyProtection, "secure_enclave")
-        XCTAssertEqual(AppSettings.load(defaults).keyProtection, "secure_enclave")
+        XCTAssertEqual(ConfigFile(dir: dir.url).overlay(AppSettings()).keyProtection, "secure_enclave", "ghi vào config.json của CA")
 
         let sw = FakeBackend(); sw.keyProtection = .software
         let a2 = FakeAgent(); a2.running = true
-        let m2 = AppModel(makeBackend: { _ in sw }, dir: dir, launcher: launcher, agent: a2,
+        let m2 = AppModel(makeBackend: { _, _ in sw }, home: home, launcher: launcher, makeAgent: { _ in a2 },
                           defaults: UserDefaults(suiteName: "t-" + UUID().uuidString)!, now: { fixtureNow })
         await m2.start(runLoop: false)
         XCTAssertFalse(a2.running, "khóa phần mềm không cần agent")
@@ -247,10 +252,11 @@ final class SecureEnclaveAppModelTests: XCTestCase {
     func testSignOutStopsAgentAndNeverWritesPrivateKey() async throws {
         be.keyProtection = .secureEnclave
         be.deviceList = [device("dev-1", "active")]; be.serverList = [srv()]
-        defaults.set("dev-1", forKey: "sshtrust.deviceID"); defaults.set("secure_enclave", forKey: "sshtrust.keyProtection")
+        try writeConfig(home, "trust", url: "https://ca.example", deviceID: "dev-1", keyProtection: "secure_enclave")
         let m = model()
         await m.start(runLoop: false)
-        await m.connect(server: srv(), account: "deploy")
+        let e = ServerEntry(profile: "trust", server: srv())
+        await m.connect(server: e, account: "deploy")
         XCTAssertEqual(agent.registered.count, 1)
         let stopsBefore = agent.stops
         await m.signOut()
@@ -262,7 +268,7 @@ final class SecureEnclaveAppModelTests: XCTestCase {
     func testForgetDeviceClearsProtectionAndRebuildsBackend() async throws {
         be.keyProtection = .secureEnclave
         be.deviceList = [device("dev-1", "active")]
-        defaults.set("dev-1", forKey: "sshtrust.deviceID"); defaults.set("secure_enclave", forKey: "sshtrust.keyProtection")
+        try writeConfig(home, "trust", url: "https://ca.example", deviceID: "dev-1", keyProtection: "secure_enclave")
         var makes = 0
         let m = model { makes += 1 }
         await m.start(runLoop: false)
@@ -270,25 +276,23 @@ final class SecureEnclaveAppModelTests: XCTestCase {
         await m.forgetDevice()
         XCTAssertTrue(be.keysDeleted)
         XCTAssertEqual(m.settings.keyProtection, "")
-        XCTAssertEqual(AppSettings.load(defaults).keyProtection, "")
+        XCTAssertEqual(ConfigFile(dir: dir.url).overlay(AppSettings()).keyProtection, "")
         XCTAssertEqual(makes, 2, "dựng lại backend để chọn lại loại khóa theo cài đặt")
     }
 
-    func testApplyDoesNotChangeEnrolledKeyProtection() async throws {
+    /// Đổi tùy chọn Secure Enclave không đổi loại khóa đã ghi của thiết bị đã đăng ký.
+    func testPreferenceChangeDoesNotChangeEnrolledKeyProtection() async throws {
         be.keyProtection = .secureEnclave
         be.deviceList = [device("dev-1", "active")]
-        defaults.set("dev-1", forKey: "sshtrust.deviceID"); defaults.set("secure_enclave", forKey: "sshtrust.keyProtection")
+        try writeConfig(home, "trust", url: "https://ca.example", deviceID: "dev-1", keyProtection: "secure_enclave")
         let m = model()
         await m.start(runLoop: false)
-        var s = m.settings
-        s.keyProtection = "software"          // UI/draft không được tự đổi loại khóa đã ghi
-        s.preferSecureEnclave = false
-        try await m.apply(settings: s)
+        XCTAssertTrue(m.settings.preferSecureEnclave)
+        await m.setPreferSecureEnclave(false)
         XCTAssertEqual(m.settings.keyProtection, "secure_enclave")
         XCTAssertFalse(m.settings.preferSecureEnclave)
-        s.caURL = "https://ca.example"        // đổi môi trường: thiết bị bị quên nên loại khóa cũng xóa
-        try await m.apply(settings: s)
-        XCTAssertEqual(m.settings.keyProtection, "")
+        XCTAssertFalse(AppSettings.load(defaults).preferSecureEnclave, "tùy chọn chung được nhớ")
+        XCTAssertEqual(m.settings.deviceID, "dev-1")
     }
 }
 

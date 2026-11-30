@@ -102,8 +102,15 @@ Duyệt thiết bị trong dev: bước 5 của mục "Client macOS" ở README 
 đăng nhập, enroll, unenroll, danh sách server, nhật ký và kết nối đều gọi `sshtrust` (`login`, `enroll --json`, `unenroll --yes`,
 `servers --json`, `log --json`, `status --json`, và Terminal chạy `sshtrust ssh <account>@<server>`). Cấu hình, khóa, token, chứng chỉ
 dùng chung với dòng lệnh: `~/.sshtrust/` (hoặc `SSHTRUST_HOME`; `config.json` là nguồn cấu hình, app chỉ ghi `ca_url`,
-`device_id`, `key_protection`, xem "Cài đặt" bên dưới) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở CA, dù bấm trên
-app hay gõ lệnh. Tên thiết bị và ưu tiên Secure Enclave vẫn nằm ở UserDefaults của app (ưu tiên tắt → app đặt
+`device_id`, `key_protection`, xem "Cài đặt" bên dưới) và Keychain/Secure Enclave của CLI. Một máy = một thiết bị ở mỗi CA, dù bấm trên
+app hay gõ lệnh.
+
+**Nhiều CA (profile).** Mỗi CA là một profile: `~/.sshtrust/profiles.json` (do CLI ghi, app chỉ đọc) và thư mục
+`~/.sshtrust/profiles/<tên>/` gồm `config.json`, token, khóa, chứng chỉ, cache server và `known_hosts` riêng. App đọc
+`profiles.json`; khi file chưa có thì chạy `sshtrust ca list --json` để CLI tạo hoặc di trú trạng thái một-CA cũ. Mọi lệnh
+của app nhắm một CA bằng `--ca <tên>` đặt SAU lệnh con (`sshtrust status --json --ca trust`; CLI từ chối `--ca` đứng trước
+lệnh con). Danh sách server gộp từ mọi CA đang sẵn sàng, nhóm theo CA; CA chưa đăng nhập bị ẩn. Lệnh ssh mở trong Terminal và
+chứng chỉ luôn đi qua CA của server đó. Tên thiết bị và ưu tiên Secure Enclave vẫn nằm ở UserDefaults của app (ưu tiên tắt → app đặt
 `SSHTRUST_KEY_PROTECTION=software` khi enroll).
 App tìm binary theo thứ tự: `SSHTRUST_BIN`, `Contents/Helpers/sshtrust` (do `build-app.sh` gói; không đặt ở `MacOS/` vì
 macOS không phân biệt hoa/thường, trùng tên `SSHTrust`), `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `~/go/bin`. Bản dựng từ
@@ -111,14 +118,13 @@ Xcode (`project.yml`) chưa gói `sshtrust`: cài vào một trong các chỗ tr
 `SSHAgent` (app tự giữ khóa) còn trong repo cho test; app macOS không khởi tạo `LiveBackend` và `SSHAgent` (`agent: nil`).
 `LiveBackend` nhận issuer/client_id qua tham số `OIDCConfig`, không đọc từ Cài đặt. Đoạn "Kết nối" dưới đây mô tả cách cũ đó.
 
-Cài đặt (tab Cài đặt): chỉ có **Địa chỉ CA**. Keycloak (issuer), Client ID và mẫu host của `known_hosts` không nhập
-tay: CLI gọi `GET <ca_url>/v1/client-config` và cache ở `~/.sshtrust/discovery.json`. Tab Trạng thái hiện issuer và client_id
-CLI đang dùng (chỉ đọc, ghi chú "(từ CA)", lấy từ `sshtrust status --json`).
+Cài đặt (tab Cài đặt): danh sách CA (chọn CA đang làm việc, đặt mặc định, xóa), form **Thêm CA** (địa chỉ https hoặc http
+tới localhost, tên tùy chọn) và tùy chọn Secure Enclave. Thêm, đặt mặc định và xóa gọi `sshtrust ca add|default|remove`; xóa
+hỏi "thu hồi thiết bị ở CA rồi xóa" hoặc "chỉ xóa trên máy". Địa chỉ một CA không đổi được: xóa rồi thêm lại. Keycloak (issuer),
+Client ID và mẫu host của `known_hosts` không nhập tay: CLI gọi `GET <ca_url>/v1/client-config` và cache trong thư mục của CA
+đó. Tab Trạng thái có ô chọn CA (khi có nhiều CA) và hiện issuer, client_id CLI đang dùng (chỉ đọc, ghi chú "(từ CA)").
 
-Đổi địa chỉ CA là đổi môi trường: app đăng xuất và xóa thiết bị đã lưu cục bộ (giữ nguyên hành vi cũ). "Về mặc định dev" đặt CA
-về `http://localhost:8443` và cũng áp dụng quy tắc này.
-
-Khi lưu, app ghi `config.json` chỉ với `ca_url`, `device_id`, `key_protection`; mọi khóa khác trong file (kể cả khóa lạ do CLI
+Khi lưu, app ghi `config.json` của CA đang chọn chỉ với `ca_url`, `device_id`, `key_protection`; mọi khóa khác trong file (kể cả khóa lạ do CLI
 thêm) được giữ nguyên. Ba khóa `issuer`, `client_id`, `host_pattern` do bản cũ ghi bị XÓA khi app ghi file và bị bỏ qua khi đọc:
 CLI luôn lấy chúng từ CA. UserDefaults: các khóa `sshtrust.issuer`, `sshtrust.clientID`, `sshtrust.hostPattern` của bản cũ bị bỏ
 qua khi đọc và xóa ở lần lưu đầu tiên. App không xóa ngầm khi khởi động.

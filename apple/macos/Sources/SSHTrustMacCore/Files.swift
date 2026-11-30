@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SSHTrustKit
 
@@ -85,12 +86,15 @@ public struct StateDir: Sendable {
     public let sharedWithCLI: Bool
     public init(url: URL, sharedWithCLI: Bool = false) { self.url = url; self.sharedWithCLI = sharedWithCLI }
 
-    /// `~/.sshtrust` (hoặc `SSHTRUST_HOME`), cùng thư mục với CLI Go.
-    public static func cliShared() -> StateDir { StateDir(url: CLILocator.stateDirectory(), sharedWithCLI: true) }
-
     public static func standard() -> StateDir {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return StateDir(url: base.appendingPathComponent("SSHTrust", isDirectory: true))
+    }
+
+    /// Mã ổn định của thư mục (SHA-256 của đường dẫn, 8 byte đầu, hex). Dùng để đặt tên mục Keychain riêng cho từng CA:
+    /// hai profile không bao giờ dùng chung token hay khóa phần mềm.
+    public var scopeID: String {
+        SHA256.hash(data: Data(url.standardizedFileURL.path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     public var keyPath: String { url.appendingPathComponent("id_ecdsa").path }

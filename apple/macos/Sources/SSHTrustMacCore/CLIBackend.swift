@@ -1,19 +1,24 @@
 import Foundation
 import SSHTrustKit
 
-/// Backend "nhẹ": mọi việc (đăng nhập, khóa, enroll, chứng chỉ, kết nối) do CLI `sshtrust` của Go làm, app chỉ là giao diện.
-/// App và CLI dùng chung `~/.sshtrust` (config.json, certs, servers.json) và cùng Keychain/Secure Enclave của CLI,
-/// nên là MỘT thiết bị ở CA.
+/// Backend "nhẹ" của MỘT CA: mọi việc (đăng nhập, khóa, enroll, chứng chỉ, kết nối) do CLI `sshtrust` của Go làm, app
+/// chỉ là giao diện. Mỗi lệnh gửi kèm `--ca <profile>`, nên token, khóa, thiết bị và chứng chỉ của CA này không lẫn
+/// với CA khác. App và CLI dùng chung `~/.sshtrust` và Keychain/Secure Enclave của CLI, nên là MỘT thiết bị ở mỗi CA.
 public final class CLIBackend: Backend, @unchecked Sendable {
     private let runner: CLIRunner
+    /// Tên profile của CA (`--ca`). Luôn có: app không gọi CLI mà không chỉ rõ CA.
+    public let profile: String
     private let preferSecureEnclave: Bool
     private let lock = NSLock()
     private var _protection: KeyProtection
     private var _resolvedIssuer: String?
     private var _resolvedClientID: String?
+    private var _deviceID: String?
 
-    /// `settings`: ghi `config.json` nếu CLI chưa có (để CLI biết CA), không đè file đã có.
-    public init(settings: AppSettings, runner: CLIRunner, config: ConfigFile? = nil) {
+    /// `profile`: tên profile trong profiles.json. `config`: ghi `config.json` của profile nếu chưa có (để CLI biết CA),
+    /// không đè file đã có.
+    public init(profile: String, settings: AppSettings, runner: CLIRunner, config: ConfigFile? = nil) {
+        self.profile = profile
         self.runner = runner
         self.preferSecureEnclave = settings.preferSecureEnclave
         self._protection = KeyProtection(rawValue: settings.keyProtection) ?? .software
@@ -27,6 +32,12 @@ public final class CLIBackend: Backend, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         _resolvedIssuer = issuer; _resolvedClientID = clientID
     }
+    /// `device_id` của CA này theo CLI (rỗng nếu chưa đăng ký), từ lần `status` gần nhất.
+    public var enrolledDeviceID: String? { lock.lock(); defer { lock.unlock() }; return _deviceID }
+    private func setDeviceID(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        _deviceID = id
+    }
     private func setProtection(_ raw: String) {
         lock.lock(); defer { lock.unlock() }
         _protection = KeyProtection(rawValue: raw) ?? .software
@@ -34,8 +45,10 @@ public final class CLIBackend: Backend, @unchecked Sendable {
 
     // MARK: Chạy CLI
 
+    /// Chạy một lệnh của CA này: `sshtrust <lệnh> ... --ca <profile>`. CLI chỉ nhận `--ca` SAU lệnh con
+    /// (`sshtrust --ca x status` bị từ chối với mã 2).
     private func run(_ args: [String], env: [String: String] = [:], timeout: TimeInterval = 60) async throws -> Data {
-        let r = try await runner.run(args, env: env, timeout: timeout)
+        let r = try await runner.run(args + ["--ca", profile], env: env, timeout: timeout)
         guard r.code == 0 else { throw Self.error(from: r.err, code: r.code) }
         return r.out
     }
@@ -55,13 +68,15 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     private struct Status: Decodable {
         var loggedIn: Bool
         var keyProtection: String?
+        /// Thiết bị đã đăng ký của CA này (rỗng nếu chưa).
+        var deviceID: String?
         /// Issuer đã resolve (lấy từ CA); rỗng nếu chưa lấy được.
         var issuer: String?
         /// client_id đã resolve (lấy từ CA). CLI có thể chưa in khóa này: khi vắng thì nil.
         var clientID: String?
         var devices: [DeviceResponse]
         enum CodingKeys: String, CodingKey {
-            case loggedIn = "logged_in", keyProtection = "key_protection", issuer, clientID = "client_id", devices
+            case loggedIn = "logged_in", keyProtection = "key_protection", deviceID = "device_id", issuer, clientID = "client_id", devices
         }
     }
 
@@ -70,6 +85,7 @@ public final class CLIBackend: Backend, @unchecked Sendable {
         do {
             let s = try APICoding.makeDecoder().decode(Status.self, from: d)
             if let k = s.keyProtection, !k.isEmpty { setProtection(k) }
+            setDeviceID(s.deviceID ?? "")
             setResolved(issuer: s.issuer.flatMap { $0.isEmpty ? nil : $0 },
                         clientID: s.clientID.flatMap { $0.isEmpty ? nil : $0 })
             return s
@@ -124,7 +140,7 @@ public final class CLIBackend: Backend, @unchecked Sendable {
 
     public func sshInvocation(server: String, account: String) -> [String]? {
         guard SSHCommand.isValidServerName(server), SSHCommand.isValidAccount(account) else { return nil }
-        return [runner.executable, "ssh", "\(account)@\(server)"]
+        return [runner.executable, "ssh", "\(account)@\(server)", "--ca", profile]
     }
 
     /// `deleteKeys` của protocol là đồng bộ; chạy tác vụ async và chờ.

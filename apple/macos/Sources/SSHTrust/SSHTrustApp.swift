@@ -9,20 +9,20 @@ struct SSHTrustApp: App {
     @StateObject private var model: AppModel
 
     init() {
-        // Chế độ nhẹ: app chỉ là giao diện của CLI `sshtrust` (Go). Cấu hình, khóa, đăng nhập, chứng chỉ nằm ở
-        // ~/.sshtrust và Keychain/Secure Enclave của CLI, dùng chung với dòng lệnh (một máy = một thiết bị ở CA).
-        let dir = StateDir.cliShared()
-        let config = ConfigFile(dir: dir.url)
+        // Chế độ nhẹ: app chỉ là giao diện của CLI `sshtrust` (Go). Mỗi CA là một profile trong ~/.sshtrust
+        // (profiles.json, thư mục profiles/<tên>/) với token, khóa, thiết bị và chứng chỉ riêng; CLI làm mọi việc đó.
+        let home = CLILocator.stateDirectory()
         let defaults = UserDefaults.standard
+        let runner = LocatedCLIRunner()
         let m = AppModel(
-            makeBackend: { settings in
+            makeBackend: { profile, settings in
                 guard let bin = CLILocator.find() else {
                     throw ConnectError(message: "Không tìm thấy binary sshtrust. Dựng lại app bằng apple/macos/build-app.sh (đã gói sshtrust), hoặc cài sshtrust vào /usr/local/bin, hoặc đặt SSHTRUST_BIN.")
                 }
-                return CLIBackend(settings: settings, runner: ProcessCLIRunner(executable: bin), config: config)
+                let config = ConfigFile(dir: ProfileLayout.directory(home: home, profile: profile.name))
+                return CLIBackend(profile: profile.name, settings: settings, runner: ProcessCLIRunner(executable: bin), config: config)
             },
-            dir: dir, launcher: TerminalAppLauncher(), agent: nil,
-            defaults: defaults, settingsIO: .shared(file: config, defaults: defaults))
+            home: home, cli: runner, launcher: TerminalAppLauncher(), defaults: defaults)
         _model = StateObject(wrappedValue: m)
         Task { @MainActor in await m.start() }
     }
@@ -38,6 +38,15 @@ struct SSHTrustApp: App {
         Window("SSHTrust", id: "main") {
             MainView(model: model)
         }
+    }
+}
+
+/// Chạy `sshtrust` tìm binary lúc gọi (không lúc khởi động app): cài sau khi mở app vẫn dùng được.
+struct LocatedCLIRunner: CLIRunner {
+    var executable: String { CLILocator.find() ?? "sshtrust" }
+
+    func run(_ args: [String], env: [String: String], timeout: TimeInterval) async throws -> CLIResult {
+        try await ProcessCLIRunner(executable: executable).run(args, env: env, timeout: timeout)
     }
 }
 

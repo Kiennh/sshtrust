@@ -48,6 +48,13 @@ public struct AppSettings: Equatable, Sendable {
         for k in Self.retiredDefaultsKeys { d.removeObject(forKey: k) }
     }
 
+    /// Chỉ ghi tùy chọn của cả app (ưu tiên Secure Enclave, tên máy mặc định). Trạng thái của từng CA (địa chỉ, thiết bị,
+    /// loại khóa) nằm trong thư mục profile (`config.json`), không ở UserDefaults, nên không lẫn giữa các CA.
+    public func savePrefs(_ d: UserDefaults = .standard) {
+        d.set(preferSecureEnclave, forKey: Self.prefix + Key.preferSecureEnclave.rawValue)
+        d.set(deviceName, forKey: Self.prefix + Key.deviceName.rawValue)
+    }
+
     /// Bản chuẩn hóa để hiển thị, kiểm tra và ghi: cắt khoảng trắng đầu/cuối của địa chỉ CA.
     public func normalized() -> AppSettings {
         var s = self

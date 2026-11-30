@@ -42,11 +42,14 @@ public protocol Backend: Sendable {
     var resolvedIssuer: String? { get }
     /// client_id mà CLI đang dùng (lấy từ CA) lần `status` gần nhất; nil nếu chưa biết. Chỉ đọc.
     var resolvedClientID: String? { get }
+    /// device_id mà CA này đã cấp cho máy (theo CLI), lần `status` gần nhất; nil nếu backend không hỏi CLI.
+    var enrolledDeviceID: String? { get }
 }
 
 public extension Backend {
     var resolvedIssuer: String? { nil }
     var resolvedClientID: String? { nil }
+    var enrolledDeviceID: String? { nil }
     func revokeDevice(id: String) async throws {}
     func sshInvocation(server: String, account: String) -> [String]? { nil }
     var keyProtection: KeyProtection { .software }
@@ -64,10 +67,12 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     /// `oidc`: issuer và client_id do nơi gọi cấp (không đọc từ Settings; app macOS không còn đường này).
     /// `keys` nil = chọn theo `KeyStoreSelection` (Secure Enclave nếu bật ưu tiên và máy có; đã enroll thì giữ loại đã ghi).
     public init(settings: AppSettings, oidc cfg: OIDCConfig, browser: BrowserAuthenticating, dir: StateDir = .standard(),
-                tokens: TokenStore = KeychainTokenStore(), keys: (any KeyStore)? = nil) throws {
-        self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: tokens)
+                tokens: TokenStore? = nil, keys: (any KeyStore)? = nil) throws {
+        // Token theo CA: mục Keychain gắn với thư mục profile, không dùng chung giữa các CA.
+        let store = tokens ?? KeychainTokenStore(service: "vn.evgcorp.sshtrust.token." + dir.scopeID)
+        self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: store)
         self.ca = CAClient(baseURL: try settings.caBaseURL())
-        self.tokens = tokens
+        self.tokens = store
         self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings, dir: dir)
         self.browser = browser
     }
