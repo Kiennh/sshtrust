@@ -26,7 +26,7 @@ func TestRenderSSHConfigBlocks(t *testing.T) {
 	// Single account: User + CertificateFile inside the Host block.
 	for _, want := range []string{
 		"Host sshd-1.sshtrust\n    HostName 10.0.0.5\n    Port 22\n    User deploy\n    CertificateFile /h/.sshtrust/certs/sshd-1__deploy-cert.pub\n",
-		"IdentityFile /h/.sshtrust/id_ecdsa\n    IdentitiesOnly yes\n    UserKnownHostsFile /h/.sshtrust/known_hosts ~/.ssh/known_hosts\n",
+		"IdentityFile /h/.sshtrust/id_ecdsa\n    IdentitiesOnly yes\n    UserKnownHostsFile ~/.ssh/known_hosts /h/.sshtrust/known_hosts\n",
 		"Host db-prod.sshtrust\n    HostName db1.prod.internal\n    Port 2222\n",
 		// Several accounts: one Match block per account, no User in the Host block.
 		"Match originalhost db-prod.sshtrust user root\n    CertificateFile /h/.sshtrust/certs/db-prod__root-cert.pub\n",

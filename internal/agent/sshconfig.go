@@ -107,8 +107,9 @@ func renderGroup(b *strings.Builder, p SSHConfigParams, skipped *[]SkippedServer
 		if err != nil {
 			return err
 		}
-		// Our file first: its @cert-authority line verifies host certificates.
-		kh = v + " ~/.ssh/known_hosts"
+		// ~/.ssh/known_hosts first, so TOFU writes never reach sshtrust's file;
+		// ours is only read, for its @cert-authority line (see SSHArgs).
+		kh = "~/.ssh/known_hosts " + v
 	}
 	rk := ""
 	if p.RevokedHostKeys != "" {

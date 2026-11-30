@@ -174,7 +174,7 @@ func sshValue(p string) (string, error) {
 // SSHArgs builds the argument vector (without the program name):
 //
 //	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
-//	[-o UserKnownHostsFile=K ~/.ssh/known_hosts [-o StrictHostKeyChecking=yes]]
+//	[-o UserKnownHostsFile=~/.ssh/known_hosts K [-o StrictHostKeyChecking=yes]]
 //	[-o RevokedHostKeys=R]
 //	[-o HostKeyAlias=HOSTNAME]
 //	<ssh options> -- HOSTNAME|ADDRESS [remote command]
@@ -232,11 +232,15 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Our known_hosts goes first: its @cert-authority line verifies host
-		// certificates. A certified host (CA host_pattern matches) must present
-		// one, so an unknown or mismatched key is refused instead of accepted
-		// on first use (TOFU would store a MITM key in ~/.ssh/known_hosts).
-		args = append(args, "-o", "UserKnownHostsFile="+kh+" ~/.ssh/known_hosts")
+		// ~/.ssh/known_hosts goes FIRST. OpenSSH writes a host key it learns on
+		// first use (TOFU) into the first file of UserKnownHostsFile only. With
+		// ours first, a host outside the CA's host_pattern would get its key
+		// written into sshtrust's file, and that file would then be set aside
+		// as foreign. Our file stays second: it is only read, for its
+		// @cert-authority line, which verifies the host certificates. A certified
+		// host (CA host_pattern matches) gets StrictHostKeyChecking=yes below, so
+		// an unknown or mismatched key is refused instead of learned.
+		args = append(args, "-o", "UserKnownHostsFile=~/.ssh/known_hosts "+kh)
 		if HostCertified(p.Server.Hostname, p.CAHostPattern) {
 			args = append(args, "-o", "StrictHostKeyChecking=yes")
 		}

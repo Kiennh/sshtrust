@@ -29,7 +29,7 @@ func TestSSHArgsIsPlainArgv(t *testing.T) {
 		"-o", "IdentitiesOnly=yes",
 		"-o", "IdentityFile=/h/.sshtrust/id_ecdsa",
 		"-o", "CertificateFile=/h/.sshtrust/certs/sshd-1__ubuntu-cert.pub",
-		"-o", "UserKnownHostsFile=/h/.sshtrust/known_hosts ~/.ssh/known_hosts",
+		"-o", "UserKnownHostsFile=~/.ssh/known_hosts /h/.sshtrust/known_hosts",
 		"--", "host.example.com"}
 	if runtime.GOOS == "windows" {
 		t.Skip("path separators differ")
@@ -298,7 +298,7 @@ func TestHostCertified(t *testing.T) {
 
 // A host the CA certifies gets StrictHostKeyChecking=yes, placed before the
 // extra options (ssh keeps the first value) and after our known_hosts file,
-// which goes first in UserKnownHostsFile.
+// which comes second in UserKnownHostsFile (after ~/.ssh/known_hosts).
 func TestSSHArgsStrictForCertifiedHost(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("path separators differ")
@@ -311,7 +311,7 @@ func TestSSHArgsStrictForCertifiedHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, "\x00")
-	want := "-o\x00UserKnownHostsFile=/h/.sshtrust/known_hosts ~/.ssh/known_hosts\x00-o\x00StrictHostKeyChecking=yes\x00-o\x00StrictHostKeyChecking=no"
+	want := "-o\x00UserKnownHostsFile=~/.ssh/known_hosts /h/.sshtrust/known_hosts\x00-o\x00StrictHostKeyChecking=yes\x00-o\x00StrictHostKeyChecking=no"
 	if !strings.Contains(joined, want) {
 		t.Fatalf("args = %q", args)
 	}
@@ -335,4 +335,49 @@ func TestSSHArgsNoStrictWhenNotCertified(t *testing.T) {
 			t.Errorf("%s: unexpected strict option in %q", name, args)
 		}
 	}
+}
+
+// ssh writes a host key it learns on first use into the FIRST file of
+// UserKnownHostsFile only. ~/.ssh/known_hosts must come first, so such a write
+// (a host outside the CA's host_pattern) never reaches sshtrust's file, which
+// is read only for its @cert-authority line.
+func TestSSHArgsUserKnownHostsFirstSoTOFUNeverWritesOurFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("path separators differ")
+	}
+	for _, kh := range []string{"/h/.sshtrust/known_hosts", "/h x/.sshtrust/known_hosts"} {
+		for _, pat := range []string{"", "*.example.com"} {
+			args, err := SSHArgs(SSHParams{Server: goodServer(), Account: "ubuntu", KeyPath: "/k", CertPath: "/c",
+				KnownHosts: kh, CAHostPattern: pat})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for i, a := range args {
+				if a == "-o" && i+1 < len(args) && strings.HasPrefix(args[i+1], "UserKnownHostsFile=") {
+					got = append(got, args[i+1])
+				}
+			}
+			if len(got) != 1 {
+				t.Fatalf("kh=%q pattern=%q: UserKnownHostsFile options %v, want exactly one", kh, pat, got)
+			}
+			want := "UserKnownHostsFile=~/.ssh/known_hosts "
+			if !strings.HasPrefix(got[0], want) {
+				t.Fatalf("kh=%q pattern=%q: %q, want ~/.ssh/known_hosts first", kh, pat, got[0])
+			}
+			if v := strings.TrimPrefix(got[0], want); v != sshQuoteForTest(t, kh) {
+				t.Errorf("kh=%q: sshtrust file is %q, want %q", kh, v, sshQuoteForTest(t, kh))
+			}
+		}
+	}
+}
+
+// sshQuoteForTest is the value sshValue gives a path that is safe to use.
+func sshQuoteForTest(t *testing.T, p string) string {
+	t.Helper()
+	v, err := sshValue(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }

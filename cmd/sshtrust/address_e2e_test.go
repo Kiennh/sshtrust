@@ -128,7 +128,7 @@ func startAddrE2ESSHD(t *testing.T, hostPrincipals []string) *addrE2ESSHD {
 	caPub := filepath.Join(dir, "user_ca.pub")
 	must(os.WriteFile(caPub, ssh.MarshalAuthorizedKey(userSigner.PublicKey()), 0o600))
 	principals := filepath.Join(dir, "principals")
-	must(os.WriteFile(principals, []byte(api.ServerPrincipal("web1", u.Username)+"\n"), 0o600))
+	must(os.WriteFile(principals, []byte(api.ServerPrincipal("web1", u.Username)+"\n"+api.ServerPrincipal("ads3", u.Username)+"\n"), 0o600))
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	must(err)
@@ -225,13 +225,26 @@ type realSSHResult struct {
 // fail instead of prompting when it would have to ask (for instance to TOFU).
 func (e *testEnv) runRealSSH(t *testing.T, fx *addrE2ESSHD, cmdArgs ...string) realSSHResult {
 	t.Helper()
+	return e.runRealSSHTo(t, fx, "web1", "", cmdArgs...)
+}
+
+// runRealSSHTo is runRealSSH for the server named server. When userKH is set,
+// the user's ~/.ssh/known_hosts (the first UserKnownHostsFile) is replaced by
+// that file for the run, so a test never writes the real one; res.argv keeps
+// the argv the CLI built.
+func (e *testEnv) runRealSSHTo(t *testing.T, fx *addrE2ESSHD, server, userKH string, cmdArgs ...string) realSSHResult {
+	t.Helper()
 	var res realSSHResult
 	var out, errb bytes.Buffer
 	e.a.execSSH = func(path string, argv []string) error {
 		res.argv = append([]string(nil), argv...)
+		run := argv
+		if userKH != "" {
+			run = redirectUserKnownHosts(argv, userKH)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, path, argv...)
+		cmd := exec.CommandContext(ctx, path, run...)
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		err := cmd.Run()
 		res.code = 0
@@ -243,12 +256,27 @@ func (e *testEnv) runRealSSH(t *testing.T, fx *addrE2ESSHD, cmdArgs ...string) r
 		}
 		return nil
 	}
-	args := append([]string{"ssh", fx.account + "@web1", "--", "-o", "BatchMode=yes"}, cmdArgs...)
+	args := append([]string{"ssh", fx.account + "@" + server, "--", "-o", "BatchMode=yes"}, cmdArgs...)
 	if code := e.exec(args...); code != 0 {
 		t.Fatalf("sshtrust ssh thất bại trước khi chạy ssh: exit %d\nerr: %s", code, e.errw)
 	}
 	res.stdout, res.stderr = out.String(), errb.String()
 	return res
+}
+
+// redirectUserKnownHosts returns argv with the user's ~/.ssh/known_hosts in its
+// UserKnownHostsFile option replaced by file. ssh expands ~ from the account's
+// passwd entry, not from $HOME, so setting HOME does not keep a test away from
+// the real ~/.ssh.
+func redirectUserKnownHosts(argv []string, file string) []string {
+	const old = "UserKnownHostsFile=~/.ssh/known_hosts "
+	out := append([]string(nil), argv...)
+	for i, a := range out {
+		if strings.HasPrefix(a, old) {
+			out[i] = "UserKnownHostsFile=" + file + " " + strings.TrimPrefix(a, old)
+		}
+	}
+	return out
 }
 
 // knownHostsText returns the sshtrust known_hosts file ("" if none yet).
@@ -363,5 +391,66 @@ func TestAddressE2ENoAddressDoesNotResolve(t *testing.T) {
 	}
 	if strings.Contains(fx.log.String(), "Accepted publickey") {
 		t.Errorf("sshd saw a login without an address:\n%s", fx.log.String())
+	}
+}
+
+// TestAddressE2ETOFUOutsidePatternKeepsHostCA: ssh learns the key of a host
+// outside the CA's host_pattern on first use. That key must go into the user's
+// ~/.ssh/known_hosts (the first UserKnownHostsFile), not into sshtrust's file:
+// the certified host must still verify by its Host CA afterwards, and nothing
+// may be set aside as foreign.
+func TestAddressE2ETOFUOutsidePatternKeepsHostCA(t *testing.T) {
+	fx := startAddrE2ESSHD(t, []string{addrE2EHostname})
+	e := newAddrE2EEnv(t, fx, "127.0.0.1")
+	// The user's known_hosts is a temp file: runRealSSHTo redirects the first
+	// UserKnownHostsFile there, so the real ~/.ssh is never written.
+	userKH := filepath.Join(t.TempDir(), "known_hosts")
+
+	// The same sshd, under a second server name that the pattern does not cover.
+	now := time.Now()
+	outside := &registry.Server{ID: registry.NewID(), Name: "ads3", Hostname: "ads3.other.example", Address: "127.0.0.1",
+		Port: fx.port, Env: registry.Env("dev"), Description: "ngoài host_pattern", Accounts: []string{fx.account},
+		CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateServer(context.Background(), outside); err != nil {
+		t.Fatal(err)
+	}
+	e.addGrant(outside.ID, fx.account, "kien", nil)
+
+	// (1) The certified host: the Host CA is stored.
+	if res := e.runRealSSHTo(t, fx, "web1", userKH, "echo", "ok"); res.code != 0 {
+		t.Fatalf("certified host: ssh exit %d\nstderr: %s", res.code, res.stderr)
+	}
+	before := e.knownHostsText(t)
+	if !strings.Contains(before, "@cert-authority "+addrE2EHostname+",") {
+		t.Fatalf("no Host CA stored after the certified connection:\n%s", before)
+	}
+
+	// (2) First use of the host outside the pattern: ssh learns its key.
+	res := e.runRealSSHTo(t, fx, "ads3", userKH, "-o", "StrictHostKeyChecking=accept-new", "echo", "ok")
+	if !strings.Contains(res.stderr, "Permanently added") {
+		t.Fatalf("ssh did not learn the outside host on first use (exit %d)\nstderr: %s", res.code, res.stderr)
+	}
+	if res.code != 0 || strings.TrimSpace(res.stdout) != "ok" {
+		t.Fatalf("outside host: ssh exit %d, stdout %q\nstderr: %s", res.code, res.stdout, res.stderr)
+	}
+	// sshtrust's file is untouched: no plain host key line, nothing set aside.
+	if after := e.knownHostsText(t); after != before {
+		t.Errorf("sshtrust known_hosts changed by ssh's first use:\nbefore: %q\nafter:  %q", before, after)
+	}
+	if baks, _ := filepath.Glob(filepath.Join(e.a.dir, "known_hosts.bak*")); len(baks) > 0 {
+		t.Errorf("sshtrust moved a file aside: %v", baks)
+	}
+	learned, err := os.ReadFile(userKH)
+	if err != nil || strings.TrimSpace(string(learned)) == "" {
+		t.Errorf("the learned key did not go to the user's known_hosts: %v %q", err, learned)
+	}
+
+	// (3) The certified host still verifies by its Host CA: no TOFU, no refusal.
+	res = e.runRealSSHTo(t, fx, "web1", userKH, "echo", "ok")
+	if res.code != 0 || strings.TrimSpace(res.stdout) != "ok" {
+		t.Fatalf("certified host after TOFU: ssh exit %d, stdout %q\nstderr: %s\nargv: %v", res.code, res.stdout, res.stderr, res.argv)
+	}
+	if strings.Contains(res.stderr, "Permanently added") {
+		t.Errorf("certified host was learned on first use again: %s", res.stderr)
 	}
 }
