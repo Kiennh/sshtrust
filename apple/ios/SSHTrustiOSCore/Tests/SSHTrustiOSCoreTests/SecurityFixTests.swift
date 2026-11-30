@@ -202,7 +202,8 @@ final class EndpointTrustTests: XCTestCase {
         let b = FakeBackend()
         let d = defaults()
         var s0 = AppSettings(); s0.caURL = "https://ca.example.com"; s0.save(d)
-        let model = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(), defaults: d, managed: ManagedConfig(), now: { fixtureNow })
+        let model = AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(), defaults: d, managed: ManagedConfig(), now: { fixtureNow },
+                             secrets: InMemoryStorage())
         var n = model.settings; n.caURL = "https://other.example.org:9443"
         XCTAssertTrue(model.needsEndpointConfirmation(n))
         do { try await model.apply(settings: n); XCTFail("phải đòi xác nhận") }

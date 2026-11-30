@@ -88,6 +88,14 @@ public final class CommandHistoryStore: ObservableObject {
         changed()
     }
 
+    /// Xóa lịch sử của mọi khóa có tiền tố (khi xóa một CA: `CAScope.historyPrefix`).
+    public func removeKeys(withPrefix prefix: String) {
+        let kept = data.filter { !$0.key.hasPrefix(prefix) }
+        guard kept.count != data.count else { return }
+        data = kept
+        changed()
+    }
+
     private func changed() {
         revision += 1
         save()

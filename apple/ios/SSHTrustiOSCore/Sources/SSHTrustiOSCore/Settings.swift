@@ -1,4 +1,5 @@
 import Foundation
+import SSHTrustKit
 import SSHTrustTerminal
 
 /// Chính sách kênh truyền. Bản Release chỉ chấp nhận https; bản Debug cho phép http tới một danh sách
@@ -40,14 +41,28 @@ public struct TransportPolicy: Equatable, Sendable {
 
 /// Cấu hình cấp sẵn: Managed App Config (`com.apple.configuration.managed` trong UserDefaults, do MDM đẩy)
 /// hoặc khóa Info.plist lúc build (`SSHTrustCAURL`... điền từ build setting). Managed ghi đè Info.plist.
-/// Chỉ có `ca_url` và `host_ca_fingerprint`: issuer, client_id và mẫu host do CA cấp qua discovery, không cấu hình ở client.
+/// `ca_url` (một CA chính) và `ca_urls` (mảng, thêm CA khác): profile do MDM cấp, không xóa/sửa được.
+/// `host_ca_fingerprint` chỉ áp dụng cho `ca_url` (CA chính); không bao giờ áp cho CA khác để không ghim nhầm host CA.
+/// Issuer, client_id và mẫu host do CA cấp qua discovery, không cấu hình ở client.
 public struct ManagedConfig: Equatable, Sendable {
     public var caURL: String?
-    /// `SHA256:...` của host CA tin cậy; có thì không dùng TOFU.
+    /// Các CA cấp sẵn bổ sung (`ca_urls`), không gồm `caURL` khi trùng.
+    public var caURLs: [String]
+    /// `SHA256:...` của host CA tin cậy của `caURL`; có thì không dùng TOFU.
     public var hostCAFingerprint: String?
 
-    public init(caURL: String? = nil, hostCAFingerprint: String? = nil) {
-        self.caURL = caURL; self.hostCAFingerprint = hostCAFingerprint
+    public init(caURL: String? = nil, hostCAFingerprint: String? = nil, caURLs: [String] = []) {
+        self.caURL = caURL; self.hostCAFingerprint = hostCAFingerprint; self.caURLs = caURLs
+    }
+
+    /// Mọi CA cấp sẵn, `caURL` trước, không trùng (so sau chuẩn hóa).
+    public var allCAURLs: [String] {
+        var out: [String] = []
+        for u in ([caURL].compactMap { $0 } + caURLs) {
+            let n = TokenBinding.normalizeCAURL(u)
+            if !n.isEmpty, !out.contains(where: { TokenBinding.normalizeCAURL($0) == n }) { out.append(u) }
+        }
+        return out
     }
 
     public static let managedKey = "com.apple.configuration.managed"
@@ -61,8 +76,10 @@ public struct ManagedConfig: Equatable, Sendable {
         func pick(_ managedKey: String, _ infoKey: String) -> String? {
             clean(m[managedKey]) ?? clean(info?[infoKey])
         }
+        let list = (m["ca_urls"] as? [Any] ?? []).compactMap(clean)
         return ManagedConfig(caURL: pick("ca_url", "SSHTrustCAURL"),
-                             hostCAFingerprint: pick("host_ca_fingerprint", "SSHTrustHostCAFingerprint"))
+                             hostCAFingerprint: pick("host_ca_fingerprint", "SSHTrustHostCAFingerprint"),
+                             caURLs: list)
     }
 }
 
@@ -77,6 +94,9 @@ public struct AppSettings: Equatable, Sendable {
     #endif
 
     public var caURL = AppSettings.defaultCAURL
+    /// Profile (CA) mà các cài đặt này thuộc về. KHÔNG lưu trong khóa chung: quyết định khóa UserDefaults và Keychain
+    /// (`CAScope`). Mặc định là profile cũ (`CAScope.legacyID`) để code và test một CA chạy như trước.
+    public private(set) var scopeID = CAScope.legacyID
     /// Thiết bị đã enroll (rỗng = chưa).
     public var deviceID = ""
     public var deviceName = ""
@@ -106,16 +126,19 @@ public struct AppSettings: Equatable, Sendable {
     /// Khóa UserDefaults của bản cũ (issuer, client_id, mẫu host do người dùng nhập). Nay do CA cấp: bỏ và dọn.
     static let retiredKeys = ["issuer", "clientID", "hostPattern"]
 
-    public static func load(_ d: UserDefaults = .standard, managed: ManagedConfig? = nil) -> AppSettings {
+    /// Đọc cài đặt của profile `scope`. Với profile cũ, khóa trùng đúng khóa của bản một CA trước đây.
+    public static func load(_ d: UserDefaults = .standard, managed: ManagedConfig? = nil, scope: String = CAScope.legacyID) -> AppSettings {
         var s = AppSettings()
-        for k in retiredKeys { d.removeObject(forKey: prefix + k) }
-        func get(_ k: Key) -> String? { d.string(forKey: prefix + k.rawValue) }
+        s.scopeID = scope
+        func key(_ k: Key) -> String { CAScope.defaultsKey(k.rawValue, scope: scope) }
+        if CAScope.isLegacy(scope) { for k in retiredKeys { d.removeObject(forKey: prefix + k) } }
+        func get(_ k: Key) -> String? { d.string(forKey: key(k)) }
         if let v = get(.caURL), !v.isEmpty { s.caURL = v }
         s.deviceID = get(.deviceID) ?? ""
         s.deviceName = get(.deviceName) ?? ""
-        s.compatMode = d.bool(forKey: prefix + Key.compatMode.rawValue)
-        if d.object(forKey: prefix + Key.preferSecureEnclave.rawValue) != nil {
-            s.preferSecureEnclave = d.bool(forKey: prefix + Key.preferSecureEnclave.rawValue)
+        s.compatMode = d.bool(forKey: key(.compatMode))
+        if d.object(forKey: key(.preferSecureEnclave)) != nil {
+            s.preferSecureEnclave = d.bool(forKey: key(.preferSecureEnclave))
         }
         s.keyProtection = get(.keyProtection) ?? ""
         s.applyManaged(managed ?? ManagedConfig.load(defaults: d))
@@ -123,12 +146,13 @@ public struct AppSettings: Equatable, Sendable {
     }
 
     public func save(_ d: UserDefaults = .standard) {
-        func set(_ k: Key, _ v: String) { d.set(v, forKey: Self.prefix + k.rawValue) }
+        func key(_ k: Key) -> String { CAScope.defaultsKey(k.rawValue, scope: scopeID) }
+        func set(_ k: Key, _ v: String) { d.set(v, forKey: key(k)) }
         // Giá trị cấp sẵn không ghi xuống máy: gỡ cấu hình cấp sẵn thì quay về mặc định.
         if !caLocked { set(.caURL, caURL) }
         set(.deviceID, deviceID); set(.deviceName, deviceName)
-        d.set(compatMode, forKey: Self.prefix + Key.compatMode.rawValue)
-        d.set(preferSecureEnclave, forKey: Self.prefix + Key.preferSecureEnclave.rawValue)
+        d.set(compatMode, forKey: key(.compatMode))
+        d.set(preferSecureEnclave, forKey: key(.preferSecureEnclave))
         set(.keyProtection, keyProtection)
     }
 

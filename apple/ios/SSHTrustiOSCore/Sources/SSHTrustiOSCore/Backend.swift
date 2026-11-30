@@ -62,7 +62,9 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     public init(settings: AppSettings, client: ClientDiscovery, profile: DeviceProfile, browser: BrowserAuthenticating,
                 tokens: TokenStore? = nil, keys: any KeyStore? = nil) throws {
         let cfg = OIDCConfig(issuer: try client.issuerURL(), clientID: client.clientID)
-        let store = tokens ?? BoundTokenStore(binding: TokenBinding(issuer: client.issuer, clientID: client.clientID, caURL: settings.caURL))
+        // Token theo profile: service Keychain riêng (`CAScope`), không bao giờ đọc được token của CA khác.
+        let store = tokens ?? BoundTokenStore(binding: TokenBinding(issuer: client.issuer, clientID: client.clientID, caURL: settings.caURL),
+                                              service: CAScope.service(CAScope.tokenService, scope: settings.scopeID))
         self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: store)
         self.ca = CAClient(baseURL: try settings.caBaseURL())
         self.tokens = store; self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings); self.browser = browser; self.profile = profile

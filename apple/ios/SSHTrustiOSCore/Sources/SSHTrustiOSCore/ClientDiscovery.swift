@@ -152,13 +152,17 @@ public final class ClientDiscoverer: @unchecked Sendable {
     private let session: URLSession
     private let policy: TransportPolicy
     private let now: @Sendable () -> Date
+    /// Khóa cache của profile (`CAScope`): mỗi CA một cache riêng, CA này không ghi đè cache CA kia.
+    private let storeKey: String
 
     public init(defaults: UserDefaults = .standard, session: URLSession = ClientDiscoverer.defaultSession(),
-                policy: TransportPolicy = .current, now: @escaping @Sendable () -> Date = { Date() }) {
+                policy: TransportPolicy = .current, now: @escaping @Sendable () -> Date = { Date() },
+                scopeID: String = CAScope.legacyID) {
         self.defaults = defaults
         self.session = session
         self.policy = policy
         self.now = now
+        self.storeKey = CAScope.defaultsKey("clientDiscovery", scope: scopeID)
     }
 
     /// Phiên không cache, không cookie, timeout ~10 giây. Không gửi token.
@@ -171,9 +175,9 @@ public final class ClientDiscoverer: @unchecked Sendable {
         return URLSession(configuration: cfg)
     }
 
-    /// Xóa cache (khi đổi CA).
-    public static func forgetCache(defaults: UserDefaults) {
-        defaults.removeObject(forKey: defaultsKey)
+    /// Xóa cache của một profile (khi đổi CA hoặc xóa CA).
+    public static func forgetCache(defaults: UserDefaults, scopeID: String = CAScope.legacyID) {
+        defaults.removeObject(forKey: CAScope.defaultsKey("clientDiscovery", scope: scopeID))
     }
 
     public func resolve(caURL: String, force: Bool) async throws -> DiscoveryResult {
@@ -308,7 +312,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
     }
 
     func loadCache(caURL: String) -> DiscoveryCacheEntry? {
-        guard let d = defaults.data(forKey: Self.defaultsKey),
+        guard let d = defaults.data(forKey: storeKey),
               let e = try? JSONDecoder().decode(DiscoveryCacheEntry.self, from: d),
               e.caURL == caURL,
               (try? e.config.validated(policy: policy)) != nil else { return nil }
@@ -317,7 +321,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
 
     func saveCache(_ e: DiscoveryCacheEntry) {
         // Best effort: UserDefaults không ghi được thì app vẫn chạy với kết quả vừa lấy.
-        if let d = try? JSONEncoder().encode(e) { defaults.set(d, forKey: Self.defaultsKey) }
+        if let d = try? JSONEncoder().encode(e) { defaults.set(d, forKey: storeKey) }
     }
 
     /// Còn hạn: không ở tương lai quá 1 phút và chưa quá `ttl`.

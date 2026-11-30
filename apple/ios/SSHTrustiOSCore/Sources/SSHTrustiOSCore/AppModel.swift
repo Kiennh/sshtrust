@@ -39,6 +39,8 @@ public final class AppModel: ObservableObject {
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private let pinStore: HostCAPinStore
+    /// Kho bí mật (Keychain thật hoặc bản test) để xóa khóa/token theo profile.
+    private let secrets: SecretStorage
     private var backend: Backend?
     private var loop: Task<Void, Never>?
     /// Khóa lỏng trên MainActor: chỉ MỘT thao tác đổi cấu hình (start, đăng nhập, apply CA/cài đặt, quên thiết bị) chạy
@@ -55,22 +57,40 @@ public final class AppModel: ObservableObject {
         return try await body()
     }
 
+    /// Hook của `CAHub`: kiểm tra đổi CA (ví dụ URL đã thuộc profile khác) TRƯỚC khi đụng tới trạng thái; ném lỗi để hủy.
+    public var validateCAURLChange: ((String) throws -> Void)?
+    /// Hook của `CAHub`: sau khi đổi CA thành công, ghi URL mới vào danh sách profile.
+    public var onCAURLChanged: ((String) -> Void)?
+
+    /// Profile (CA) mà model này phục vụ. Mọi khóa lưu trữ đi theo scope này.
+    public var scopeID: String { settings.scopeID }
+
     /// `resolveClient` mặc định là discovery thật (mạng + cache trong `defaults`). Test truyền bản giả.
+    /// `scopeID` chọn profile (mặc định: profile cũ); `caURL`, nếu có, là URL của profile (ghi đè `caURL` đã lưu).
     public init(profile: DeviceProfile, makeBackend: @escaping (AppSettings, ClientDiscovery) throws -> Backend,
                 resolveClient: ClientResolver? = nil,
-                defaults: UserDefaults = .standard, managed: ManagedConfig? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+                defaults: UserDefaults = .standard, managed: ManagedConfig? = nil, now: @escaping @Sendable () -> Date = { Date() },
+                scopeID: String = CAScope.legacyID, caURL: String? = nil, secrets: SecretStorage = KeychainStorage()) {
         self.profile = profile; self.makeBackend = makeBackend; self.defaults = defaults; self.now = now
+        self.secrets = secrets
         self.pinStore = HostCAPinStore(defaults: defaults)
         if let resolveClient {
             self.resolveClient = resolveClient
         } else {
-            let live = ClientDiscoverer(defaults: defaults, now: now)
+            let live = ClientDiscoverer(defaults: defaults, now: now, scopeID: scopeID)
             self.resolveClient = { try await live.resolve(caURL: $0, force: $1) }
         }
-        self.settings = AppSettings.load(defaults, managed: managed)
+        var s = AppSettings.load(defaults, managed: managed, scope: scopeID)
+        if let caURL { s.caURL = TokenBinding.normalizeCAURL(caURL) }
+        self.settings = s
     }
 
     deinit { loop?.cancel() }
+
+    /// Khóa lịch sử lệnh của một server của CA này (tách theo CA: hai CA có thể cùng tên server).
+    public func historyKey(serverName: String, account: String) -> String {
+        CAScope.historyKey(serverName: serverName, account: account, scope: scopeID)
+    }
 
     // MARK: Khởi động
 
@@ -113,13 +133,13 @@ public final class AppModel: ObservableObject {
             let list = try await b.devices()
             devices = list
             stage = Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: list, previous: stage)
-            if stage.isReady { defaults.set(settings.deviceID, forKey: ServerCache.readyKey) } else { defaults.removeObject(forKey: ServerCache.readyKey) }
+            if stage.isReady { defaults.set(settings.deviceID, forKey: ServerCache.readyKey(scope: scopeID)) } else { defaults.removeObject(forKey: ServerCache.readyKey(scope: scopeID)) }
         } catch {
             if isLoginRequired(error) { sessionExpired(error); return }
             // CA không trả lời: giữ giả định gần nhất. Khởi động nguội khi CA sập thì dùng dấu "đã sẵn sàng" đã lưu,
             // không tụt về "chờ duyệt" (chỉ là trạng thái hiển thị; xin chứng chỉ mới vẫn cần CA).
             var prev: Stage? = stage
-            if prev?.deviceID != settings.deviceID, defaults.string(forKey: ServerCache.readyKey) == settings.deviceID {
+            if prev?.deviceID != settings.deviceID, defaults.string(forKey: ServerCache.readyKey(scope: scopeID)) == settings.deviceID {
                 prev = .ready(deviceID: settings.deviceID)
             }
             stage = Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: nil, previous: prev)
@@ -188,7 +208,7 @@ public final class AppModel: ObservableObject {
             let r = try await b.servers(deviceID: settings.deviceID)
             servers = r.servers
             lastFetch = now()
-            ServerCache(caURL: settings.caURL, deviceID: settings.deviceID, fetchedAt: now(), servers: r.servers).save(defaults)
+            ServerCache(caURL: settings.caURL, deviceID: settings.deviceID, fetchedAt: now(), servers: r.servers).save(defaults, scope: scopeID)
             if r.deviceUnrecognized && !quiet { info(ServerListing.unrecognizedWarning(deviceID: settings.deviceID)) }
         } catch {
             if isLoginRequired(error) { sessionExpired(error); return }
@@ -217,7 +237,7 @@ public final class AppModel: ObservableObject {
 
     /// Nạp danh sách đã lưu (nếu cùng CA và thiết bị) khi chưa có gì trong bộ nhớ.
     private func loadCachedServers() {
-        guard servers.isEmpty, let c = ServerCache.load(defaults, caURL: settings.caURL, deviceID: settings.deviceID) else { return }
+        guard servers.isEmpty, let c = ServerCache.load(defaults, caURL: settings.caURL, deviceID: settings.deviceID, scope: scopeID) else { return }
         servers = c.servers; lastFetch = c.fetchedAt
     }
 
@@ -395,11 +415,28 @@ public final class AppModel: ObservableObject {
     public func signOut() async {
         loop?.cancel()
         try? await backend?.logout()
-        ServerCache.clear(defaults)
+        ServerCache.clear(defaults, scope: scopeID)
         servers = []; lastFetch = nil; devices = []; auditEvents = []; auditNextCursor = nil; query = ""; held = [:]
         banner = nil
         stage = .signedOut
         startLoop()
+    }
+
+    /// Xóa MỌI dữ liệu của profile này trên máy: đăng xuất, token, khóa, cache, cài đặt và ghim host CA (dùng khi xóa CA).
+    /// Ném lỗi nếu Keychain không xóa được: khi đó không xóa dở, profile giữ nguyên để thử lại.
+    public func discardProfileData() async throws {
+        try await withConfigLock {
+            loop?.cancel()
+            try? await backend?.logout()
+            try CAScope.wipeSecrets(scope: scopeID, storage: secrets)
+            pinStore.clear(forCA: settings.caURL)
+            CAScope.removeState(defaults, scope: scopeID)
+            ClientDiscoverer.forgetCache(defaults: defaults, scopeID: scopeID)
+            backend = nil; client = nil
+            servers = []; lastFetch = nil; devices = []; auditEvents = []; auditNextCursor = nil; query = ""; held = [:]
+            banner = nil
+            stage = .signedOut
+        }
     }
 
     public func forgetDevice() async {
@@ -435,11 +472,13 @@ public final class AppModel: ObservableObject {
     private func applyLocked(_ new0: AppSettings, confirmedEndpoints: Bool) async throws {
         var new = new0
         new.applyManaged(settings.managed)
+        new.caURL = TokenBinding.normalizeCAURL(new.caURL)
         try new.validate()
         let changedCA = !new.sameEndpoints(as: settings)
         if changedCA && !confirmedEndpoints {
             throw AppSettings.Invalid(message: "Đổi CA cần xác nhận: CA = \(new.caHost).")
         }
+        if changedCA { try validateCAURLChange?(new.caURL) }
         var s = new
         if changedCA { s.deviceID = ""; s.deviceName = ""; s.keyProtection = "" }
         let known = changedCA ? nil : client
@@ -449,13 +488,17 @@ public final class AppModel: ObservableObject {
         }
         if changedCA {
             await signOut()   // đăng xuất phiên của CA cũ bằng backend cũ trước khi đổi
-            ClientDiscoverer.forgetCache(defaults: defaults)
+            // Khóa của CA cũ không được dùng lại cho CA mới (enroll riêng ở từng CA): xóa theo profile, không phụ thuộc
+            // backend cũ (có thể chưa dựng được). Lỗi xóa thì DỪNG, không để enroll CA mới đọc lại khóa cũ.
+            try CAScope.wipeSecrets(scope: scopeID, storage: secrets)
+            ClientDiscoverer.forgetCache(defaults: defaults, scopeID: scopeID)
         }
         if !s.compatMode { held = [:] }
         settings = s
         settings.save(defaults)
         client = built.client
         backend = built.backend
+        if changedCA { onCAURLChanged?(s.caURL) }
         if let n = built.notice { info(n) }
         await refreshStatus()
     }

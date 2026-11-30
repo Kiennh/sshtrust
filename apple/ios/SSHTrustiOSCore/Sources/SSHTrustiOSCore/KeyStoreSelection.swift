@@ -42,14 +42,18 @@ public enum KeyStoreSelection {
                deviceID: s.deviceID, enrolledProtection: s.keyProtection)
     }
 
+    /// Kho khóa của đúng một profile: service Keychain có hậu tố theo `s.scopeID`, nên khóa của CA này không lẫn CA khác.
     public static func makeStore(settings s: AppSettings, secureEnclaveAvailable: Bool = KeyStoreSelection.secureEnclaveUsable) -> any KeyStore {
         switch choose(settings: s, secureEnclaveAvailable: secureEnclaveAvailable).protection {
         case .secureEnclave:
             // Lời giải thích trong hộp Face ID/Touch ID: ký proof của thiết bị hoặc đăng nhập SSH ở terminal nhúng.
-            return SecureEnclaveKeyStore(authenticationReasons: .init(
-                device: "Xác nhận khóa thiết bị SSHTrust để xin chứng chỉ SSH",
-                user: "Xác nhận đăng nhập SSH bằng khóa trong Secure Enclave"))
-        case .software: return SoftwareKeychainKeyStore()
+            return SecureEnclaveKeyStore(
+                service: CAScope.service(SecureEnclaveKeyStore.defaultService, scope: s.scopeID),
+                authenticationReasons: .init(
+                    device: "Xác nhận khóa thiết bị SSHTrust để xin chứng chỉ SSH",
+                    user: "Xác nhận đăng nhập SSH bằng khóa trong Secure Enclave"))
+        case .software:
+            return SoftwareKeychainKeyStore(service: CAScope.service(SoftwareKeychainKeyStore.defaultService, scope: s.scopeID))
         }
     }
 }

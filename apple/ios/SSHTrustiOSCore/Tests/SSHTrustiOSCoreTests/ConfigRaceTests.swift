@@ -56,7 +56,7 @@ final class ConfigRaceTests: XCTestCase {
                             await gate.wait()
                             return DiscoveryResult(config: config(forCA: ca), notice: nil, fromCache: false)
                         },
-                        defaults: d, now: { fixtureNow })
+                        defaults: d, now: { fixtureNow }, secrets: InMemoryStorage())
     }
 
     private func waitUntilEntered(_ gate: ResolverGate, _ n: Int) async {
