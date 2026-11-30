@@ -7,7 +7,10 @@ import SSHTrustKit
 
 /// Tham số một phiên SSH. Không chứa token; chứng chỉ chỉ ở bộ nhớ.
 public struct SSHSessionConfig: Sendable {
+    /// Định danh của máy (hostname): host certificate, principal và host_pattern được kiểm theo tên này.
     public var host: String
+    /// Nơi nối TCP (IP hoặc tên miền, API 0.14.0). "" = nối tới `host`. Không bao giờ dùng để kiểm chứng chỉ host.
+    public var address: String
     public var port: Int
     /// Tên đăng nhập trên máy chủ (= account trong principal `<server>:<account>`).
     public var username: String
@@ -30,12 +33,12 @@ public struct SSHSessionConfig: Sendable {
     /// Lời giải thích trong hộp Face ID/Touch ID khi ký đăng nhập.
     public var authenticationReason: String?
 
-    public init(host: String, port: Int, username: String, principal: String, certificateLine: String,
+    public init(host: String, address: String = "", port: Int, username: String, principal: String, certificateLine: String,
                 signingKey: any SigningKey, hostCA: SSHPublicKey, hostPattern: String,
                 columns: Int = 80, rows: Int = 24, term: String = "xterm-256color",
                 connectTimeout: TimeAmount = .seconds(15), handshakeTimeout: TimeAmount = .seconds(30),
                 authenticationReason: String? = nil) {
-        self.host = host; self.port = port; self.username = username; self.principal = principal
+        self.host = host; self.address = address; self.port = port; self.username = username; self.principal = principal
         self.certificateLine = certificateLine; self.signingKey = signingKey
         self.hostCA = hostCA; self.hostPattern = hostPattern
         self.columns = max(1, columns); self.rows = max(1, rows); self.term = term; self.connectTimeout = connectTimeout
@@ -123,6 +126,9 @@ public final class SSHClientSession: @unchecked Sendable {
     private struct Common {
         var host: String, port: Int, columns: Int, rows: Int, term: String
         var connectTimeout: TimeAmount, handshakeTimeout: TimeAmount
+        /// Nơi nối TCP ("" = `host`). Chỉ là đích socket; mọi kiểm tra host dùng `host`.
+        var address: String = ""
+        var connectTarget: String { address.isEmpty ? host : address }
     }
 
     private enum Mode {
@@ -139,7 +145,8 @@ public final class SSHClientSession: @unchecked Sendable {
     public init(config: SSHSessionConfig, onEvent: @escaping @Sendable (SessionEvent) -> Void) {
         self.mode = .trusted(config)
         self.config = Common(host: config.host, port: config.port, columns: config.columns, rows: config.rows, term: config.term,
-                             connectTimeout: config.connectTimeout, handshakeTimeout: config.handshakeTimeout)
+                             connectTimeout: config.connectTimeout, handshakeTimeout: config.handshakeTimeout,
+                             address: config.address)
         self.onEvent = onEvent
     }
 
@@ -198,7 +205,7 @@ public final class SSHClientSession: @unchecked Sendable {
                     try channel.pipeline.syncOperations.addHandler(ParentHandler(session: self))
                 }
             }
-            .connect(host: config.host, port: config.port)
+            .connect(host: config.connectTarget, port: config.port)
             .whenComplete { [weak self] result in
                 guard let self else { return }
                 switch result {
@@ -225,6 +232,10 @@ public final class SSHClientSession: @unchecked Sendable {
     private func prepareEarly() throws -> Early {
         switch mode {
         case .trusted(let c):
+            // address chỉ là đích TCP: phải là IP/tên miền an toàn, nếu không từ chối trước khi chạm mạng.
+            guard c.address.isEmpty || ServerLogic.isSafeAddress(c.address) else {
+                throw SessionFailure.config("Địa chỉ kết nối không hợp lệ. Đã từ chối kết nối.")
+            }
             let verifier = try HostKeyVerifier(hostname: c.host, hostPattern: c.hostPattern, hostCA: c.hostCA)
             guard HostPatternMatcher.isAcceptable(c.hostPattern) else { throw SessionFailure.hostKey(.patternNotSet) }
             guard HostPatternMatcher.matches(hostname: c.host, pattern: c.hostPattern) else {

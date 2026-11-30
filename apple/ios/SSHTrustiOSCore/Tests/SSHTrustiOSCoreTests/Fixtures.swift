@@ -10,9 +10,9 @@ let fixtureNow = Date(timeIntervalSince1970: 1767225600 + 600)
 let fixtureHostCAKey = SoftwareSigningKey.ephemeral().publicKey
 let fixtureHostCA = String(fixtureHostCAKey.authorizedKey.dropLast())
 
-func srv(_ name: String = "web1", host: String = "10.0.0.5", port: Int = 22, env: String = "dev",
+func srv(_ name: String = "web1", host: String = "10.0.0.5", address: String = "", port: Int = 22, env: String = "dev",
          accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {
-    MyServer(id: "id-" + name, name: name, hostname: host, port: port, env: env, description: "", accounts: accounts)
+    MyServer(id: "id-" + name, name: name, hostname: host, address: address, port: port, env: env, description: "", accounts: accounts)
 }
 
 func device(_ id: String, _ status: String) -> DeviceResponse {

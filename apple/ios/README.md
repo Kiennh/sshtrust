@@ -170,7 +170,7 @@ thì thiết bị bị từ chối (xem phần Go trong báo cáo, mặc định
 
 Màn chi tiết chứng chỉ có nút "Kết nối" (nút bị khóa nếu CA không cấp mẫu host): mở màn terminal toàn
 màn hình (`TerminalScreen`, SwiftTerm), xin/dùng lại chứng chỉ principal `<server>:<account>` như luồng cũ, rồi mở phiên SSH
-tới `hostname:port` với user SSH = account. Xác thực DUY NHẤT bằng `publickey` với chứng chỉ người dùng, ký trực tiếp bằng khóa
+tới `address:port` (hoặc `hostname:port` khi CA không cấp address; API 0.14.0) với user SSH = account. Mọi kiểm tra host (chứng chỉ host, principal, `host_pattern`, known_hosts) dùng `hostname`, KHÔNG dùng address; address không hợp lệ (không phải IP/tên miền thuần) bị từ chối trước khi nối. Xác thực DUY NHẤT bằng `publickey` với chứng chỉ người dùng, ký trực tiếp bằng khóa
 của thiết bị (Secure Enclave: Face ID/Touch ID mỗi lần ký; khóa phần mềm trên Simulator chạy cùng đường mã). Không password,
 không keyboard-interactive, không khóa trần. Trình tự: pty-req `xterm-256color` (cols/rows thật của SwiftTerm), shell, window-change
 khi xoay máy/đổi cỡ. Thanh phím tắt (Esc, Ctrl, Tab, mũi tên...) là `ShortcutBar` tự cấu hình (xem "Terminal: phím tắt và lịch sử lệnh"); nút Ctrl-C ở thanh trên.

@@ -363,6 +363,11 @@ public final class AppModel: ObservableObject {
         guard canConnectTerminal else { fail(ConnectError(message: TerminalText.needsHostPattern)); return nil }
         // Mẫu quá rộng (vd `*`, chỉ ký tự đại diện) bị từ chối tại đây, trước khi xin chứng chỉ; không rơi về `*`.
         guard HostPattern.isAcceptable(hostPattern) else { fail(ConnectError(message: HostPattern.rejectionMessage)); return nil }
+        // address không hợp lệ (dữ liệu CA chưa kiểm, hoặc gọi trực tiếp không qua danh sách): không nối tới đâu cả.
+        guard server.address.isEmpty || ServerLogic.isSafeAddress(server.address) else {
+            fail(ConnectError(message: "Địa chỉ kết nối của \(Validation.clean(server.name)) không hợp lệ; không kết nối."))
+            return nil
+        }
         guard let h = await requestCert(server: server, account: account) else { return nil }
         switch TerminalHostTrust.evaluate(hostCA: h.hostCA, pattern: hostPattern, caURL: settings.caURL,
                                           managedFingerprint: settings.managed.hostCAFingerprint, pins: pinStore) {
@@ -378,7 +383,9 @@ public final class AppModel: ObservableObject {
                 }
                 let note = trusted.firstUse ? "Đã ghim host CA lần đầu: \(trusted.key.fingerprint). Lần sau host CA khác sẽ bị từ chối." : nil
                 if let note { info(note) } else { banner = nil }
-                return TerminalTarget(serverName: server.name, host: server.hostname, port: server.port, account: h.account,
+                // Nối TCP tới address (nếu có); hostname vẫn là định danh kiểm host certificate.
+                return TerminalTarget(serverName: server.name, host: server.hostname, address: server.address, port: server.port,
+                                      account: h.account,
                                       principal: h.principal, certificateLine: h.authorizedKey.trimmingCharacters(in: .whitespacesAndNewlines),
                                       signingKey: key, hostCA: trusted.key, hostPattern: hostPattern, firstUseNote: note)
             } catch { fail(error); return nil }

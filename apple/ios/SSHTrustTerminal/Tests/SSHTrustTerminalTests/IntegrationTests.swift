@@ -157,9 +157,9 @@ final class IntegrationTests: XCTestCase {
             try? FileManager.default.removeItem(at: dir)
         }
 
-        func config(host: String = "localhost", pattern: String = "localhost", hostCA: SSHPublicKey? = nil,
+        func config(host: String = "localhost", address: String = "", pattern: String = "localhost", hostCA: SSHPublicKey? = nil,
                     principal: String = "srv1:ubuntu", cols: Int = 80, rows: Int = 24) -> SSHSessionConfig {
-            SSHSessionConfig(host: host, port: port, username: NSUserName(), principal: principal,
+            SSHSessionConfig(host: host, address: address, port: port, username: NSUserName(), principal: principal,
                              certificateLine: userCertLine, signingKey: SoftwareSigningKey(privateKey: userKey),
                              hostCA: hostCA ?? caHostPub, hostPattern: pattern, columns: cols, rows: rows,
                              connectTimeout: .seconds(5))
@@ -177,8 +177,8 @@ final class IntegrationTests: XCTestCase {
 
     override func tearDown() { fixture?.tearDown(); fixture = nil }
 
-    func makeFixture(host: HostCert = .good, user: UserCert = .good) throws -> Fixture {
-        let f = try Fixture(host: host, user: user)
+    func makeFixture(host: HostCert = .good, user: UserCert = .good, hostName: String = "localhost") throws -> Fixture {
+        let f = try Fixture(host: host, user: user, hostName: hostName)
         fixture = f
         return f
     }
@@ -242,6 +242,50 @@ final class IntegrationTests: XCTestCase {
         s.send(Array("exit\n".utf8))
         await eventually(20, "") { ev.closed != nil }
         if case .remoteClosed = ev.closed {} else { XCTFail("kỳ vọng remoteClosed, được \(String(describing: ev.closed))") }
+    }
+
+    // MARK: Địa chỉ kết nối (API 0.14.0): nối TCP tới address, host certificate kiểm theo hostname
+
+    func testConnectsToAddressWhileHostCertificateIsCheckedAgainstHostname() async throws {
+        // Chứng chỉ host có principal web1.corp.example; client nối tới 127.0.0.1 (address) nhưng định danh là hostname.
+        let f = try makeFixture(hostName: "web1.corp.example")
+        let ev = Events()
+        let s = SSHClientSession(config: f.config(host: "web1.corp.example", address: "127.0.0.1", pattern: "*.corp.example"),
+                                 onEvent: ev.handle)
+        s.start()
+        await eventually(20, f.sshdLog) { ev.states.contains(.connected) || ev.closed != nil }
+        XCTAssertTrue(ev.states.contains(.connected), "không kết nối được qua address: \(String(describing: ev.closed))\nlog sshd:\n\(f.sshdLog)")
+        XCTAssertTrue(f.sshdLog.contains("Accepted publickey"), f.sshdLog)
+        s.disconnect()
+    }
+
+    func testAddressDoesNotReplaceHostnameInVerification() async throws {
+        // Địa chỉ đúng (127.0.0.1, sshd thật) nhưng hostname là tên khác: chứng chỉ host không cấp cho tên đó -> từ chối.
+        let f = try makeFixture(hostName: "web1.corp.example")
+        await expectFailure(f, f.config(host: "other.corp.example", address: "127.0.0.1", pattern: "*.corp.example"),
+                            .hostKey(.principalMismatch(host: "other.corp.example")))
+    }
+
+    func testAddressCannotBypassHostPattern() async throws {
+        // Hostname ngoài mẫu host của CA: từ chối trước khi nối, dù address trỏ tới máy tin cậy.
+        let f = try makeFixture(hostName: "web1.corp.example")
+        await expectFailure(f, f.config(host: "evil.example", address: "127.0.0.1", pattern: "*.corp.example"),
+                            .hostKey(.hostNotCovered(host: "evil.example", pattern: "*.corp.example")))
+        XCTAssertFalse(f.sshdLog.contains("Connection from"), "không được nối khi hostname ngoài mẫu")
+    }
+
+    func testUnsafeAddressRejectedBeforeAnyNetwork() async throws {
+        let f = try makeFixture(hostName: "web1.corp.example")
+        for bad in ["127.0.0.1:\(f.port)", "root@127.0.0.1", "-oProxyCommand=x", "127.0.0.1%lo0"] {
+            let ev = Events()
+            let s = SSHClientSession(config: f.config(host: "web1.corp.example", address: bad, pattern: "*.corp.example"),
+                                     onEvent: ev.handle)
+            s.start()
+            await eventually(10, "address=\(bad)") { ev.closed != nil }
+            guard case .failed(.config) = ev.closed else { return XCTFail("address=\(bad): \(String(describing: ev.closed))") }
+            XCTAssertFalse(ev.states.contains(.verifyingHost), "address=\(bad): không được tới bước xác minh host")
+        }
+        XCTAssertFalse(f.sshdLog.contains("Connection from"), "address không hợp lệ không được chạm mạng:\n\(f.sshdLog)")
     }
 
     func testUserDisconnectClosesImmediately() async throws {

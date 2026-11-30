@@ -6,7 +6,10 @@ import SSHTrustKit
 /// Chỉ ở bộ nhớ; không chứa token.
 public struct TerminalTarget: Sendable {
     public let serverName: String
+    /// Định danh của máy (hostname): host certificate, known_hosts và host_pattern được kiểm theo tên này, KHÔNG theo `address`.
     public let host: String
+    /// Nơi nối TCP (API 0.14.0, `MyServer.address`). "" = nối tới `host`.
+    public let address: String
     public let port: Int
     /// Tên đăng nhập trên máy chủ = account.
     public let account: String
@@ -19,9 +22,11 @@ public struct TerminalTarget: Sendable {
     /// Có khi host CA vừa được ghim lần đầu (để báo người dùng).
     public let firstUseNote: String?
 
-    public init(serverName: String, host: String, port: Int, account: String, principal: String, certificateLine: String,
-                signingKey: any SigningKey, hostCA: SSHPublicKey, hostPattern: String, firstUseNote: String? = nil) {
-        self.serverName = serverName; self.host = host; self.port = port; self.account = account; self.principal = principal
+    public init(serverName: String, host: String, address: String = "", port: Int, account: String, principal: String,
+                certificateLine: String, signingKey: any SigningKey, hostCA: SSHPublicKey, hostPattern: String,
+                firstUseNote: String? = nil) {
+        self.serverName = serverName; self.host = host; self.address = address; self.port = port
+        self.account = account; self.principal = principal
         self.certificateLine = certificateLine; self.signingKey = signingKey; self.hostCA = hostCA
         self.hostCAFingerprint = hostCA.fingerprint; self.hostPattern = hostPattern; self.firstUseNote = firstUseNote
     }

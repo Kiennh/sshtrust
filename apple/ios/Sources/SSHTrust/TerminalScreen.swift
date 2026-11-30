@@ -116,7 +116,8 @@ final class TerminalController: ObservableObject {
         let s: SSHClientSession
         switch launch {
         case .trusted(let target):
-            let config = SSHSessionConfig(host: target.host, port: target.port, username: target.account, principal: target.principal,
+            let config = SSHSessionConfig(host: target.host, address: target.address, port: target.port, username: target.account,
+                                          principal: target.principal,
                                           certificateLine: target.certificateLine, signingKey: target.signingKey,
                                           hostCA: target.hostCA, hostPattern: target.hostPattern, columns: cols, rows: rows,
                                           authenticationReason: "Xác nhận đăng nhập SSH tới \(Validation.clean(target.serverName))")

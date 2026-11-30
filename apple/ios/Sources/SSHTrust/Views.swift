@@ -277,7 +277,8 @@ struct CertDetailView: View {
             Section("Đích") {
                 LabeledContent("CA", value: Validation.clean(model.settings.caHost))
                 LabeledContent("Server", value: Validation.clean(server.name))
-                LabeledContent("Máy", value: "\(Validation.clean(server.hostname)):\(server.port)")
+                // Nơi nối tới (address nếu có) và định danh host dùng để kiểm chứng chỉ host.
+                LabeledContent("Máy", value: ServerLogic.endpoint(server))
                 LabeledContent("Account", value: account.account)
                 LabeledContent("Principal", value: Validation.principal(server: server.name, account: account.account))
             }
