@@ -14,45 +14,95 @@ final class SSHCommandTests: XCTestCase {
                                           knownHosts: "/App Support/known_hosts"))
         XCTAssertTrue(a.contains("IdentityFile=\"/App Support/id\""))
         XCTAssertTrue(a.contains("CertificateFile=\"/App Support/c%%x\""))
-        XCTAssertTrue(a.contains("UserKnownHostsFile=\"/App Support/known_hosts\" ~/.ssh/known_hosts"))
+        // Host ngoài mẫu (không chứng nhận): ~/.ssh/known_hosts đứng trước, file của sshtrust là một đối số sau nó.
+        XCTAssertTrue(a.contains("UserKnownHostsFile=~/.ssh/known_hosts \"/App Support/known_hosts\""))
         XCTAssertEqual(a.suffix(2), ["--", "10.0.0.5"])
     }
 
-    /// File của CA phải đứng trước ~/.ssh/known_hosts (dòng @cert-authority kiểm trước khi TOFU).
-    func testCAKnownHostsComesBeforeUserFile() throws {
-        let a = try SSHCommand.args(.init(server: srv(), account: "deploy", keyPath: "/k", certPath: "/c", knownHosts: "/s/known_hosts"))
-        let v = try XCTUnwrap(a.first { $0.hasPrefix("UserKnownHostsFile=") })
-        XCTAssertEqual(v, "UserKnownHostsFile=/s/known_hosts ~/.ssh/known_hosts")
-        XCTAssertFalse(v.hasPrefix("UserKnownHostsFile=~/.ssh"))
+    /// Host ngoài mẫu CA: ~/.ssh/known_hosts PHẢI đứng trước file của sshtrust (TOFU ghi vào file đầu tiên), và đúng một
+    /// đối số `-o`. Đây là lý do của thiết kế: khóa lạ không được ghi vào file của sshtrust (từng làm mất Host CA).
+    func testUncertifiedHostUserKnownHostsComesFirst() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "10.0.0.5"), account: "deploy", keyPath: "/k", certPath: "/c",
+                                          knownHosts: "/s/known_hosts", caHostPattern: "*.corp.example"))
+        XCTAssertEqual(a.filter { $0.hasPrefix("UserKnownHostsFile=") },
+                       ["UserKnownHostsFile=~/.ssh/known_hosts /s/known_hosts"])
+        let i = try XCTUnwrap(a.firstIndex(of: "UserKnownHostsFile=~/.ssh/known_hosts /s/known_hosts"))
+        XCTAssertEqual(a[i - 1], "-o")
+        XCTAssertFalse(a.contains(where: { $0.hasPrefix("GlobalKnownHostsFile") }))
     }
 
-    func testCertifiedHostForcesStrictChecking() throws {
+    /// Host được CA chứng nhận: chỉ file của sshtrust, không file hệ thống, strict. Đứng đúng thứ tự, mỗi tùy chọn một `-o`.
+    func testCertifiedHostUsesOnlyOurKnownHostsAndStrict() throws {
         let a = try SSHCommand.args(.init(server: srv(host: "web1.corp.example"), account: "deploy", keyPath: "/k", certPath: "/c",
                                           knownHosts: "/s/known_hosts", caHostPattern: "*.corp.example"))
-        let strict = try XCTUnwrap(a.firstIndex(of: "StrictHostKeyChecking=yes"))
-        XCTAssertEqual(a[strict - 1], "-o")
-        XCTAssertLessThan(try XCTUnwrap(a.firstIndex(where: { $0.hasPrefix("UserKnownHostsFile=") })), strict)
+        XCTAssertEqual(a, ["-p", "22", "-l", "deploy",
+                           "-o", "IdentitiesOnly=yes", "-o", "IdentityFile=/k", "-o", "CertificateFile=/c",
+                           "-o", "UserKnownHostsFile=/s/known_hosts",
+                           "-o", "GlobalKnownHostsFile=none",
+                           "-o", "StrictHostKeyChecking=yes",
+                           "--", "web1.corp.example"])
+        XCTAssertFalse(a.contains(where: { $0.contains("~/.ssh/known_hosts") }))
     }
 
-    /// Host ngoài mẫu CA không được CA cấp host certificate: giữ hành vi mặc định của ssh.
+    /// Host ngoài mẫu CA không được CA cấp host certificate: không ép strict (giữ hành vi mặc định của ssh).
     func testUncertifiedHostKeepsDefaultChecking() throws {
         let a = try SSHCommand.args(.init(server: srv(host: "10.0.0.5"), account: "deploy", keyPath: "/k", certPath: "/c",
                                           knownHosts: "/s/known_hosts", caHostPattern: "*.corp.example"))
         XCTAssertFalse(a.contains(where: { $0.hasPrefix("StrictHostKeyChecking") }))
+        XCTAssertFalse(a.contains(where: { $0.hasPrefix("GlobalKnownHostsFile") }))
     }
 
     func testNegatedHostIsNotForcedStrict() throws {
         let a = try SSHCommand.args(.init(server: srv(host: "web1.corp.example"), account: "deploy", keyPath: "/k", certPath: "/c",
                                           knownHosts: "/s/known_hosts", caHostPattern: "*.corp.example,!web1.corp.example"))
         XCTAssertFalse(a.contains(where: { $0.hasPrefix("StrictHostKeyChecking") }))
+        XCTAssertFalse(a.contains(where: { $0.hasPrefix("GlobalKnownHostsFile") }))
+        XCTAssertTrue(a.contains("UserKnownHostsFile=~/.ssh/known_hosts /s/known_hosts"))
     }
 
-    /// Thiếu file CA vẫn ép strict cho host đã được CA cấp chứng chỉ (fail-closed, không TOFU).
-    func testCertifiedHostStrictEvenWithoutKnownHostsFile() throws {
+    /// Không có known_hosts của sshtrust thì không có tùy chọn known_hosts nào, kể cả với host được chứng nhận (như Go).
+    func testNoKnownHostsMeansNoKnownHostsOptions() throws {
         let a = try SSHCommand.args(.init(server: srv(host: "web1.corp.example"), account: "deploy", keyPath: "/k", certPath: "/c",
                                           caHostPattern: "*.corp.example"))
-        XCTAssertTrue(a.contains("StrictHostKeyChecking=yes"))
         XCTAssertFalse(a.contains(where: { $0.hasPrefix("UserKnownHostsFile") }))
+        XCTAssertFalse(a.contains(where: { $0.hasPrefix("GlobalKnownHostsFile") }))
+        XCTAssertFalse(a.contains(where: { $0.hasPrefix("StrictHostKeyChecking") }))
+    }
+
+    /// Tùy chọn kiểm host đứng trước `--`, nên mọi tùy chọn thêm sau đó (ssh lấy giá trị đầu tiên) không ghi đè được.
+    func testHostCheckOptionsPrecedeSeparator() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.corp.example", address: "10.1.2.3"), account: "deploy", keyPath: "/k",
+                                          certPath: "/c", knownHosts: "/s/known_hosts", caHostPattern: "*.corp.example",
+                                          revokedHostKeys: "/s/krl"))
+        let sep = try XCTUnwrap(a.firstIndex(of: "--"))
+        let strict = try XCTUnwrap(a.firstIndex(of: "StrictHostKeyChecking=yes"))
+        let global = try XCTUnwrap(a.firstIndex(of: "GlobalKnownHostsFile=none"))
+        let krl = try XCTUnwrap(a.firstIndex(of: "RevokedHostKeys=/s/krl"))
+        let alias = try XCTUnwrap(a.firstIndex(of: "HostKeyAlias=web1.corp.example"))
+        XCTAssertLessThan(global, strict)
+        XCTAssertLessThan(strict, krl)
+        XCTAssertLessThan(krl, alias)
+        XCTAssertLessThan(alias, sep)
+        XCTAssertEqual(a.suffix(2), ["--", "10.1.2.3"])
+    }
+
+    /// Đường dẫn có ký tự đặc biệt: vẫn một đối số `UserKnownHostsFile=`, giá trị được trích dẫn như `optionValue`.
+    func testCertifiedKnownHostsPathIsQuoted() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.corp.example"), account: "deploy", keyPath: "/k", certPath: "/c",
+                                          knownHosts: "/App Support/kh%x", caHostPattern: "*.corp.example"))
+        XCTAssertEqual(a.filter { $0.hasPrefix("UserKnownHostsFile=") }, ["UserKnownHostsFile=\"/App Support/kh%%x\""])
+    }
+
+    /// Nhánh agent (Secure Enclave) có cùng quy tắc known_hosts.
+    func testAgentBranchCertifiedHostSameKnownHostsRules() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.corp.example"), account: "deploy", keyPath: "/k", certPath: "/c",
+                                          knownHosts: "/s/known_hosts", agentSocket: "/s/agent.sock", caHostPattern: "*.corp.example"))
+        XCTAssertEqual(a.filter { $0.hasPrefix("UserKnownHostsFile=") || $0.hasPrefix("GlobalKnownHostsFile") || $0.hasPrefix("StrictHostKeyChecking") },
+                       ["UserKnownHostsFile=/s/known_hosts", "GlobalKnownHostsFile=none", "StrictHostKeyChecking=yes"])
+        // Tùy chọn agent đứng trước mọi tùy chọn kiểm host.
+        let agent = try XCTUnwrap(a.firstIndex(of: "IdentityAgent=/s/agent.sock"))
+        let kh = try XCTUnwrap(a.firstIndex(of: "UserKnownHostsFile=/s/known_hosts"))
+        XCTAssertLessThan(agent, kh)
     }
 
     func testRevokedHostKeysBeforeHostSeparator() throws {
@@ -136,9 +186,10 @@ final class SSHCommandTests: XCTestCase {
         XCTAssertEqual(a[alias - 1], "-o")
         XCTAssertLessThan(alias, try XCTUnwrap(a.firstIndex(of: "--")))
         XCTAssertEqual(a[a.firstIndex(of: "-p")! + 1], "2200")
-        // Host certificate khớp theo hostname, không theo address.
+        // Host certificate khớp theo hostname, không theo address: host được chứng nhận, chỉ file của sshtrust.
         XCTAssertTrue(a.contains("StrictHostKeyChecking=yes"))
-        XCTAssertEqual(a.first { $0.hasPrefix("UserKnownHostsFile=") }, "UserKnownHostsFile=/s/known_hosts ~/.ssh/known_hosts")
+        XCTAssertTrue(a.contains("GlobalKnownHostsFile=none"))
+        XCTAssertEqual(a.first { $0.hasPrefix("UserKnownHostsFile=") }, "UserKnownHostsFile=/s/known_hosts")
     }
 
     func testAddressIPv6NeedsNoBrackets() throws {
