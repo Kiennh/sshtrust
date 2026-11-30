@@ -33,9 +33,13 @@ var spawnRefresh = spawnBackgroundRefresh
 // always exits 0 so that a broken setup can never hang or spam the user's shell.
 func runComplete(home string, args []string, out io.Writer) {
 	defer func() { _ = recover() }()
-	pf, err := openState(home, io.Discard)
+	// Completion only reads: it never migrates or creates anything (M2, L5).
+	pf, err := readStateNoMigrate(home)
 	if err != nil {
 		return
+	}
+	if pf == nil { // never migrated: the command names are still offered, no server
+		pf = &profileFile{}
 	}
 	data := agent.CompleteData{Now: time.Now()}
 	stale := false

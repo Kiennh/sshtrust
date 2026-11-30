@@ -103,7 +103,7 @@ func (a *app) loadFleet(ctx context.Context, refresh bool) ([]fleetSet, error) {
 				firstErr = r.err
 			}
 			if multi {
-				fmt.Fprintf(rootErr, "%slỗi: %s\n", prefix, agent.CleanLines(agent.Explain(r.err)))
+				writePrefixed(rootErr, "lỗi: "+agent.CleanLines(agent.Explain(r.err))+"\n", prefix)
 			}
 			continue
 		}
@@ -145,23 +145,16 @@ func flatten(sets []fleetSet) []owned {
 	return out
 }
 
-// matchFleet is agent.MatchServers over several CAs: the best tier that any
-// CA has wins, and every CA's matches of that tier are returned.
+// matchFleet is agent.MatchServers over several CAs. Each CA answers with its own
+// best tier (exact, then prefix, then contains). The matches of all the CAs are
+// returned together: a result from more than one CA is ambiguous, and the caller
+// asks instead of silently taking one CA's server (M3).
 func matchFleet(sets []fleetSet, q string) []owned {
-	best := agent.MatchNone
 	var out []owned
 	for _, s := range sets {
-		tier, ms := agent.MatchServers(s.servers, q)
-		if tier == agent.MatchNone {
-			continue
-		}
-		if best == agent.MatchNone || tier < best {
-			best, out = tier, nil
-		}
-		if tier == best {
-			for _, m := range ms {
-				out = append(out, owned{app: s.app, srv: m})
-			}
+		_, ms := agent.MatchServers(s.servers, q)
+		for _, m := range ms {
+			out = append(out, owned{app: s.app, srv: m})
 		}
 	}
 	return out

@@ -31,7 +31,7 @@ const (
 	// (see migrate.go); it exists only during a migration.
 	stagingDirName = ".migrating"
 	envCA          = "SSHTRUST_CA"     // name or URL of the CA to use
-	envCAURL       = "SSHTRUST_CA_URL" // URL of a CA: selected, or created as a profile
+	envCAURL       = "SSHTRUST_CA_URL" // URL of a CA: selects a listed profile, never creates one
 )
 
 // profile is one CA. Name is its handle in the CLI (--ca) and its directory
@@ -262,38 +262,42 @@ func writeProfiles(home string, pf *profileFile) error {
 	return agent.WriteFileAtomic(profilesPath(home), append(b, '\n'), 0o600)
 }
 
-// openState brings the state dir to the profile layout (migrating a one-CA
-// state from before profiles, see migrate.go) and returns the profiles. The
-// environment variables SSHTRUST_CA_URL creates its profile when it is new.
-// Notices go to warn.
-func openState(home string, warn io.Writer) (*profileFile, error) {
-	pf, err := prepareProfiles(home, warn)
+// stateLockName is the lock file of a state root.
+const stateLockName = ".lock"
+
+// withStateLock runs fn while holding the exclusive lock of the state root, so
+// that two sshtrust processes never migrate or rewrite profiles.json together.
+func withStateLock(home string, fn func() error) error {
+	if err := agent.EnsurePrivateDir(home); err != nil {
+		return err
+	}
+	unlock, err := agent.LockState(filepath.Join(home, stateLockName))
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("không khóa được thư mục trạng thái %s: %w (tiến trình sshtrust khác đang chạy?)", home, err)
 	}
-	if raw := strings.TrimSpace(os.Getenv(envCAURL)); raw != "" {
-		if _, err := ensureProfile(home, pf, raw); err != nil {
-			return nil, err
-		}
-	}
-	return pf, nil
+	defer unlock()
+	return fn()
 }
 
-// ensureProfile returns the profile of the CA at raw, adding it (and saving
-// profiles.json) when it is new.
-func ensureProfile(home string, pf *profileFile, raw string) (profile, error) {
-	if p := pf.findURL(raw); p != nil {
-		return *p, nil
-	}
-	p, err := newProfile(pf, raw, "")
-	if err != nil {
-		return profile{}, err
-	}
-	pf.Profiles = append(pf.Profiles, p)
-	if pf.Default == "" {
-		pf.Default = p.Name
-	}
-	return p, writeProfiles(home, pf)
+// openState brings the state dir to the profile layout (migrating a one-CA
+// state from before profiles, see migrate.go) under the state lock, and returns
+// the profiles. It never creates a profile: SSHTRUST_CA_URL only selects one.
+// Notices go to warn.
+func openState(home string, warn io.Writer) (*profileFile, error) {
+	var pf *profileFile
+	err := withStateLock(home, func() error {
+		var err error
+		pf, err = prepareProfilesLocked(home, warn)
+		return err
+	})
+	return pf, err
+}
+
+// readStateNoMigrate returns profiles.json without changing anything: nil when
+// there is none (never migrated). Completion and the background refresh use it,
+// so that they cannot start a migration.
+func readStateNoMigrate(home string) (*profileFile, error) {
+	return readProfiles(home)
 }
 
 // newProfile builds a profile for the CA at raw. name "" derives it from the

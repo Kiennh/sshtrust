@@ -405,6 +405,7 @@ func TestOfflineCommandsIgnoreDiscovery(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("SSHTRUST_CA_URL", "http://127.0.0.1:1") // nothing listens here
+	addTestProfile(t, home, "dead", "http://127.0.0.1:1")
 	t.Setenv(agent.KeyProtectionEnv, "software")
 	for _, args := range [][]string{
 		{"version"},
@@ -436,6 +437,7 @@ func TestStatusAndLoginReportCAWithoutEndpoint(t *testing.T) {
 	ca, _ := discoCA(t, 404, "")
 	home := t.TempDir()
 	t.Setenv("SSHTRUST_HOME", home)
+	addTestProfile(t, home, "dead", ca.URL) // the env var only selects a CA that is listed
 	t.Setenv("SSHTRUST_CA_URL", ca.URL)
 	t.Setenv(agent.KeyProtectionEnv, "software")
 	for _, k := range retiredEnvNames {
@@ -460,6 +462,7 @@ func TestStatusJSONShowsResolvedValues(t *testing.T) {
 	ca, _ := discoCA(t, 200, discoBody)
 	home := t.TempDir()
 	t.Setenv("SSHTRUST_HOME", home)
+	addTestProfile(t, home, "test", ca.URL)
 	t.Setenv("SSHTRUST_CA_URL", ca.URL)
 	t.Setenv(agent.KeyProtectionEnv, "software")
 	t.Setenv("HOME", home)

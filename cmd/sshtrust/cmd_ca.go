@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/evgcorp/sshtrust/internal/agent"
@@ -21,32 +22,52 @@ var fleetCommands = map[string]bool{
 
 // runProfiles runs a command of the CA-bound tree: it picks the CA (or the
 // fleet) and dispatches to the app of that CA.
+//
+// Selection: --ca, then SSHTRUST_CA (name or URL). The fleet commands read every
+// CA, and --ca or SSHTRUST_CA restricts them to one. SSHTRUST_CA_URL only selects
+// (for the commands that act on one CA); it never creates a profile (M3, L5).
 func runProfiles(ctx context.Context, home string, path []string, p *agent.Parsed, out, errw io.Writer) error {
+	name := strings.Join(path, " ")
 	if path[0] == "ca" {
-		pf, err := prepareProfiles(home, errw)
+		return withStateLock(home, func() error {
+			pf, err := prepareProfilesLocked(home, errw)
+			if err != nil {
+				return err
+			}
+			return cmdCA(ctx, home, pf, path, p, out, errw)
+		})
+	}
+	if name == "__refresh" {
+		// The background refresh never migrates: without profiles.json it does nothing.
+		pf, err := readStateNoMigrate(home)
+		if err != nil || pf == nil {
+			return err
+		}
+		apps, err := openAll(home, pf, pf.Profiles, out, errw)
 		if err != nil {
 			return err
 		}
-		return cmdCA(ctx, home, pf, path, p, out, errw)
+		apps[0].fleet = apps
+		return apps[0].dispatch(ctx, path, p)
 	}
 	pf, err := openState(home, errw)
 	if err != nil {
 		return err
 	}
-	name := strings.Join(path, " ")
 	flagSel := p.Str("ca")
-	// The environment selects one CA for the commands that act on one, as --ca does.
-	envSel := strings.TrimSpace(os.Getenv(envCA))
-	if envSel == "" {
-		envSel = strings.TrimSpace(os.Getenv(envCAURL))
-	}
-	if name == "status" && flagSel == "" && envSel == "" && len(pf.Profiles) > 1 {
+	envCASel := strings.TrimSpace(os.Getenv(envCA))
+	envURLSel := strings.TrimSpace(os.Getenv(envCAURL))
+	if name == "status" && flagSel == "" && envCASel == "" && envURLSel == "" && len(pf.Profiles) > 1 {
 		return statusAll(ctx, home, pf, p, out, errw)
 	}
 	if fleetCommands[name] {
+		sel := flagSel
+		if sel == "" {
+			sel = envCASel
+		}
 		profs := pf.Profiles
-		if flagSel != "" {
-			one, err := pf.lookup(flagSel)
+		if sel != "" {
+			one, err := pf.lookup(sel)
 			if err != nil {
 				return err
 			}
@@ -65,7 +86,13 @@ func runProfiles(ctx context.Context, home string, path []string, p *agent.Parse
 	}
 	sel := flagSel
 	if sel == "" {
-		sel = envSel
+		sel = envCASel
+	}
+	if sel == "" && envURLSel != "" {
+		if _, err := pf.lookup(envURLSel); err != nil {
+			return errUsage{"SSHTRUST_CA_URL trỏ tới CA chưa có trên máy: thêm bằng `sshtrust ca add " + agent.Clean(envURLSel) + "`"}
+		}
+		sel = envURLSel
 	}
 	pr, err := pf.choose(sel)
 	if err != nil {
@@ -87,13 +114,13 @@ func statusAll(ctx context.Context, home string, pf *profileFile, p *agent.Parse
 		for _, pr := range pf.Profiles {
 			a, err := openProfile(home, pr, out, errw)
 			if err != nil {
-				fmt.Fprintf(errw, "lỗi: %s\n", agent.CleanLines(agent.Explain(err)))
+				writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
 				continue
 			}
 			a.setPeers(pf)
 			st, err := a.statusReport(ctx)
 			if err != nil {
-				fmt.Fprintf(errw, "lỗi CA %s: %s\n", agent.Clean(pr.Name), agent.CleanLines(agent.Explain(err)))
+				writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
 				continue
 			}
 			list = append(list, st)
@@ -107,12 +134,12 @@ func statusAll(ctx context.Context, home string, pf *profileFile, p *agent.Parse
 		fmt.Fprintf(out, "== CA %s (%s) ==\n", agent.Clean(pr.Name), agent.Clean(pr.CAURL))
 		a, err := openProfile(home, pr, out, errw)
 		if err != nil {
-			fmt.Fprintf(errw, "lỗi: %s\n", agent.CleanLines(agent.Explain(err)))
+			writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
 			continue
 		}
 		a.setPeers(pf)
 		if err := a.dispatch(ctx, []string{"status"}, p); err != nil {
-			fmt.Fprintf(errw, "lỗi CA %s: %s\n", agent.Clean(pr.Name), agent.CleanLines(agent.Explain(err)))
+			writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
 		}
 	}
 	return nil
@@ -156,6 +183,12 @@ func caAdd(ctx context.Context, home string, pf *profileFile, p *agent.Parsed, o
 	if err != nil {
 		return err
 	}
+	dir := profileDir(home, np.Name)
+	if pathExists(dir) {
+		return errUsage{fmt.Sprintf("thư mục của CA %q còn sót từ lần trước (%s): xóa thư mục đó rồi thử lại", agent.Clean(np.Name), agent.Clean(dir))}
+	}
+	// A token keyed by this directory (left by a removed CA) is not reused.
+	_ = tokenStoreFor(dir).Delete()
 	a, err := openProfile(home, np, out, errw)
 	if err != nil {
 		return err
@@ -178,7 +211,6 @@ func caAdd(ctx context.Context, home string, pf *profileFile, p *agent.Parsed, o
 		rollback()
 		return err
 	}
-	dir := profileDir(home, np.Name)
 	if err := saveConfig(dir, &clientConfig{CAURL: np.CAURL}); err != nil {
 		rollback()
 		_ = writeProfiles(home, pf)
@@ -285,6 +317,9 @@ func caRemove(ctx context.Context, home string, pf *profileFile, p *agent.Parsed
 		return err
 	}
 	fmt.Fprintf(out, "Đã xóa CA %s khỏi máy này.\n", agent.Clean(pr.Name))
+	if pathExists(filepath.Join(home, "ssh_config")) {
+		fmt.Fprintln(out, "ssh_config vẫn có nhóm của CA đã xóa: chạy `sshtrust sync-config` để cập nhật.")
+	}
 	if pf.Default == "" && len(pf.Profiles) > 0 {
 		fmt.Fprintf(out, "Chưa có CA mặc định: chọn bằng `sshtrust ca default <tên>` (%s).\n", pf.names())
 	}

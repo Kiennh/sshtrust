@@ -184,21 +184,22 @@ func TestSeveralCAsNeedAChoice(t *testing.T) {
 }
 
 // The environment variable names a CA: it becomes a profile when it is new.
-func TestCAURLEnvironmentCreatesProfile(t *testing.T) {
+func TestCAURLEnvironmentOnlySelects(t *testing.T) {
 	root, _ := twoProfilesRoot(t)
 	t.Setenv(envCAURL, "https://trust.wpublishing.io")
 	pf, err := openState(root, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := pf.findURL("https://trust.wpublishing.io"); p == nil || p.Name != "trust" {
-		t.Fatalf("env CA not added as profile: %+v", pf.Profiles)
+	if len(pf.Profiles) != 1 || pf.findURL("https://trust.wpublishing.io") != nil {
+		t.Fatalf("SSHTRUST_CA_URL must not create a profile: %+v", pf.Profiles)
 	}
-	if _, err := openState(root, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
+	if n := len(readProfilesOrFail(t, root).Profiles); n != 1 {
+		t.Fatalf("profiles.json changed: %d", n)
 	}
-	if n := len(readProfilesOrFail(t, root).Profiles); n != 2 {
-		t.Fatalf("a second run must not add it again: %d profiles", n)
+	code, _, errw := runIn(t, root, "login")
+	if code == 0 || !strings.Contains(errw, "ca add") {
+		t.Fatalf("an unlisted CA from the env must be pointed at ca add: %d %s", code, errw)
 	}
 }
 

@@ -83,7 +83,9 @@ func topNames(t *testing.T, dir string) []string {
 	}
 	var out []string
 	for _, e := range es {
-		out = append(out, e.Name())
+		if e.Name() != stateLockName {
+			out = append(out, e.Name())
+		}
 	}
 	return out
 }

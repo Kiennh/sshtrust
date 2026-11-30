@@ -28,8 +28,8 @@
 // và Host CA riêng trong ~/.sshtrust/profiles/<tên>/. Thêm bằng `sshtrust ca add <ca_url> [--name TÊN]`,
 // xem bằng `sshtrust ca list`, đặt mặc định bằng `sshtrust ca default <tên>`, xóa bằng `sshtrust ca remove <tên>`.
 // Lệnh làm việc với một CA (login, enroll, cert, status, unenroll, logout, log) chọn CA bằng cờ --ca <tên|url>
-// hoặc biến SSHTRUST_CA, rồi đến SSHTRUST_CA_URL (chọn, hoặc tạo profile nếu chưa có), rồi CA mặc định; có
-// đúng một CA thì dùng nó. servers, connect, ssh gộp server của mọi CA (cột CA; `ssh <server>` trùng tên ở
+// hoặc biến SSHTRUST_CA, rồi đến SSHTRUST_CA_URL (chỉ chọn CA đã có trên máy; không tạo profile), rồi CA mặc định; có
+// đúng một CA thì dùng nó. servers, connect, ssh gộp server của mọi CA (SSHTRUST_CA hoặc --ca thu hẹp về một CA) (cột CA; `ssh <server>` trùng tên ở
 // nhiều CA cần --ca); sync-config ghi một ssh_config (~/.sshtrust/ssh_config) cho mọi CA. Hai CA có
 // host_pattern chồng nhau bị từ chối khi ghi Host CA. Trạng thái một-CA cũ tự chuyển vào profile khi chạy lần đầu.
 //
@@ -318,6 +318,9 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	}
 	spec, path, rest, ok := agent.Resolve(root, args)
 	if !ok {
+		if strings.HasPrefix(args[0], "--ca") {
+			fmt.Fprintf(errw, "cờ --ca đặt sau tên lệnh: sshtrust <lệnh> --ca <tên>, ví dụ `sshtrust status --ca <tên>`\n")
+		}
 		fmt.Fprintf(errw, "lệnh không hợp lệ: %s\n\n%s", agent.Clean(args[0]), topHelp(root))
 		return 2
 	}

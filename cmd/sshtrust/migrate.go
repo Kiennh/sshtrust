@@ -1,24 +1,30 @@
 package main
 
-// Migration of the one-CA layout (files directly in the state dir, from before
-// profiles) into profiles/<name>/, and the recovery of an interrupted one.
+// Migration of the one-CA layout (state files directly in the state dir, from
+// before profiles) into profiles/<name>/, and the recovery of an interrupted one.
 //
-// Steps, in order:
+// Only the state files this client knows are moved (legacyStateName). Anything
+// else in the state root is left where it is.
+//
+// Steps, in order (all under the state lock, see withStateLock):
 //  1. the legacy token is read into memory (a token that cannot be read stops
 //     the migration: nothing has moved yet);
-//  2. every legacy entry is renamed into ~/.sshtrust/.migrating/;
+//  2. every known legacy entry is renamed into ~/.sshtrust/.migrating/; when
+//     there is a token, a pending marker is written there too;
 //  3. .migrating is renamed to profiles/<name>/ (one rename, same directory);
 //  4. profiles.json is written: this is the commit point;
 //  5. the token is saved in the profile's store (the Keychain item and the
 //     DPAPI blob are bound to the directory path, so they are written again
-//     there) and the legacy copy is deleted.
+//     there) and the legacy copy is deleted; the marker is removed.
+//  6. the generated ssh_config of the old layout is removed (it names the old
+//     key paths; sync-config writes a new one).
 //
 // Failures before step 4 are undone by moving the entries back. A crash
 // between steps leaves .migrating/ or a single profiles/<name>/ without
-// profiles.json; the next run recognises that and moves the entries back
-// before it tries again (recoverStaging). Step 5 runs after the commit: if it
-// fails the layout is complete and only the token is missing (sshtrust --ca
-// <name> login).
+// profiles.json; the next run moves the entries back before it tries again
+// (recoverStaging). A crash between steps 4 and 5 leaves the marker in the
+// profile; the next run saves the token again (resumeTokenMoves) while the
+// legacy copy still exists.
 
 import (
 	"encoding/json"
@@ -30,29 +36,67 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/oauth2"
+
 	"github.com/evgcorp/sshtrust/internal/agent"
 )
 
+// pendingTokenMarker is written into a profile while its token is being moved.
+const pendingTokenMarker = ".token-pending"
+
+// legacyStateNames are the entries of a one-CA state root that belong to the
+// CA. known_hosts.bak* (files set aside by sshtrust) is matched by prefix.
+var legacyStateNames = map[string]bool{
+	"config.json": true, "token.json": true, "token.dpapi": true,
+	"id_ecdsa": true, "id_ecdsa.pub": true, "id_ecdsa-cert.pub": true,
+	"device_ecdsa": true, "device_ecdsa.pub": true,
+	"device_se": true, "device_se-cert.pub": true,
+	"id_se": true, "id_se.pub": true, "id_se-cert.pub": true,
+	"discovery.json": true, "servers.json": true, "host_ca.json": true,
+	"known_hosts": true, "host_krl": true, "host_krl.json": true, "host_krl.lock": true,
+	"certs": true, ".refresh": true,
+}
+
+// legacyStateName reports whether an entry of the state root is state of the
+// one-CA layout.
+func legacyStateName(name string) bool {
+	return legacyStateNames[name] || strings.HasPrefix(name, "known_hosts.bak")
+}
+
 // prepareProfiles brings home to the profile layout and returns its profiles
-// (an empty set when there is no state at all).
+// (an empty set when there is no state at all). It holds the state lock.
 func prepareProfiles(home string, warn io.Writer) (*profileFile, error) {
+	var pf *profileFile
+	err := withStateLock(home, func() error {
+		var err error
+		pf, err = prepareProfilesLocked(home, warn)
+		return err
+	})
+	return pf, err
+}
+
+// prepareProfilesLocked is prepareProfiles for a caller that holds the lock.
+func prepareProfilesLocked(home string, warn io.Writer) (*profileFile, error) {
 	if err := recoverStaging(home); err != nil {
 		return nil, err
 	}
 	pf, err := readProfiles(home)
-	if err != nil || pf != nil {
-		return pf, err
-	}
-	if err := migrateLegacy(home, warn); err != nil {
-		return nil, err
-	}
-	pf, err = readProfiles(home)
 	if err != nil {
 		return nil, err
 	}
 	if pf == nil {
-		pf = &profileFile{Version: profilesVersion, Profiles: []profile{}}
+		if err := migrateLegacy(home, warn); err != nil {
+			return nil, err
+		}
+		pf, err = readProfiles(home)
+		if err != nil {
+			return nil, err
+		}
+		if pf == nil {
+			return &profileFile{Version: profilesVersion, Profiles: []profile{}}, nil
+		}
 	}
+	resumeTokenMoves(home, pf, warn)
 	return pf, nil
 }
 
@@ -90,7 +134,8 @@ func recoverStaging(home string) error {
 }
 
 // restoreStaging moves every entry of .migrating/ back into home and removes
-// the (now empty) staging dir and an empty profiles/ dir.
+// the (now empty) staging dir and an empty profiles/ dir. The pending marker is
+// dropped, not restored.
 func restoreStaging(home string) error {
 	staging := filepath.Join(home, stagingDirName)
 	entries, err := os.ReadDir(staging)
@@ -98,11 +143,18 @@ func restoreStaging(home string) error {
 		return err
 	}
 	for _, e := range entries {
+		src := filepath.Join(staging, e.Name())
+		if e.Name() == pendingTokenMarker {
+			if err := os.Remove(src); err != nil {
+				return err
+			}
+			continue
+		}
 		dst := filepath.Join(home, e.Name())
 		if pathExists(dst) {
 			return fmt.Errorf("không khôi phục được trạng thái cũ từ %s: %s đã tồn tại; xử lý thủ công rồi chạy lại", staging, dst)
 		}
-		if err := os.Rename(filepath.Join(staging, e.Name()), dst); err != nil {
+		if err := os.Rename(src, dst); err != nil {
 			return err
 		}
 	}
@@ -138,8 +190,8 @@ func legacyCAURL(home string) (string, error) {
 }
 
 // migrateLegacy turns a one-CA state into profile "<name>" (derived from the
-// CA's host). It does nothing when there is no legacy entry, or no CA is known
-// for it (then the entries are left alone).
+// CA's host). It does nothing when no known legacy entry exists, or no CA is
+// known for it (then the entries are left alone).
 func migrateLegacy(home string, warn io.Writer) error {
 	entries, err := os.ReadDir(home)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -150,11 +202,9 @@ func migrateLegacy(home string, warn io.Writer) error {
 	}
 	var legacy []string
 	for _, e := range entries {
-		switch e.Name() {
-		case profilesDirName, stagingDirName, profilesFile:
-			continue
+		if legacyStateName(e.Name()) {
+			legacy = append(legacy, e.Name())
 		}
-		legacy = append(legacy, e.Name())
 	}
 	if len(legacy) == 0 {
 		return nil
@@ -178,7 +228,7 @@ func migrateLegacy(home string, warn io.Writer) error {
 	p := profile{Name: deriveProfileName(canon), CAURL: raw}
 	target := profileDir(home, p.Name)
 
-	// 2. Move every legacy entry into .migrating/.
+	// 2. Move every known legacy entry into .migrating/, with the marker.
 	staging := filepath.Join(home, stagingDirName)
 	if err := os.Mkdir(staging, 0o700); err != nil {
 		return err
@@ -187,6 +237,12 @@ func migrateLegacy(home string, warn io.Writer) error {
 		if err := os.Rename(filepath.Join(home, name), filepath.Join(staging, name)); err != nil {
 			_ = restoreStaging(home)
 			return fmt.Errorf("không chuyển được %s sang profile: %w", agent.Clean(name), err)
+		}
+	}
+	if tok != nil {
+		if err := os.WriteFile(filepath.Join(staging, pendingTokenMarker), nil, 0o600); err != nil {
+			_ = restoreStaging(home)
+			return err
 		}
 	}
 	// 3. .migrating/ becomes profiles/<name>/.
@@ -206,14 +262,54 @@ func migrateLegacy(home string, warn io.Writer) error {
 		}
 		return fmt.Errorf("không ghi được %s, trạng thái cũ được giữ nguyên: %w", profilesFile, err)
 	}
-	// 5. The token follows the profile (its store is keyed by the directory).
+	// 5. The token follows the profile.
 	if tok != nil {
-		if err := tokenStoreFor(target).Save(tok); err != nil {
-			fmt.Fprintf(warn, "cảnh báo: không chuyển được token sang CA %s (%s): chạy `sshtrust --ca %s login`\n", agent.Clean(p.Name), agent.Clean(err.Error()), agent.Clean(p.Name))
-		} else if err := legacyStore.Delete(); err != nil {
-			fmt.Fprintf(warn, "cảnh báo: không xóa được token cũ: %s\n", agent.Clean(err.Error()))
+		finishTokenMove(home, target, p.Name, tok, warn)
+	}
+	// 6. The generated ssh_config names the old key paths: drop it, sync-config
+	// writes a new one. An Include of a missing file is ignored by ssh.
+	if err := os.Remove(filepath.Join(home, "ssh_config")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(warn, "cảnh báo: không xóa được ssh_config cũ: %s\n", agent.Clean(err.Error()))
+	}
+	fmt.Fprintf(warn, "Đã chuyển trạng thái cũ sang CA %s (%s). Chạy `sshtrust sync-config` để tạo lại ssh_config.\n", agent.Clean(p.Name), agent.Clean(raw))
+	return nil
+}
+
+// finishTokenMove saves tok in the profile's store and deletes the legacy copy.
+// The marker in the profile is removed when the save succeeded, and also on a
+// failure, after the half-written copy is removed: then the user logs in again.
+func finishTokenMove(home, target, name string, tok *oauth2.Token, warn io.Writer) {
+	marker := filepath.Join(target, pendingTokenMarker)
+	if err := tokenStoreFor(target).Save(tok); err != nil {
+		_ = tokenStoreFor(target).Delete()
+		_ = os.Remove(marker)
+		fmt.Fprintf(warn, "cảnh báo: không chuyển được token sang CA %s (%s): chạy `sshtrust login --ca %s`\n", agent.Clean(name), agent.Clean(err.Error()), agent.Clean(name))
+		return
+	}
+	if err := tokenStoreFor(home).Delete(); err != nil {
+		fmt.Fprintf(warn, "cảnh báo: không xóa được token cũ: %s\n", agent.Clean(err.Error()))
+	}
+	_ = os.Remove(marker)
+}
+
+// resumeTokenMoves finishes a token move that a crash interrupted: a profile
+// with the pending marker still has its legacy copy in the state root, and the
+// token is saved again. A legacy copy that cannot be read keeps the marker for
+// the next run.
+func resumeTokenMoves(home string, pf *profileFile, warn io.Writer) {
+	for _, p := range pf.Profiles {
+		target := profileDir(home, p.Name)
+		if !pathExists(filepath.Join(target, pendingTokenMarker)) {
+			continue
+		}
+		tok, err := tokenStoreFor(home).Load()
+		switch {
+		case errors.Is(err, agent.ErrNoToken):
+			_ = os.Remove(filepath.Join(target, pendingTokenMarker))
+		case err != nil:
+			fmt.Fprintf(warn, "cảnh báo: không đọc được token cũ của CA %s (%s); sẽ thử lại lần sau\n", agent.Clean(p.Name), agent.Clean(err.Error()))
+		default:
+			finishTokenMove(home, target, p.Name, tok, warn)
 		}
 	}
-	fmt.Fprintf(warn, "Đã chuyển trạng thái cũ sang CA %s (%s). Chạy `sshtrust sync-config` để cập nhật ssh_config.\n", agent.Clean(p.Name), agent.Clean(raw))
-	return nil
 }
