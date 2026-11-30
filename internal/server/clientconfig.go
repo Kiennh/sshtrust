@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/policy"
 )
 
 // knownHostsPatternRe: characters a host_allow pattern may contain to be
@@ -119,6 +120,12 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Only the acr value itself is exposed; "none" (step-up disabled) and
+	// empty mean "nothing to request" and the field is omitted.
+	var requiredACR string
+	if s.Policy != nil && s.Policy.RequiredACR != policy.ACRNone {
+		requiredACR = s.Policy.RequiredACR
+	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -126,6 +133,7 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 		Issuer:      s.OIDCIssuer,
 		ClientID:    clientID,
 		HostPattern: pattern,
+		RequiredACR: requiredACR,
 	})
 }
 

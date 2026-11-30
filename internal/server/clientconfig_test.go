@@ -83,6 +83,22 @@ func decodeClientConfig(t *testing.T, rec *httptest.ResponseRecorder) (api.Clien
 	return out, raw
 }
 
+// required_acr: served as configured ("2"), omitted for "none" and for empty.
+func TestClientConfigRequiredACR(t *testing.T) {
+	for _, tc := range []struct {
+		acr  string
+		want string
+	}{{"2", "2"}, {policy.ACRNone, ""}, {"", ""}} {
+		srv := clientConfigServer(t, nil, nil, nil, Limits{})
+		srv.Policy.RequiredACR = tc.acr
+		out, raw := decodeClientConfig(t, getClientConfig(t, srv.Handler(), ""))
+		_, present := raw["required_acr"]
+		if out.RequiredACR != tc.want || present != (tc.want != "") {
+			t.Errorf("acr %q: got %q (present=%v), want %q", tc.acr, out.RequiredACR, present, tc.want)
+		}
+	}
+}
+
 // No token needed; content and headers as documented; host_pattern is the
 // config patterns (config order) then the admin patterns (sorted).
 func TestClientConfigPublic(t *testing.T) {
@@ -627,10 +643,10 @@ func TestOpenAPIClientConfigContract(t *testing.T) {
 		props = append(props, k)
 	}
 	slices.Sort(props)
-	if want := []string{"client_id", "host_pattern", "issuer"}; !slices.Equal(props, want) {
+	if want := []string{"client_id", "host_pattern", "issuer", "required_acr"}; !slices.Equal(props, want) {
 		t.Errorf("properties %v, want %v", props, want)
 	}
-	// Same field names as the Go type (omitempty only on host_pattern).
+	// Same field names as the Go type (omitempty only on host_pattern and required_acr).
 	raw, _ := json.Marshal(api.ClientConfigResponse{Issuer: "i", ClientID: "c"})
 	if string(raw) != `{"issuer":"i","client_id":"c"}` {
 		t.Errorf("wire form %s", raw)

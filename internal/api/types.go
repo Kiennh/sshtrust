@@ -415,6 +415,12 @@ type ClientConfigResponse struct {
 	// the CLI then uses "*"; the iOS app refuses "*" and cannot verify host
 	// keys by host certificate. Not platform dependent.
 	HostPattern string `json:"host_pattern,omitempty"`
+	// RequiredACR (API 0.15.0): the acr value the CA demands in the token for
+	// sensitive principals (policy.required_acr). A client sends it as
+	// acr_values on login so Keycloak steps up MFA. Omitted when
+	// policy.required_acr is policy.ACRNone ("none") or empty. Not platform
+	// dependent.
+	RequiredACR string `json:"required_acr,omitempty"`
 }
 
 // HostAllowResponse is GET /v1/admin/host-allow: config patterns first (in

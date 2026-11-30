@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.14.0
+  version: 0.15.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -159,7 +159,8 @@ info:
     certificate (host chưa có cert vẫn dùng TOFU như thường), còn app iOS KHÔNG xác minh được host key bằng host cert.
     Vì vậy CA nên cấu hình `expose_host_pattern: true` (mặc định) cùng host_allow/policy.hosts khác rỗng. `keycloak.issuer` dùng http không-loopback: CA chỉ cảnh báo, nhưng client sẽ từ chối
     giá trị này (chỉ https, hoặc http tới localhost). `platform=ios` trả client_id riêng cho app iOS
-    (`keycloak.ios_client_id`; để trống = dùng `keycloak.client_id`).
+    (`keycloak.ios_client_id`; để trống = dùng `keycloak.client_id`). Từ 0.15.0 endpoint còn trả `required_acr`
+    (policy.required_acr; vắng khi là "none") để client gửi `acr_values` lúc đăng nhập và Keycloak step-up MFA.
 
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
     (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal / client nâng quyền cấp (luôn kiểm tra). Token service account (client_credentials, `preferred_username =
@@ -581,6 +582,15 @@ components:
             khác rỗng để client có giá trị. Không phụ thuộc `platform`. Không chứa hostname của server trong registry
             mà host_allow không phủ.
           example: "*.prod.evg.internal,*.dev.evg.internal"
+        required_acr:
+          type: string
+          description: >
+            (0.15.0; CA cũ không trả ⇒ coi là vắng) Giá trị acr mà CA đòi trong token cho principal nhạy cảm
+            (policy.required_acr, vd "2"). Client gửi giá trị này làm `acr_values` khi đăng nhập để Keycloak step-up MFA;
+            thiếu thì token không đạt acr và `connect` tới principal nhạy cảm bị từ chối (cần step-up). KHÔNG có trường
+            này khi policy.required_acr là "none" (tắt step-up, chỉ dev) hoặc rỗng: client không gửi `acr_values`. Không
+            phụ thuộc `platform`; chỉ lộ đúng giá trị acr, không lộ cấu hình policy nào khác.
+          example: "2"
     HostAllowResponse:
       type: object
       required: [patterns, admin_patterns, max_admin_patterns]
