@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -238,16 +239,33 @@ func noHostCAWarning(host string) string {
 	return fmt.Sprintf("cảnh báo: CA không có Host CA (theo lần hỏi gần nhất): %s không được kiểm bằng Host CA, lần đầu sẽ TOFU như host chưa có chứng chỉ", agent.Clean(host))
 }
 
-// overlapError is the check of a host_pattern that overlaps another CA's (M1).
-// Whenever it fails, this CA's Host CA line leaves known_hosts, so that nothing
-// keeps trusting a Host CA for hosts another CA certifies; the caller then stops.
+// overlapError is the check of a host_pattern that overlaps another CA's (M1,
+// F1). Whenever it fails, the Host CA lines of every CA involved leave their
+// known_hosts: this CA's and each overlapping peer's. Nothing then keeps trusting
+// a Host CA for a host another CA certifies, and the caller stops.
 func (a *app) overlapError() error {
-	err := a.hostPatternClash()
-	if err == nil {
+	cs := a.clashes()
+	if len(cs) == 0 {
 		return nil
 	}
-	if _, rerr := agent.SyncKnownHosts(a.dir, "", ""); rerr != nil {
-		return fmt.Errorf("%w (không gỡ được khóa Host CA khỏi known_hosts: %v)", err, rerr)
+	var msgs []string
+	var errs []error
+	if _, err := agent.SyncKnownHosts(a.dir, "", ""); err != nil {
+		errs = append(errs, fmt.Errorf("CA %s: %w", agent.Clean(a.label()), err))
 	}
-	return fmt.Errorf("%w (khóa Host CA của CA này đã gỡ khỏi known_hosts)", err)
+	for _, c := range cs {
+		msgs = append(msgs, a.clashMessage(c))
+		dir := profileDir(a.home, c.peer.Name)
+		if !pathExists(filepath.Join(dir, "known_hosts")) {
+			continue
+		}
+		if _, err := agent.SyncKnownHosts(dir, "", ""); err != nil {
+			errs = append(errs, fmt.Errorf("CA %s: %w", agent.Clean(c.peer.Name), err))
+		}
+	}
+	msg := strings.Join(msgs, "\n")
+	if len(errs) > 0 {
+		return fmt.Errorf("%s\n(không gỡ được khóa Host CA khỏi known_hosts: %w)", msg, errors.Join(errs...))
+	}
+	return fmt.Errorf("%s\n(khóa Host CA của các CA trên đã gỡ khỏi known_hosts)", msg)
 }

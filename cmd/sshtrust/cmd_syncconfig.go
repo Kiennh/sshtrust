@@ -250,10 +250,16 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 			return errors.New("khóa Secure Enclave không dùng được với `ssh <server>.sshtrust` thuần OpenSSH (ssh cần agent tạm do sshtrust mở): dùng `sshtrust ssh <server>`")
 		}
 	}
+	// Every CA is checked before anything is refused, so that each overlapping CA
+	// loses its Host CA line and each error is reported (F1).
+	var clashes []error
 	for _, m := range members {
 		if err := m.overlapError(); err != nil {
-			return err
+			clashes = append(clashes, err)
 		}
+	}
+	if len(clashes) > 0 {
+		return errors.Join(clashes...)
 	}
 	sets, err := a.loadFleet(ctx, p.Bool("refresh"))
 	if err != nil {

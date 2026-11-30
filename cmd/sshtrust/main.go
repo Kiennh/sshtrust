@@ -468,6 +468,14 @@ func (a *app) cmdLogin(ctx context.Context, device bool) error {
 	if err != nil {
 		return err
 	}
+	// The new token replaces a token still waiting to be moved from the state root (F3):
+	// the pending marker goes, and so does the older legacy copy.
+	if marker := filepath.Join(a.dir, pendingTokenMarker); pathExists(marker) {
+		_ = os.Remove(marker)
+		if derr := tokenStoreFor(a.home).Delete(); derr != nil {
+			fmt.Fprintf(a.errw, "cảnh báo: không xóa được token cũ: %s\n", agent.Clean(derr.Error()))
+		}
+	}
 	// The cache describes one user; a new login may be someone else.
 	agent.RemoveCaches(a.dir)
 	fmt.Fprintln(a.out, "Đăng nhập thành công.")
@@ -567,7 +575,13 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	if kh, serr := a.syncKnownHosts(a.errw, resp.HostCA, cert); serr != nil {
 		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %s\n", agent.Clean(serr.Error()))
 	} else if kh != "" {
-		fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)
+		if a.home != "" && len(a.peers) > 0 {
+			// Several CAs: a global UserKnownHostsFile would make every CA's Host CA
+			// trusted for every host. The per-CA blocks of sync-config use the right file (F1).
+			fmt.Fprintf(a.out, "Host CA của CA %s lưu tại %s. Không thêm UserKnownHostsFile toàn cục khi có nhiều CA; dùng `sshtrust ssh <server>` hoặc `sshtrust sync-config` (mỗi CA có khối Host với known_hosts riêng)\n", agent.Clean(a.label()), kh)
+		} else {
+			fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile %s ~/.ssh/known_hosts` vào ~/.ssh/config\n", kh, kh)
+		}
 	}
 	if krl != "" {
 		fmt.Fprintf(a.out, "KRL của Host CA lưu tại %s — thêm `RevokedHostKeys %s` vào ~/.ssh/config (ssh thuần chỉ dùng KRL tới lần chạy sshtrust gần nhất)\n", krl, krl)

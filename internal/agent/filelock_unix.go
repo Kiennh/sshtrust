@@ -18,6 +18,8 @@ import (
 // The lock is tried without blocking and retried for lockWait, then errLockBusy
 // is returned: a blocking flock would hang ssh forever behind a stopped writer
 // or a broken NFS lock daemon (R4 gia cố).
+const lockSupported = true
+
 func lockExclusive(f *os.File) error {
 	deadline := time.Now().Add(lockWait)
 	for {

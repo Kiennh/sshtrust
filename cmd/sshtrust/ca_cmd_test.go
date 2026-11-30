@@ -119,8 +119,8 @@ func TestCAAddNewCADefaultStays(t *testing.T) {
 	if !strings.Contains(out, "sshtrust login --ca other") {
 		t.Errorf("login hint missing: %s", out)
 	}
-	if _, err := os.Stat(filepath.Join(profileDir(root, "other"), "discovery.json")); err != nil {
-		t.Errorf("the new CA's discovery was not cached in its directory: %v", err)
+	if _, err := os.Stat(filepath.Join(profileDir(root, "other"), "config.json")); err != nil {
+		t.Errorf("the new CA's directory was not created: %v", err)
 	}
 	// The same CA under another spelling is the same profile.
 	if code, _, errw := runIn(t, root, "ca", "add", ca+"/", "--name", "again"); code == 0 || !strings.Contains(errw, `"other"`) {

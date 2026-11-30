@@ -57,6 +57,9 @@ var legacyStateNames = map[string]bool{
 	"certs": true, ".refresh": true,
 }
 
+// legacyTokenFile names the token files of the one-CA layout.
+func legacyTokenFile(name string) bool { return name == "token.json" || name == "token.dpapi" }
+
 // legacyStateName reports whether an entry of the state root is state of the
 // one-CA layout.
 func legacyStateName(name string) bool {
@@ -167,6 +170,10 @@ func restoreStaging(home string) error {
 
 // legacyCAURL is the ca_url of a one-CA state: config.json, else the
 // environment variable that the old client read.
+//
+// Exception (F8): an old config.json without ca_url, with SSHTRUST_CA_URL set,
+// takes the URL from the environment once, to migrate. Outside a migration the
+// environment never creates a profile (L5).
 func legacyCAURL(home string) (string, error) {
 	raw := ""
 	if b, err := os.ReadFile(filepath.Join(home, "config.json")); err == nil {
@@ -202,7 +209,9 @@ func migrateLegacy(home string, warn io.Writer) error {
 	}
 	var legacy []string
 	for _, e := range entries {
-		if legacyStateName(e.Name()) {
+		// The token files stay in the root until the token is saved in the profile:
+		// a DPAPI blob is bound to the root path and must be readable there (F2).
+		if legacyStateName(e.Name()) && !legacyTokenFile(e.Name()) {
 			legacy = append(legacy, e.Name())
 		}
 	}
@@ -275,19 +284,20 @@ func migrateLegacy(home string, warn io.Writer) error {
 	return nil
 }
 
-// finishTokenMove saves tok in the profile's store and deletes the legacy copy.
-// The marker in the profile is removed when the save succeeded, and also on a
-// failure, after the half-written copy is removed: then the user logs in again.
+// finishTokenMove saves tok in the profile's store, then deletes the legacy
+// copy in the state root. The marker stays until both succeeded (F3): a failed
+// save or delete is retried by the next run, which reads the legacy copy again
+// (resumeTokenMoves). A login that stores a new token removes the marker (the
+// new token is the right one) and the legacy copy (cmdLogin).
 func finishTokenMove(home, target, name string, tok *oauth2.Token, warn io.Writer) {
 	marker := filepath.Join(target, pendingTokenMarker)
 	if err := tokenStoreFor(target).Save(tok); err != nil {
-		_ = tokenStoreFor(target).Delete()
-		_ = os.Remove(marker)
-		fmt.Fprintf(warn, "cảnh báo: không chuyển được token sang CA %s (%s): chạy `sshtrust login --ca %s`\n", agent.Clean(name), agent.Clean(err.Error()), agent.Clean(name))
+		fmt.Fprintf(warn, "cảnh báo: chưa chuyển được token sang CA %s (%s): sẽ thử lại lần chạy sau; để dùng ngay: `sshtrust login --ca %s`\n", agent.Clean(name), agent.Clean(err.Error()), agent.Clean(name))
 		return
 	}
 	if err := tokenStoreFor(home).Delete(); err != nil {
-		fmt.Fprintf(warn, "cảnh báo: không xóa được token cũ: %s\n", agent.Clean(err.Error()))
+		fmt.Fprintf(warn, "cảnh báo: chưa xóa được token cũ (sẽ thử lại lần chạy sau): %s\n", agent.Clean(err.Error()))
+		return
 	}
 	_ = os.Remove(marker)
 }

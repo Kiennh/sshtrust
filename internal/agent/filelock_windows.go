@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const lockSupported = true
+
 // lockExclusive takes an exclusive inter-process lock on the whole of f
 // (LockFileEx). It is released by unlockFile or when f is closed. The request
 // fails at once when the lock is held and is retried for lockWait, then

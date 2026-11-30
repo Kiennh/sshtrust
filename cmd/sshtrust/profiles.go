@@ -360,23 +360,49 @@ func cachedHostPattern(dir, caURL string) string {
 	return ""
 }
 
-// hostPatternClash refuses a Host CA written for a host_pattern that overlaps
-// the pattern of another profile: then two CAs could certify the same host
-// (docs/plans/multi-ca.md, "Nguyên tắc" 3). Unknown patterns do not clash.
-func (a *app) hostPatternClash() error {
-	own := a.caHostPattern()
+// clash is one peer CA whose host_pattern overlaps this CA's pattern.
+type clash struct {
+	peer  profile
+	own   string
+	other string
+	x, y  string // the overlapping pair of tokens
+}
+
+// clashes lists every peer whose host_pattern overlaps this CA's (the pattern
+// in force). Unknown patterns do not clash.
+func (a *app) clashes() []clash { return a.clashesWith(a.caHostPattern()) }
+
+// clashesWith is clashes for a given pattern of this CA (ca add uses it before
+// anything is stored).
+func (a *app) clashesWith(own string) []clash {
 	if own == "" || a.home == "" {
 		return nil
 	}
+	var out []clash
 	for _, p := range a.peers {
 		pat := cachedHostPattern(profileDir(a.home, p.Name), p.CAURL)
 		if pat == "" {
 			continue
 		}
 		if x, y, ok := agent.HostPatternOverlap(own, pat); ok {
-			return fmt.Errorf("host_pattern của CA %s (%s) và CA %s (%s) chồng nhau (%s, %s): không ghi @cert-authority cho phần chồng; đổi host_allow của một trong hai CA",
-				agent.Clean(a.label()), agent.Clean(own), agent.Clean(p.Name), agent.Clean(pat), agent.Clean(x), agent.Clean(y))
+			out = append(out, clash{peer: p, own: own, other: pat, x: x, y: y})
 		}
+	}
+	return out
+}
+
+// clashMessage says what overlaps, naming both CAs.
+func (a *app) clashMessage(c clash) string {
+	return fmt.Sprintf("host_pattern của CA %s (%s) và CA %s (%s) chồng nhau (%s, %s): không ghi @cert-authority cho phần chồng; đổi host_allow của một trong hai CA",
+		agent.Clean(a.label()), agent.Clean(c.own), agent.Clean(c.peer.Name), agent.Clean(c.other), agent.Clean(c.x), agent.Clean(c.y))
+}
+
+// hostPatternClash refuses a Host CA written for a host_pattern that overlaps
+// the pattern of another profile: then two CAs could certify the same host
+// (docs/plans/multi-ca.md, "Nguyên tắc" 3).
+func (a *app) hostPatternClash() error {
+	if cs := a.clashes(); len(cs) > 0 {
+		return errors.New(a.clashMessage(cs[0]))
 	}
 	return nil
 }

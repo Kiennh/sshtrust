@@ -119,7 +119,7 @@ var caFlag = agent.FlagSpec{Name: "ca", Desc: "CA mà lệnh dùng (tên profile
 // ones that read a chosen set of CAs (servers, ssh, connect).
 var caScoped = map[string]bool{
 	"ssh": true, "connect": true, "servers": true, "cert": true, "log": true, "status": true,
-	"login": true, "enroll": true, "unenroll": true, "logout": true,
+	"login": true, "enroll": true, "unenroll": true, "logout": true, "sync-config": true,
 }
 
 // caGroup is `sshtrust ca ...`.
