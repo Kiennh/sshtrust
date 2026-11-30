@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -745,5 +747,30 @@ func TestEnrollRefreshesServerCache(t *testing.T) {
 	c, err := agent.LoadServerCache(e.a.dir, e.a.cfg.CAURL)
 	if err != nil || !c.FetchedAt.Equal(t1) {
 		t.Fatalf("enroll must refetch the list with the new device id: %v %+v", err, c)
+	}
+}
+
+// A CA behind a proxy that answers 502 (CA down) must not hide the saved list:
+// `servers --refresh` warns and still lists; a 4xx is not masked.
+func TestServersFallbackOnCA5xx(t *testing.T) {
+	e := newTestEnv(t)
+	e.enrollApproved()
+	e.seed()
+	if code := e.exec("servers"); code != 0 { // fills the cache
+		t.Fatalf("servers: exit %d\nerr: %s", code, e.errw)
+	}
+	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusInternalServerError} {
+		down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"error":"down"}`, status)
+		}))
+		old := e.a.ca.BaseURL
+		e.a.ca.BaseURL = down.URL
+		e.reset()
+		code := e.exec("servers", "--refresh")
+		down.Close()
+		e.a.ca.BaseURL = old
+		if code != 0 || !strings.Contains(e.errw.String(), "dùng danh sách đã lưu") || !strings.Contains(e.out.String(), "sshd-1") {
+			t.Fatalf("status %d: exit %d err=%q out=%q", status, code, e.errw, e.out)
+		}
 	}
 }

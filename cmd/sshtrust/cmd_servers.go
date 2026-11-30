@@ -64,7 +64,7 @@ func (a *app) confirm(prompt string, def bool) bool {
 
 // loadServers returns the user's servers: from the cache while it is fresh,
 // otherwise from the CA (and the cache is rewritten). When the CA cannot be
-// reached but a cache exists, the stale cache is used with a warning.
+// reached or answers 5xx but a cache exists, the stale cache is used with a warning.
 func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, error) {
 	cache, _ := agent.LoadServerCache(a.dir, a.cfg.CAURL)
 	if !refresh && cache.Fresh(a.now(), agent.CacheTTL) {
@@ -76,11 +76,22 @@ func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, er
 	}
 	servers, err := a.fetchServers(ctx, tok, true)
 	if err != nil {
+		// The CA is unavailable: unreachable (network) or answering 5xx (502/503/504
+		// from a proxy in front of a dead CA, or its own 500). Existing certificates
+		// keep working offline, so the saved list stays usable. 4xx (login, policy)
+		// are real answers and are not masked.
 		var ne *agent.NetworkError
-		if cache != nil && errors.As(err, &ne) {
-			// ne's text comes from the network stack (a certificate's names may hold
-			// control characters, R6-01): cleaned before it reaches the terminal.
-			fmt.Fprintf(a.errw, "cảnh báo: %s — dùng danh sách đã lưu lúc %s\n", agent.Clean(ne.Error()), cache.FetchedAt.Local().Format(time.DateTime))
+		var he *agent.HTTPError
+		if cache != nil && (errors.As(err, &ne) || (errors.As(err, &he) && he.Status >= 500)) {
+			// The text comes from the network stack or the CA (a certificate's names may
+			// hold control characters, R6-01): cleaned before it reaches the terminal.
+			reason := ""
+			if ne != nil {
+				reason = ne.Error()
+			} else {
+				reason = "CA đang gặp lỗi (" + he.StatusText + ")"
+			}
+			fmt.Fprintf(a.errw, "cảnh báo: %s — dùng danh sách đã lưu lúc %s\n", agent.Clean(reason), cache.FetchedAt.Local().Format(time.DateTime))
 			return cache.Servers, nil
 		}
 		return nil, err
