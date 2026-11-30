@@ -34,6 +34,10 @@ func (a *app) cmdSSH(ctx context.Context, name string, p *agent.Parsed) error {
 	if err != nil {
 		return err
 	}
+	// Always say which CA the server belongs to before connecting (M3).
+	if o.app.name != "" {
+		fmt.Fprintf(o.app.errw, "CA %s\n", agent.Clean(o.app.name))
+	}
 	return o.app.connect(ctx, o.srv, account, p.Rest, p.Bool("print"))
 }
 
@@ -86,6 +90,10 @@ func accountItems(s api.MyServer, accs []api.MyAccount, now time.Time) []agent.P
 func (a *app) connect(ctx context.Context, srv api.MyServer, account string, extra []string, printOnly bool) error {
 	if err := agent.ValidServer(srv); err != nil {
 		return fmt.Errorf("CA trả dữ liệu server không an toàn, từ chối kết nối: %w", err)
+	}
+	// Another CA of this machine certifies the same hosts: nothing is connected (M1).
+	if err := a.overlapError(); err != nil {
+		return err
 	}
 	certPath := agent.ServerCertPath(a.dir, srv.Name, account)
 	// The CA's configuration says which hosts the Host CA certifies. It is asked

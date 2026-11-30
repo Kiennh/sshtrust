@@ -112,7 +112,7 @@ func (a *app) syncKnownHosts(w io.Writer, hostCA string, cert *ssh.Certificate) 
 	if hostCA != "" {
 		// Storing a Host CA trusts it for the host_pattern: not when another CA
 		// of this machine may certify the same hosts (profiles.go).
-		if err := a.hostPatternClash(); err != nil {
+		if err := a.overlapError(); err != nil {
 			return "", err
 		}
 	}
@@ -189,6 +189,9 @@ func (a *app) knownHostsPath() (string, error) {
 		return "", nil
 	}
 	pat, _ := a.hostPatternState() // known: the record of this ca_url answers it
+	if err := a.overlapError(); err != nil {
+		return "", err
+	}
 	path := filepath.Join(a.dir, "known_hosts")
 	_, statErr := os.Lstat(path)
 	p, err := agent.SyncKnownHosts(a.dir, pat, "")
@@ -233,4 +236,18 @@ func (a *app) noteNoHostPattern(w io.Writer, prefix string) {
 // stored and the CA has none either: ssh then accepts its key on first use.
 func noHostCAWarning(host string) string {
 	return fmt.Sprintf("cảnh báo: CA không có Host CA (theo lần hỏi gần nhất): %s không được kiểm bằng Host CA, lần đầu sẽ TOFU như host chưa có chứng chỉ", agent.Clean(host))
+}
+
+// overlapError is the check of a host_pattern that overlaps another CA's (M1).
+// Whenever it fails, this CA's Host CA line leaves known_hosts, so that nothing
+// keeps trusting a Host CA for hosts another CA certifies; the caller then stops.
+func (a *app) overlapError() error {
+	err := a.hostPatternClash()
+	if err == nil {
+		return nil
+	}
+	if _, rerr := agent.SyncKnownHosts(a.dir, "", ""); rerr != nil {
+		return fmt.Errorf("%w (không gỡ được khóa Host CA khỏi known_hosts: %v)", err, rerr)
+	}
+	return fmt.Errorf("%w (khóa Host CA của CA này đã gỡ khỏi known_hosts)", err)
 }

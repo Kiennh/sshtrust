@@ -251,7 +251,7 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 		}
 	}
 	for _, m := range members {
-		if err := m.hostPatternClash(); err != nil {
+		if err := m.overlapError(); err != nil {
 			return err
 		}
 	}
