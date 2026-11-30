@@ -311,9 +311,47 @@ func TestSSHArgsStrictForCertifiedHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, "\x00")
-	want := "-o\x00UserKnownHostsFile=~/.ssh/known_hosts /h/.sshtrust/known_hosts\x00-o\x00StrictHostKeyChecking=yes\x00-o\x00StrictHostKeyChecking=no"
+	want := "-o\x00UserKnownHostsFile=/h/.sshtrust/known_hosts\x00-o\x00GlobalKnownHostsFile=none\x00-o\x00StrictHostKeyChecking=yes\x00-o\x00StrictHostKeyChecking=no"
 	if !strings.Contains(joined, want) {
 		t.Fatalf("args = %q", args)
+	}
+}
+
+// A certified host is verified by sshtrust's known_hosts only. The user's
+// ~/.ssh/known_hosts and the system file are switched off for it, so neither a
+// plain key there nor a user's @cert-authority can stand in for the Host CA.
+// Extra options cannot put them back: ssh keeps the first value.
+func TestSSHArgsCertifiedHostUsesOnlyOurKnownHosts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("path separators differ")
+	}
+	extra := []string{"-o", "UserKnownHostsFile=/evil", "-o", "GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts"}
+	args, err := SSHArgs(SSHParams{Server: goodServer(), Account: "ubuntu", KeyPath: "/k", CertPath: "/c",
+		KnownHosts: "/h x/.sshtrust/known_hosts", CAHostPattern: "*.example.com", Extra: extra})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, "\x00")
+	// The sshtrust file comes first, with quoting, and the global file is off.
+	want := "-o\x00UserKnownHostsFile=\"/h x/.sshtrust/known_hosts\"\x00-o\x00GlobalKnownHostsFile=none\x00-o\x00StrictHostKeyChecking=yes"
+	if !strings.Contains(joined, want) {
+		t.Fatalf("certified host args = %q", args)
+	}
+	if strings.Contains(joined, "~/.ssh/known_hosts") {
+		t.Fatalf("certified host must not read ~/.ssh/known_hosts: %q", args)
+	}
+	// The first UserKnownHostsFile and GlobalKnownHostsFile are ours.
+	for _, opt := range []string{"UserKnownHostsFile=", "GlobalKnownHostsFile="} {
+		first := ""
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "-o" && strings.HasPrefix(args[i+1], opt) {
+				first = args[i+1]
+				break
+			}
+		}
+		if first == "" || strings.Contains(first, "/evil") || strings.Contains(first, "/etc/ssh") {
+			t.Errorf("first %s is %q: Extra must not win", opt, first)
+		}
 	}
 }
 
@@ -334,19 +372,22 @@ func TestSSHArgsNoStrictWhenNotCertified(t *testing.T) {
 		if strings.Contains(strings.Join(args, " "), "StrictHostKeyChecking") {
 			t.Errorf("%s: unexpected strict option in %q", name, args)
 		}
+		if strings.Contains(strings.Join(args, " "), "GlobalKnownHostsFile") {
+			t.Errorf("%s: a host outside the CA set must keep the system known_hosts: %q", name, args)
+		}
 	}
 }
 
-// ssh writes a host key it learns on first use into the FIRST file of
-// UserKnownHostsFile only. ~/.ssh/known_hosts must come first, so such a write
-// (a host outside the CA's host_pattern) never reaches sshtrust's file, which
-// is read only for its @cert-authority line.
+// For a host OUTSIDE the CA's host_pattern, ssh writes a key it learns on first
+// use into the FIRST file of UserKnownHostsFile only. ~/.ssh/known_hosts must
+// come first, so such a write never reaches sshtrust's file, which is read only
+// for its @cert-authority line.
 func TestSSHArgsUserKnownHostsFirstSoTOFUNeverWritesOurFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("path separators differ")
 	}
 	for _, kh := range []string{"/h/.sshtrust/known_hosts", "/h x/.sshtrust/known_hosts"} {
-		for _, pat := range []string{"", "*.example.com"} {
+		for _, pat := range []string{"", "*.other.org"} {
 			args, err := SSHArgs(SSHParams{Server: goodServer(), Account: "ubuntu", KeyPath: "/k", CertPath: "/c",
 				KnownHosts: kh, CAHostPattern: pat})
 			if err != nil {

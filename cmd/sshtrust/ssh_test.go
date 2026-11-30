@@ -65,8 +65,9 @@ func TestSSHPrintIssuesCertForExactPrincipal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.a.dir, "known_hosts")); err != nil {
 		t.Fatalf("known_hosts: %v", err)
 	}
-	if !strings.Contains(line, "UserKnownHostsFile=~/.ssh/known_hosts ") {
-		t.Errorf("known_hosts option expected: %s", line)
+	// sshd-1 (10.0.0.5) is certified: only sshtrust's known_hosts, no system file.
+	if !strings.Contains(line, "GlobalKnownHostsFile=none") || strings.Contains(line, "~/.ssh/known_hosts") {
+		t.Errorf("certified host must read sshtrust's known_hosts alone: %s", line)
 	}
 }
 

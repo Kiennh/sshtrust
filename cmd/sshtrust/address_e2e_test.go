@@ -63,11 +63,25 @@ type addrE2ESSHD struct {
 	account    string
 	userSigner ssh.Signer // user CA (TrustedUserCAKeys)
 	hostSigner ssh.Signer // host CA (the CA's HostCA)
+	hostPub    string     // the host key itself, "ecdsa-sha2-nistp256 AAAA..." (its plain key)
+	rogueCA    ssh.Signer // a CA that is NOT the CA's HostCA; signs the cert only with the rogueCA opt
 	log        *addrE2ELog
 }
 
-// startAddrE2ESSHD starts sshd with a host certificate for hostPrincipals.
+// addrE2EHostOpts makes the sshd's host certificate unusable on purpose.
+type addrE2EHostOpts struct {
+	expired bool // the certificate ended an hour ago
+	rogueCA bool // the certificate is signed by rogueCA, not by the CA's HostCA
+}
+
+// startAddrE2ESSHD starts sshd with a valid host certificate for hostPrincipals.
 func startAddrE2ESSHD(t *testing.T, hostPrincipals []string) *addrE2ESSHD {
+	t.Helper()
+	return startAddrE2ESSHDWith(t, hostPrincipals, addrE2EHostOpts{})
+}
+
+// startAddrE2ESSHDWith is startAddrE2ESSHD with the host certificate shaped by opts.
+func startAddrE2ESSHDWith(t *testing.T, hostPrincipals []string, opts addrE2EHostOpts) *addrE2ESSHD {
 	t.Helper()
 	if os.Getenv("SSHTRUST_SKIP_SSHD") == "1" {
 		t.Skip("SSHTRUST_SKIP_SSHD=1")
@@ -113,15 +127,23 @@ func startAddrE2ESSHD(t *testing.T, hostPrincipals []string) *addrE2ESSHD {
 	hostPub, _, _, _, err := ssh.ParseAuthorizedKey(hostPubLine)
 	must(err)
 
-	hostSigner, userSigner := p256(t), p256(t)
+	hostSigner, userSigner, rogue := p256(t), p256(t), p256(t)
+	signer := hostSigner
+	if opts.rogueCA {
+		signer = rogue
+	}
 	now := time.Now()
+	validAfter, validBefore := now.Add(-time.Minute), now.Add(time.Hour)
+	if opts.expired {
+		validAfter, validBefore = now.Add(-2*time.Hour), now.Add(-time.Hour)
+	}
 	hostCert := &ssh.Certificate{
 		Key: hostPub, Serial: 1, CertType: ssh.HostCert, KeyId: "web1",
 		ValidPrincipals: hostPrincipals,
-		ValidAfter:      uint64(now.Add(-time.Minute).Unix()),
-		ValidBefore:     uint64(now.Add(time.Hour).Unix()),
+		ValidAfter:      uint64(validAfter.Unix()),
+		ValidBefore:     uint64(validBefore.Unix()),
 	}
-	must(hostCert.SignCert(rand.Reader, hostSigner))
+	must(hostCert.SignCert(rand.Reader, signer))
 	hostCertPath := filepath.Join(dir, "host_key-cert.pub")
 	must(os.WriteFile(hostCertPath, ssh.MarshalAuthorizedKey(hostCert), 0o600))
 
@@ -182,7 +204,8 @@ LogLevel VERBOSE
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return &addrE2ESSHD{port: port, account: u.Username, userSigner: userSigner, hostSigner: hostSigner, log: logb}
+	return &addrE2ESSHD{port: port, account: u.Username, userSigner: userSigner, hostSigner: hostSigner,
+		hostPub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostPub))), rogueCA: rogue, log: logb}
 }
 
 // newAddrE2EEnv is a CA whose user certificates are signed by the sshd's user CA
@@ -228,20 +251,21 @@ func (e *testEnv) runRealSSH(t *testing.T, fx *addrE2ESSHD, cmdArgs ...string) r
 	return e.runRealSSHTo(t, fx, "web1", "", cmdArgs...)
 }
 
-// runRealSSHTo is runRealSSH for the server named server. When userKH is set,
-// the user's ~/.ssh/known_hosts (the first UserKnownHostsFile) is replaced by
-// that file for the run, so a test never writes the real one; res.argv keeps
-// the argv the CLI built.
+// runRealSSHTo is runRealSSH for the server named server. The user's
+// ~/.ssh/known_hosts (the UserKnownHostsFile of hosts outside the CA's pattern)
+// is replaced for the run by userKH, or by a fresh temp file when userKH is "",
+// so a test never reads or writes the real ~/.ssh. res.argv keeps the argv the
+// CLI built.
 func (e *testEnv) runRealSSHTo(t *testing.T, fx *addrE2ESSHD, server, userKH string, cmdArgs ...string) realSSHResult {
 	t.Helper()
+	if userKH == "" {
+		userKH = filepath.Join(t.TempDir(), "known_hosts")
+	}
 	var res realSSHResult
 	var out, errb bytes.Buffer
 	e.a.execSSH = func(path string, argv []string) error {
 		res.argv = append([]string(nil), argv...)
-		run := argv
-		if userKH != "" {
-			run = redirectUserKnownHosts(argv, userKH)
-		}
+		run := redirectUserKnownHosts(argv, userKH)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, path, run...)
@@ -440,9 +464,10 @@ func TestAddressE2ETOFUOutsidePatternKeepsHostCA(t *testing.T) {
 	if baks, _ := filepath.Glob(filepath.Join(e.a.dir, "known_hosts.bak*")); len(baks) > 0 {
 		t.Errorf("sshtrust moved a file aside: %v", baks)
 	}
+	// The learned key is the outside host's (ssh writes "[host]:port" off port 22).
 	learned, err := os.ReadFile(userKH)
-	if err != nil || strings.TrimSpace(string(learned)) == "" {
-		t.Errorf("the learned key did not go to the user's known_hosts: %v %q", err, learned)
+	if err != nil || !strings.Contains(string(learned), "ads3.other.example") {
+		t.Errorf("the user's known_hosts lacks the key learned for ads3.other.example: %v %q", err, learned)
 	}
 
 	// (3) The certified host still verifies by its Host CA: no TOFU, no refusal.
@@ -452,5 +477,62 @@ func TestAddressE2ETOFUOutsidePatternKeepsHostCA(t *testing.T) {
 	}
 	if strings.Contains(res.stderr, "Permanently added") {
 		t.Errorf("certified host was learned on first use again: %s", res.stderr)
+	}
+}
+
+// writeUserKnownHosts writes the user's known_hosts stand-in (a temp file) with
+// the given lines and returns its path.
+func writeUserKnownHosts(t *testing.T, lines ...string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestAddressE2EExpiredHostCertRefusedDespiteUserPlainKey: the host of the CA's
+// pattern presents an EXPIRED certificate, while the user's known_hosts holds the
+// host's plain key (learned before the host was certified). ssh must refuse: a
+// certified host is verified only by sshtrust's Host CA line, never by a plain
+// key in the user's file. The bare "host key" form is the one OpenSSH 10.3 accepted
+// for an expired certificate (found by hand); the "[host]:port" form is written
+// too, so the test does not depend on which of the two ssh looks up.
+func TestAddressE2EExpiredHostCertRefusedDespiteUserPlainKey(t *testing.T) {
+	fx := startAddrE2ESSHDWith(t, []string{addrE2EHostname}, addrE2EHostOpts{expired: true})
+	e := newAddrE2EEnv(t, fx, "127.0.0.1")
+	userKH := writeUserKnownHosts(t,
+		fmt.Sprintf("[%s]:%d %s", addrE2EHostname, fx.port, fx.hostPub),
+		addrE2EHostname+" "+fx.hostPub)
+
+	res := e.runRealSSHTo(t, fx, "web1", userKH, "echo", "ok")
+	if res.code == 0 || strings.Contains(res.stdout, "ok") {
+		t.Fatalf("expired host certificate accepted through a plain key in the user's known_hosts: exit %d, stdout %q\nstderr: %s\nargv: %v",
+			res.code, res.stdout, res.stderr, res.argv)
+	}
+	if !strings.Contains(res.stderr, "Host key verification failed") {
+		t.Errorf("expected a host key refusal, stderr: %s", res.stderr)
+	}
+	if strings.Contains(fx.log.String(), "Accepted publickey") {
+		t.Errorf("sshd accepted a login to the refused host:\n%s", fx.log.String())
+	}
+}
+
+// TestAddressE2EUserCertAuthorityNotTrustedForCertifiedHost: the host presents a
+// valid certificate, but signed by a CA that is not the CA's Host CA. The user's
+// known_hosts names that other CA for the host (@cert-authority). ssh must refuse:
+// the user's file must not add trust for a certified host.
+func TestAddressE2EUserCertAuthorityNotTrustedForCertifiedHost(t *testing.T) {
+	fx := startAddrE2ESSHDWith(t, []string{addrE2EHostname}, addrE2EHostOpts{rogueCA: true})
+	e := newAddrE2EEnv(t, fx, "127.0.0.1")
+	userKH := writeUserKnownHosts(t, "@cert-authority "+addrE2EHostname+" "+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(fx.rogueCA.PublicKey()))))
+
+	res := e.runRealSSHTo(t, fx, "web1", userKH, "echo", "ok")
+	if res.code == 0 || strings.Contains(res.stdout, "ok") {
+		t.Fatalf("host certified by a foreign CA accepted through the user's @cert-authority: exit %d, stdout %q\nstderr: %s\nargv: %v",
+			res.code, res.stdout, res.stderr, res.argv)
+	}
+	if strings.Contains(fx.log.String(), "Accepted publickey") {
+		t.Errorf("sshd accepted a login to the refused host:\n%s", fx.log.String())
 	}
 }

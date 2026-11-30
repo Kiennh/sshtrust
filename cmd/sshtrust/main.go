@@ -580,7 +580,9 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 			// trusted for every host. The per-CA blocks of sync-config use the right file (F1).
 			fmt.Fprintf(a.out, "Host CA của CA %s lưu tại %s. Không thêm UserKnownHostsFile toàn cục khi có nhiều CA; dùng `sshtrust ssh <server>` hoặc `sshtrust sync-config` (mỗi CA có khối Host với known_hosts riêng)\n", agent.Clean(a.label()), kh)
 		} else {
-			fmt.Fprintf(a.out, "Host CA lưu tại %s — thêm `UserKnownHostsFile ~/.ssh/known_hosts %s` vào ~/.ssh/config\n", kh, kh)
+			// Not a global UserKnownHostsFile: it would apply to every host, so a host
+			// certified by the Host CA would also accept a plain key from ~/.ssh/known_hosts.
+			fmt.Fprintf(a.out, "Host CA lưu tại %s — dùng `sshtrust ssh <server>` hoặc `sshtrust sync-config` (khối Host riêng cho từng server; đừng thêm UserKnownHostsFile toàn cục vào ~/.ssh/config)\n", kh)
 		}
 	}
 	if krl != "" {

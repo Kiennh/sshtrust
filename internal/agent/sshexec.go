@@ -174,7 +174,8 @@ func sshValue(p string) (string, error) {
 // SSHArgs builds the argument vector (without the program name):
 //
 //	-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C
-//	[-o UserKnownHostsFile=~/.ssh/known_hosts K [-o StrictHostKeyChecking=yes]]
+//	certified host (HostCertified):     -o UserKnownHostsFile=K -o GlobalKnownHostsFile=none -o StrictHostKeyChecking=yes
+//	other host (K given):               -o UserKnownHostsFile=~/.ssh/known_hosts K
 //	[-o RevokedHostKeys=R]
 //	[-o HostKeyAlias=HOSTNAME]
 //	<ssh options> -- HOSTNAME|ADDRESS [remote command]
@@ -232,17 +233,25 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		// ~/.ssh/known_hosts goes FIRST. OpenSSH writes a host key it learns on
-		// first use (TOFU) into the first file of UserKnownHostsFile only. With
-		// ours first, a host outside the CA's host_pattern would get its key
-		// written into sshtrust's file, and that file would then be set aside
-		// as foreign. Our file stays second: it is only read, for its
-		// @cert-authority line, which verifies the host certificates. A certified
-		// host (CA host_pattern matches) gets StrictHostKeyChecking=yes below, so
-		// an unknown or mismatched key is refused instead of learned.
-		args = append(args, "-o", "UserKnownHostsFile=~/.ssh/known_hosts "+kh)
 		if HostCertified(p.Server.Hostname, p.CAHostPattern) {
-			args = append(args, "-o", "StrictHostKeyChecking=yes")
+			// A certified host is verified by sshtrust's file ALONE: the Host CA
+			// line. The user's ~/.ssh/known_hosts and the system-wide file are not
+			// consulted, so a plain host key there (learned before the host was
+			// certified) cannot stand in for an expired or wrong certificate, and a
+			// user's @cert-authority cannot add another CA for it. Strict checking
+			// refuses an unknown key instead of learning it. Being first on the
+			// command line, these options win over ~/.ssh/config and over Extra.
+			args = append(args, "-o", "UserKnownHostsFile="+kh,
+				"-o", "GlobalKnownHostsFile=none",
+				"-o", "StrictHostKeyChecking=yes")
+		} else {
+			// Not certified: ~/.ssh/known_hosts goes FIRST. OpenSSH writes a host
+			// key it learns on first use (TOFU) into the first file of
+			// UserKnownHostsFile only. With ours first, such a host would get its key
+			// written into sshtrust's file, and that file would then be set aside as
+			// foreign. Our file stays second: it is only read, for its @cert-authority
+			// line, which cannot match this host.
+			args = append(args, "-o", "UserKnownHostsFile=~/.ssh/known_hosts "+kh)
 		}
 	}
 	if p.RevokedHostKeys != "" {

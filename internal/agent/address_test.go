@@ -95,8 +95,9 @@ func TestSSHArgsConnectsToAddressWithHostKeyAlias(t *testing.T) {
 	if !contains(args, "StrictHostKeyChecking=yes") {
 		t.Fatalf("certified hostname must keep StrictHostKeyChecking=yes: %q", args)
 	}
-	if !strings.Contains(strings.Join(args, " "), "UserKnownHostsFile=~/.ssh/known_hosts /kh") {
-		t.Fatalf("known_hosts must stay: %q", args)
+	// The certified host is verified by sshtrust's known_hosts alone.
+	if !contains(args, "UserKnownHostsFile=/kh") || !contains(args, "GlobalKnownHostsFile=none") || strings.Contains(strings.Join(args, " "), "~/.ssh/known_hosts") {
+		t.Fatalf("known_hosts must be sshtrust's alone for a certified host: %q", args)
 	}
 }
 

@@ -174,3 +174,41 @@ func TestRenderSSHConfigStrictForCertifiedHost(t *testing.T) {
 		t.Errorf("uncertified host must not be strict:\n%s", out)
 	}
 }
+
+// A host the CA certifies gets a block that reads sshtrust's known_hosts alone
+// (GlobalKnownHostsFile none, StrictHostKeyChecking yes); any other host keeps
+// ~/.ssh/known_hosts first so TOFU never writes into sshtrust's file.
+func TestRenderSSHConfigCertifiedBlockUsesOnlyOurKnownHosts(t *testing.T) {
+	out, _, err := RenderSSHConfig(SSHConfigParams{Servers: sampleServers(), Dir: "/h/.sshtrust", KeyPath: "/h/.sshtrust/id_ecdsa",
+		KnownHosts: "/h/.sshtrust/known_hosts", CAHostPattern: "10.0.0.5", Now: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func(alias string) string {
+		i := strings.Index(out, "\nHost "+alias+"\n")
+		if i < 0 {
+			t.Fatalf("no Host %s block:\n%s", alias, out)
+		}
+		rest := out[i+1:]
+		if j := strings.Index(rest[1:], "\nHost "); j >= 0 {
+			return rest[:j+1]
+		}
+		return rest
+	}
+	certified := block("sshd-1.sshtrust")
+	for _, want := range []string{"    UserKnownHostsFile /h/.sshtrust/known_hosts\n", "    GlobalKnownHostsFile none\n", "    StrictHostKeyChecking yes\n"} {
+		if !strings.Contains(certified, want) {
+			t.Errorf("certified block lacks %q:\n%s", want, certified)
+		}
+	}
+	if strings.Contains(certified, "~/.ssh/known_hosts") {
+		t.Errorf("certified block reads ~/.ssh/known_hosts:\n%s", certified)
+	}
+	other := block("db.sshtrust")
+	if !strings.Contains(other, "    UserKnownHostsFile ~/.ssh/known_hosts /h/.sshtrust/known_hosts\n") {
+		t.Errorf("other block must keep ~/.ssh/known_hosts first:\n%s", other)
+	}
+	if strings.Contains(other, "GlobalKnownHostsFile") || strings.Contains(other, "StrictHostKeyChecking") {
+		t.Errorf("other block must not change the system file or strictness:\n%s", other)
+	}
+}

@@ -103,13 +103,9 @@ func renderGroup(b *strings.Builder, p SSHConfigParams, skipped *[]SkippedServer
 	}
 	kh := ""
 	if p.KnownHosts != "" {
-		v, err := sshValue(p.KnownHosts)
-		if err != nil {
+		if kh, err = sshValue(p.KnownHosts); err != nil {
 			return err
 		}
-		// ~/.ssh/known_hosts first, so TOFU writes never reach sshtrust's file;
-		// ours is only read, for its @cert-authority line (see SSHArgs).
-		kh = "~/.ssh/known_hosts " + v
 	}
 	rk := ""
 	if p.RevokedHostKeys != "" {
@@ -148,9 +144,12 @@ func renderGroup(b *strings.Builder, p SSHConfigParams, skipped *[]SkippedServer
 		}
 		fmt.Fprintf(b, "    IdentityFile %s\n    IdentitiesOnly yes\n", key)
 		if kh != "" {
-			fmt.Fprintf(b, "    UserKnownHostsFile %s\n", kh)
+			// Same split as SSHArgs: a certified host is verified by sshtrust's file
+			// alone; any other host keeps ~/.ssh/known_hosts first (TOFU).
 			if HostCertified(s.Hostname, p.CAHostPattern) {
-				b.WriteString("    StrictHostKeyChecking yes\n")
+				fmt.Fprintf(b, "    UserKnownHostsFile %s\n    GlobalKnownHostsFile none\n    StrictHostKeyChecking yes\n", kh)
+			} else {
+				fmt.Fprintf(b, "    UserKnownHostsFile ~/.ssh/known_hosts %s\n", kh)
 			}
 		}
 		if rk != "" {
