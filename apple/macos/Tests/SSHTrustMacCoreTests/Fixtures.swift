@@ -17,9 +17,9 @@ let fixtureRevocation: HostRevocation = .krl(path: "/fixture/sshtrust/host_krl")
 /// Hostname thuộc phạm vi `fixtureHostPattern` (host certificate do CA cấp).
 let fixtureCertifiedHost = "web1.corp.example"
 
-func srv(_ name: String = "web1", host: String = "10.0.0.5", port: Int = 22, env: String = "dev",
+func srv(_ name: String = "web1", host: String = "10.0.0.5", address: String = "", port: Int = 22, env: String = "dev",
          accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {
-    MyServer(id: "id-" + name, name: name, hostname: host, port: port, env: env, description: "", accounts: accounts)
+    MyServer(id: "id-" + name, name: name, hostname: host, address: address, port: port, env: env, description: "", accounts: accounts)
 }
 
 func acct(_ n: String, sensitive: Bool = false, expires: Date? = nil, hw: Bool = false) -> MyAccount {

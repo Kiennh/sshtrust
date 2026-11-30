@@ -118,4 +118,43 @@ final class SSHCommandTests: XCTestCase {
     func testClean() {
         XCTAssertEqual(SSHCommand.clean("a\u{1B}[2Jb\nc\u{00A0}d"), "a [2Jb c d")
     }
+
+    // MARK: Địa chỉ nối tới (API 0.14.0), đối chiếu internal/agent/address_test.go
+
+    func testNoAddressConnectsToHostnameWithoutAlias() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.internal"), account: "deploy", keyPath: "/k", certPath: "/c"))
+        XCTAssertFalse(a.contains(where: { $0.hasPrefix("HostKeyAlias") }))
+        XCTAssertEqual(a.suffix(2), ["--", "web1.internal"])
+    }
+
+    /// Có address: nối tới address, HostKeyAlias = hostname đặt trước `--`; kiểm host vẫn theo hostname.
+    func testAddressConnectsToAddressWithHostKeyAlias() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.internal", address: "10.1.2.3", port: 2200), account: "deploy",
+                                          keyPath: "/k", certPath: "/c", knownHosts: "/s/known_hosts", caHostPattern: "*.internal"))
+        XCTAssertEqual(a.suffix(2), ["--", "10.1.2.3"])
+        let alias = try XCTUnwrap(a.firstIndex(of: "HostKeyAlias=web1.internal"))
+        XCTAssertEqual(a[alias - 1], "-o")
+        XCTAssertLessThan(alias, try XCTUnwrap(a.firstIndex(of: "--")))
+        XCTAssertEqual(a[a.firstIndex(of: "-p")! + 1], "2200")
+        // Host certificate khớp theo hostname, không theo address.
+        XCTAssertTrue(a.contains("StrictHostKeyChecking=yes"))
+        XCTAssertEqual(a.first { $0.hasPrefix("UserKnownHostsFile=") }, "UserKnownHostsFile=/s/known_hosts ~/.ssh/known_hosts")
+    }
+
+    func testAddressIPv6NeedsNoBrackets() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.internal", address: "2001:db8::7"), account: "deploy", keyPath: "/k", certPath: "/c"))
+        XCTAssertEqual(a.suffix(2), ["--", "2001:db8::7"])
+    }
+
+    func testUnsafeAddressRefused() {
+        for addr in ["-oProxyCommand=evil", "10.1.2.3:22", "a b", "h\nProxyCommand x", "fe80::1%en0", "user@h"] {
+            XCTAssertThrowsError(try SSHCommand.args(.init(server: srv(host: "web1.internal", address: addr), account: "deploy", keyPath: "/k", certPath: "/c")), addr)
+        }
+    }
+
+    func testAddressInAgentBranchToo() throws {
+        let a = try SSHCommand.args(.init(server: srv(host: "web1.internal", address: "10.1.2.3"), account: "deploy", keyPath: "/k", certPath: "/c", agentSocket: "/s/run/agent.sock"))
+        XCTAssertEqual(a.suffix(2), ["--", "10.1.2.3"])
+        XCTAssertTrue(a.contains("HostKeyAlias=web1.internal"))
+    }
 }

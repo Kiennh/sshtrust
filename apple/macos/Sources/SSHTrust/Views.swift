@@ -194,7 +194,7 @@ struct MenuView: View {
     }
 
     @ViewBuilder var serverList: some View {
-        TextField("Tìm server hoặc account", text: $model.query).textFieldStyle(.roundedBorder)
+        TextField("Tìm server, địa chỉ hoặc account", text: $model.query).textFieldStyle(.roundedBorder)
         if rows.isEmpty {
             Text(model.servers.isEmpty ? "Bạn chưa được cấp quyền server nào." : "Không có server khớp.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -242,6 +242,9 @@ struct ServerRow: View {
                         Text("\(a.account)@\(SSHCommand.clean(s.name))").font(.system(.body, design: .monospaced))
                         EnvTag(env: s.env)
                     }
+                    // Đích kết nối (address của CA nếu có); hostname là định danh host, hiện kèm khi có address.
+                    Text(ServerLogic.endpoint(s)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        .textSelection(.enabled)
                     if !s.description.isEmpty {
                         Text(SSHCommand.clean(s.description)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -316,7 +319,7 @@ struct ServersTab: View {
                 Spacer()
             } else {
                 HStack {
-                    TextField("Tìm server hoặc account", text: $model.query).textFieldStyle(.roundedBorder)
+                    TextField("Tìm server, địa chỉ hoặc account", text: $model.query).textFieldStyle(.roundedBorder)
                     Button { Task { await model.refreshServers(force: true) } } label: { Image(systemName: "arrow.clockwise") }
                         .help("Làm mới danh sách")
                     if let b = model.busy { ProgressView().controlSize(.small).help(b) }

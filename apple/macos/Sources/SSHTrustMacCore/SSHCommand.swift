@@ -39,6 +39,9 @@ public enum SSHCommand {
     public static func validate(_ s: MyServer) throws {
         if !isValidServerName(s.name) { throw ValidationError(message: "tên server không hợp lệ: \"\(clean(s.name))\"") }
         if !isSafeHostname(s.hostname) { throw ValidationError(message: "hostname của \(clean(s.name)) không hợp lệ: \"\(clean(s.hostname))\"") }
+        if !s.address.isEmpty && !ServerLogic.isSafeAddress(s.address) {
+            throw ValidationError(message: "address của \(clean(s.name)) không hợp lệ (IP hoặc tên miền, không kèm port): \"\(clean(s.address))\"")
+        }
         if !(1...65535).contains(s.port) { throw ValidationError(message: "port của \(clean(s.name)) không hợp lệ: \(s.port)") }
         for a in s.accounts where !isValidAccount(a.account) {
             throw ValidationError(message: "account của \(clean(s.name)) không hợp lệ: \"\(clean(a.account))\"")
@@ -101,10 +104,13 @@ public enum SSHCommand {
 
     /// Vector đối số (không gồm tên chương trình):
     /// Khóa phần mềm:
-    /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [host CA] [-o RevokedHostKeys=R] -- HOST`
+    /// `-p PORT -l ACCOUNT -o IdentitiesOnly=yes -o IdentityFile=K -o CertificateFile=C [host CA] [-o RevokedHostKeys=R] [-o HostKeyAlias=HOSTNAME] -- HOST|ADDRESS`
     ///
     /// Agent (khóa Secure Enclave):
-    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o ForwardAgent=no -o IdentitiesOnly=yes -o IdentityFile=C [host CA] [-o RevokedHostKeys=R] -- HOST`
+    /// `-p PORT -l ACCOUNT -o IdentityAgent=S -o ForwardAgent=no -o IdentitiesOnly=yes -o IdentityFile=C [host CA] [-o RevokedHostKeys=R] [-o HostKeyAlias=HOSTNAME] -- HOST|ADDRESS`
+    ///
+    /// Đích là `ServerLogic.connectHost` (address của CA nếu có, không thì hostname). `HostKeyAlias` chỉ có khi có address;
+    /// host certificate, known_hosts và `StrictHostKeyChecking` luôn kiểm theo hostname.
     ///
     /// `[host CA]` = `-o UserKnownHostsFile=<known_hosts của CA> ~/.ssh/known_hosts` (file CA đứng trước) và, nếu HOST khớp
     /// `caHostPattern`, thêm `-o StrictHostKeyChecking=yes`.
@@ -146,7 +152,12 @@ public enum SSHCommand {
         if let rk = p.revokedHostKeys {
             a += ["-o", "RevokedHostKeys=" + (try optionValue(rk))]
         }
-        a += ["--", p.server.hostname]
+        // Có address: nối tới address, nhưng nhận diện host bằng hostname (host certificate và known_hosts mang hostname
+        // làm principal). Đặt trước `--`, sau các tùy chọn kiểm host (như SSHArgs của Go).
+        if !p.server.address.isEmpty {
+            a += ["-o", "HostKeyAlias=" + (try optionValue(p.server.hostname))]
+        }
+        a += ["--", ServerLogic.connectHost(p.server)]
         return a
     }
 
