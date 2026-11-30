@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Grant, Server, SubjectType } from '../api/types';
 import { buildMatrix } from './grantMatrix';
 import { countCsvRecords } from './csv';
-import { grantWarnings, serverToRequest, validateAccount, validateServerForm, validateSubject } from './validate';
+import { grantWarnings, serverToRequest, validateAccount, validateServerAddress, validateServerForm, validateSubject } from './validate';
 import { loadConfig } from '../config';
 import { safeReturnPath } from '../auth/AuthProvider';
 
@@ -44,7 +44,7 @@ describe('validate', () => {
     expect(validateSubject('device', '')).not.toBeNull();
   });
 
-  const base = { name: 'sshd-1', hostname: 'host.example', port: '22', env: 'dev' as const, description: '', node_client: '' };
+  const base = { name: 'sshd-1', hostname: 'host.example', address: '', port: '22', env: 'dev' as const, description: '', node_client: '' };
   it('form server', () => {
     expect(validateServerForm(base, true)).toEqual({});
     expect(validateServerForm({ ...base, name: 'Bad Name' }, true).name).toBeDefined();
@@ -69,7 +69,36 @@ describe('validate', () => {
 
   it('serverToRequest giữ nguyên name và áp patch', () => {
     const s: Server = { id: 'i', name: 'n', hostname: 'h', port: 22, env: 'dev', description: '', accounts: ['a', 'b'], node_client: '', created_at: '', updated_at: '' };
-    expect(serverToRequest(s, { accounts: ['a'] })).toEqual({ name: 'n', hostname: 'h', port: 22, env: 'dev', description: '', accounts: ['a'], node_client: '' });
+    expect(serverToRequest(s, { accounts: ['a'] })).toEqual({ name: 'n', hostname: 'h', address: '', port: 22, env: 'dev', description: '', accounts: ['a'], node_client: '' });
+  });
+
+  it('serverToRequest giữ address khi đổi accounts (PUT thay thế toàn bộ)', () => {
+    const s: Server = { id: 'i', name: 'n', hostname: 'h', address: '10.0.0.5', port: 22, env: 'dev', description: '', accounts: ['a'], node_client: '', created_at: '', updated_at: '' };
+    expect(serverToRequest(s, { accounts: ['a', 'b'] }).address).toBe('10.0.0.5');
+    expect(serverToRequest(s, { address: '' }).address).toBe('');
+  });
+
+  it('validateServerAddress: rỗng hợp lệ, chặn lỗi rõ ràng, để CA quyết định phần còn lại', () => {
+    expect(validateServerAddress('')).toBeNull();
+    expect(validateServerAddress('   ')).toBeNull();
+    expect(validateServerAddress('10.0.0.5')).toBeNull();
+    expect(validateServerAddress('srv1.internal')).toBeNull();
+    expect(validateServerAddress('  srv1.internal  ')).toBeNull();
+    expect(validateServerAddress('2001:db8::1')).toBeNull();
+    expect(validateServerAddress('srv 1')).not.toBeNull();
+    expect(validateServerAddress('srv,1')).not.toBeNull();
+    expect(validateServerAddress('srv\t1')).not.toBeNull();
+    expect(validateServerAddress('10.0.0.5:22')).toMatch(/port/);
+    expect(validateServerAddress('srv:port')).toMatch(/port/);
+    expect(validateServerAddress('*.internal')).not.toBeNull();
+    expect(validateServerAddress('-x')).not.toBeNull();
+    expect(validateServerAddress('a'.repeat(254))).not.toBeNull();
+  });
+
+  it('form server kiểm address và giữ lỗi theo trường address', () => {
+    expect(validateServerForm({ ...base, address: '10.0.0.5' }, true)).toEqual({});
+    expect(validateServerForm({ ...base, address: '10.0.0.5:22' }, true).address).toBeDefined();
+    expect(validateServerForm({ ...base, address: 'a b' }, false).address).toBeDefined();
   });
 });
 

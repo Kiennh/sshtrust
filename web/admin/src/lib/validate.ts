@@ -14,10 +14,28 @@ export const RE_DEVICE_ID = /^[0-9a-f]{32}$/;
 export interface ServerFormValues {
   name: string;
   hostname: string;
+  /** 0.14.0: địa chỉ kết nối (IP/DNS, không port). Rỗng = nối hostname. */
+  address: string;
   port: string;
   env: Env;
   description: string;
   node_client: string;
+}
+
+/**
+ * Kiểm tra nhẹ address (0.14.0) phía client; CA chuẩn hóa chữ thường và trả 400 nếu sai, và CA quyết định cuối.
+ * Chỉ chặn các lỗi rõ ràng: khoảng trắng, dấu phẩy, ký tự điều khiển, wildcard, dấu '-' đầu, kèm port.
+ * Địa chỉ IPv6 (nhiều dấu hai chấm) không bị chặn ở đây.
+ */
+export function validateServerAddress(raw: string): string | null {
+  const a = raw.trim();
+  if (a === '') return null;
+  if (a.length > 253) return 'Tối đa 253 ký tự.';
+  if (/[\s,\x00-\x1f\x7f]/.test(a)) return 'Không chứa khoảng trắng, dấu phẩy hoặc ký tự điều khiển.';
+  if (a.includes('*')) return 'Không nhận wildcard (*).';
+  if (a.startsWith('-')) return 'Không bắt đầu bằng dấu "-".';
+  if (a.split(':').length === 2) return 'Không kèm port: chỉ nhập IP hoặc tên DNS.';
+  return null;
 }
 
 /** Trả map trường => lỗi tiếng Việt; rỗng = hợp lệ. `creating`: kiểm tra cả name. */
@@ -30,6 +48,8 @@ export function validateServerForm(v: ServerFormValues, creating: boolean): Reco
   if (!host) e.hostname = 'Bắt buộc.';
   else if (host.length > 253) e.hostname = 'Tối đa 253 ký tự.';
   else if (/[*\s]/.test(host)) e.hostname = 'Không nhận wildcard hoặc khoảng trắng.';
+  const addrErr = validateServerAddress(v.address);
+  if (addrErr) e.address = addrErr;
   if (v.port.trim() !== '') {
     const p = Number(v.port);
     if (!Number.isInteger(p) || p < 1 || p > 65535) e.port = 'Cổng từ 1 đến 65535.';
@@ -100,9 +120,11 @@ export function grantWarnings(server: Pick<Server, 'env' | 'name'> | undefined, 
 /** Thân PUT từ server hiện có (PUT thay toàn bộ, name giữ nguyên). */
 export function serverToRequest(s: Server, patch: Partial<Server> = {}) {
   const m = { ...s, ...patch };
+  // address giữ nguyên khi đổi accounts (PUT thay thế toàn bộ: thiếu field = xóa). CA cũ không trả => rỗng.
   return {
     name: m.name,
     hostname: m.hostname,
+    address: m.address ?? '',
     port: m.port,
     env: m.env,
     description: m.description,

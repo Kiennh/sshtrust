@@ -129,6 +129,16 @@ export function ServerDetailPage() {
             <DataItem title="Hostname">
               {s.hostname}:{s.port}
             </DataItem>
+            <DataItem title="Địa chỉ kết nối">
+              {s.address ? (
+                <>
+                  {s.address}
+                  <div className="form-hint">Client nối tới địa chỉ này; host certificate vẫn ký hostname.</div>
+                </>
+              ) : (
+                <span className="text-secondary">trống (nối thẳng hostname)</span>
+              )}
+            </DataItem>
             <DataItem title="Mô tả">{s.description || <span className="text-secondary">-</span>}</DataItem>
             <DataItem title="Node client">
               {s.node_client ? (

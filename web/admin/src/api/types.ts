@@ -67,6 +67,8 @@ export interface Device {
 export interface ServerRequest {
   name: string;
   hostname: string;
+  /** 0.14.0; tùy chọn. Rỗng = nối thẳng hostname. PUT thay thế toàn bộ: gửi rỗng = xóa address. Không phải principal. */
+  address?: string;
   port?: number;
   env: Env;
   description?: string;
@@ -80,6 +82,8 @@ export interface Server {
   id: string;
   name: string;
   hostname: string;
+  /** 0.14.0; CA cũ không trả => coi là rỗng. Nơi client nối tới (IP/DNS, không port); rỗng = nối hostname. */
+  address?: string;
   port: number;
   env: Env;
   description: string;

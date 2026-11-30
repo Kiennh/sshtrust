@@ -30,7 +30,7 @@ export function ServersPage() {
         (!env || s.env === env) &&
         (!tag || (s.tags ?? []).includes(tag)) &&
         (!needle ||
-          [s.name, s.hostname, s.description, s.node_client, ...s.accounts].some((x) => x.toLowerCase().includes(needle))),
+          [s.name, s.hostname, s.address ?? '', s.description, s.node_client, ...s.accounts].some((x) => x.toLowerCase().includes(needle))),
     );
   }, [servers.data, q, env, tag]);
 
@@ -98,6 +98,7 @@ export function ServersPage() {
                   </td>
                   <td>
                     {s.hostname}:{s.port}
+                    {s.address && <div className="text-secondary small">kết nối: {s.address}</div>}
                   </td>
                   <td>
                     <EnvBadge env={s.env} />

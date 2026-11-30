@@ -29,6 +29,7 @@ export function ServerForm({ server, onClose }: Props) {
   const [v, setV] = useState<ServerFormValues>({
     name: server?.name ?? '',
     hostname: server?.hostname ?? '',
+    address: server?.address ?? '',
     port: server ? String(server.port) : '22',
     env: server?.env ?? 'dev',
     description: server?.description ?? '',
@@ -71,6 +72,8 @@ export function ServerForm({ server, onClose }: Props) {
     const req = {
       name: v.name,
       hostname: v.hostname.trim(),
+      // Luôn gửi (PUT thay thế toàn bộ): rỗng = xóa address. CA kiểm định dạng cuối cùng (400).
+      address: v.address.trim(),
       port: v.port.trim() === '' ? 22 : Number(v.port),
       env: v.env,
       description: v.description,
@@ -149,6 +152,20 @@ export function ServerForm({ server, onClose }: Props) {
                   ))}
                 </select>
               </Field>
+            </div>
+            <Field label="Địa chỉ kết nối (IP/DNS, tùy chọn)" error={errors.address} className="mb-1">
+              <input
+                className={ctl(errors.address)}
+                value={v.address}
+                onChange={(e) => set('address', e.target.value)}
+                placeholder="Để trống = nối thẳng tới hostname"
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </Field>
+            <div className="form-hint mb-3">
+              Nơi client thực sự nối tới, khi khác hostname (ví dụ IP nội bộ). Không kèm port. Đây không phải tên host trong host certificate: cert
+              vẫn chỉ ký hostname, và đổi địa chỉ không thu hồi host certificate.
             </div>
             <Alert kind={ENV_INFO[v.env].sensitive ? 'warn' : 'info'}>
               <strong>{ENV_INFO[v.env].title}</strong>
