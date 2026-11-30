@@ -36,6 +36,7 @@ var RequiredMigrations = []string{
 	"0015_server_groups_tags",
 	"0016_host_certs_revoked_idx",
 	"0017_servers_node_client_rotated_at",
+	"0018_servers_address",
 }
 
 // SchemaError reports a database that lacks migrations the CA needs. Its

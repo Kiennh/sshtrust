@@ -202,6 +202,7 @@ type MyServer struct {
 	ID          string      `json:"id"`
 	Name        string      `json:"name"`
 	Hostname    string      `json:"hostname"`
+	Address     string      `json:"address"` // connect here (IP or DNS name); "" = connect to hostname. Never a principal
 	Port        int         `json:"port"`
 	Env         string      `json:"env"`
 	Description string      `json:"description"`
@@ -235,7 +236,8 @@ type MyAccount struct {
 type ServerRequest struct {
 	Name        string   `json:"name"`
 	Hostname    string   `json:"hostname"`
-	Port        int      `json:"port,omitempty"` // 0 = 22
+	Address     string   `json:"address,omitempty"` // optional connect address (IP or DNS name, no port); "" = use hostname
+	Port        int      `json:"port,omitempty"`    // 0 = 22
 	Env         string   `json:"env"`
 	Description string   `json:"description,omitempty"`
 	Accounts    []string `json:"accounts"`
@@ -254,6 +256,7 @@ type ServerResponse struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Hostname    string   `json:"hostname"`
+	Address     string   `json:"address"` // "" = connect to hostname
 	Port        int      `json:"port"`
 	Env         string   `json:"env"`
 	Description string   `json:"description"`

@@ -26,9 +26,12 @@ const (
 // on it. The certificate principal for (server, account) is
 // "<Name>:<account>" (api.ServerPrincipal); Name is therefore immutable.
 type Server struct {
-	ID          string // 32 lowercase hex chars
-	Name        string // unique slug, ^[a-z0-9][a-z0-9.-]{0,62}$
-	Hostname    string // DNS name or IP clients connect to
+	ID       string // 32 lowercase hex chars
+	Name     string // unique slug, ^[a-z0-9][a-z0-9.-]{0,62}$
+	Hostname string // DNS name or IP: host certificate principal (what host_allow checks)
+	// Address: where clients connect (IP or DNS name, no port); "" = connect
+	// to Hostname. Not a principal: changing it revokes no host certificate.
+	Address     string
 	Port        int
 	Env         Env
 	Description string

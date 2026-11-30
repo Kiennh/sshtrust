@@ -80,6 +80,10 @@ func serverFromRequest(req *api.ServerRequest) (*registry.Server, error) {
 	if err != nil {
 		return nil, bad("hostname không hợp lệ: cần là tên DNS hoặc địa chỉ IP")
 	}
+	address, err := normalizeAddress(req.Address)
+	if err != nil {
+		return nil, err
+	}
 	port := req.Port
 	if port == 0 {
 		port = api.DefaultSSHPort
@@ -113,7 +117,7 @@ func serverFromRequest(req *api.ServerRequest) (*registry.Server, error) {
 		return nil, bad("node_client không hợp lệ: cần khớp %s", nodeClientRe)
 	}
 	return &registry.Server{
-		Name: req.Name, Hostname: host, Port: port, Env: registry.Env(req.Env),
+		Name: req.Name, Hostname: host, Address: address, Port: port, Env: registry.Env(req.Env),
 		Description: req.Description, Accounts: accounts, NodeClient: req.NodeClient,
 	}, nil
 }
@@ -224,4 +228,20 @@ func validDeviceStatus(s string) bool {
 
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), sub)
+}
+
+// normalizeAddress validates the optional connect address of a server: "" or
+// an IP / DNS name (no port, no brackets, no wildcard), lower-cased. The
+// strict shape (labels of [a-z0-9-], none starting with '-') also keeps it
+// safe to hand to ssh as a destination: no whitespace, control characters,
+// ',' or leading '-' (option injection) can pass.
+func normalizeAddress(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	a, err := policy.NormalizeHostname(raw)
+	if err != nil || strings.HasPrefix(a, "-") {
+		return "", bad("address không hợp lệ: cần là địa chỉ IP hoặc tên DNS, không kèm port")
+	}
+	return a, nil
 }

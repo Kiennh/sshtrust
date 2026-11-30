@@ -23,7 +23,7 @@ func pgCode(err error) string {
 	return ""
 }
 
-const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.node_client, s.node_client_sub,
+const serverCols = `s.id, s.name, s.hostname, s.address, s.port, s.env, s.description, s.node_client, s.node_client_sub,
 	COALESCE(s.node_client_rotated_at, '0001-01-01 00:00:00+00'::timestamptz), s.created_at, s.updated_at,
 	ARRAY(SELECT a.account FROM server_accounts a WHERE a.server_id = s.id ORDER BY a.account),
 	ARRAY(SELECT t.tag FROM server_tags t WHERE t.server_id = s.id ORDER BY t.tag),
@@ -31,7 +31,7 @@ const serverCols = `s.id, s.name, s.hostname, s.port, s.env, s.description, s.no
 
 // serverDest returns the scan destinations of serverCols.
 func serverDest(s *Server) []any {
-	return []any{&s.ID, &s.Name, &s.Hostname, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub, &s.NodeClientRotatedAt,
+	return []any{&s.ID, &s.Name, &s.Hostname, &s.Address, &s.Port, &s.Env, &s.Description, &s.NodeClient, &s.NodeClientSub, &s.NodeClientRotatedAt,
 		&s.CreatedAt, &s.UpdatedAt, &s.Accounts, &s.Tags, &s.GroupIDs}
 }
 
@@ -82,9 +82,9 @@ func insertAccounts(ctx context.Context, tx pgx.Tx, serverID string, accounts []
 func (p *PostgresStore) CreateServer(ctx context.Context, s *Server) error {
 	return pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO servers
-			(id, name, hostname, port, env, description, node_client, node_client_sub, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			s.ID, s.Name, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.NodeClientSub, s.CreatedAt, s.UpdatedAt)
+			(id, name, hostname, address, port, env, description, node_client, node_client_sub, created_at, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			s.ID, s.Name, s.Hostname, s.Address, s.Port, s.Env, s.Description, s.NodeClient, s.NodeClientSub, s.CreatedAt, s.UpdatedAt)
 		if err := serverUniqueErr(err); err != nil {
 			return err
 		}
@@ -222,11 +222,11 @@ func (p *PostgresStore) UpdateServer(ctx context.Context, s *Server, now time.Ti
 		// SET expressions see the old row: the pinned sub and the rotation mark
 		// survive only while node_client is unchanged (keptNodeClientSub,
 		// keptNodeClientRotatedAt).
-		_, err = tx.Exec(ctx, `UPDATE servers SET hostname=$2, port=$3, env=$4, description=$5,
+		_, err = tx.Exec(ctx, `UPDATE servers SET hostname=$2, port=$3, env=$4, description=$5, address=$8,
 			node_client_sub = CASE WHEN $6 <> '' AND node_client = $6 THEN node_client_sub ELSE '' END,
 			node_client_rotated_at = CASE WHEN $6 <> '' AND node_client = $6 THEN node_client_rotated_at ELSE NULL END,
 			node_client=$6, updated_at=$7 WHERE id=$1`,
-			s.ID, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.UpdatedAt)
+			s.ID, s.Hostname, s.Port, s.Env, s.Description, s.NodeClient, s.UpdatedAt, s.Address)
 		if err := serverUniqueErr(err); err != nil {
 			return err
 		}

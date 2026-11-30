@@ -98,7 +98,7 @@ func (s *Server) myServers(w http.ResponseWriter, r *http.Request) {
 			i = len(out)
 			idx[sv.ID] = i
 			out = append(out, api.MyServer{
-				ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Port: sv.Port, Env: string(sv.Env),
+				ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Address: sv.Address, Port: sv.Port, Env: string(sv.Env),
 				Description: sv.Description, Accounts: []api.MyAccount{},
 			})
 		}
@@ -139,7 +139,7 @@ func toServerResponse(sv *registry.Server) api.ServerResponse {
 		groups = []string{}
 	}
 	return api.ServerResponse{
-		ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Port: sv.Port, Env: string(sv.Env),
+		ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Address: sv.Address, Port: sv.Port, Env: string(sv.Env),
 		Description: sv.Description, Accounts: acc, NodeClient: sv.NodeClient,
 		NodeClientPinned: sv.NodeClientSub != "", Tags: tags, ServerGroupIDs: groups,
 		CreatedAt: sv.CreatedAt, UpdatedAt: sv.UpdatedAt,
@@ -223,7 +223,7 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	// Never put the secret in audit detail (it is also logged).
 	_ = s.audit(r, registry.AuditEvent{Action: api.ActionServerCreate, TargetType: "server", TargetID: sv.ID,
-		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "port": sv.Port, "env": sv.Env,
+		Server: sv.Name, Detail: map[string]any{"hostname": sv.Hostname, "address": sv.Address, "port": sv.Port, "env": sv.Env,
 			"accounts": sv.Accounts, "node_client": sv.NodeClient, "provisioned_node_client": req.ProvisionNodeClient,
 			"node_client_pinned": sv.NodeClientSub != ""}})
 	writeJSON(w, http.StatusCreated, api.ServerCreateResponse{ServerResponse: toServerResponse(sv), NodeClientSecret: secret})
@@ -344,9 +344,9 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	// be cut short by a client disconnect; it is atomic either way.
 	ctx := context.WithoutCancel(r.Context())
 	ev := registry.AuditEvent{Action: api.ActionServerUpdate, TargetType: "server", TargetID: id, Server: cur.Name,
-		Detail: map[string]any{"hostname": upd.Hostname, "port": upd.Port, "env": upd.Env,
+		Detail: map[string]any{"hostname": upd.Hostname, "address": upd.Address, "port": upd.Port, "env": upd.Env,
 			"accounts": upd.Accounts, "node_client": upd.NodeClient,
-			"before": map[string]any{"hostname": cur.Hostname, "port": cur.Port, "env": cur.Env,
+			"before": map[string]any{"hostname": cur.Hostname, "address": cur.Address, "port": cur.Port, "env": cur.Env,
 				"accounts": cur.Accounts, "node_client": cur.NodeClient}}}
 	res, err := s.Store.UpdateServer(ctx, upd, s.Now(), s.Policy.ServerRevokePlan)
 	switch {

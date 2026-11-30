@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.13.4
+  version: 0.14.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -346,6 +346,16 @@ components:
             tên cũ, và (0.13.0) thu hồi host cert còn hạn mang hostname cũ (vào KRL của Host CA, GET /v1/krl/host).
             Không được trùng hostname với
             server khác khi một trong hai có node_client ⇒ 409.
+        address:
+          type: string
+          maxLength: 253
+          description: >
+            (0.14.0; tùy chọn) Địa chỉ client dùng để KẾT NỐI: địa chỉ IP hoặc tên DNS, không kèm port, không wildcard,
+            không bắt đầu bằng '-', không có khoảng trắng/ký tự điều khiển/','; CA chuẩn hóa chữ thường. Rỗng hoặc bỏ
+            trống = nối thẳng hostname (như trước 0.14.0). KHÔNG phải principal: host certificate chỉ ký hostname,
+            address không dính host_allow/policy.hosts, và đổi address không thu hồi host cert. Client nối tới
+            address kèm HostKeyAlias=hostname để xác minh host key theo hostname. PUT thay thế toàn bộ: bỏ trống = xóa address.
+            Sai định dạng ⇒ 400.
         port: { type: integer, minimum: 1, maximum: 65535, default: 22, description: "0 hoặc bỏ trống = 22" }
         env: { type: string, enum: [dev, staging, prod] }
         description: { type: string, maxLength: 1000, description: "Byte; không chứa ký tự điều khiển (trừ \\n, \\t)" }
@@ -389,6 +399,7 @@ components:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
         name: { type: string }
         hostname: { type: string }
+        address: { type: string, description: "(0.14.0; CA cũ không trả ⇒ coi là rỗng) Địa chỉ kết nối (IP hoặc tên DNS); rỗng = nối thẳng hostname" }
         port: { type: integer }
         env: { type: string, enum: [dev, staging, prod] }
         description: { type: string }
@@ -719,7 +730,8 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        hostname: { type: string }
+        hostname: { type: string, description: "Tên của host certificate (principal) và HostKeyAlias" }
+        address: { type: string, description: "(0.14.0; CA cũ không trả ⇒ coi là rỗng) Nối tới địa chỉ này (IP hoặc tên DNS, không kèm port); rỗng = nối hostname. Client truyền kèm HostKeyAlias=hostname" }
         port: { type: integer }
         env: { type: string, enum: [dev, staging, prod] }
         description: { type: string }
