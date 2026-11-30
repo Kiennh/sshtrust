@@ -206,7 +206,7 @@ sshtrust ca remove prod                                       # thu hồi thiế
 - Lệnh làm việc với một CA (`login`, `enroll`, `cert`, `status`, `unenroll`, `logout`, `log`) chọn CA theo `--ca <tên|url>`, rồi biến `SSHTRUST_CA`, rồi `SSHTRUST_CA_URL` (chỉ chọn profile có địa chỉ đó; không bao giờ tạo profile, CA chưa có thì báo lỗi kèm `ca add`), rồi CA mặc định; có đúng một CA thì dùng nó; có nhiều CA mà không có mặc định thì báo lỗi kèm danh sách.
 - `servers`, `connect`, `ssh`, `status` (không `--ca`) và `sync-config` đọc mọi CA (`--ca` hoặc `SSHTRUST_CA` thu hẹp về một CA); một CA lỗi mạng được báo rồi bỏ qua, các CA còn lại vẫn chạy. `~/.sshtrust/ssh_config` có một nhóm `Host` cho mỗi CA với khóa và `known_hosts` riêng; server trùng tên giữa hai CA không có `Host` trong ssh_config (dùng `sshtrust ssh --ca <CA> <server>`).
 - Hai CA có `host_pattern` chồng nhau bị từ chối (không ghi Host CA cho phần chồng, `ca add` không thêm CA đó, `sync-config` dừng); tên hai CA được nêu trong thông báo.
-- Trạng thái của bản một-CA cũ (file nằm thẳng trong `~/.sshtrust`) được chuyển vào `profiles/<tên>/` ở lần chạy đầu, không mất khóa hay token; cần chạy lại `sshtrust sync-config` để cập nhật `ssh_config`.
+- Trạng thái của bản một-CA cũ (file nằm thẳng trong `~/.sshtrust`) được chuyển vào `profiles/<tên>/` ở lần chạy đầu, không mất khóa hay token; cần chạy lại `sshtrust sync-config` để cập nhật `ssh_config`. Ngoại lệ: nếu `config.json` cũ không có `ca_url` nhưng có `SSHTRUST_CA_URL`, lần di trú đó lấy địa chỉ từ biến môi trường để tạo profile; ngoài di trú, biến môi trường không bao giờ tạo profile.
 
 ### Chi tiết
 
