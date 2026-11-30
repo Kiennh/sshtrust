@@ -547,7 +547,7 @@ public final class AppModel: ObservableObject {
     /// Có gì để hủy ở CA đang chọn: đã ghi thiết bị hoặc loại khóa trên máy.
     public var canUnenroll: Bool { !settings.deviceID.isEmpty || !settings.keyProtection.isEmpty }
 
-    /// Hủy đăng ký ở CA đang chọn (giống `sshtrust --ca <tên> unenroll`): thu hồi thiết bị ở CA TRƯỚC rồi mới xóa khóa.
+    /// Hủy đăng ký ở CA đang chọn (giống `sshtrust unenroll --ca <tên>`): thu hồi thiết bị ở CA TRƯỚC rồi mới xóa khóa.
     /// CA lỗi (mạng, hết phiên) thì giữ nguyên khóa để thử lại; thiết bị đã không còn ở CA (404) coi như đã thu hồi.
     /// `localOnly`: chỉ xóa cục bộ (dùng khi không đăng nhập được hoặc CA báo xung đột do khóa/thiết bị cũ).
     public func unenroll(localOnly: Bool = false) async {

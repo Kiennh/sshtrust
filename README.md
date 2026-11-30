@@ -197,14 +197,14 @@ sshtrust ca add https://trust-dev.wpublishing.io            # tên mặc định
 sshtrust ca add https://trust.wpublishing.io --name prod
 sshtrust ca list                                              # TÊN, MẶC ĐỊNH, THIẾT BỊ, CA
 sshtrust ca default prod                                      # CA dùng khi không có --ca
-sshtrust --ca trust-dev login                                 # mỗi CA đăng nhập và enroll riêng
+sshtrust login --ca trust-dev                                 # mỗi CA đăng nhập và enroll riêng
 sshtrust servers                                              # gộp server của mọi CA (cột CA)
 sshtrust ssh --ca prod sshd-1                                 # server trùng tên ở nhiều CA: chọn CA
 sshtrust ca remove prod                                       # thu hồi thiết bị ở CA rồi xóa profile (--local: chỉ xóa cục bộ)
 ```
 
-- Lệnh làm việc với một CA (`login`, `enroll`, `cert`, `status`, `unenroll`, `logout`, `log`) chọn CA theo `--ca <tên|url>`, rồi biến `SSHTRUST_CA`, rồi `SSHTRUST_CA_URL` (chọn profile có địa chỉ đó, hoặc tạo profile nếu chưa có), rồi CA mặc định; có đúng một CA thì dùng nó; có nhiều CA mà không có mặc định thì báo lỗi kèm danh sách.
-- `servers`, `connect`, `ssh`, `status` (không `--ca`) và `sync-config` đọc mọi CA; một CA lỗi mạng được báo rồi bỏ qua, các CA còn lại vẫn chạy. `~/.sshtrust/ssh_config` có một nhóm `Host` cho mỗi CA với khóa và `known_hosts` riêng; server trùng tên giữa hai CA không có `Host` trong ssh_config (dùng `sshtrust ssh --ca <CA> <server>`).
+- Lệnh làm việc với một CA (`login`, `enroll`, `cert`, `status`, `unenroll`, `logout`, `log`) chọn CA theo `--ca <tên|url>`, rồi biến `SSHTRUST_CA`, rồi `SSHTRUST_CA_URL` (chỉ chọn profile có địa chỉ đó; không bao giờ tạo profile, CA chưa có thì báo lỗi kèm `ca add`), rồi CA mặc định; có đúng một CA thì dùng nó; có nhiều CA mà không có mặc định thì báo lỗi kèm danh sách.
+- `servers`, `connect`, `ssh`, `status` (không `--ca`) và `sync-config` đọc mọi CA (`--ca` hoặc `SSHTRUST_CA` thu hẹp về một CA); một CA lỗi mạng được báo rồi bỏ qua, các CA còn lại vẫn chạy. `~/.sshtrust/ssh_config` có một nhóm `Host` cho mỗi CA với khóa và `known_hosts` riêng; server trùng tên giữa hai CA không có `Host` trong ssh_config (dùng `sshtrust ssh --ca <CA> <server>`).
 - Hai CA có `host_pattern` chồng nhau bị từ chối (không ghi Host CA cho phần chồng, `ca add` không thêm CA đó, `sync-config` dừng); tên hai CA được nêu trong thông báo.
 - Trạng thái của bản một-CA cũ (file nằm thẳng trong `~/.sshtrust`) được chuyển vào `profiles/<tên>/` ở lần chạy đầu, không mất khóa hay token; cần chạy lại `sshtrust sync-config` để cập nhật `ssh_config`.
 
