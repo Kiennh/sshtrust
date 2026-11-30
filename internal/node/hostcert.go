@@ -256,6 +256,11 @@ type HostCertRenewer struct {
 	// asked on every check. With neither, the renewer fails.
 	Resolve func(ctx context.Context) ([]string, error)
 	Pins    []string // host CA SHA256 fingerprints; empty = not pinned
+	// KRLURL is GET /v1/krl/host of the CA (the Host CA's KRL, docs/keys.md section 9). Each check asks
+	// it whether the current certificate is revoked (see hostcert_revoke.go). Empty = not checked.
+	KRLURL string
+	// HTTP fetches KRLURL (public: no token is sent). nil = NewHTTPClient.
+	HTTP *http.Client
 	// CheckCmd (sshd -t) must pass before ReloadCmd runs; both are argv lists
 	// (no shell). An empty ReloadCmd means sshd is not reloaded.
 	CheckCmd  []string
@@ -273,6 +278,12 @@ type HostCertRenewer struct {
 	nextTry       time.Time
 	reloadPending bool
 	started       bool // the first check of this process has happened
+	// Revocation loop guard (hostcert_revoke.go): issuedSerial is the serial of the certificate
+	// written last; revokeStreak counts renewals whose new certificate came back revoked, and
+	// revokeNext holds further revocation-driven requests until then.
+	issuedSerial uint64
+	revokeStreak int
+	revokeNext   time.Time
 }
 
 func defaultBackoff(failures int) time.Duration {
@@ -333,7 +344,11 @@ func (r *HostCertRenewer) check(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	reason := r.renewalReason(pub, names, now)
+	current, reason := r.inspect(pub, names, now)
+	if reason == "" {
+		// Usable and not near expiry: a revocation by the Host CA still makes it worthless.
+		reason = r.revocationReason(ctx, current, now)
+	}
 	first := !r.started
 	r.started = true
 	if reason == "" {
@@ -361,6 +376,12 @@ func (r *HostCertRenewer) check(ctx context.Context, now time.Time) error {
 	r.log().Info("host certificate ready", "path", r.CertPath, "changed", changed, "serial", cert.Serial,
 		"principals", cert.ValidPrincipals, "valid_before", time.Unix(int64(cert.ValidBefore), 0).UTC().Format(time.RFC3339),
 		"ca", ssh.FingerprintSHA256(cert.SignatureKey))
+	// Only a certificate obtained because the previous one was revoked is checked for revocation
+	// on the next round by the loop guard (hostcert_revoke.go).
+	r.issuedSerial = 0
+	if strings.HasPrefix(reason, revokedReason) {
+		r.issuedSerial = cert.Serial
+	}
 	if changed {
 		r.reloadPending = true
 	}
@@ -374,27 +395,28 @@ func (r *HostCertRenewer) log() *slog.Logger {
 	return slog.Default()
 }
 
-// renewalReason returns why a new certificate is needed, or "" when the current
-// one is fine: it exists, verifies for this key and these names (and the pinned
-// CA), and more than 1/3 of its lifetime is left.
-func (r *HostCertRenewer) renewalReason(pub ssh.PublicKey, names []string, now time.Time) string {
+// inspect returns the current certificate (nil when there is none usable) and
+// why a new one is needed: "" when the current one is fine, i.e. it exists,
+// verifies for this key and these names (and the pinned CA), and more than 1/3
+// of its lifetime is left. Revocation is not part of it (see revocationReason).
+func (r *HostCertRenewer) inspect(pub ssh.PublicKey, names []string, now time.Time) (*ssh.Certificate, string) {
 	b, err := os.ReadFile(r.CertPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return "no certificate yet"
+		return nil, "no certificate yet"
 	}
 	if err != nil {
-		return "certificate unreadable: " + err.Error()
+		return nil, "certificate unreadable: " + err.Error()
 	}
 	cert, err := VerifyHostCert(string(b), pub, names, r.Pins, now)
 	if err != nil {
-		return "current certificate unusable: " + err.Error()
+		return nil, "current certificate unusable: " + err.Error()
 	}
 	total := int64(cert.ValidBefore) - int64(cert.ValidAfter)
 	left := int64(cert.ValidBefore) - now.Unix()
 	if left*renewDivisor < total {
-		return fmt.Sprintf("less than 1/%d of the lifetime left (%s)", renewDivisor, (time.Duration(left) * time.Second).String())
+		return cert, fmt.Sprintf("less than 1/%d of the lifetime left (%s)", renewDivisor, (time.Duration(left) * time.Second).String())
 	}
-	return ""
+	return cert, ""
 }
 
 // request signs the proof with the host key, calls the CA and verifies the

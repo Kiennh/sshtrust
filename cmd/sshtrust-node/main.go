@@ -9,8 +9,8 @@
 // POST /v1/node/events (-ship-logins), and issuing/renewing the sshd host
 // certificate (-host-cert, POST /v1/hosts/sign): the node proves possession of
 // the P-256 host key, verifies the certificate the CA returns, writes it to
-// <dir>/ssh_host_ecdsa_key-cert.pub and reloads sshd. The node never holds a CA
-// key.
+// <dir>/ssh_host_ecdsa_key-cert.pub and reloads sshd. It also checks the Host
+// CA KRL and renews a revoked certificate. The node never holds a CA key.
 package main
 
 import (
@@ -53,7 +53,7 @@ func main() {
 	journalUnit := flag.String("journal-unit", envDefault("SSHTRUST_JOURNAL_UNIT", "ssh"), "systemd unit of sshd for journald (ssh on Debian/Ubuntu, sshd on RHEL; env SSHTRUST_JOURNAL_UNIT)")
 	shipState := flag.String("ship-state", "", "file remembering how far the log was shipped (default <dir>/ship.state)")
 
-	hostCert := flag.Bool("host-cert", envBool("SSHTRUST_HOST_CERT"), "issue and renew the sshd host certificate through POST /v1/hosts/sign (env SSHTRUST_HOST_CERT=1); needs the client credentials; the CA certifies the hostname of this node's server from its registry (within policy.host_allow) or names from a policy.hosts entry")
+	hostCert := flag.Bool("host-cert", envBool("SSHTRUST_HOST_CERT"), "issue and renew the sshd host certificate through POST /v1/hosts/sign (env SSHTRUST_HOST_CERT=1); needs the client credentials; the CA certifies the hostname of this node's server from its registry (within policy.host_allow) or names from a policy.hosts entry; each check also asks the Host CA KRL (GET /v1/krl/host, needs ssh-keygen) and renews a certificate that is revoked)")
 	hostKey := flag.String("host-key", envDefault("SSHTRUST_HOST_KEY", node.DefaultHostKeyPath), "private ECDSA P-256 host key used to prove possession (env SSHTRUST_HOST_KEY)")
 	hostNames := flag.String("host-names", os.Getenv("SSHTRUST_HOST_NAMES"), "comma separated host names to certify (env SSHTRUST_HOST_NAMES); default: the hostname of this node's server in the CA registry (GET /v1/node/principals, servers[].hostname; -server picks the server), else os.Hostname() with a warning")
 	hostCertFile := flag.String("host-cert-file", os.Getenv("SSHTRUST_HOST_CERT_FILE"), "where the host certificate is written (default <dir>/"+node.HostCertFileName+"; env SSHTRUST_HOST_CERT_FILE)")
@@ -228,7 +228,8 @@ func newHostCertRenewer(log *slog.Logger, ca *node.CAClient, caURL, server, dir,
 	if certFile == "" {
 		certFile = filepath.Join(dir, node.HostCertFileName)
 	}
-	r := &node.HostCertRenewer{CA: ca, Log: log, URL: caURL + "/v1/hosts/sign", KeyPath: key, CertPath: certFile, Hostnames: norm}
+	r := &node.HostCertRenewer{CA: ca, Log: log, URL: caURL + "/v1/hosts/sign", KeyPath: key, CertPath: certFile, Hostnames: norm,
+		KRLURL: caURL + "/v1/krl/host"}
 	if len(norm) == 0 {
 		r.Resolve = (&node.HostnameResolver{CA: ca, Log: log, URL: caURL + "/v1/node/principals", Server: server}).Resolve
 	}
