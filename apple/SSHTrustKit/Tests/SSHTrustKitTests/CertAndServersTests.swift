@@ -135,3 +135,83 @@ final class ServerLogicTests: XCTestCase {
         XCTAssertEqual(ServerLogic.humanDuration(3 * 86400), "3 ngày")
     }
 }
+
+/// Địa chỉ nối tới (API 0.14.0): bộ kiểm khớp internal/agent/address_test.go của Go.
+final class ServerAddressTests: XCTestCase {
+    private func server(address: String = "10.1.2.3", hostname: String = "web1.internal", port: Int = 2200,
+                        accounts: [MyAccount] = [MyAccount(account: "deploy", principal: "web1:deploy", via: "user")]) -> MyServer {
+        MyServer(id: "1", name: "web1", hostname: hostname, address: address, port: port, accounts: accounts)
+    }
+
+    func testSafeAddressAcceptsIPAndDNS() {
+        for a in ["10.1.2.3", "0.0.0.0", "255.255.255.255", "fe80::1", "2001:db8::7", "::", "::ffff:10.0.0.1",
+                  "bastion.example.com", "a-b.c_d", "web-1",
+                  // Giống Go: không phải IP thì rơi về regex tên miền, nên dạng số-chấm vẫn được nhận.
+                  "256.1.1.1", "1.2.3.4.5"] {
+            XCTAssertTrue(ServerLogic.isSafeAddress(a), a)
+        }
+    }
+
+    func testSafeAddressRefusesUnsafeForms() {
+        for a in ["-oProxyCommand=x", "a b", "host:22", "[::1]:22", "10.1.2.3:22", "user@host", "a\nb", "a\"b",
+                  "host$(id)", "fe80::1%en0", "10.1.2.3/24", "a\tb", " host", "-", "", "h\u{0}x", "fe80::1 "] {
+            XCTAssertFalse(ServerLogic.isSafeAddress(a), "phải từ chối: \(a.debugDescription)")
+        }
+    }
+
+    func testConnectHostAndEndpoint() {
+        let s = server()
+        XCTAssertEqual(ServerLogic.connectHost(s), "10.1.2.3")
+        XCTAssertEqual(ServerLogic.endpoint(s), "10.1.2.3:2200, host web1.internal")
+        let plain = server(address: "")
+        XCTAssertEqual(ServerLogic.connectHost(plain), "web1.internal")
+        XCTAssertEqual(ServerLogic.endpoint(plain), "web1.internal:2200")
+    }
+
+    func testEndpointIsCleaned() {
+        let s = server(address: "10.0.0.1\u{1B}[2J", hostname: "h\u{202E}x")
+        XCTAssertEqual(ServerLogic.endpoint(s), "10.0.0.1 [2J:2200, host h x")
+        XCTAssertEqual(ServerLogic.clean("a\u{2028}b\u{00A0}c\u{200B}d"), "a b\u{00A0}c d", "NBSP không nằm trong Clean của Go")
+    }
+
+    func testValidServerAddress() {
+        XCTAssertTrue(ServerLogic.isValid(server()))
+        XCTAssertTrue(ServerLogic.isValid(server(address: "")))
+        for a in ["-oProxyCommand=evil", "10.1.2.3:22", "a b", "h\nProxyCommand x"] {
+            XCTAssertFalse(ServerLogic.isValid(server(address: a)), a)
+        }
+    }
+
+    func testDecodeOldCacheAndCAWithoutAddress() throws {
+        let json = Data("""
+        {"id":"1","name":"web1","hostname":"web1.internal","port":22,"env":"dev","description":"","accounts":[]}
+        """.utf8)
+        let s = try APICoding.makeDecoder().decode(MyServer.self, from: json)
+        XCTAssertEqual(s.address, "")
+        XCTAssertEqual(ServerLogic.connectHost(s), "web1.internal")
+    }
+
+    func testDecodeAndEncodeAddress() throws {
+        let json = Data("""
+        {"id":"1","name":"web1","hostname":"web1.internal","address":"10.1.2.3","port":2200,"env":"prod","accounts":null}
+        """.utf8)
+        let s = try APICoding.makeDecoder().decode(MyServer.self, from: json)
+        XCTAssertEqual(s.address, "10.1.2.3")
+        XCTAssertEqual(s.accounts, [])
+        // Cache ghi bằng bản mới phải đọc lại được, giữ nguyên address.
+        let back = try APICoding.makeDecoder().decode(MyServer.self, from: try APICoding.makeEncoder().encode(s))
+        XCTAssertEqual(back, s)
+        let text = String(decoding: try APICoding.makeEncoder().encode(s), as: UTF8.self)
+        XCTAssertTrue(text.contains("\"address\":\"10.1.2.3\""), text)
+    }
+
+    func testMatchAndFilterByAddress() {
+        let l = [server(address: "203.0.113.9", hostname: "db.internal"), server(address: "", hostname: "app.internal")]
+        var named = l
+        named[1].name = "app"
+        XCTAssertEqual(ServerLogic.matchServers(named, query: "203.0.113").0, .contains)
+        XCTAssertEqual(ServerLogic.matchServers(named, query: "203.0.113").1.map(\.hostname), ["db.internal"])
+        XCTAssertEqual(ServerLogic.filterServers(named, query: "203.0.113 db").count, 1)
+        XCTAssertEqual(ServerLogic.filterServers(named, query: "203.0.113 app").count, 0)
+    }
+}

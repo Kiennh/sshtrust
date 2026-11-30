@@ -142,15 +142,19 @@ public struct MyAccount: Codable, Equatable, Sendable {
 public struct MyServer: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
+    /// Tên định danh của máy: host certificate, known_hosts và host_pattern kiểm theo tên này.
     public var hostname: String
+    /// Địa chỉ nơi nối tới (IP hoặc tên miền), "" = nối thẳng `hostname`. Không bao giờ là principal.
+    /// Đích kết nối là `connectHost`; xem `ServerLogic.connectHost` và `SSHCommand.args`.
+    public var address: String
     public var port: Int
     public var env: String
     public var description: String
     public var accounts: [MyAccount]
 
-    public init(id: String, name: String, hostname: String, port: Int = 22, env: String = "dev",
+    public init(id: String, name: String, hostname: String, address: String = "", port: Int = 22, env: String = "dev",
                 description: String = "", accounts: [MyAccount] = []) {
-        self.id = id; self.name = name; self.hostname = hostname; self.port = port
+        self.id = id; self.name = name; self.hostname = hostname; self.address = address; self.port = port
         self.env = env; self.description = description; self.accounts = accounts
     }
 
@@ -159,6 +163,8 @@ public struct MyServer: Codable, Equatable, Sendable, Identifiable {
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         hostname = try c.decode(String.self, forKey: .hostname)
+        // CA cũ (trước API 0.14.0) không có trường này, và cache cũ cũng vậy: thiếu = "" (nối hostname).
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
         port = try c.decode(Int.self, forKey: .port)
         env = try c.decode(String.self, forKey: .env)
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
