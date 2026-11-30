@@ -166,3 +166,53 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(m.stage, .signedOut)
     }
 }
+
+// CA sập (5xx hoặc mất mạng): giữ/dùng danh sách đã lưu, kể cả khởi động nguội; 4xx không bị che.
+@MainActor
+final class OfflineServersTests: XCTestCase {
+    let profile = DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17.4")
+
+    func model(_ b: FakeBackend, _ d: UserDefaults) -> AppModel {
+        var s = AppSettings(); s.caURL = "https://ca.example.com"; s.deviceID = "dev-1"; s.save(d)
+        return AppModel(profile: profile, makeBackend: { _, _ in b }, resolveClient: fakeResolver(pattern: "*.corp.example"),
+                        defaults: d, now: { fixtureNow })
+    }
+
+    func testColdStartWithCA502UsesSavedList() async {
+        let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
+        let m1 = model(b, d)
+        await m1.start(runLoop: false)
+        XCTAssertEqual(m1.servers.count, 1)
+
+        // Khởi động lại khi CA trả 502 ở mọi endpoint.
+        b.failure = CAError.http(method: "GET", path: "/v1/devices", status: 502, message: "")
+        let m2 = model(b, d)
+        await m2.start(runLoop: false)
+        XCTAssertTrue(m2.stage.isReady, "không tụt về chờ duyệt khi CA sập")
+        XCTAssertEqual(m2.servers.count, 1)
+        await m2.refreshServers()
+        XCTAssertEqual(m2.banner?.kind, .info)
+        XCTAssertTrue(m2.banner?.text.contains("dùng danh sách đã lưu") == true, m2.banner?.text ?? "")
+        XCTAssertEqual(m2.servers.count, 1)
+    }
+
+    func testClientErrorIsNotMasked() async {
+        let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
+        let m = model(b, d)
+        await m.start(runLoop: false)
+        b.serversFailure = CAError.http(method: "GET", path: "/v1/servers", status: 403, message: "forbidden")
+        await m.refreshServers()
+        XCTAssertEqual(m.banner?.kind, .error)
+    }
+
+    func testSignOutClearsSavedList() async {
+        let d = UserDefaults(suiteName: "t-" + UUID().uuidString)!
+        let b = FakeBackend(); b.deviceList = [device("dev-1", "active")]; b.serverList = [srv()]
+        let m = model(b, d)
+        await m.start(runLoop: false)
+        await m.signOut()
+        XCTAssertNil(ServerCache.load(d, caURL: "https://ca.example.com", deviceID: "dev-1"))
+    }
+}

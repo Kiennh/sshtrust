@@ -34,6 +34,9 @@ final class FakeBackend: Backend, @unchecked Sendable {
     var deviceList: [DeviceResponse] = []
     var serverList: [MyServer] = []
     var serversUnrecognized = false
+    /// Lỗi chung cho devices() và servers() (CA sập); `serversFailure` chỉ cho servers().
+    var failure: Error?
+    var serversFailure: Error?
     var serversDeviceIDs: [String] = []
     var enrolledID = "dev-1"
     var enrolledNames: [String] = []
@@ -52,9 +55,10 @@ final class FakeBackend: Backend, @unchecked Sendable {
     func login() async throws { session = true }
     func logout() async throws { loggedOut = true; if let e = logoutError { throw e }; session = false }
     func enroll(name: String) async throws -> DeviceResponse { enrolledNames.append(name); return device(enrolledID, "pending") }
-    func devices() async throws -> [DeviceResponse] { deviceList }
+    func devices() async throws -> [DeviceResponse] { if let f = failure { throw f }; return deviceList }
     func servers(deviceID: String) async throws -> ServerListing {
         serversDeviceIDs.append(deviceID)
+        if let f = failure ?? serversFailure { throw f }
         return ServerListing(servers: serverList, deviceUnrecognized: serversUnrecognized)
     }
     func sign(deviceID: String, principal: String) async throws -> IssuedCert {

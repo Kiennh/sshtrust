@@ -76,6 +76,7 @@ public final class AppModel: ObservableObject {
 
     public func start(runLoop: Bool = true) async {
         do { try await withConfigLock { try await install(settings, force: false, known: nil) } } catch { backend = nil; client = nil; fail(error); return }
+        loadCachedServers()
         await refreshStatus()
         if stage.isReady { await refreshServers() }
         if runLoop { startLoop() }
@@ -112,9 +113,16 @@ public final class AppModel: ObservableObject {
             let list = try await b.devices()
             devices = list
             stage = Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: list, previous: stage)
+            if stage.isReady { defaults.set(settings.deviceID, forKey: ServerCache.readyKey) } else { defaults.removeObject(forKey: ServerCache.readyKey) }
         } catch {
             if isLoginRequired(error) { sessionExpired(error); return }
-            stage = Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: nil, previous: stage)
+            // CA không trả lời: giữ giả định gần nhất. Khởi động nguội khi CA sập thì dùng dấu "đã sẵn sàng" đã lưu,
+            // không tụt về "chờ duyệt" (chỉ là trạng thái hiển thị; xin chứng chỉ mới vẫn cần CA).
+            var prev: Stage? = stage
+            if prev?.deviceID != settings.deviceID, defaults.string(forKey: ServerCache.readyKey) == settings.deviceID {
+                prev = .ready(deviceID: settings.deviceID)
+            }
+            stage = Stage.resolve(signedIn: true, deviceID: settings.deviceID, devices: nil, previous: prev)
             fail(error)
         }
     }
@@ -180,10 +188,37 @@ public final class AppModel: ObservableObject {
             let r = try await b.servers(deviceID: settings.deviceID)
             servers = r.servers
             lastFetch = now()
+            ServerCache(caURL: settings.caURL, deviceID: settings.deviceID, fetchedAt: now(), servers: r.servers).save(defaults)
             if r.deviceUnrecognized && !quiet { info(ServerListing.unrecognizedWarning(deviceID: settings.deviceID)) }
         } catch {
-            if isLoginRequired(error) { sessionExpired(error) } else if !quiet { fail(error) }
+            if isLoginRequired(error) { sessionExpired(error); return }
+            if ServerCache.isCAUnavailable(error) {
+                // CA sập: chứng chỉ còn hạn vẫn vào được server (sshd kiểm offline), nên giữ/dùng danh sách đã lưu.
+                if servers.isEmpty { loadCachedServers() }
+                if !quiet {
+                    let when = lastFetch.map { " lúc " + Self.cacheTime.string(from: $0) } ?? ""
+                    let why = (error as? CAError).map { Self.unavailableReason($0) } ?? "CA không trả lời"
+                    info("\(why) — dùng danh sách đã lưu\(when).")
+                }
+            } else if !quiet { fail(error) }
         }
+    }
+
+    private static let cacheTime: DateFormatter = {
+        let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short; return f
+    }()
+
+    private static func unavailableReason(_ e: CAError) -> String {
+        switch e {
+        case .http(_, _, let status, _): return "CA đang gặp lỗi (HTTP \(status))"
+        default: return "không kết nối được CA"
+        }
+    }
+
+    /// Nạp danh sách đã lưu (nếu cùng CA và thiết bị) khi chưa có gì trong bộ nhớ.
+    private func loadCachedServers() {
+        guard servers.isEmpty, let c = ServerCache.load(defaults, caURL: settings.caURL, deviceID: settings.deviceID) else { return }
+        servers = c.servers; lastFetch = c.fetchedAt
     }
 
     public var visibleServers: [MyServer] {
@@ -360,6 +395,7 @@ public final class AppModel: ObservableObject {
     public func signOut() async {
         loop?.cancel()
         try? await backend?.logout()
+        ServerCache.clear(defaults)
         servers = []; lastFetch = nil; devices = []; auditEvents = []; auditNextCursor = nil; query = ""; held = [:]
         banner = nil
         stage = .signedOut
