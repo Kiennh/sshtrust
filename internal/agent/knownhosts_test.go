@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -374,5 +375,65 @@ func TestSyncKnownHostsTwoCALinesSetAsideWhole(t *testing.T) {
 	}
 	if got := mustReadFile(t, filepath.Join(dir, "known_hosts.bak")); got != content {
 		t.Errorf(".bak = %q, want the original", got)
+	}
+}
+
+// Two sshtrust runs (or a run and a user) may reserve a .bak name at the same
+// time. Each reservation is one O_EXCL create, so every caller gets its own name
+// and no existing .bak is taken over (Low-3).
+func TestReserveBakNameConcurrentNamesAreDistinct(t *testing.T) {
+	dir := t.TempDir()
+	kh := filepath.Join(dir, "known_hosts")
+	const n = 16
+	names := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			names[i], errs[i] = reserveBakName(kh)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	seen := map[string]bool{}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("reserve %d: %v", i, errs[i])
+		}
+		if seen[names[i]] {
+			t.Fatalf("two callers got %s", names[i])
+		}
+		seen[names[i]] = true
+		if fi, err := os.Lstat(names[i]); err != nil || fi.Size() != 0 {
+			t.Fatalf("reserved name %s is not an empty file: %v", names[i], err)
+		}
+	}
+}
+
+// A name that exists in any form (a file, a directory or a dangling symlink,
+// which O_EXCL does not follow) is skipped, never reused.
+func TestReserveBakNameSkipsExistingForms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	kh := filepath.Join(dir, "known_hosts")
+	if err := os.Symlink(filepath.Join(dir, "nowhere"), kh+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, kh+".bak.1", "OLD")
+	got, err := reserveBakName(kh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := kh + ".bak.2"; got != want {
+		t.Fatalf("reserved %q, want %q", got, want)
+	}
+	if b := mustReadFile(t, kh+".bak.1"); b != "OLD" {
+		t.Fatalf(".bak.1 overwritten: %q", b)
 	}
 }

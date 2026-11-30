@@ -173,11 +173,12 @@ func takeOwnLine(path string, raw []byte) (pattern, key string, ok bool, err err
 	if len(foreign) == 0 {
 		return pattern, key, true, nil
 	}
-	bak, err := freeBakName(path)
+	bak, err := reserveBakName(path)
 	if err != nil {
 		return "", "", false, err
 	}
 	if err := WriteFileAtomic(bak, []byte(strings.Join(foreign, "\n")+"\n"), 0o644); err != nil {
+		_ = os.Remove(bak) // our empty placeholder
 		return "", "", false, err
 	}
 	line := fmt.Sprintf("@cert-authority %s %s\n", pattern, key)
@@ -214,29 +215,42 @@ const maxSetAside = 100
 // setAside moves a known_hosts that is not sshtrust's line to known_hosts.bak.
 // It is renamed, never deleted: the file may hold something the user wrote.
 func setAside(path string) error {
-	bak, err := freeBakName(path)
+	bak, err := reserveBakName(path)
 	if err != nil {
 		return err
 	}
-	return os.Rename(path, bak)
+	if err := os.Rename(path, bak); err != nil {
+		_ = os.Remove(bak) // our empty placeholder
+		return err
+	}
+	return nil
 }
 
-// freeBakName returns the first free name of known_hosts.bak,
-// known_hosts.bak.1, known_hosts.bak.2, ... An existing .bak (a file or a
-// directory) is never overwritten (R3-02).
-func freeBakName(path string) (string, error) {
+// reserveBakName claims the first free name of known_hosts.bak,
+// known_hosts.bak.1, known_hosts.bak.2, ... by creating it empty with O_EXCL.
+// The create is one atomic step, so two writers never pick the same name (a
+// check with Lstat followed by a write could race): the loser gets EEXIST and
+// tries the next name. An existing .bak, a file, a directory or a dangling
+// symlink, is never taken over (R3-02). The caller replaces the empty
+// placeholder (rename or atomic write) and removes it if that fails.
+func reserveBakName(path string) (string, error) {
 	for i := 0; i < maxSetAside; i++ {
 		bak := path + ".bak"
 		if i > 0 {
 			bak = fmt.Sprintf("%s.bak.%d", path, i)
 		}
-		_, err := os.Lstat(bak)
-		if errors.Is(err, os.ErrNotExist) {
-			return bak, nil
+		f, err := os.OpenFile(bak, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
 		}
 		if err != nil {
 			return "", err
 		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(bak)
+			return "", err
+		}
+		return bak, nil
 	}
 	return "", fmt.Errorf("%s.bak… đã tồn tại đủ %d tên; hãy dọn các file .bak cũ rồi chạy lại", path, maxSetAside)
 }
