@@ -15,9 +15,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct SSHTrustApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model: AppModel
+    @StateObject private var hub: CAHub
     @StateObject private var external = ExternalStore()
-    @StateObject private var history = CommandHistoryStore()
+    @StateObject private var history: CommandHistoryStore
     @StateObject private var shortcuts = ShortcutStore()
 
     init() {
@@ -27,12 +27,19 @@ struct SSHTrustApp: App {
         })
         let v = UIDevice.current.systemVersion
         let profile = DeviceProfile(defaultName: UIDevice.current.name, osVersion: "iOS \(v)")
-        let m = AppModel(profile: profile, makeBackend: { try LiveBackend(settings: $0, client: $1, profile: profile, browser: browser) })
-        _model = StateObject(wrappedValue: m)
-        Task { @MainActor in await m.start() }
+        let h = CommandHistoryStore()
+        // Mỗi CA là một AppModel với scope riêng (`CAScope`): token, khóa, cache và lịch sử không dùng chung.
+        let hub = CAHub(managed: ManagedConfig.load(), history: h) { p, m in
+            AppModel(profile: profile,
+                     makeBackend: { try LiveBackend(settings: $0, client: $1, profile: profile, browser: browser) },
+                     managed: m, scopeID: p.id, caURL: p.caURL)
+        }
+        _history = StateObject(wrappedValue: h)
+        _hub = StateObject(wrappedValue: hub)
+        Task { @MainActor in await hub.start() }
     }
 
     var body: some Scene {
-        WindowGroup { RootView(model: model, external: external, history: history, shortcuts: shortcuts) }
+        WindowGroup { RootView(hub: hub, external: external, history: history, shortcuts: shortcuts) }
     }
 }

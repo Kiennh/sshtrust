@@ -133,6 +133,21 @@ Managed App Config và build setting `SSHTRUST_ISSUER`, `SSHTRUST_CLIENT_ID`, `S
 - Token của bản cũ (không có binding) cũng bị bỏ ở lần đọc đầu tiên: cần đăng nhập lại một lần sau khi cập nhật bản này.
 - Lớp này nằm trong `SSHTrustKit` (thêm mới, không sửa `OIDCClient`/`TokenSet`) nên macOS không đổi hành vi; chỉ iOS dùng `BoundTokenStore`.
 
+## Nhiều CA (profile)
+
+Xem `docs/plans/multi-ca.md`. Mỗi CA là một profile (Cài đặt > Các CA) với `AppModel` riêng, có `scopeID` (`CAScope`,
+`CAProfile.swift`); `CAHub` (`CAHub.swift`) giữ danh sách profile và gộp danh sách server theo CA.
+
+- Token, khóa thiết bị, device ID, cache server và discovery, ghim host CA, cài đặt và lịch sử lệnh nằm dưới khóa/service
+  riêng của profile (`sshtrust.<id>.*`, service Keychain `...<id>`). Token và khóa của CA này không đọc được ở CA khác.
+- Profile `default` là CA cũ được di trú: dùng đúng khóa cũ, không mất đăng nhập, khóa hay cache.
+- MDM: `ca_url` (CA chính; `host_ca_fingerprint` chỉ áp cho nó) và `ca_urls` (mảng, thêm CA cấp sẵn). Profile cấp sẵn không
+  đổi tên, đổi URL hay xóa được.
+- Đổi địa chỉ một CA xóa khóa thiết bị và token của CA cũ trên máy (không dùng lại khóa cho CA khác); địa chỉ trùng CA khác bị từ chối.
+- Xóa CA xóa mọi dữ liệu của CA đó trên máy (token, khóa, cache, cài đặt, ghim, lịch sử); CA khác không đổi.
+- Terminal và xuất chứng chỉ luôn dùng đúng CA của server. Lịch sử lệnh tách theo CA (hai CA có thể cùng tên server).
+- Chưa kiểm chứng trên simulator/iPhone: có `swift test` (SSHTrustiOSCore) và `xcodebuild` cho simulator (Debug, Release).
+
 ## Khóa: Secure Enclave hay phần mềm
 
 `KeyStoreSelection` (SSHTrustiOSCore) chọn lúc chạy: chưa enroll thì Secure Enclave nếu bật "Ưu tiên Secure Enclave"
