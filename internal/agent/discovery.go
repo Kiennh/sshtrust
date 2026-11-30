@@ -74,6 +74,9 @@ type ClientDiscovery struct {
 	Issuer      string `json:"issuer"`
 	ClientID    string `json:"client_id"`
 	HostPattern string `json:"host_pattern,omitempty"`
+	// RequiredACR is the acr the CA demands for sensitive principals (API
+	// 0.15.0). Sent as acr_values on login; empty means no requirement.
+	RequiredACR string `json:"required_acr,omitempty"`
 }
 
 // Validate checks every field; it is applied to network answers and to the
@@ -93,7 +96,21 @@ func (d *ClientDiscovery) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return ValidateRequiredACR(d.RequiredACR)
+}
+
+// acrRe is the shape accepted for required_acr: the Keycloak LoA values the CA
+// uses ("1", "2", ...). The value goes into the authorization URL and into a
+// warning, so anything else is refused.
+var acrRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// ValidateRequiredACR accepts an empty value (no requirement) or a short token
+// of letters, digits, '.', '_' and '-'.
+func ValidateRequiredACR(s string) error {
+	if s == "" || acrRe.MatchString(s) {
+		return nil
+	}
+	return fmt.Errorf("required_acr không hợp lệ (chỉ gồm chữ, số, '.', '_', '-', tối đa 64 ký tự): %q", clip(s))
 }
 
 // ValidateIssuer checks the shape of an OIDC issuer URL: http(s), a host, no

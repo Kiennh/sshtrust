@@ -277,12 +277,14 @@ func (a *app) ensureConfig(ctx context.Context, force bool) error {
 // current issuer the token may come from that other issuer, even if the cache
 // (written by the older version) agrees with the CA: it is refused too.
 func (a *app) apply() {
-	a.login.Issuer, a.login.ClientID, a.login.AdoptLegacy, a.login.LegacyIssuer = "", "", false, nil
+	a.login.Issuer, a.login.ClientID, a.login.ACR, a.login.AdoptLegacy, a.login.LegacyIssuer = "", "", "", false, nil
 	if a.disc == nil {
 		return
 	}
 	a.login.Issuer = a.disc.Issuer
 	a.login.ClientID = a.disc.ClientID
+	// The acr the CA demands: sent on login so Keycloak steps up MFA.
+	a.login.ACR = a.disc.RequiredACR
 	p := a.priorDisc
 	adopt := p != nil && p.Issuer == a.disc.Issuer && p.ClientID == a.disc.ClientID
 	if a.legacyIssuer != nil && *a.legacyIssuer != a.disc.Issuer {
@@ -468,6 +470,7 @@ func (a *app) cmdLogin(ctx context.Context, device bool) error {
 	if err != nil {
 		return err
 	}
+	a.warnACRMismatch(tok.AccessToken)
 	// The new token replaces a token still waiting to be moved from the state root (F3):
 	// the pending marker goes, and so does the older legacy copy.
 	if marker := filepath.Join(a.dir, pendingTokenMarker); pathExists(marker) {
@@ -481,6 +484,27 @@ func (a *app) cmdLogin(ctx context.Context, device bool) error {
 	fmt.Fprintln(a.out, "Đăng nhập thành công.")
 	a.refreshServersQuiet(ctx)
 	return nil
+}
+
+// warnACRMismatch warns (stderr, one line) when the CA requires an acr and the
+// access token from this login does not carry it: Keycloak did not step up to
+// MFA, and sensitive servers will refuse the certificate. The claim is read
+// without checking the signature, for this warning only; the token is never
+// printed.
+func (a *app) warnACRMismatch(accessToken string) {
+	got, bad := agent.ACRMismatch(a.login.ACR, accessToken)
+	if !bad {
+		return
+	}
+	have := "không có claim acr"
+	if got != "" {
+		if len(got) > 64 {
+			got = got[:64] + "..."
+		}
+		have = fmt.Sprintf("acr=%q", got)
+	}
+	fmt.Fprintf(a.errw, "cảnh báo: CA yêu cầu acr %s nhưng token vừa nhận %s: Keycloak không cấp mức MFA; kiểm tra OTP và flow LoA của realm (client ánh xạ acr). Server nhạy cảm sẽ từ chối cho đến khi đạt mức này.\n",
+		a.login.ACR, have)
 }
 
 func (a *app) cmdEnroll(ctx context.Context, name string, asJSON bool) error {

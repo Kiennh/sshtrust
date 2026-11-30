@@ -114,7 +114,17 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 		if force {
 			// Explain, not %w: it would replace this text with the cause's own
 			// explanation (a network error), and the fix must stay visible.
-			return fmt.Errorf("Host CA đã lưu của sshtrust thiếu và không lấy lại được từ CA, từ chối kết nối tới %s (không chuyển sang TOFU): %s\n  khi CA truy cập được, chạy `sshtrust cert -s %s`", agent.Clean(srv.Hostname), agent.Explain(err), agent.Clean(srv.Name))
+			msg := fmt.Sprintf("Host CA đã lưu của sshtrust thiếu và không lấy lại được từ CA, từ chối kết nối tới %s (không chuyển sang TOFU): %s", agent.Clean(srv.Hostname), agent.Explain(err))
+			// Only an unreachable CA is fixed by waiting; when the CA answered
+			// (MFA, expired session, policy) Explain already names the next step
+			// and "when the CA is reachable" would send the user the wrong way.
+			var ne *agent.NetworkError
+			if errors.As(err, &ne) {
+				msg += fmt.Sprintf("\n  khi CA truy cập được, chạy `sshtrust cert -s %s`", agent.Clean(srv.Name))
+			} else {
+				msg += fmt.Sprintf("\n  sau đó chạy lại, hoặc chạy `sshtrust cert -s %s` để lấy lại Host CA", agent.Clean(srv.Name))
+			}
+			return errors.New(msg)
 		}
 		return err
 	}

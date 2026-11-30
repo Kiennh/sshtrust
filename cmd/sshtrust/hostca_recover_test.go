@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/evgcorp/sshtrust/internal/agent"
+	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/server"
+	"golang.org/x/crypto/ssh"
 )
 
 // Tests for R4-01: a certified host (sshd-1 is in the CA's pattern) must never
@@ -115,6 +118,36 @@ func TestHostCAVanishedAndCAUnreachableRefuses(t *testing.T) {
 	}
 	if strings.Contains(msg, "sshtrust login") {
 		t.Fatalf("message points to login, which does not fetch the Host CA: %s", msg)
+	}
+}
+
+// The file vanished and the CA answers but refuses (step-up MFA): the host is
+// refused, the message names the MFA step, and it does not claim the CA is
+// unreachable.
+func TestHostCAVanishedAndCARequiresMFARefuses(t *testing.T) {
+	e := newTestEnv(t)
+	e.enrollApproved()
+	e.seed()
+	if code := sshOnce(e); code != 0 {
+		t.Fatalf("run 1: exit %d\nout: %s\nerr: %s", code, e.out, e.errw)
+	}
+	if err := os.Remove(knownHostsFile(e)); err != nil {
+		t.Fatal(err)
+	}
+	e.reset()
+	e.a.sign = func(context.Context, string, []string) (*api.SignResponse, *ssh.Certificate, error) {
+		return nil, nil, &agent.HTTPError{Method: "POST", Path: "/v1/ssh/sign", Status: 403, StatusText: "403 Forbidden", Message: "policy: step-up MFA required for requested principals"}
+	}
+	os.RemoveAll(filepath.Join(e.a.dir, "certs"))
+	if code := sshOnce(e); code == 0 || e.execed {
+		t.Fatalf("certified host connected without its Host CA\nout: %s", e.out)
+	}
+	msg := e.errw.String()
+	if !strings.Contains(msg, "không chuyển sang TOFU") || !strings.Contains(msg, "sshtrust login") {
+		t.Fatalf("message does not name the MFA step: %s", msg)
+	}
+	if strings.Contains(msg, "khi CA truy cập được") {
+		t.Fatalf("message says the CA is unreachable though it answered: %s", msg)
 	}
 }
 

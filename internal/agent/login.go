@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,10 +26,14 @@ import (
 type Login struct {
 	Issuer   string
 	ClientID string
-	Dir      string // state dir (~/.sshtrust); used when Store is nil
-	Store    TokenStore
-	Scopes   []string
-	Out      func(format string, a ...any)
+	// ACR is the acr the CA requires (ClientDiscovery.RequiredACR); empty means
+	// none. Browser sends it as acr_values so Keycloak steps up MFA. The device
+	// grant cannot be stepped up that way (see Device).
+	ACR    string
+	Dir    string // state dir (~/.sshtrust); used when Store is nil
+	Store  TokenStore
+	Scopes []string
+	Out    func(format string, a ...any)
 	// OpenURL opens the login page; defaults to the OS browser.
 	OpenURL func(url string)
 
@@ -113,6 +118,9 @@ func explainLoginError(err error) error {
 
 // Browser runs Authorization Code + PKCE with a loopback redirect.
 func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
+	if err := ValidateRequiredACR(l.ACR); err != nil {
+		return nil, err
+	}
 	ctx = keycloakCtx(ctx)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -132,7 +140,12 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 	}
 	verifier := oauth2.GenerateVerifier()
 	state := randString()
-	url := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	if l.ACR != "" {
+		// Keycloak steps up to this LoA (MFA) before it issues the code.
+		opts = append(opts, oauth2.SetAuthURLParam("acr_values", l.ACR))
+	}
+	url := cfg.AuthCodeURL(state, opts...)
 
 	codeCh, errCh := make(chan string, 1), make(chan error, 1)
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,10 +203,18 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 
 // Device runs the OAuth Device Authorization Grant (headless / jump hosts).
 func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
+	if err := ValidateRequiredACR(l.ACR); err != nil {
+		return nil, err
+	}
 	ctx = keycloakCtx(ctx)
 	cfg, err := l.oauth(ctx, "")
 	if err != nil {
 		return nil, err
+	}
+	// Keycloak's device grant does not take acr_values, so no step-up is asked
+	// for here: the token may lack the MFA level the CA requires.
+	if l.ACR != "" {
+		l.Out("cảnh báo: CA yêu cầu mức xác thực %s (MFA), nhưng đăng nhập bằng mã thiết bị không yêu cầu được MFA: token có thể không đạt mức này. Nếu `connect` báo cần MFA, chạy `sshtrust login` (có trình duyệt).\n", Clean(l.ACR))
 	}
 	// Keycloak's discovery document carries device_authorization_endpoint;
 	// go-oidc maps it into Endpoint.DeviceAuthURL. The device code is requested
@@ -487,6 +508,38 @@ func (l *Login) revoke(ctx context.Context, endpoint, clientID, refreshToken str
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// ACRMismatch reports whether accessToken does not carry the required acr; got
+// is the acr the token has ("" when it has none). It decodes the payload of a
+// JWT without checking the signature, so it only serves a warning to the user,
+// never a security decision. An opaque or undecodable token reports no mismatch.
+func ACRMismatch(required, accessToken string) (got string, mismatch bool) {
+	if required == "" {
+		return "", false
+	}
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return "", false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return "", false
+	}
+	var claims struct {
+		ACR any `json:"acr"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", false
+	}
+	switch v := claims.ACR.(type) {
+	case nil:
+	case string:
+		got = v
+	default:
+		got = fmt.Sprint(v)
+	}
+	return got, got != required
 }
 
 func httpClientFrom(ctx context.Context) *http.Client {
