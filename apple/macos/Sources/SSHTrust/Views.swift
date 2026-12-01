@@ -232,6 +232,7 @@ struct ServerRow: View {
     var body: some View {
         let a = row.account
         let s = row.entry.server
+        let hwBlocked = a.hardwareKeyRequired && !model.hardwareKeyUsable(profile: row.entry.profile)
         HStack(spacing: 4) {
         Button {
             Task { await model.connect(server: row.entry, account: a.account) }
@@ -250,9 +251,9 @@ struct ServerRow: View {
                     }
                 }
                 Spacer()
-                if a.hardwareKeyRequired {
+                if hwBlocked {
                     Label("Cần khóa phần cứng", systemImage: "lock.fill").labelStyle(.iconOnly).foregroundStyle(.secondary)
-                        .help("Account này không cấp cho khóa phần mềm")
+                        .help("Account này không cấp cho khóa phần mềm; thiết bị này chưa được CA công nhận là khóa phần cứng")
                 } else if a.sensitive {
                     Label("MFA", systemImage: "person.badge.key.fill").foregroundStyle(.orange).font(.caption)
                         .help("Cần xác thực MFA khi đăng nhập; nếu CA từ chối, đăng nhập lại và hoàn tất MFA")
@@ -264,7 +265,7 @@ struct ServerRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(a.hardwareKeyRequired || model.busy != nil)
+        .disabled(hwBlocked || model.busy != nil)
         .onHover { hover = $0 }
         Button {
             Task {
@@ -282,7 +283,7 @@ struct ServerRow: View {
         }
         .buttonStyle(.borderless)
         .help("Sao chép lệnh ssh để chạy ở terminal khác (xin chứng chỉ nếu cần)")
-        .disabled(a.hardwareKeyRequired || model.busy != nil)
+        .disabled(hwBlocked || model.busy != nil)
         }
     }
 }

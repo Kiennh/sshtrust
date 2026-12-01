@@ -235,6 +235,15 @@ public final class AppModel: ObservableObject {
     }
     /// Cờ `attested` của thiết bị CA đang chọn theo CA; nil khi chưa biết.
     public var currentDeviceAttested: Bool? { devices.first(where: { $0.id == settings.deviceID })?.attested }
+    /// Account `hardware_key_required` của CA `profile` có dùng được từ máy này không: khóa của thiết bị đã enroll không phải
+    /// khóa phần mềm VÀ CA đang coi thiết bị là đã xác nhận (`attested` là giá trị hiệu lực: attestation thật hoặc quản
+    /// trị viên xác nhận khi CA bật). Chưa biết (chưa tải danh sách thiết bị) thì không khóa nút; CA vẫn là nơi quyết định.
+    public func hardwareKeyUsable(profile: String) -> Bool {
+        guard let rt = runtimes[profile] else { return true }
+        let id = rt.settings.deviceID
+        guard let d = rt.devices.first(where: { $0.id == id }) else { return true }
+        return d.attested && d.keyProtection != KeyProtection.software.rawValue
+    }
     /// Sự thật về loại khóa (đã/sẽ dùng) cho UI.
     public var keyStatus: KeyStatus { KeyStatus(settings: settings) }
 
