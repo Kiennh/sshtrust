@@ -24,7 +24,13 @@ struct BannerView: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: b.kind == .error ? "exclamationmark.triangle.fill" : "info.circle.fill")
                     .foregroundColor(b.kind == .error ? .red : .blue)
-                Text(b.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(b.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    if b.action == .reauthenticate {
+                        Button("Đăng nhập lại để MFA") { Task { await model.signIn() } }
+                            .buttonStyle(.borderedProminent).controlSize(.small).disabled(model.busy != nil)
+                    }
+                }
                 Spacer(minLength: 0)
                 Button { model.dismissBanner() } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
             }
@@ -263,10 +269,11 @@ struct ServersTab: View {
     @ViewBuilder
     private func serverRows(_ rows: [AppModel.Row], model: AppModel) -> some View {
         ForEach(rows) { r in
+            let hwBlocked = r.account.hardwareKeyRequired && !model.hardwareKeyUsable
             NavigationLink(destination: CertDetailView(model: model, history: history, shortcuts: shortcuts, server: r.server, account: r.account)) {
-                RowView(row: r)
+                RowView(row: r, hwBlocked: hwBlocked)
             }
-            .disabled(r.account.hardwareKeyRequired)
+            .disabled(hwBlocked)
         }
     }
 
@@ -291,6 +298,7 @@ struct BusyView: View {
 
 struct RowView: View {
     let row: AppModel.Row
+    var hwBlocked = false
     var body: some View {
         let a = row.account
         HStack {
@@ -304,7 +312,7 @@ struct RowView: View {
                 }
             }
             Spacer()
-            if a.hardwareKeyRequired {
+            if hwBlocked {
                 Image(systemName: "lock.fill").foregroundColor(.secondary) // không cấp cho khóa phần mềm
             } else if a.sensitive {
                 Label("MFA", systemImage: "person.badge.key.fill").font(.caption).foregroundColor(.orange)
@@ -493,6 +501,7 @@ struct AuditRows: View {
         if let _ = model.banner { Section { BannerView(model: model) } }
         if model.stage == .signedOut {
             Text("Đăng nhập để xem nhật ký của CA này.").foregroundColor(.secondary)
+            Button("Đăng nhập") { Task { await model.signIn() } }.disabled(model.busy != nil)
         } else if model.auditEvents.isEmpty {
             Text(model.busy == nil ? "Chưa có sự kiện." : "Đang tải…").foregroundColor(.secondary)
         } else {
@@ -528,6 +537,22 @@ struct ProfileRow: View {
     let profile: CAProfile
     let model: AppModel?
     var body: some View {
+        if let model { ProfileRowObserved(profile: profile, model: model) } else { ProfileRowContent(profile: profile, model: nil, stageTitle: "") }
+    }
+}
+
+/// Quan sát trực tiếp model của CA để nhãn giai đoạn cập nhật ngay khi đăng nhập/đăng ký xong.
+struct ProfileRowObserved: View {
+    let profile: CAProfile
+    @ObservedObject var model: AppModel
+    var body: some View { ProfileRowContent(profile: profile, model: model, stageTitle: model.stage.title) }
+}
+
+struct ProfileRowContent: View {
+    let profile: CAProfile
+    let model: AppModel?
+    let stageTitle: String
+    var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -537,7 +562,7 @@ struct ProfileRow: View {
                 Text(Validation.clean(model?.settings.caHost ?? profile.caURL)).font(.caption).foregroundColor(.secondary)
             }
             Spacer()
-            Text(model?.stage.title ?? "").font(.caption).foregroundColor(.secondary)
+            Text(stageTitle).font(.caption).foregroundColor(.secondary)
         }
     }
 }
@@ -749,7 +774,11 @@ struct CASettingsForm: View {
                 LabeledContent("Mẫu host (từ CA)", value: model.hostPattern.isEmpty ? "CA không cấp" : Validation.clean(model.hostPattern))
             }
             Section {
-                Button("Đăng xuất") { Task { await model.signOut() } }.disabled(model.stage == .signedOut)
+                if model.stage == .signedOut {
+                    Button("Đăng nhập") { Task { await model.signIn() } }.disabled(model.busy != nil)
+                } else {
+                    Button("Đăng xuất") { Task { await model.signOut() } }
+                }
                 Button("Quên thiết bị…", role: .destructive) { confirmForget = true }
                     .disabled(model.settings.deviceID.isEmpty)
             }

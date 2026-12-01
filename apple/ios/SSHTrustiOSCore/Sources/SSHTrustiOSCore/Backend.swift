@@ -58,6 +58,7 @@ public final class LiveBackend: Backend, @unchecked Sendable {
     private let keys: any KeyStore
     private let browser: BrowserAuthenticating
     private let profile: DeviceProfile
+    private let requiredACR: String
 
     public init(settings: AppSettings, client: ClientDiscovery, profile: DeviceProfile, browser: BrowserAuthenticating,
                 tokens: TokenStore? = nil, keys: any KeyStore? = nil) throws {
@@ -65,13 +66,14 @@ public final class LiveBackend: Backend, @unchecked Sendable {
         // Token theo profile: service Keychain riêng (`CAScope`), không bao giờ đọc được token của CA khác.
         let store = tokens ?? BoundTokenStore(binding: TokenBinding(issuer: client.issuer, clientID: client.clientID, caURL: settings.caURL),
                                               service: CAScope.service(CAScope.tokenService, scope: settings.scopeID))
+        self.requiredACR = client.requiredACR
         self.oidc = OIDCClient(flow: OIDCFlow(config: cfg), store: store)
         self.ca = CAClient(baseURL: try settings.caBaseURL())
         self.tokens = store; self.keys = keys ?? KeyStoreSelection.makeStore(settings: settings); self.browser = browser; self.profile = profile
     }
 
     public func hasSession() async -> Bool { ((try? tokens.load()) ?? nil) != nil }
-    public func login() async throws { _ = try await oidc.login(browser: browser) }
+    public func login() async throws { _ = try await oidc.login(browser: browser, acrValues: requiredACR.isEmpty ? nil : requiredACR) }
     public func logout() async throws { try await oidc.logout(browser: browser) }
 
     public func enroll(name: String) async throws -> DeviceResponse {

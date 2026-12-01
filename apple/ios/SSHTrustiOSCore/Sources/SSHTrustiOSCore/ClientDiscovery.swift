@@ -13,17 +13,21 @@ public struct ClientDiscovery: Codable, Equatable, Sendable {
     /// khi đó không xác minh được host key bằng host cert nên app TỪ CHỐI kết nối terminal (không rơi về `*`).
     /// Discovery chỉ kiểm cú pháp; mẫu quá rộng (`*`) được từ chối ở nơi kết nối (`prepareTerminal`), không ở đây.
     public let hostPattern: String
+    /// `acr` CA đòi cho principal nhạy cảm (API 0.15.0): gửi làm `acr_values` lúc đăng nhập để Keycloak step-up MFA. "" = không đòi.
+    public let requiredACR: String
 
-    public init(issuer: String, clientID: String, hostPattern: String = "") {
+    public init(issuer: String, clientID: String, hostPattern: String = "", requiredACR: String = "") {
         self.issuer = issuer
         self.clientID = clientID
         self.hostPattern = hostPattern
+        self.requiredACR = requiredACR
     }
 
     enum CodingKeys: String, CodingKey {
         case issuer
         case clientID = "client_id"
         case hostPattern = "host_pattern"
+        case requiredACR = "required_acr"
     }
 
     public init(from decoder: Decoder) throws {
@@ -31,6 +35,9 @@ public struct ClientDiscovery: Codable, Equatable, Sendable {
         issuer = try c.decode(String.self, forKey: .issuer)
         clientID = try c.decode(String.self, forKey: .clientID)
         hostPattern = try c.decodeIfPresent(String.self, forKey: .hostPattern) ?? ""
+        // Giá trị đi vào URL đăng nhập: chỉ nhận token ngắn chữ/số/._- (giống client Go); sai dạng thì bỏ, không chặn đăng nhập.
+        let acr = try c.decodeIfPresent(String.self, forKey: .requiredACR) ?? ""
+        requiredACR = acr.range(of: "^[A-Za-z0-9._-]{1,64}$", options: .regularExpression) != nil ? acr : ""
     }
 
     /// Kiểm tra từng trường. Ném `ClientDiscoveryError.badPayload` với lý do tiếng Việt.

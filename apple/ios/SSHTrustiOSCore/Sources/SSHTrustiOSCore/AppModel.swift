@@ -5,6 +5,9 @@ public struct Banner: Equatable, Sendable {
     public enum Kind: Sendable { case info, error }
     public var text: String
     public var kind: Kind
+    /// Nút hành động kèm banner (vd đăng nhập lại ngay để step-up MFA).
+    public var action: Action? = nil
+    public enum Action: Sendable { case reauthenticate }
 }
 
 public struct ConnectError: Error, LocalizedError, Equatable {
@@ -171,6 +174,13 @@ public final class AppModel: ObservableObject {
         } catch { fail(error) }
     }
 
+    /// Account `hardware_key_required` có dùng được từ máy này không: thiết bị đã enroll được CA công nhận (`attested` hiệu lực)
+    /// và không phải khóa phần mềm. Chưa biết (chưa tải danh sách thiết bị) thì không khóa; CA vẫn là nơi quyết định.
+    public var hardwareKeyUsable: Bool {
+        guard let d = devices.first(where: { $0.id == settings.deviceID }) else { return true }
+        return d.attested && d.keyProtection != KeyProtection.software.rawValue
+    }
+
     /// Loại khóa đang dùng (khóa Secure Enclave không xuất được).
     public var keyProtection: KeyProtection { backend?.keyProtection ?? .software }
     /// Sự thật về loại khóa (đã/sẽ dùng) cho UI.
@@ -301,7 +311,8 @@ public final class AppModel: ObservableObject {
         } catch {
             if isLoginRequired(error) { sessionExpired(error) }
             else if let e = error as? CAError, e.code == "step_up_required", server.accounts.contains(where: { $0.sensitive }) {
-                fail(error, extra: " Đăng xuất rồi đăng nhập lại và hoàn tất MFA trong trình duyệt.")
+                fail(error, extra: " Bấm \"Đăng nhập lại để MFA\" và hoàn tất MFA trong trình duyệt.")
+                banner?.action = .reauthenticate
             } else { fail(error) }
         }
         return nil

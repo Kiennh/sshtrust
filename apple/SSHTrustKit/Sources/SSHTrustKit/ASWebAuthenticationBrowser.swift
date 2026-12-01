@@ -18,7 +18,11 @@ public final class ASWebAuthenticationBrowser: NSObject, BrowserAuthenticating, 
     public nonisolated func authenticate(url: URL, callbackScheme: String) async throws -> URL {
         try await withCheckedThrowingContinuation { cont in
             Task { @MainActor in
-                let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { cb, err in
+                // Phiên trước (vd cửa sổ đăng xuất bị bỏ lại do quá giờ) còn sống thì `start()` của phiên mới trả false.
+                self.session?.cancel()
+                self.session = nil
+                let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] cb, err in
+                    Task { @MainActor in self?.session = nil }
                     if let cb { cont.resume(returning: cb) }
                     else if let e = err as? ASWebAuthenticationSessionError, e.code == .canceledLogin {
                         cont.resume(throwing: OIDCError.cancelled)
@@ -29,7 +33,11 @@ public final class ASWebAuthenticationBrowser: NSObject, BrowserAuthenticating, 
                 s.presentationContextProvider = self
                 s.prefersEphemeralWebBrowserSession = self.ephemeral
                 self.session = s
-                if !s.start() { cont.resume(throwing: OIDCError.invalidResponse("không mở được phiên đăng nhập")) }
+                // Khi `start()` thất bại, handler không bao giờ được gọi: resume ở đây là duy nhất.
+                if !s.start() {
+                    self.session = nil
+                    cont.resume(throwing: OIDCError.invalidResponse("không mở được phiên đăng nhập (đóng cửa sổ đăng nhập đang mở rồi thử lại)"))
+                }
             }
         }
     }

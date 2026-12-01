@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean keycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate prod-sync
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean clients-localkeycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate prod-sync
 
 all: test build
 
@@ -45,9 +45,26 @@ check-install:
 	# R5-06: test vector PoP phải giống nhau giữa Go và Swift (SSHTrustKit), lệch thì make lint đỏ (sửa bằng cp từ internal/api/testdata).
 	cmp -s internal/api/testdata/pop_vectors.json apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources/pop_vectors.json || { echo "pop_vectors.json lệch giữa internal/api/testdata và apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources: cp internal/api/testdata/pop_vectors.json apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources/pop_vectors.json"; exit 1; }
 
-# Client CLI cho 5 mục tiêu desktop
+# Client CLI cho 5 mục tiêu desktop, build trong Docker (không cần Go trên máy host).
+# Chạy root trong container để dùng named volume làm cache, rồi chown bin/ về user host.
+# VERSION lấy từ git của host (container không có .git). Không có Docker thì dùng `make clients-local`.
+GO_IMAGE ?= golang:1.26-alpine
 clients:
-	GOOS=linux   GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BIN)/sshtrust-linux-amd64 ./cmd/sshtrust
+	mkdir -p $(BIN)
+	docker run --rm -v "$(CURDIR)":/src -w /src \
+	  -v sshtrust-gomod:/go/pkg/mod -v sshtrust-gobuild:/root/.cache/go-build \
+	  -e VERSION="$(VERSION)" -e HOST_UID="$$(id -u)" -e HOST_GID="$$(id -g)" \
+	  $(GO_IMAGE) sh -euc '\
+	    LDFLAGS="-s -w -X main.version=$$VERSION"; \
+	    for t in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64; do \
+	      os=$${t%/*}; arch=$${t#*/}; ext=""; [ "$$os" = windows ] && ext=.exe; \
+	      CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -buildvcs=false -ldflags "$$LDFLAGS" -o $(BIN)/sshtrust-$$os-$$arch$$ext ./cmd/sshtrust; \
+	    done; \
+	    chown -R "$$HOST_UID:$$HOST_GID" $(BIN)'
+
+# Như `clients` nhưng build bằng Go cài sẵn trên máy host.
+clients-local:
+	GOOS=linux  GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BIN)/sshtrust-linux-amd64 ./cmd/sshtrust
 	GOOS=linux   GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(BIN)/sshtrust-linux-arm64 ./cmd/sshtrust
 	GOOS=darwin  GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o $(BIN)/sshtrust-darwin-arm64 ./cmd/sshtrust
 	GOOS=darwin  GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o $(BIN)/sshtrust-darwin-amd64 ./cmd/sshtrust
@@ -214,8 +231,12 @@ real-config:
 down:
 	KEYCLOAK_ISSUER="$${KEYCLOAK_ISSUER:-https://unset.invalid/realms/x}" $(if $(wildcard $(ENV_FILE)),docker compose --env-file $(abspath $(ENV_FILE)),docker compose) -f deploy/docker-compose.yml --profile tunnel --profile tunnel-quick --profile sshd down -v
 
+# Xóa bin/ và artifact build của Apple (SwiftPM .build, DerivedData, build/ của app macOS). Không đụng project Xcode sinh ra
+# (SSHTrust.xcodeproj) hay .swiftpm: muốn dựng lại thì chạy xcodegen.
 clean:
 	rm -rf $(BIN)
+	find apple -type d \( -name .build -o -name DerivedData \) -prune -exec rm -rf {} +
+	rm -rf apple/macos/build
 
 # Keycloak DEV độc lập (deploy/docker-compose.keycloak.yml): Keycloak + Postgres riêng, import realm evg-dev.
 # Không đọc .env; biến ghi đè (KC_PORT, KC_ADMIN_PASSWORD...) lấy từ môi trường shell.
