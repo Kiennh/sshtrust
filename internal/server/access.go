@@ -97,9 +97,13 @@ func (s *Server) myServers(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			i = len(out)
 			idx[sv.ID] = i
+			tags := sv.Tags
+			if tags == nil {
+				tags = []string{}
+			}
 			out = append(out, api.MyServer{
 				ID: sv.ID, Name: sv.Name, Hostname: sv.Hostname, Address: sv.Address, Port: sv.Port, Env: string(sv.Env),
-				Description: sv.Description, Accounts: []api.MyAccount{},
+				Description: sv.Description, Tags: append([]string{}, tags...), Accounts: []api.MyAccount{},
 			})
 		}
 		out[i].Accounts = append(out[i].Accounts, api.MyAccount{

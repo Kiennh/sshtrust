@@ -188,6 +188,7 @@ final class ServerAddressTests: XCTestCase {
         """.utf8)
         let s = try APICoding.makeDecoder().decode(MyServer.self, from: json)
         XCTAssertEqual(s.address, "")
+        XCTAssertEqual(s.tags, [])
         XCTAssertEqual(ServerLogic.connectHost(s), "web1.internal")
     }
 

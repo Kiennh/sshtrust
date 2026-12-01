@@ -150,12 +150,14 @@ public struct MyServer: Codable, Equatable, Sendable, Identifiable {
     public var port: Int
     public var env: String
     public var description: String
+    /// Tags assigned to this server. Older CA responses may omit this field.
+    public var tags: [String]
     public var accounts: [MyAccount]
 
     public init(id: String, name: String, hostname: String, address: String = "", port: Int = 22, env: String = "dev",
-                description: String = "", accounts: [MyAccount] = []) {
+                description: String = "", tags: [String] = [], accounts: [MyAccount] = []) {
         self.id = id; self.name = name; self.hostname = hostname; self.address = address; self.port = port
-        self.env = env; self.description = description; self.accounts = accounts
+        self.env = env; self.description = description; self.tags = tags; self.accounts = accounts
     }
 
     public init(from d: Decoder) throws {
@@ -168,6 +170,7 @@ public struct MyServer: Codable, Equatable, Sendable, Identifiable {
         port = try c.decode(Int.self, forKey: .port)
         env = try c.decode(String.self, forKey: .env)
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         accounts = try c.decodeIfPresent([MyAccount].self, forKey: .accounts) ?? []
     }
 }

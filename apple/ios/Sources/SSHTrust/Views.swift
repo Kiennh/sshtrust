@@ -156,6 +156,7 @@ struct ServersTab: View {
     @State private var adding = false
     @State private var editing: ExternalServer?
     @State private var deleting: ExternalServer?
+    @AppStorage("servers.groupByTag") private var groupByTag = false
 
     var body: some View {
         NavigationView {
@@ -170,6 +171,25 @@ struct ServersTab: View {
                 ForEach(hub.sections, id: \.id) { s in caSection(s) }
             }
             .navigationTitle("Máy chủ")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Menu {
+                        Button {
+                            groupByTag = false
+                        } label: {
+                            Label("Không gom nhóm", systemImage: groupByTag ? "circle" : "checkmark")
+                        }
+                        Button {
+                            groupByTag = true
+                        } label: {
+                            Label("Gom nhóm theo thẻ", systemImage: groupByTag ? "checkmark" : "tag")
+                        }
+                    } label: {
+                        Image(systemName: groupByTag ? "tag.fill" : "rectangle.3.group")
+                    }
+                    .accessibilityLabel("Cách hiển thị máy chủ")
+                }
+            }
             .searchable(text: $hub.query, prompt: "Tìm server hoặc account")
             .refreshable { await hub.refreshAll() }
             .overlay { if let b = hub.sections.compactMap({ $0.model.busy }).first { BusyView(text: b) } }
@@ -197,18 +217,56 @@ struct ServersTab: View {
             } else if s.rows.isEmpty {
                 Text(model.servers.isEmpty ? "Bạn chưa được cấp quyền server nào." : "Không có server khớp.")
                     .foregroundColor(.secondary)
-            } else {
-                ForEach(s.rows) { r in
-                    NavigationLink(destination: CertDetailView(model: model, history: history, shortcuts: shortcuts, server: r.server, account: r.account)) {
-                        RowView(row: r)
+            } else if groupByTag {
+                ForEach(tagGroups(s.rows), id: \.tag) { group in
+                    Section(group.tag) {
+                        serverRows(group.rows, model: model)
                     }
-                    .disabled(r.account.hardwareKeyRequired)
                 }
+            } else {
+                serverRows(s.rows, model: model)
             }
         } header: {
             Text("CA: \(Validation.clean(s.profile.name)) (\(model.settings.caHost))")
         } footer: {
             footer(model)
+        }
+    }
+
+    private struct TagGroup {
+        let tag: String
+        let rows: [AppModel.Row]
+    }
+
+    /// Builds tag sections without changing the server/account rows or their order.
+    /// A server with multiple tags appears in each matching section; servers without tags
+    /// stay discoverable under the explicit fallback section.
+    private func tagGroups(_ rows: [AppModel.Row]) -> [TagGroup] {
+        var grouped: [String: [AppModel.Row]] = [:]
+        for row in rows {
+            let tags = Set(row.server.tags.map(Validation.clean).filter { !$0.isEmpty })
+            if tags.isEmpty {
+                grouped["Không có thẻ", default: []].append(row)
+            } else {
+                for tag in tags {
+                    grouped[tag, default: []].append(row)
+                }
+            }
+        }
+        return grouped.keys.sorted { lhs, rhs in
+            if lhs == "Không có thẻ" { return false }
+            if rhs == "Không có thẻ" { return true }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }.map { TagGroup(tag: $0, rows: grouped[$0] ?? []) }
+    }
+
+    @ViewBuilder
+    private func serverRows(_ rows: [AppModel.Row], model: AppModel) -> some View {
+        ForEach(rows) { r in
+            NavigationLink(destination: CertDetailView(model: model, history: history, shortcuts: shortcuts, server: r.server, account: r.account)) {
+                RowView(row: r)
+            }
+            .disabled(r.account.hardwareKeyRequired)
         }
     }
 

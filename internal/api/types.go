@@ -199,14 +199,16 @@ const (
 // MyServer is a server the caller may log into, with only the accounts the
 // caller is currently granted.
 type MyServer struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Hostname    string      `json:"hostname"`
-	Address     string      `json:"address"` // connect here (IP or DNS name); "" = connect to hostname. Never a principal
-	Port        int         `json:"port"`
-	Env         string      `json:"env"`
-	Description string      `json:"description"`
-	Accounts    []MyAccount `json:"accounts"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Hostname    string `json:"hostname"`
+	Address     string `json:"address"` // connect here (IP or DNS name); "" = connect to hostname. Never a principal
+	Port        int    `json:"port"`
+	Env         string `json:"env"`
+	Description string `json:"description"`
+	// Tags are the server's sorted tags. Older CAs may omit this field.
+	Tags     []string    `json:"tags"`
+	Accounts []MyAccount `json:"accounts"`
 }
 
 type MyAccount struct {

@@ -220,6 +220,10 @@ func TestServerTagsFlow(t *testing.T) {
 		t.Fatalf("tags %+v", tr)
 	}
 	f.mustDo(t, http.StatusOK, "PUT", "/v1/admin/servers/"+web2.ID+"/tags", "admin", api.ServerTagsRequest{Tags: []string{"linux"}})
+	my := decode[[]api.MyServer](t, f.mustDo(t, http.StatusOK, "GET", "/v1/servers", "kien", nil))
+	if len(my) != 1 || my[0].ID != web1.ID || !slices.Equal(my[0].Tags, []string{"edge", "linux"}) {
+		t.Fatalf("my servers with tags %+v", my)
+	}
 	sr := f.signOK(t, "kien", dev, devID, []string{"web1:app"})
 	if via := myVia(t, f, "kien"); via["web1:app"] != "user@tag:linux" || via["web2:deploy"] != "" {
 		t.Fatalf("via %v", via)

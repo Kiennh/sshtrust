@@ -745,6 +745,10 @@ components:
         port: { type: integer }
         env: { type: string, enum: [dev, staging, prod] }
         description: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+          description: "(0.10.0; CA cũ không trả ⇒ coi là rỗng) Tag của server, đã sắp xếp"
         accounts: { type: array, items: { $ref: "#/components/schemas/MyAccount" } }
     MyAccount:
       type: object
