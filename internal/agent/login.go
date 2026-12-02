@@ -34,7 +34,10 @@ type Login struct {
 	Dir    string // state dir (~/.sshtrust); used when Store is nil
 	Store  TokenStore
 	Scopes []string
-	Out    func(format string, a ...any)
+	// Out prints a line for the user. Callers always pass "%s\n" and the
+	// translated text as the argument: translated text carries untrusted data
+	// (URLs with %3A, Keycloak messages), so it is never the format (M2).
+	Out func(format string, a ...any)
 	// OpenURL opens the login page; defaults to the OS browser.
 	OpenURL func(url string)
 
@@ -181,7 +184,7 @@ func (l *Login) Browser(ctx context.Context) (*oauth2.Token, error) {
 
 	// Printed cleaned (R6-02): the URL is Keycloak's text, and the browser still
 	// gets the exact one.
-	l.Out(i18n.T("login.open_browser", Clean(url)) + "\n")
+	l.Out("%s\n", i18n.T("login.open_browser", Clean(url)))
 	if l.OpenURL != nil {
 		l.OpenURL(url)
 	} else {
@@ -214,7 +217,7 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 	// Keycloak's device grant does not take acr_values, so no step-up is asked
 	// for here: the token may lack the MFA level the CA requires.
 	if l.ACR != "" {
-		l.Out(i18n.T("login.device_mfa_warning", Clean(l.ACR)) + "\n")
+		l.Out("%s\n", i18n.T("login.device_mfa_warning", Clean(l.ACR)))
 	}
 	// Keycloak's discovery document carries device_authorization_endpoint;
 	// go-oidc maps it into Endpoint.DeviceAuthURL. The device code is requested
@@ -231,12 +234,12 @@ func (l *Login) Device(ctx context.Context) (*oauth2.Token, error) {
 	if _, err := checkKeycloakEndpoint("verification_uri", da.VerificationURI); err != nil {
 		return nil, err
 	}
-	l.Out(i18n.T("login.device_code", Clean(da.VerificationURI), Clean(da.UserCode)) + "\n")
+	l.Out("%s\n", i18n.T("login.device_code", Clean(da.VerificationURI), Clean(da.UserCode)))
 	if da.VerificationURIComplete != "" {
 		if _, err := checkKeycloakEndpoint("verification_uri_complete", da.VerificationURIComplete); err != nil {
 			return nil, err
 		}
-		l.Out(i18n.T("login.device_code_direct", Clean(da.VerificationURIComplete)) + "\n")
+		l.Out("%s\n", i18n.T("login.device_code_direct", Clean(da.VerificationURIComplete)))
 	}
 	tok, err := cfg.DeviceAccessToken(ctx, da)
 	return tok, explainLoginError(err)
@@ -279,7 +282,7 @@ func (l *Login) Token(ctx context.Context) (string, error) {
 	if changed || !hasBinding(tok) {
 		if err := l.Save(fresh); err != nil {
 			// Still usable for this invocation; the next one will refresh again.
-			l.Out(i18n.T("login.save_warning", Clean(err.Error())) + "\n")
+			l.Out("%s\n", i18n.T("login.save_warning", Clean(err.Error())))
 		}
 	}
 	return fresh.AccessToken, nil
@@ -374,7 +377,7 @@ func (l *Login) Logout(ctx context.Context, local bool) error {
 		if tok, err := l.store().Load(); err == nil {
 			if berr := l.checkBinding(tok); berr != nil {
 				// Never present the old issuer's tokens to the new one.
-				l.Out(i18n.T("login.binding_warning", Clean(berr.Error())) + "\n")
+				l.Out("%s\n", i18n.T("login.binding_warning", Clean(berr.Error())))
 			} else {
 				l.endRemoteSession(ctx, tok)
 			}
@@ -392,7 +395,7 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 	defer cancel()
 	p, err := oidc.NewProvider(ctx, l.Issuer)
 	if err != nil {
-		l.Out(i18n.T(ssoWarningKey, Clean(err.Error())) + "\n")
+		l.Out("%s\n", i18n.T(ssoWarningKey, Clean(err.Error())))
 		return
 	}
 	var meta struct {
@@ -400,7 +403,7 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 		Revocation string `json:"revocation_endpoint"`
 	}
 	if err := p.Claims(&meta); err != nil {
-		l.Out(i18n.T(ssoWarningKey, Clean(err.Error())) + "\n")
+		l.Out("%s\n", i18n.T(ssoWarningKey, Clean(err.Error())))
 		return
 	}
 
@@ -416,12 +419,12 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 		revoked = revokeErr == nil
 	}
 	if revokeErr != nil {
-		l.Out(i18n.T("login.revoke_warning", Clean(revokeErr.Error())) + "\n")
+		l.Out("%s\n", i18n.T("login.revoke_warning", Clean(revokeErr.Error())))
 	}
 
 	target, err := endSessionURL(meta.EndSession, l.ClientID, idTokenOf(tok))
 	if err != nil {
-		l.Out(i18n.T(ssoWarningKey, Clean(err.Error())) + "\n")
+		l.Out("%s\n", i18n.T(ssoWarningKey, Clean(err.Error())))
 		return
 	}
 	var openErr error
@@ -432,13 +435,13 @@ func (l *Login) endRemoteSession(ctx context.Context, tok *oauth2.Token) {
 	}
 	if openErr != nil {
 		// Do not echo target: it carries the id_token_hint.
-		l.Out(i18n.T(ssoWarningKey, Clean(i18n.T("login.browser_open_failed", openErr.Error()))) + "\n")
+		l.Out("%s\n", i18n.T(ssoWarningKey, Clean(i18n.T("login.browser_open_failed", openErr.Error()))))
 		return
 	}
 	if revoked {
-		l.Out(i18n.T("login.logout_remote_complete") + "\n")
+		l.Out("%s\n", i18n.T("login.logout_remote_complete"))
 	} else {
-		l.Out(i18n.T("login.logout_browser_opened") + "\n")
+		l.Out("%s\n", i18n.T("login.logout_browser_opened"))
 	}
 }
 

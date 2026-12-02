@@ -42,6 +42,8 @@ type fakeOIDC struct {
 	// authorization_endpoint and the device verification_uri (R5-04 tests).
 	authEndpoint    string
 	verificationURI string
+	// verificationURIComplete, when set, is advertised as verification_uri_complete.
+	verificationURIComplete string
 }
 
 func (f *fakeOIDC) authURL() string {
@@ -106,10 +108,14 @@ func newFakeOIDC(t *testing.T) *fakeOIDC {
 		http.Redirect(w, r, cb.String(), http.StatusFound)
 	})
 	mux.HandleFunc("/device", func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
 			"device_code": "dev-1", "user_code": "ABCD-EFGH", "verification_uri": f.verificationURIOr(),
 			"expires_in": 60, "interval": 1,
-		})
+		}
+		if f.verificationURIComplete != "" {
+			doc["verification_uri_complete"] = f.verificationURIComplete
+		}
+		json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
