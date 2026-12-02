@@ -263,7 +263,7 @@ func (e *testEnv) exec(args ...string) int {
 	if err != nil {
 		return report(e.errw, errUsage{err.Error()})
 	}
-	return report(e.errw, e.a.dispatch(context.Background(), path, p))
+	return reportCommand(e.out, e.errw, p, e.a.dispatch(context.Background(), path, p))
 }
 
 func (e *testEnv) reset() {

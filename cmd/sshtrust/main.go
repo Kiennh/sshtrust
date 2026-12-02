@@ -410,7 +410,25 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	if strings.Join(path, " ") == "completion" {
 		return report(errw, cmdCompletion(out, p))
 	}
-	return report(errw, runProfiles(ctx, home, path, p, out, errw))
+	return reportCommand(out, errw, p, runProfiles(ctx, home, path, p, out, errw))
+}
+
+// exitLoginRequired is the exit status of a command that needs `sshtrust login`:
+// no token, an expired session, or the CA's 401 (not reauth_required, see
+// agent.LoginRequired). 77 is EX_NOPERM in sysexits.h; the CLI uses it for this
+// case only. A front end (the macOS app) reads it, and with --json also reads
+// errorCodeLoginRequired from stdout. The ssh passthrough (errExit) can also be
+// 77 when the remote command exits with it, so front ends that run ssh must not
+// rely on the code alone.
+const exitLoginRequired = 77
+
+// errorCodeLoginRequired is error_code of the --json error of exitLoginRequired.
+const errorCodeLoginRequired = "login_required"
+
+// loginRequiredJSON is the --json error written to stdout for exitLoginRequired.
+type loginRequiredJSON struct {
+	ErrorCode string `json:"error_code"`
+	Error     string `json:"error"`
 }
 
 // report prints err in Vietnamese and maps it to an exit code.
@@ -428,9 +446,24 @@ func report(errw io.Writer, err error) int {
 	case errors.As(err, &eu):
 		fmt.Fprintln(errw, i18n.T("label.error"), agent.CleanLines(eu.msg))
 		return 2
+	case agent.LoginRequired(err):
+		fmt.Fprintln(errw, i18n.T("label.error"), agent.Explain(err))
+		return exitLoginRequired
 	}
 	fmt.Fprintln(errw, i18n.T("label.error"), agent.Explain(err))
 	return 1
+}
+
+// reportCommand is report for a command run with its flags. With --json, a
+// login-required failure also writes one JSON object to out, so the caller does
+// not have to read the text on errw.
+func reportCommand(out, errw io.Writer, p *agent.Parsed, err error) int {
+	code := report(errw, err)
+	if code == exitLoginRequired && agent.LoginRequired(err) && p.Bool("json") {
+		b, _ := json.Marshal(loginRequiredJSON{ErrorCode: errorCodeLoginRequired, Error: agent.Explain(err)})
+		fmt.Fprintln(out, string(b))
+	}
+	return code
 }
 
 // hasHandler tells commands with subcommands that also run by themselves from

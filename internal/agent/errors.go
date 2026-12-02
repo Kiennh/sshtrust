@@ -22,6 +22,19 @@ func (e localizedSentinel) Error() string { return i18n.T(e.key) }
 // expired, or the CA rejected the token with 401).
 var ErrLoginRequired error = localizedSentinel{key: "error.login_required"}
 
+// LoginRequired reports whether err means the user must run `sshtrust login`:
+// ErrLoginRequired, or a 401 of the CA. A 401 with code reauth_required is not
+// a missing login (the session exists and needs a fresh sign-in), so it is not
+// reported here. The CLI uses it for its login-required exit status (see
+// cmd/sshtrust report), which must not depend on the text of the error.
+func LoginRequired(err error) bool {
+	var he *HTTPError
+	if errors.As(err, &he) && he.Code == api.ErrCodeReauthRequired {
+		return false
+	}
+	return errors.Is(err, ErrLoginRequired)
+}
+
 // loginRequiredError keeps the user-facing message while matching
 // errors.Is(err, ErrLoginRequired).
 type loginRequiredError struct {
