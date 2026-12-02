@@ -41,7 +41,7 @@ Cờ `--ca TÊN|URL` có ở: `ssh`, `connect`, `servers`, `cert`, `log`, `statu
 
 ### 1.4 Mã thoát
 
-`0` thành công. `2` lỗi cách dùng (`errUsage`, lệnh không hợp lệ, lệnh `ca` trống). `130` người dùng hủy (`ErrCancelled`). Mã của chính `ssh` khi chạy như tiến trình con (`errExit`). Còn lại `1`.
+`0` thành công. `2` lỗi cách dùng (`errUsage`, lệnh không hợp lệ, lệnh `ca` trống). `130` người dùng hủy (`ErrCancelled`). `77` cần đăng nhập (`agent.LoginRequired`: không có token, phiên hết hạn, hoặc CA trả 401 trừ `reauth_required`); với `--json`, stdout nhận thêm một dòng `{"error_code":"login_required","error":...}`, app macOS dựa vào tín hiệu này thay vì tìm cụm từ trong stderr (riêng lệnh `ssh` không có `--json`, và mã của lệnh từ xa có thể trùng 77). Mã của chính `ssh` khi chạy như tiến trình con (`errExit`). Còn lại `1`.
 
 ## 2. Các luồng
 
