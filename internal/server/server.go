@@ -320,7 +320,7 @@ func (s *Server) human(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := authn.FromContext(r.Context())
 		if err := policy.CheckHumanIdentity(id); err != nil {
-			writeErr(w, http.StatusForbidden, err.Error())
+			writeErrCause(w, http.StatusForbidden, err)
 			return
 		}
 		next(w, r)
@@ -357,7 +357,7 @@ func (s *Server) inAdminGroup(id *authn.Identity) bool {
 // On refusal it writes 403 and returns false.
 func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *authn.Identity) bool {
 	if err := policy.CheckHumanIdentity(id); err != nil {
-		writeErr(w, http.StatusForbidden, err.Error())
+		writeErrCause(w, http.StatusForbidden, err)
 		return false
 	}
 	if !s.inAdminGroup(id) {
@@ -755,13 +755,13 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": s.Policy.EffectiveAttested(d),
 			"attestation_method": attestationMethod(d), "key_is_device_key": keyIsDevice, "acr": id.ACR})
-		writeErr(w, http.StatusForbidden, err.Error())
+		writeErrCause(w, http.StatusForbidden, err)
 		return
 	}
 	keyID := id.PreferredUsername + "@" + d.ID
 	cert, err := s.Issuer.IssueUser(r.Context(), ca.UserCertRequest{
 		PublicKey: sshPub, KeyID: keyID, Principals: dec.Principals, TTL: dec.TTL,
-		// No agent forwarding when any principal is sensitive (docs/keys.md 3.4).
+		// No agent forwarding when any principal is sensitive (docs/vi/dev/keys.md 3.4).
 		Extensions: ca.UserExtensions(dec.Sensitive),
 	})
 	if err != nil {
@@ -863,7 +863,7 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	if !policy.IsServiceAccount(id) {
 		// Refuse human tokens before touching the body.
 		hostDeny(policy.ErrNotNodeIdentity.Error(), nil)
-		writeErr(w, http.StatusForbidden, policy.ErrNotNodeIdentity.Error())
+		writeErrCause(w, http.StatusForbidden, policy.ErrNotNodeIdentity)
 		return
 	}
 	var req api.HostSignRequest
@@ -883,7 +883,7 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Hostnames) > policy.MaxHostnames {
 		hostDeny(policy.ErrTooManyHostnames.Error(), map[string]any{"hostnames_count": len(req.Hostnames)})
-		writeErr(w, http.StatusForbidden, policy.ErrTooManyHostnames.Error())
+		writeErrCause(w, http.StatusForbidden, policy.ErrTooManyHostnames)
 		return
 	}
 	if err := api.VerifyProof(hostPub, api.HostSignMessage(req.Timestamp, req.Hostnames, hostPub), req.Timestamp, req.Proof, s.Now()); err != nil {
@@ -913,7 +913,7 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		hostDeny(err.Error(), detail)
-		writeErr(w, http.StatusForbidden, err.Error())
+		writeErrCause(w, http.StatusForbidden, err)
 		return
 	}
 	cert, err := s.Issuer.IssueHost(r.Context(), ca.HostCertRequest{
@@ -1122,11 +1122,49 @@ func (s *Server) internal(w http.ResponseWriter, err error) {
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, api.ErrorResponse{Error: msg})
+	writeErrParams(w, code, statusErrorCode(code), msg, nil)
+}
+
+// writeErrParams writes a stable code and optional values used by clients to
+// render a translated message. Values are kept separate from Error so clients
+// never need to parse the Vietnamese compatibility diagnostic.
+func writeErrParams(w http.ResponseWriter, code int, errCode, msg string, params map[string]string) {
+	writeJSON(w, code, api.ErrorResponse{Error: msg, Code: errCode, Params: params})
 }
 
 func writeErrCode(w http.ResponseWriter, code int, errCode, msg string) {
-	writeJSON(w, code, api.ErrorResponse{Error: msg, Code: errCode})
+	writeErrParams(w, code, errCode, msg, nil)
+}
+
+func writeErrCause(w http.ResponseWriter, code int, err error) {
+	errCode := statusErrorCode(code)
+	if strings.HasPrefix(err.Error(), "policy:") {
+		errCode = api.ErrCodePolicyDenied
+	}
+	writeErrParams(w, code, errCode, err.Error(), nil)
+}
+
+func statusErrorCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return api.ErrCodeBadRequest
+	case http.StatusUnauthorized:
+		return api.ErrCodeUnauthorized
+	case http.StatusForbidden:
+		return api.ErrCodeForbidden
+	case http.StatusNotFound:
+		return api.ErrCodeNotFound
+	case http.StatusConflict:
+		return api.ErrCodeConflict
+	case http.StatusTooManyRequests:
+		return api.ErrCodeTooManyRequests
+	case http.StatusBadGateway:
+		return api.ErrCodeBadGateway
+	case http.StatusMethodNotAllowed:
+		return api.ErrCodeMethodNotAllowed
+	default:
+		return api.ErrCodeInternal
+	}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

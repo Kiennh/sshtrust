@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.15.0
+  version: 0.16.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -16,7 +16,7 @@ info:
     đang xin cert** (`subject_type=device`, xem bên dưới). sshtrust-node ghi
     `<server>:<account>` vào AuthorizedPrincipalsFile của `<account>` (lấy từ `GET /v1/node/principals`).
 
-    **Grant role (0.9.0, docs/keys.md mục 7).** `subject_type=role`, `subject` = tên realm role Keycloak
+    **Grant role (0.9.0, docs/vi/dev/keys.md mục 7).** `subject_type=role`, `subject` = tên realm role Keycloak
     (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, không dấu `:` — để dành cho client role `<client>:<role>` sau này). Grant
     khớp khi access token mang đúng role đó trong claim `realm_access.roles` (client của người dùng cần client scope
     `roles`; client `fullScopeAllowed=false` chỉ đưa vào token các role đã scope-mapping). Cùng luật với grant group:
@@ -25,7 +25,7 @@ info:
     phân biệt hoa thường): `offline_access`, `uma_authorization`, `default-roles-*`; CA cũng bỏ qua chúng trong token.
     Không tra Keycloak khi tạo. Client role (`resource_access`) chưa dùng để cấp quyền SSH.
 
-    **Nhóm server, tag và grant cho mọi người dùng (0.10.0, docs/access.md).** Grant có *mục tiêu*
+    **Nhóm server, tag và grant cho mọi người dùng (0.10.0, docs/vi/dev/access.md).** Grant có *mục tiêu*
     (`target_type`): `server` (mặc định, như trước, `server_id`), `server_group` (`server_group_id`: mọi server là thành
     viên của nhóm) hoặc `tag` (`tag`: mọi server mang tag đó). Grant nhóm/tag cho `<server>:<account>` của MỌI server
     thuộc mục tiêu MÀ có account đó, tính ĐỘNG lúc xin cert (không nhân bản thành grant từng server): thêm server vào nhóm
@@ -60,7 +60,7 @@ info:
     cả khi proof của thiết bị attested hợp lệ — luôn bị xử lý như khóa phần mềm. Client muốn quyền prod phải xin cert
     cho chính khóa thiết bị (Secure Enclave/TPM), không cho khóa người dùng sinh riêng.
 
-    **Xác nhận phần cứng thủ công (0.5.0, `policy.admin_attestation`, docs/keys.md mục 3.1).** Khi chưa có bộ xác minh
+    **Xác nhận phần cứng thủ công (0.5.0, `policy.admin_attestation`, docs/vi/dev/keys.md mục 3.1).** Khi chưa có bộ xác minh
     attestation thật, quản trị viên có thể đánh dấu một thiết bị là khóa phần cứng sau khi tự kiểm ngoài hệ thống
     (`POST /v1/admin/devices/{id}/attest`, gỡ bằng `DELETE`). Đây là tin quản trị viên thay cho bằng chứng phần cứng.
     Thiết bị ghi `attestation_method=admin`, `attested_by`, `attested_at` (trong DB cột `attested` vẫn chỉ nghĩa là
@@ -117,7 +117,7 @@ info:
     lệ tới hết hạn (gỡ mẫu không thu hồi host cert đã cấp). `features.host_allow` trả danh sách hiệu lực. Thêm và gỡ mẫu là thao
     tác nguy hiểm (đăng nhập lại) và được ghi audit trong cùng giao dịch với thay đổi.
 
-    **Thu hồi host certificate và KRL của Host CA (0.13.0, docs/keys.md mục 9).** `GET /v1/krl/host` (công khai) trả KRL
+    **Thu hồi host certificate và KRL của Host CA (0.13.0, docs/vi/dev/keys.md mục 9).** `GET /v1/krl/host` (công khai) trả KRL
     của Host CA: serial của host cert đã thu hồi chưa hết hạn. CA thu hồi host cert (cùng giao dịch với thay đổi) khi:
     xóa server; đổi hostname (cert mang hostname cũ); đổi hoặc bỏ node_client (cert do client cũ xin); và khi xoay secret
     của client node (cert do client đó xin). `revoked_host_certs` trong phản hồi (DELETE/PUT server, rotate-secret) là
@@ -188,14 +188,18 @@ components:
       type: object
       required: [error]
       properties:
-        error: { type: string, description: Thông điệp tiếng Việt cho người dùng }
+        error: { type: string, description: Chẩn đoán tiếng Việt để hiển thị dự phòng; không dùng để rẽ nhánh }
         code:
           type: string
           enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked,
                  admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested, not_admin_attested,
-                 self_delete, device_deleted, host_allow_exists, host_allow_limit, config_managed]
+                 self_delete, device_deleted, host_allow_exists, host_allow_limit, config_managed, bad_request, unauthorized,
+                 forbidden, not_found, conflict, too_many_requests, bad_gateway, internal, method_not_allowed, policy_denied]
           description: >
-            Lý do máy đọc được (chỉ có ở một số lỗi). reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
+            Lý do máy đọc được. Client dịch theo code và params; nếu CA cũ không gửi code thì dùng error.
+            Các mã theo HTTP (bad_request, unauthorized, forbidden, not_found, conflict, too_many_requests,
+            bad_gateway, internal, method_not_allowed) là dự phòng cho lỗi chưa có mã chi tiết.
+            reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
             auth_time_missing (403): token admin không có claim auth_time — sửa cấu hình Keycloak (client scope "basic").
             keycloak_forbidden (403): Keycloak từ chối Admin API vì tài khoản admin thiếu role realm-management
             (manage-clients hoặc view-users). portal_token_overprivileged (403): token thường của admin portal
@@ -210,6 +214,10 @@ components:
             của thiết bị đã bị admin xoá — khóa bị loại vĩnh viễn, phải tạo khóa mới). host_allow (0.8.0):
             host_allow_exists (409, POST /v1/admin/host-allow với mẫu đã có — do admin thêm hoặc trong cấu hình CA),
             host_allow_limit (409, đã đủ 200 mẫu admin), config_managed (409, DELETE mẫu thuộc cấu hình CA).
+        params:
+          type: object
+          additionalProperties: { type: string }
+          description: "Tham số chuỗi để chèn vào bản dịch của client; không dùng error để phân tích chuỗi"
         max_age_seconds: { type: integer, description: "Chỉ với code=reauth_required: tuổi tối đa của lần đăng nhập (admin_reauth_max_age)" }
         elevated: { type: boolean, description: "Chỉ với code=reauth_required: true ⇒ phải đăng nhập lại bằng client nâng quyền (keycloak.admin_elevated_client); token portal thường không dùng được" }
     EnrollRequest:
@@ -243,7 +251,7 @@ components:
           enum: [none, platform, admin]
           description: >
             (0.5.0; CA cũ không trả, khi đó chỉ đọc attested) Vì sao attested: platform = bộ xác minh attestation của CA đã
-            kiểm bằng chứng của nền tảng lúc enroll ("đã xác minh"); admin = quản trị viên xác nhận thủ công (docs/keys.md 3.1,
+            kiểm bằng chứng của nền tảng lúc enroll ("đã xác minh"); admin = quản trị viên xác nhận thủ công (docs/vi/dev/keys.md 3.1,
             "xác nhận thủ công" — portal phải hiển thị khác "đã xác minh"; khi cờ tắt thì attested=false dù method vẫn là
             admin); none = chưa attested.
         attested_by: { type: string, description: "(0.5.0) Chỉ khi attestation_method=admin: sub Keycloak của quản trị viên đã xác nhận" }
@@ -1232,7 +1240,7 @@ paths:
       summary: OpenSSH KRL of revoked, unexpired host certificates (Host CA)
       description: >
         (0.13.0) KRL nhị phân OpenSSH của Host CA: serial các host certificate đã thu hồi (xóa server, đổi
-        hostname/node_client, xoay secret client node — docs/keys.md mục 9) chưa hết hạn. Cùng định dạng, ngữ nghĩa
+        hostname/node_client, xoay secret client node — docs/vi/dev/keys.md mục 9) chưa hết hạn. Cùng định dạng, ngữ nghĩa
         krl_version (tăng đơn điệu, nhận bằng nhau, từ chối nhỏ hơn), cache 5 giây và giới hạn tần suất như /v1/krl.
         Client dùng bằng `RevokedHostKeys <file>` của ssh (client chưa cài). 404 nếu CA không có Host CA.
       responses:
@@ -1341,7 +1349,7 @@ paths:
         "409": { description: "Thiết bị không ở trạng thái pending (đã active hoặc đã bị thu hồi)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/devices/{id}/attest:
     post:
-      summary: Xác nhận phần cứng thủ công cho một thiết bị (admin, docs/keys.md 3.1)
+      summary: Xác nhận phần cứng thủ công cho một thiết bị (admin, docs/vi/dev/keys.md 3.1)
       description: >
         Quản trị viên xác nhận (sau khi tự kiểm ngoài hệ thống) rằng khóa thiết bị nằm trong phần cứng: thiết bị thành
         attested=true, attestation_method=admin, attested_by = sub của admin, attested_at, attestation_note = note. Chỉ chứng
@@ -1381,7 +1389,7 @@ paths:
         "409": { description: "code=not_admin_attested: thiết bị không có xác nhận thủ công", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /v1/admin/devices/{id}:
     delete:
-      summary: Thu hồi và xoá hẳn một thiết bị (admin, 0.6.0, docs/keys.md 3.2)
+      summary: Thu hồi và xoá hẳn một thiết bị (admin, 0.6.0, docs/vi/dev/keys.md 3.2)
       description: >
         Một giao dịch NGUYÊN TỬ: thu hồi mọi chứng chỉ còn hạn của thiết bị (chưa revoked thì thu hồi trước; chứng chỉ vào
         KRL và ở lại KRL tới khi hết hạn — bản ghi chứng chỉ không bị xoá), xoá grant thiết bị (subject_type=device,

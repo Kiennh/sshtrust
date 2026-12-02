@@ -368,7 +368,7 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	ev.Detail["removed_accounts"], ev.Detail["revoked_accounts"], ev.Detail["revoked_certs"] =
 		res.RemovedAccounts, res.RevokedAccounts, res.RevokedCerts
 	// Host certs naming the old hostname / from the old node client are on
-	// the Host CA's KRL now (docs/keys.md section 9).
+	// the Host CA's KRL now (docs/vi/dev/keys.md section 9).
 	ev.Detail["revoked_host_certs"] = res.RevokedHostCerts
 	addCascade(ev.Detail, res.DeletedGrants)
 	// node_client changed or cleared: best-effort removal of the old client,
@@ -633,15 +633,16 @@ func (s *Server) serverNames(ctx context.Context) (map[string]string, error) {
 func (s *Server) checkGrantDevice(w http.ResponseWriter, r *http.Request, deviceID string) (*registry.Device, bool) {
 	d, err := s.Store.GetDevice(r.Context(), deviceID)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErrCode(w, http.StatusBadRequest, api.ErrCodeDeviceNotFound, "không tìm thấy thiết bị "+deviceID)
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeDeviceNotFound, "không tìm thấy thiết bị "+deviceID, map[string]string{"device_id": deviceID})
 		return nil, false
 	} else if err != nil {
 		s.internal(w, err)
 		return nil, false
 	}
 	if d.Status == registry.StatusRevoked {
-		writeErrCode(w, http.StatusConflict, api.ErrCodeDeviceRevoked,
-			"thiết bị "+deviceID+" đã bị thu hồi; không cấp quyền cho thiết bị đã thu hồi")
+		writeErrParams(w, http.StatusConflict, api.ErrCodeDeviceRevoked,
+			"thiết bị "+deviceID+" đã bị thu hồi; không cấp quyền cho thiết bị đã thu hồi",
+			map[string]string{"device_id": deviceID})
 		return nil, false
 	}
 	return d, true
@@ -952,7 +953,7 @@ func (s *Server) adminUserAccess(w http.ResponseWriter, r *http.Request) {
 func (s *Server) nodePrincipals(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
 	if err := s.Policy.CheckNodeIdentity(id); err != nil {
-		writeErr(w, http.StatusForbidden, err.Error())
+		writeErrCause(w, http.StatusForbidden, err)
 		return
 	}
 	svs, err := s.Store.ListServers(r.Context())
@@ -968,7 +969,7 @@ func (s *Server) nodePrincipals(w http.ResponseWriter, r *http.Request) {
 		}
 		if policy.NodeTokenPredatesRotation(id, sv) {
 			s.Log.Warn("node token refused: issued before secret rotation", "path", r.URL.Path, "node_client", id.AuthorizedParty, "server", sv.Name)
-			writeErr(w, http.StatusForbidden, policy.ErrNodeTokenRotated.Error())
+			writeErrCause(w, http.StatusForbidden, policy.ErrNodeTokenRotated)
 			return
 		}
 		host, err := policy.NormalizeHostname(sv.Hostname)

@@ -558,7 +558,7 @@ func splitKeyID(k string) (user, device string, ok bool) {
 func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
 	if err := s.Policy.CheckNodeIdentity(id); err != nil {
-		writeErr(w, http.StatusForbidden, err.Error())
+		writeErrCause(w, http.StatusForbidden, err)
 		return
 	}
 	svs, err := s.Store.ListServers(r.Context())
@@ -572,7 +572,7 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 		if policy.NodeOwnsServer(id, sv) {
 			if policy.NodeTokenPredatesRotation(id, sv) {
 				s.Log.Warn("node token refused: issued before secret rotation", "path", r.URL.Path, "node_client", id.AuthorizedParty, "server", sv.Name)
-				writeErr(w, http.StatusForbidden, policy.ErrNodeTokenRotated.Error())
+				writeErrCause(w, http.StatusForbidden, policy.ErrNodeTokenRotated)
 				return
 			}
 			mine[sv.Name] = sv

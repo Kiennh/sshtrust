@@ -41,7 +41,7 @@ type DeviceResponse struct {
 	OwnerSub      string `json:"owner_sub,omitempty"`
 	// AttestationMethod (0.5.0): AttestationPlatform (verified platform
 	// evidence), AttestationAdmin (an administrator vouched for it,
-	// docs/keys.md 3.1) or AttestationNone. Absent from CAs older than 0.5.0:
+	// docs/vi/dev/keys.md 3.1) or AttestationNone. Absent from CAs older than 0.5.0:
 	// clients then read Attested alone. Attested is the effective value at
 	// response time: true for platform, and for admin only while
 	// policy.admin_attestation is on.
@@ -745,7 +745,7 @@ const (
 	ActionDeviceApprove = "device.approve"
 	ActionDeviceRevoke  = "device.revoke"
 	// ActionDeviceAttest / ActionDeviceUnattest: an administrator marked a
-	// device as hardware-backed (docs/keys.md 3.1) or withdrew it. Denials
+	// device as hardware-backed (docs/vi/dev/keys.md 3.1) or withdrew it. Denials
 	// are recorded too (result denied, detail.reason).
 	ActionDeviceAttest   = "device.attest"
 	ActionDeviceUnattest = "device.unattest"
@@ -768,7 +768,7 @@ const (
 	ActionSSHLoginFailed            = "ssh.login_failed"
 
 	// ActionDeviceDelete: an administrator hard-deleted a device
-	// (DELETE /v1/admin/devices/{id}, docs/keys.md 3.2) after revoking its
+	// (DELETE /v1/admin/devices/{id}, docs/vi/dev/keys.md 3.2) after revoking its
 	// live certs. Denials are recorded too (result denied, detail.reason).
 	ActionDeviceDelete = "device.delete"
 
@@ -875,11 +875,14 @@ type CertPage struct {
 	NextCursor string       `json:"next_cursor,omitempty"`
 }
 
-// ErrorResponse is the body of every JSON error. Code, when set, is a
-// stable machine-readable reason (ErrCode*); Error is the Vietnamese message.
+// ErrorResponse is the body of every JSON error. Code is a stable
+// machine-readable reason (ErrCode*); Error is the Vietnamese diagnostic
+// message retained for compatibility with older clients. Params contains
+// untrusted values for a client-side translation selected by Code.
 type ErrorResponse struct {
-	Error string `json:"error"`
-	Code  string `json:"code,omitempty"`
+	Error  string            `json:"error"`
+	Code   string            `json:"code,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
 	// MaxAgeSeconds: with Code = ErrCodeReauthRequired, the maximum age of
 	// the admin's login (admin_reauth_max_age) the operation accepts.
 	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
@@ -930,7 +933,7 @@ const (
 	// ErrCodeDeviceRevoked (HTTP 409): POST /v1/admin/grants with
 	// subject_type=device names a revoked device.
 	ErrCodeDeviceRevoked = "device_revoked"
-	// Refusals of POST/DELETE /v1/admin/devices/{id}/attest (docs/keys.md
+	// Refusals of POST/DELETE /v1/admin/devices/{id}/attest (docs/vi/dev/keys.md
 	// 3.1); nothing changed.
 	// ErrCodeAdminAttestationDisabled (HTTP 403): policy.admin_attestation
 	// is off (POST only).
@@ -967,7 +970,36 @@ const (
 	// ErrCodeConfigManaged (HTTP 409): DELETE of a pattern of the CA config
 	// (policy.host_allow in YAML); only the config file can remove it.
 	ErrCodeConfigManaged = "config_managed"
+
+	// Generic status codes cover legacy writeErr call sites while clients
+	// migrate to more specific codes. They are deliberately stable and
+	// map one-to-one to the HTTP status used by the response.
+	ErrCodeBadRequest       = "bad_request"
+	ErrCodeUnauthorized     = "unauthorized"
+	ErrCodeForbidden        = "forbidden"
+	ErrCodeNotFound         = "not_found"
+	ErrCodeConflict         = "conflict"
+	ErrCodeTooManyRequests  = "too_many_requests"
+	ErrCodeBadGateway       = "bad_gateway"
+	ErrCodeInternal         = "internal"
+	ErrCodeMethodNotAllowed = "method_not_allowed"
+	ErrCodePolicyDenied     = "policy_denied"
 )
+
+// ErrorCodes is the complete set of values accepted in ErrorResponse.Code.
+// Keep this list in sync with api/openapi.yaml; clients use it to validate
+// catalogs and translations.
+var ErrorCodes = []string{
+	ErrCodeReauthRequired, ErrCodeAuthTimeMissing, ErrCodeKeycloakForbidden,
+	ErrCodePortalTokenOverprivileged, ErrCodeDeviceNotFound, ErrCodeDeviceRevoked,
+	ErrCodeAdminAttestationDisabled, ErrCodeSelfAttest, ErrCodeDeviceNotActive,
+	ErrCodeSoftwareKey, ErrCodePlatformAttested, ErrCodeNotAdminAttested,
+	ErrCodeSelfDelete, ErrCodeDeviceDeleted, ErrCodeHostAllowExists,
+	ErrCodeHostAllowLimit, ErrCodeConfigManaged, ErrCodeBadRequest,
+	ErrCodeUnauthorized, ErrCodeForbidden, ErrCodeNotFound, ErrCodeConflict,
+	ErrCodeTooManyRequests, ErrCodeBadGateway, ErrCodeInternal,
+	ErrCodeMethodNotAllowed, ErrCodePolicyDenied,
+}
 
 // MaxClockSkew bounds how old a proof timestamp may be.
 const MaxClockSkew = 2 * time.Minute

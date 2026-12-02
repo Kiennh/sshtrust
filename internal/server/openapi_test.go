@@ -58,6 +58,29 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 }
 
 // The error codes and features fields clients rely on are documented.
+func TestOpenAPIErrorCodesMatchAPI(t *testing.T) {
+	b, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Components.Schemas["Error"].Properties["code"].Enum
+	if !slices.Equal(got, api.ErrorCodes) {
+		t.Fatalf("Error.code enum and api.ErrorCodes differ: openapi=%v api=%v", got, api.ErrorCodes)
+	}
+}
+
 func TestOpenAPIDocumentsReauthContract(t *testing.T) {
 	b, err := os.ReadFile("../../api/openapi.yaml")
 	if err != nil {
@@ -173,7 +196,7 @@ func TestOpenAPIDocumentsHostAllowAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 0.8.0 introduced the contract; later versions keep it.
-	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" && v != "0.10.0" && v != "0.11.0" && v != "0.12.0" && v != "0.13.0" && v != "0.13.1" && v != "0.13.2" && v != "0.13.3" && v != "0.13.4" && v != "0.14.0" && v != "0.15.0" {
+	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" && v != "0.10.0" && v != "0.11.0" && v != "0.12.0" && v != "0.13.0" && v != "0.13.1" && v != "0.13.2" && v != "0.13.3" && v != "0.13.4" && v != "0.14.0" && v != "0.15.0" && v != "0.16.0" {
 		t.Errorf("version %s", v)
 	}
 	sc := doc.Components.Schemas
