@@ -9,7 +9,8 @@ import { Link } from 'react-router-dom';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
 import { ENVS, envChangeNote, envInfo } from '../lib/envInfo';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { suggestNodeClient, validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
 import { ShownErrorBox } from './ElevateAction';
 import { Alert, Check, Field, Modal, ctl } from './ui';
@@ -176,7 +177,7 @@ export function ServerForm({ server, onClose }: Props) {
                 ))}
               </ul>
               <div className="small text-secondary mt-2">
-                <Trans i18nKey="serverForm.envNote" components={{ code: <code /> }} />
+                <SafeTrans i18nKey="serverForm.envNote" components={{ code: <code /> }} />
               </div>
             </Alert>
             {!creating && v.env !== server.env && <Alert kind="warn">{envChangeNote()}</Alert>}
@@ -190,7 +191,7 @@ export function ServerForm({ server, onClose }: Props) {
             </Field>
             {hostAllowActive(features) && (
               <div className="form-hint mb-3">
-                <Trans
+                <SafeTrans
                   i18nKey="serverForm.hostAllowOn"
                   values={{ n: features?.host_allow?.length ?? 0 }}
                   components={{ link: <Link to="/host-allow" onClick={() => onClose(null)} /> }}
@@ -219,7 +220,7 @@ export function ServerForm({ server, onClose }: Props) {
             <ShownErrorBox error={apiError} onElevated={() => submitRef.current()} />
             {hostAllowHint && (
               <div className="form-hint mb-3">
-                <Trans i18nKey="serverForm.hostAllowHint" components={{ link: <Link to="/host-allow" onClick={() => onClose(null)} /> }} />
+                <SafeTrans i18nKey="serverForm.hostAllowHint" components={{ link: <Link to="/host-allow" onClick={() => onClose(null)} /> }} />
               </div>
             )}
           </div>

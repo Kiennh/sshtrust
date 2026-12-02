@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { describeGrantError, toShownError, type ShownError } from '../lib/apiErrors';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import type { Server, SubjectType, TargetType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -253,7 +254,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
             </div>
             {targetType !== 'server' && (
               <p className="text-secondary small">
-                <Trans i18nKey="grantForm.targetNote" values={{ type: targetTypeLabel(targetType) }} components={{ strong: <strong /> }} />
+                <SafeTrans i18nKey="grantForm.targetNote" text={{ type: targetTypeLabel(targetType) }} components={{ strong: <strong /> }} />
                 
               </p>
             )}

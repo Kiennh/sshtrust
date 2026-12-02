@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { accountsAdded } from '../lib/dangerous';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -234,7 +235,7 @@ export function ServerDetailPage() {
         </TableWrap>
       )}
       <p className="text-secondary small">
-        <Trans i18nKey="pages.serverDetail.grantsHint" components={{ link: <Link to="/grants?view=subject" /> }} />
+        <SafeTrans i18nKey="pages.serverDetail.grantsHint" components={{ link: <Link to="/grants?view=subject" /> }} />
       </p>
 
       {editing && (

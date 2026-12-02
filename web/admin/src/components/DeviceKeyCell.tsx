@@ -1,4 +1,5 @@
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import type { Device } from '../api/types';
 import { adminAttestationInEffect, keyAssurance } from '../lib/deviceAttest';
 import { fmtTime, shorten } from '../lib/format';
@@ -35,9 +36,9 @@ export function DeviceKeyCell({ device, adminAttestationEnabled }: { device: Dev
           </Badge>
           <div className="text-secondary small text-break">
             {device.attested_by && (
-              <Trans
+              <SafeTrans
                 i18nKey="deviceKeyCell.attestedBy"
-                values={{ by: shorten(device.attested_by, 13) }}
+                text={{ by: shorten(device.attested_by, 13) }}
                 components={{ code: <code title={device.attested_by} /> }}
               />
             )}
@@ -50,12 +51,12 @@ export function DeviceKeyCell({ device, adminAttestationEnabled }: { device: Dev
       )}
       {device.device_fingerprint && (
         <div className="text-secondary small text-break">
-          <Trans i18nKey="deviceKeyCell.fingerprint" values={{ fp: device.device_fingerprint }} components={{ code: <code /> }} />
+          <SafeTrans i18nKey="deviceKeyCell.fingerprint" text={{ fp: device.device_fingerprint }} components={{ code: <code /> }} />
         </div>
       )}
       {device.serial && (
         <div className="text-secondary small text-break">
-          <Trans i18nKey="deviceKeyCell.serial" values={{ serial: device.serial }} components={{ code: <code /> }} />
+          <SafeTrans i18nKey="deviceKeyCell.serial" text={{ serial: device.serial }} components={{ code: <code /> }} />
         </div>
       )}
     </div>

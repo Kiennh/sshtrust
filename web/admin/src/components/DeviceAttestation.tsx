@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import type { Device } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { describeAttestError, keyAssurance, NOTE_MAX, NOTE_MIN, submitAttest, validateAttestNote } from '../lib/deviceAttest';
@@ -40,18 +41,18 @@ export function AttestDeviceDialog({ device, onClose }: { device: Device; onClos
       describeError={describeAttestError}
       run={async () => {
         await submitAttest(api, device.id, rawNote);
-        return <Trans i18nKey="attestDialog.done" values={{ name: device.name }} components={{ code: <code /> }} />;
+        return <SafeTrans i18nKey="attestDialog.done" text={{ name: device.name }} components={{ code: <code /> }} />;
       }}
       onClose={onClose}
     >
       <Alert kind="warn" strong>
-        <Trans i18nKey="attestDialog.warnStrong" components={{ strong: <strong />, code: <code /> }} />
+        <SafeTrans i18nKey="attestDialog.warnStrong" components={{ strong: <strong />, code: <code /> }} />
       </Alert>
       {replacing && (
         <Alert kind="warn">
-          <Trans
+          <SafeTrans
             i18nKey={replacedKey}
-            values={{ by: device.attested_by, at: device.attested_at ? fmtTime(device.attested_at) : '' }}
+            text={{ by: device.attested_by ?? '', at: device.attested_at ? fmtTime(device.attested_at) : '' }}
             components={{ code: <code /> }}
           />
         </Alert>
@@ -120,20 +121,20 @@ export function UnattestDeviceDialog({ device, onClose }: { device: Device; onCl
       describeError={describeAttestError}
       run={async () => {
         await api.unattestDevice(device.id);
-        return <Trans i18nKey="unattestDialog.done" values={{ name: device.name }} />;
+        return <SafeTrans i18nKey="unattestDialog.done" text={{ name: device.name }} />;
       }}
       onClose={onClose}
     >
       <p>
-        <Trans
+        <SafeTrans
           i18nKey="unattestDialog.intro"
-          values={{ label: deviceLabel(device), id: device.id }}
+          text={{ label: deviceLabel(device), id: device.id }}
           components={{ strong: <strong />, code: <code /> }}
         />
       </p>
       <ul>
         <li>
-          <Trans i18nKey="unattestDialog.ruleRevoked" components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="unattestDialog.ruleRevoked" components={{ strong: <strong /> }} />
         </li>
         <li>{t('unattestDialog.ruleSoftware')}</li>
       </ul>

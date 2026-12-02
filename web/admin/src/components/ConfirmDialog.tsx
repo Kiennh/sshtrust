@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { runWithReauthOnDemand } from '../lib/reauthFlow';
 import type { KeycloakAccess, ReauthPurpose } from '../lib/reauth';
@@ -125,11 +126,11 @@ export function RevokedCerts({ n, hosts, prefix }: { n: number; hosts?: number; 
   return (
     <>
       {prefix ? `${prefix} ` : ''}
-      <Trans i18nKey="revokedCerts.certs" values={{ n }} components={{ strong: <strong /> }} />
+      <SafeTrans i18nKey="revokedCerts.certs" values={{ n }} components={{ strong: <strong /> }} />
       {typeof hosts === 'number' && (
         <>
           {' '}
-          <Trans i18nKey="revokedCerts.hostCerts" values={{ hosts }} components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="revokedCerts.hostCerts" values={{ hosts }} components={{ strong: <strong /> }} />
         </>
       )}
     </>

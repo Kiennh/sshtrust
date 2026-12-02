@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '../api/client';
 import type { HostAllowEntry } from '../api/types';
@@ -128,7 +129,7 @@ export function HostAllowPage() {
             )}
           </TableWrap>
           <p className="text-secondary small">
-            <Trans i18nKey="hostAllowPage.serverMatchHint" components={{ servers: <Link to="/servers" />, audit: <Link to="/audit?action=host_allow.&range=all" /> }} />
+            <SafeTrans i18nKey="hostAllowPage.serverMatchHint" components={{ servers: <Link to="/servers" />, audit: <Link to="/audit?action=host_allow.&range=all" /> }} />
           </p>
         </>
       )}

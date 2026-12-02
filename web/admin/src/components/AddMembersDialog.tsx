@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import type { Server, ServerGroup } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { addableServers, prodServers } from '../lib/serverGroups';
@@ -33,9 +34,9 @@ export function AddMembersDialog({ group, servers, onClose }: { group: ServerGro
           kind: 'ok',
           node:
             skipped > 0 ? (
-              <Trans i18nKey="addMembers.doneSkipped" values={{ added: r.added.length, group: group.name, skipped }} />
+              <SafeTrans i18nKey="addMembers.doneSkipped" values={{ added: r.added.length, skipped }} text={{ group: group.name }} />
             ) : (
-              <Trans i18nKey="addMembers.done" values={{ added: r.added.length, group: group.name }} />
+              <SafeTrans i18nKey="addMembers.done" values={{ added: r.added.length }} text={{ group: group.name }} />
             ),
         };
         return out;
@@ -44,9 +45,10 @@ export function AddMembersDialog({ group, servers, onClose }: { group: ServerGro
     >
       <p>
         {group.grants > 0 ? (
-          <Trans
+          <SafeTrans
             i18nKey="addMembers.hasGrants"
-            values={{ grants: group.grants, principal: '<server>:<account>' }}
+            values={{ grants: group.grants }}
+            text={{ principal: '<server>:<account>' }}
             components={{ strong: <strong />, code: <code /> }}
           />
         ) : (
@@ -77,7 +79,7 @@ export function AddMembersDialog({ group, servers, onClose }: { group: ServerGro
       </div>
       {prod.length > 0 && (
         <Alert kind="warn" strong>
-          <Trans i18nKey="addMembers.prodWarning" values={{ names: prod.map((s) => s.name).join(', ') }} components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="addMembers.prodWarning" text={{ names: prod.map((s) => s.name).join(', ') }} components={{ strong: <strong /> }} />
         </Alert>
       )}
     </ConfirmDialog>

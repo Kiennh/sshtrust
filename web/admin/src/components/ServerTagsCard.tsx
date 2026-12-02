@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { Link } from 'react-router-dom';
 import type { Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -12,6 +13,36 @@ import { Badge, Field, Icon, ctl } from './ui';
  * Tag và nhóm của một server (0.10.0). Tag đặt bằng `PUT /v1/admin/servers/{id}/tags` (thay TOÀN BỘ tập tag): sửa cục bộ
  * rồi "Lưu tag" qua hộp xác nhận nêu rõ tag thêm (cấp quyền ngay, cần đăng nhập gần đây) và tag gỡ (thu hồi cert).
  */
+/**
+ * Nội dung hộp xác nhận "Lưu tag": tag thêm/gỡ và mẫu principal bị ảnh hưởng. Tên server và tag là chuỗi do người dùng
+ * nhập/CA trả nên chỉ đi qua `text`; mẫu `<account>` là văn bản hiển thị, không phải markup.
+ */
+export function TagChangeIntro({ server, diff }: { server: Server; diff: { added: string[]; removed: string[] } }) {
+  return (
+    <>
+      <p>
+        <SafeTrans i18nKey="serverTags.dialogIntro" text={{ name: server.name, env: server.env }} components={{ strong: <strong /> }} />
+      </p>
+      <ul>
+        {diff.added.length > 0 && (
+          <li>
+            <SafeTrans i18nKey="serverTags.ruleAdded" text={{ tags: diff.added.join(', ') }} components={{ strong: <strong />, code: <code /> }} />
+          </li>
+        )}
+        {diff.removed.length > 0 && (
+          <li>
+            <SafeTrans
+              i18nKey="serverTags.ruleRemoved"
+              text={{ tags: diff.removed.join(', '), pattern: `${server.name}:<account>` }}
+              components={{ strong: <strong />, code: <code /> }}
+            />
+          </li>
+        )}
+      </ul>
+    </>
+  );
+}
+
 export function ServerTagsCard({ server, onChanged }: { server: Server; onChanged: () => void }) {
   const { t } = useTranslation();
   const { api } = useAuth();
@@ -43,7 +74,7 @@ export function ServerTagsCard({ server, onChanged }: { server: Server; onChange
       <div className="card mb-3">
         <div className="card-body">
           <p className="text-secondary small">
-            <Trans
+            <SafeTrans
               i18nKey="serverTags.intro"
               components={{ tag: <Link to="/grants?view=subject&target=tag" />, group: <Link to="/server-groups" />, code: <code /> }}
             />
@@ -132,25 +163,7 @@ export function ServerTagsCard({ server, onChanged }: { server: Server; onChange
             }
           }}
         >
-          <p>
-            <Trans i18nKey="serverTags.dialogIntro" values={{ name: server.name, env: server.env }} components={{ strong: <strong /> }} />
-          </p>
-          <ul>
-            {diff.added.length > 0 && (
-              <li>
-                <Trans i18nKey="serverTags.ruleAdded" values={{ tags: diff.added.join(', ') }} components={{ strong: <strong />, code: <code /> }} />
-              </li>
-            )}
-            {diff.removed.length > 0 && (
-              <li>
-                <Trans
-                  i18nKey="serverTags.ruleRemoved"
-                  values={{ tags: diff.removed.join(', '), pattern: `${server.name}:<account>` }}
-                  components={{ strong: <strong />, code: <code /> }}
-                />
-              </li>
-            )}
-          </ul>
+          <TagChangeIntro server={server} diff={diff} />
         </ConfirmDialog>
       )}
     </>

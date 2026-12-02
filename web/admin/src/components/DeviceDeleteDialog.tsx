@@ -1,5 +1,6 @@
 import { useRef } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import type { Device } from '../api/types';
 import { describeDeleteError, deleteConfirmText } from '../lib/deviceDelete';
 import { useAuth } from '../auth/AuthProvider';
@@ -31,24 +32,24 @@ export function DeleteDeviceDialog({ device, onClose }: { device: Device; onClos
       onClose={(done) => onClose(done || stale.current)}
     >
       <p>
-        <Trans
+        <SafeTrans
           i18nKey="deviceDelete.intro"
-          values={{ label, id: device.id, status: device.status }}
+          text={{ label, id: device.id, status: device.status }}
           components={{ strong: <strong />, code: <code /> }}
         />
       </p>
       <ul>
         <li>
-          <Trans i18nKey="deviceDelete.ruleCerts" components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="deviceDelete.ruleCerts" components={{ strong: <strong /> }} />
         </li>
         <li>
-          <Trans i18nKey="deviceDelete.ruleGrants" components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="deviceDelete.ruleGrants" components={{ strong: <strong /> }} />
         </li>
         <li>
-          <Trans i18nKey="deviceDelete.ruleIrreversible" components={{ strong: <strong />, code: <code /> }} />
+          <SafeTrans i18nKey="deviceDelete.ruleIrreversible" components={{ strong: <strong />, code: <code /> }} />
         </li>
         <li>
-          <Trans i18nKey="deviceDelete.ruleAudit" components={{ code: <code /> }} />
+          <SafeTrans i18nKey="deviceDelete.ruleAudit" components={{ code: <code /> }} />
         </li>
         <li>{t('deviceDelete.ruleRevokeInstead')}</li>
       </ul>

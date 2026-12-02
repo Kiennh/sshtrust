@@ -3,7 +3,8 @@ import type { HostAllowEntry } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { describeAffected, describeRemoveError, formatServer, removeNote } from '../lib/hostAllow';
 import { ConfirmDialog, type ConfirmOutcome } from './ConfirmDialog';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 
 /**
  * Hộp thoại "Gỡ mẫu host_allow": thao tác nguy hiểm (đăng nhập lại/token nâng quyền). Nêu đối tượng và hậu quả:
@@ -34,7 +35,7 @@ export function HostAllowRemoveDialog({ entry, onClose }: { entry: HostAllowEntr
           node: (
             <>
               <p className="mb-2">
-                <Trans i18nKey="hostAllowRemove.removed" values={{ pattern: r.pattern }} components={{ code: <code /> }} />
+                <SafeTrans i18nKey="hostAllowRemove.removed" text={{ pattern: r.pattern }} components={{ code: <code /> }} />
               </p>
               <p className="mb-2">{describeAffected(r.affected_servers, 'past')}</p>
               {r.affected_servers.length > 0 && (
@@ -52,7 +53,7 @@ export function HostAllowRemoveDialog({ entry, onClose }: { entry: HostAllowEntr
       onClose={(done) => onClose(done || stale.current)}
     >
       <p>
-        {entry.created_by_username ? <Trans i18nKey="hostAllowRemoveBody.introBy" values={{ pattern: entry.pattern, by: entry.created_by_username }} components={{ code: <code /> }} /> : <Trans i18nKey="hostAllowRemoveBody.intro" values={{ pattern: entry.pattern }} components={{ code: <code /> }} />}
+        {entry.created_by_username ? <SafeTrans i18nKey="hostAllowRemoveBody.introBy" text={{ pattern: entry.pattern, by: entry.created_by_username }} components={{ code: <code /> }} /> : <SafeTrans i18nKey="hostAllowRemoveBody.intro" text={{ pattern: entry.pattern }} components={{ code: <code /> }} />}
       </p>
       <p>
         <strong>{describeAffected(affected, 'future')}</strong>
@@ -66,10 +67,10 @@ export function HostAllowRemoveDialog({ entry, onClose }: { entry: HostAllowEntr
       )}
       <ul>
         <li>
-          <Trans i18nKey="hostAllowRemoveBody.ruleNewOnly" components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="hostAllowRemoveBody.ruleNewOnly" components={{ strong: <strong /> }} />
         </li>
         <li>
-          <Trans i18nKey="hostAllowRemoveBody.ruleRejected" components={{ code: <code /> }} />
+          <SafeTrans i18nKey="hostAllowRemoveBody.ruleRejected" components={{ code: <code /> }} />
         </li>
         <li>{t('hostAllowRemoveBody.ruleReadd')}</li>
       </ul>

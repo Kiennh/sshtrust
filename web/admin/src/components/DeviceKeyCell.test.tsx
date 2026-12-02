@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Device } from '../api/types';
+import { expectInertValue, HOSTILE_VALUES, parseRendered } from '../test/rendered';
 import { DeviceKeyCell } from './DeviceKeyCell';
 
 const base: Device = {
@@ -79,5 +80,21 @@ describe('DeviceKeyCell: các trạng thái khóa', () => {
     expect(html(adm, false)).toContain('đang tắt trên CA');
     expect(html(adm, true)).not.toContain('đang tắt trên CA');
     expect(html(adm, undefined)).not.toContain('đang tắt trên CA');
+  });
+});
+
+describe('DeviceKeyCell: giá trị do thiết bị/quản trị viên nhập không thành markup', () => {
+  const admin = { attested: true, attestation_method: 'admin' as const, attested_at: '2026-11-02T03:04:05Z' };
+  it.each(HOSTILE_VALUES)('serial %j', (hostile) => {
+    expectInertValue((v) => html({ serial: v }), hostile);
+  });
+  it.each(HOSTILE_VALUES)('vân tay %j', (hostile) => {
+    expectInertValue((v) => html({ device_fingerprint: v }), hostile);
+  });
+  it.each(HOSTILE_VALUES)('người xác nhận (sub) %j: rút gọn nhưng vẫn là văn bản, cùng số thẻ với bản an toàn', (hostile) => {
+    const hot = parseRendered(html({ ...admin, attested_by: hostile }));
+    const safe = parseRendered(html({ ...admin, attested_by: 'sub-safe-1' }));
+    expect(hot.tags).toEqual(safe.tags);
+    expect(hot.text).toContain(hostile.slice(0, 13));
   });
 });

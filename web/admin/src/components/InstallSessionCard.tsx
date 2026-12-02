@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import type { InstallSession, Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
@@ -108,11 +109,11 @@ export function InstallSessionCard({
       {dangerous.dialog}
       <h3 className="h4 mb-2">{t('installCard.heading')}</h3>
       <p>
-        <Trans i18nKey="installCard.intro" values={{ name: server.name, hostname: server.hostname }} components={{ strong: <strong /> }} />
+        <SafeTrans i18nKey="installCard.intro" text={{ name: server.name, hostname: server.hostname }} components={{ strong: <strong /> }} />
       </p>
 
       <Alert kind="warn">
-        <Trans i18nKey="installSessionCard.oneTimeAlert" components={{ strong: <strong /> }} />
+        <SafeTrans i18nKey="installSessionCard.oneTimeAlert" components={{ strong: <strong /> }} />
       </Alert>
       <ShownErrorBox error={error} onElevated={create} />
 
@@ -151,9 +152,9 @@ export function InstallSessionCard({
               <span className="badge bg-red-lt">{t('installCard.expiredBadge')}</span>
             ) : (
               <span className={`badge ${phase === 'expiring' ? 'bg-yellow-lt' : 'bg-green-lt'}`}>
-                <Trans
+                <SafeTrans
                   i18nKey="installCard.remaining"
-                  values={{ time: formatRemaining(remaining) }}
+                  text={{ time: formatRemaining(remaining) }}
                   components={{ mono: <span className="font-monospace" /> }}
                 />
               </span>
@@ -172,9 +173,9 @@ export function InstallSessionCard({
       )}
 
       <p className="small text-secondary">
-        <Trans i18nKey="installCard.leakNote" components={{ strong: <strong /> }} />{' '}
+        <SafeTrans i18nKey="installCard.leakNote" components={{ strong: <strong /> }} />{' '}
         {canRotate ? (
-          <Trans i18nKey="installCard.rotateHint" components={{ strong: <strong /> }} />
+          <SafeTrans i18nKey="installCard.rotateHint" components={{ strong: <strong /> }} />
         ) : (
           t('installCard.noRotateHint')
         )}{' '}
@@ -184,23 +185,23 @@ export function InstallSessionCard({
       <p className="mb-1">{t('installCard.expectedResult')}</p>
       <ul className="small">
         <li>
-          <Trans i18nKey="installCard.successLine" components={{ code: <code /> }} />
+          <SafeTrans i18nKey="installCard.successLine" components={{ code: <code /> }} />
         </li>
         <li>
-          <Trans i18nKey="installCard.failLine" components={{ code: <code /> }} />
+          <SafeTrans i18nKey="installCard.failLine" components={{ code: <code /> }} />
         </li>
       </ul>
       <p className="mb-1">{t('installCard.afterInstall')}</p>
       <ul className="small">
         <li>
-          <Trans
+          <SafeTrans
             i18nKey="installCard.grantLine"
             components={{ link: <Link to={`/grants?server=${server.id}`} onClick={onDone} /> }}
           />
         </li>
         <li>
           {server.accounts.length ? (
-            <Trans i18nKey="installCard.accountLineWithList" values={{ accounts: server.accounts.join(', ') }} />
+            <SafeTrans i18nKey="installCard.accountLineWithList" text={{ accounts: server.accounts.join(', ') }} />
           ) : (
             t('installCard.accountLine')
           )}
@@ -211,7 +212,7 @@ export function InstallSessionCard({
         <details className="mt-3">
           <summary className="mb-2">{t('installCard.uninstallSummary')}</summary>
           <p className="small text-secondary mb-2">
-            <Trans i18nKey="installCard.uninstallDesc" components={{ code: <code /> }} />
+            <SafeTrans i18nKey="installCard.uninstallDesc" components={{ code: <code /> }} />
           </p>
           <CopyBlock label={t('installCard.uninstallLabel')} text={uninstall} />
         </details>

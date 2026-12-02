@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, type CsvExport } from '../api/client';
 import type { AuditEvent, AuditResult } from '../api/types';
@@ -350,14 +351,14 @@ function ExportNotice({ exp }: { exp: Exporter }) {
           {last.truncated && (
             <>
               {' '}
-              <Trans i18nKey="auditExport.truncated" values={{ max: CSV_MAX_ROWS.toLocaleString() }} components={{ strong: <strong /> }} />{' '}
+              <SafeTrans i18nKey="auditExport.truncated" text={{ max: CSV_MAX_ROWS.toLocaleString() }} components={{ strong: <strong /> }} />{' '}
               {last.nextCursor ? (
                 <button className="btn btn-sm" disabled={busy} onClick={() => run(last.nextCursor)}>
                   {t('pages.audit.continueExport')}
                 </button>
               ) : (
                 <>
-                  <Trans i18nKey="auditExport.hint" components={{ code: <code /> }} />
+                  <SafeTrans i18nKey="auditExport.hint" components={{ code: <code /> }} />
                 </>
               )}
             </>

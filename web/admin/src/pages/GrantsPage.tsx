@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Grant } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -122,20 +123,36 @@ export function GrantsPage() {
             if (done) refresh();
           }}
         >
-          <p>
-            <Trans
-              i18nKey="grantsPageDelete.intro"
-              values={{ subject: subjectText(deleting), scope: principalScope(deleting), target: deleting.target_type && deleting.target_type !== 'server' ? '' : t('grantsPageDelete.onServer', { server: deleting.server, account: deleting.account }) }}
-              components={{ strong: <strong />, code: <code /> }}
-            />
-          </p>
-          <ul>
-            {targetDeleteNote(deleting) && <li>{targetDeleteNote(deleting)}</li>}
-            <li>{deleteConsequence(deleting)}</li>
-            <li>{deleteFollowUp(deleting.subject_type)}</li>
-          </ul>
+          <GrantDeleteIntro grant={deleting} />
         </ConfirmDialog>
       )}
+    </>
+  );
+}
+
+/**
+ * Nội dung hộp "Xóa quyền". Người dùng, nhóm, server, account, tag là dữ liệu do người dùng/CA cung cấp: chỉ đi qua `text`.
+ */
+export function GrantDeleteIntro({ grant }: { grant: Grant }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <p>
+        <SafeTrans
+          i18nKey="grantsPageDelete.intro"
+          text={{
+            subject: subjectText(grant),
+            scope: principalScope(grant),
+            target: grant.target_type && grant.target_type !== 'server' ? '' : t('grantsPageDelete.onServer', { server: grant.server, account: grant.account }),
+          }}
+          components={{ strong: <strong />, code: <code /> }}
+        />
+      </p>
+      <ul>
+        {targetDeleteNote(grant) && <li>{targetDeleteNote(grant)}</li>}
+        <li>{deleteConsequence(grant)}</li>
+        <li>{deleteFollowUp(grant.subject_type)}</li>
+      </ul>
     </>
   );
 }
@@ -425,7 +442,7 @@ function BySubject({
       </FilterCard>
       {type === 'user' && single && (
         <p className="text-secondary small">
-          <Trans i18nKey="pages.grants.userDescription" components={{ link: <Link to={`/users/${encodeURIComponent(subject)}`} /> }} />
+          <SafeTrans i18nKey="pages.grants.userDescription" components={{ link: <Link to={`/users/${encodeURIComponent(subject)}`} /> }} />
         </p>
       )}
       {type === 'device' && single && (

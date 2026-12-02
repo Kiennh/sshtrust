@@ -48,7 +48,8 @@ export function initializeI18n(): SupportedLanguage {
     fallbackLng: 'vi',
     supportedLngs: SUPPORTED_LANGUAGES,
     defaultNS: 'translation',
-    // React escape nội dung khi render; không dùng dangerouslySetInnerHTML ở đâu trong portal.
+    // React escape nội dung khi render (t() trả chuỗi đưa vào JSX). Không đúng cho Trans: Trans parse chuỗi đã nội suy
+    // như markup, nên mọi thành phần Trans phải đi qua SafeTrans (src/i18n/SafeTrans.tsx); test ratchet chặn `Trans` trực tiếp.
     interpolation: { escapeValue: false },
     keySeparator: '.',
     nsSeparator: false,

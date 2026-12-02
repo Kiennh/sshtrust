@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
+import { SafeTrans } from '../i18n/SafeTrans';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Device, DeviceStatus } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -116,6 +117,24 @@ export function DevicesPage() {
   );
 }
 
+/** Đoạn mở đầu hộp "Duyệt thiết bị". Tên thiết bị do thiết bị tự khai: chỉ đi qua `text` (SafeTrans). */
+export function ApproveDeviceIntro({ label }: { label: string }) {
+  return (
+    <p>
+      <SafeTrans i18nKey="devicesPageDialogs.approveIntro" text={{ label }} components={{ strong: <strong /> }} />
+    </p>
+  );
+}
+
+/** Đoạn mở đầu hộp "Thu hồi thiết bị". */
+export function RevokeDeviceIntro({ label, id }: { label: string; id: string }) {
+  return (
+    <p>
+      <SafeTrans i18nKey="devicesPageDialogs.revokeIntro" text={{ label, id }} components={{ strong: <strong />, code: <code /> }} />
+    </p>
+  );
+}
+
 export function DeviceActions({ device, onChanged }: { device: Device; onChanged: () => void }) {
   const { t } = useTranslation();
   const { api, username } = useAuth();
@@ -216,9 +235,7 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
             if (done) onChanged();
           }}
         >
-          <p>
-            <Trans i18nKey="devicesPageDialogs.approveIntro" values={{ label }} components={{ strong: <strong /> }} />
-          </p>
+          <ApproveDeviceIntro label={label} />
           <DevicePendingGrants deviceId={device.id} />
           {device.key_protection === 'software' && (
             <Alert kind="warn">{t('devicesPage.softwareKeyProd')}</Alert>
@@ -242,9 +259,7 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
             if (done) onChanged();
           }}
         >
-          <p>
-            <Trans i18nKey="devicesPageDialogs.revokeIntro" values={{ label, id: device.id }} components={{ strong: <strong />, code: <code /> }} />
-          </p>
+          <RevokeDeviceIntro label={label} id={device.id} />
           <ul>
             <li>{t('devicesPageDialogs.revokeRuleCerts')}</li>
             <li>{t('devicesPageDialogs.revokeRuleNew')}</li>
