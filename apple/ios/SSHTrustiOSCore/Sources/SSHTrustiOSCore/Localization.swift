@@ -27,9 +27,8 @@ public enum IOSCoreLocalization {
         return String(format: format, locale: Locale.current, arguments: safe)
     }
 
+    /// Removes control and format characters and caps the length (see `DisplaySanitizer`).
     public static func clean(_ value: String) -> String {
-        value.filter { scalar in
-            scalar.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f }
-        }
+        DisplaySanitizer.sanitize(value)
     }
 }

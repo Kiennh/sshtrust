@@ -12,12 +12,10 @@ public enum Validation {
     /// Chứng chỉ phải còn ít nhất chừng này mới được dùng lại (khớp `MinCertLife` của Go).
     public static let minCertLife: TimeInterval = 180
 
-    /// Ký tự điều khiển và khoảng trắng đặc biệt thành dấu cách, để hiển thị an toàn.
+    /// Ký tự điều khiển, ký tự định dạng (Cf) và dấu phân dòng/đoạn thành dấu cách, để hiển thị an toàn;
+    /// NBSP cũng thành dấu cách. Độ dài bị giới hạn (xem `DisplaySanitizer`).
     public static func clean(_ s: String) -> String {
-        String(s.unicodeScalars.map { u -> Character in
-            let ctl = u.properties.generalCategory == .control
-            return (ctl || u == "\u{00A0}" || u == "\u{2028}" || u == "\u{2029}") ? " " : Character(u)
-        })
+        DisplaySanitizer.sanitize(s, replacement: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
     }
 
     private static func matches(_ pattern: String, _ v: String) -> Bool {
