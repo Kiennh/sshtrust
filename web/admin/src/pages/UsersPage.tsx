@@ -244,11 +244,11 @@ function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () 
       <table className={TABLE_CLASS}>
         <thead>
           <tr>
-            <th>Tên</th>
-            <th>Nền tảng</th>
-            <th>Khóa</th>
-            <th>Trạng thái</th>
-            <th>Lần cuối thấy</th>
+            <th>{t('usersTable.name')}</th>
+            <th>{t('usersTable.platform')}</th>
+            <th>{t('usersTable.key')}</th>
+            <th>{t('usersTable.status')}</th>
+            <th>{t('usersTable.lastSeen')}</th>
             <th />
           </tr>
         </thead>

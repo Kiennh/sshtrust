@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ElevateOutcome } from './elevated';
-import { ELEVATE_BUTTON_LABEL, elevateThenRetry } from './elevateRetry';
+import { elevateButtonLabel, elevateThenRetry } from './elevateRetry';
 
 describe('elevateThenRetry', () => {
   it('đăng nhập thành công => chạy lại thao tác đúng một lần, không có thông báo lỗi', async () => {
@@ -35,7 +35,7 @@ describe('elevateThenRetry', () => {
     expect(retry).not.toHaveBeenCalled();
   });
   it('thông báo nhắc đúng nhãn nút "Đăng nhập lấy quyền"', async () => {
-    expect(await elevateThenRetry(async () => 'blocked', vi.fn())).toContain(`"${ELEVATE_BUTTON_LABEL}"`);
-    expect(await elevateThenRetry(async () => 'cancelled', vi.fn())).toContain(`"${ELEVATE_BUTTON_LABEL}"`);
+    expect(await elevateThenRetry(async () => 'blocked', vi.fn())).toContain(`"${elevateButtonLabel()}"`);
+    expect(await elevateThenRetry(async () => 'cancelled', vi.fn())).toContain(`"${elevateButtonLabel()}"`);
   });
 });

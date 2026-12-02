@@ -12,7 +12,7 @@ import {
   isHostAllowServerError,
   literalLabels,
   normalizePatternInput,
-  REMOVE_NOTE,
+  removeNote,
   validateHostAllowPattern,
 } from './hostAllow';
 
@@ -81,11 +81,11 @@ describe('dòng của bảng', () => {
   });
 });
 
-describe('REMOVE_NOTE', () => {
+describe('removeNote', () => {
   it('gỡ mẫu không thu hồi cert: không được nói host certificate "không thu hồi được" một cách chung chung', () => {
-    expect(REMOVE_NOTE).not.toContain('không thu hồi được');
-    expect(REMOVE_NOTE).toContain('không host certificate nào bị thu hồi');
-    expect(REMOVE_NOTE).toMatch(/ngăn cấp mới/);
+    expect(removeNote()).not.toContain('không thu hồi được');
+    expect(removeNote()).toContain('không host certificate nào bị thu hồi');
+    expect(removeNote()).toMatch(/ngăn cấp mới/);
   });
 });
 

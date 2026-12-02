@@ -1,6 +1,7 @@
 // Token nâng quyền (client Keycloak riêng, ngắn hạn): chỉ nằm trong bộ nhớ, dùng lại tới khi sắp hết hạn rồi bỏ.
 import { authTimeFromAccessToken } from './claims';
 import { isLoginStale } from './reauth';
+import i18n from '../i18n';
 
 /** Còn ít hơn số giây này tới lúc hết hạn thì coi như hết (tránh gửi token chết giữa chừng). */
 export const MIN_REMAINING_SECONDS = 20;
@@ -80,23 +81,20 @@ export function classifyPopupError(e: unknown): ElevateOutcome {
 }
 
 /**
- * Thông điệp tiếng Việt cho kết quả không thành công; null khi ok.
+ * Thông điệp cho kết quả không thành công; null khi ok.
  * `retryLabel`: nhãn nút người dùng bấm lại (mỗi nơi gọi có nút riêng, vd. "Đăng nhập lại", "Đăng nhập lấy quyền").
  */
-export function describeElevateOutcome(o: ElevateOutcome, retryLabel = 'Đăng nhập lại'): string | null {
+export function describeElevateOutcome(o: ElevateOutcome, retryLabel = i18n.t('components.signInAgain')): string | null {
   if (o === 'ok') return null;
-  if (o === 'cancelled') return `Cửa sổ đăng nhập đã bị đóng. Bấm "${retryLabel}" để thử lại.`;
-  if (o === 'blocked') {
-    return `Trình duyệt đã chặn cửa sổ đăng nhập (pop-up). Hãy cho phép cửa sổ bật lên cho trang này rồi bấm "${retryLabel}" lần nữa.`;
-  }
-  if (o === 'mismatch') {
-    return 'Không xác minh được token nâng quyền thuộc đúng tài khoản đang dùng portal (khác tài khoản hoặc thiếu thông tin định danh). Hãy đăng nhập đúng tài khoản của mình.';
-  }
-  if (o === 'unavailable') return 'Portal chưa cấu hình client nâng quyền (VITE_OIDC_ELEVATED_CLIENT_ID).';
-  return `Đăng nhập lại thất bại${o.failed ? `: ${o.failed}` : ''}.`;
+  if (o === 'cancelled') return i18n.t('elevate.cancelled', { retryLabel });
+  if (o === 'blocked') return i18n.t('elevate.blocked', { retryLabel });
+  if (o === 'mismatch') return i18n.t('elevate.mismatch');
+  if (o === 'unavailable') return i18n.t('elevate.unavailable');
+  return o.failed ? i18n.t('elevate.failedWith', { message: o.failed }) : i18n.t('elevate.failed');
 }
 
 /** CA báo token không hợp lệ (401 từ authn): với token nâng quyền thường là thiếu audience sshtrust-ca. */
+// Nhận diện chẩn đoán tiếng Việt cũ của CA (CA chưa gửi code): chỉ để chọn gợi ý, không hiển thị.
 const INVALID_TOKEN = /token\s+không\s+hợp\s+lệ/i;
 
 /**
@@ -106,12 +104,7 @@ const INVALID_TOKEN = /token\s+không\s+hợp\s+lệ/i;
  */
 export function describeElevatedRejection(detail: string): string {
   const d = detail.trim();
-  const hint = INVALID_TOKEN.test(d)
-    ? ' Nguyên nhân thường gặp: client nâng quyền thiếu mapper audience sshtrust-ca trên Keycloak (token không có aud=sshtrust-ca); ' +
-      'báo quản trị Keycloak thêm mapper Audience cho client nâng quyền (VITE_OIDC_ELEVATED_CLIENT_ID).'
-    : ' Báo quản trị hệ thống kiểm tra cấu hình client nâng quyền trên Keycloak.';
-  return (
-    `CA từ chối token nâng quyền${d ? ` (${d})` : ''}.${hint} ` +
-    'Phiên đăng nhập thường của bạn vẫn giữ nguyên; token nâng quyền vừa dùng đã bị bỏ.'
-  );
+  const hint = INVALID_TOKEN.test(d) ? i18n.t('elevate.hintAudience') : i18n.t('elevate.hintGeneric');
+  const head = d ? i18n.t('elevate.rejectedWithDetail', { detail: d }) : i18n.t('elevate.rejected');
+  return i18n.t('elevate.rejectedFull', { head, hint });
 }

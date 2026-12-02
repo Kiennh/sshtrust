@@ -9,6 +9,7 @@ import {
   errorMessage,
 } from '../api/client';
 import type { Device, Features } from '../api/types';
+import i18n from '../i18n';
 
 // Logic thuần cho xác nhận phần cứng thủ công (api/openapi.yaml 0.5.0, docs/vi/dev/keys.md mục 3.1). Mọi kiểm tra ở đây chỉ để
 // báo sớm/UX: CA mới là nơi quyết định (và kiểm lại ghi chú, trạng thái, tách nhiệm vụ).
@@ -59,7 +60,7 @@ export function selfAttestReason(d: Pick<Device, 'owner_username'>, currentUsern
   const owner = d.owner_username?.trim().toLowerCase();
   const me = currentUsername.trim().toLowerCase();
   if (!owner || !me || owner !== me) return null;
-  return 'Đây là thiết bị của chính bạn: quản trị viên không được tự xác nhận thiết bị của mình (tách nhiệm vụ). Nhờ quản trị viên khác.';
+  return i18n.t('deviceAttest.ownDevice');
 }
 
 export interface AttestActions {
@@ -97,15 +98,15 @@ export interface NoteCheck {
 export function validateAttestNote(raw: string): NoteCheck {
   const note = raw.trim();
   const len = [...note].length;
-  if (len === 0) return { note, error: 'Ghi chú là bắt buộc: nêu rõ bạn đã kiểm khóa phần cứng bằng cách nào.' };
+  if (len === 0) return { note, error: i18n.t('deviceAttest.noteRequired') };
   if (/[\p{Cc}\p{Cf}]/u.test(note)) {
-    return { note, error: 'Ghi chú phải ở một dòng, không chứa ký tự điều khiển hoặc ký tự định dạng ẩn (xuống dòng, tab, zero-width, bidi).' };
+    return { note, error: i18n.t('deviceAttest.noteOneLine') };
   }
-  if (len < NOTE_MIN) return { note, error: `Ghi chú quá ngắn: cần ít nhất ${NOTE_MIN} ký tự (hiện ${len}).` };
-  if (len > NOTE_MAX) return { note, error: `Ghi chú quá dài: tối đa ${NOTE_MAX} ký tự (hiện ${len}).` };
+  if (len < NOTE_MIN) return { note, error: i18n.t('deviceAttest.noteTooShort', { min: NOTE_MIN, len }) };
+  if (len > NOTE_MAX) return { note, error: i18n.t('deviceAttest.noteTooLong', { max: NOTE_MAX, len }) };
   const meaningful = countMeaningful(note);
   if (meaningful < NOTE_MIN) {
-    return { note, error: `Ghi chú cần ít nhất ${NOTE_MIN} chữ cái hoặc chữ số (hiện ${meaningful}); khoảng trắng, dấu câu, ký hiệu và biểu tượng không tính.` };
+    return { note, error: i18n.t('deviceAttest.noteNeedsMeaningful', { min: NOTE_MIN, meaningful }) };
   }
   return { note, error: null };
 }
@@ -144,21 +145,21 @@ export function describeAttestError(e: unknown): string | null {
   if (!(e instanceof ApiError)) return null;
   switch (e.code) {
     case CODE_ADMIN_ATTESTATION_DISABLED:
-      return 'CA đang tắt xác nhận phần cứng thủ công (policy.admin_attestation). Chủ hệ thống phải bật tính năng này trên CA; portal không bật được.';
+      return i18n.t('deviceAttest.disabledOnCa');
     case CODE_SELF_ATTEST:
-      return 'CA từ chối: bạn không được xác nhận thiết bị của chính mình (tách nhiệm vụ). Nhờ quản trị viên khác.';
+      return i18n.t('deviceAttest.caRejectedOwn');
     case CODE_DEVICE_NOT_ACTIVE:
-      return 'Thiết bị không ở trạng thái hoạt động (đang chờ duyệt hoặc đã bị thu hồi) nên không xác nhận được. Duyệt thiết bị trước, rồi tải lại danh sách.';
+      return i18n.t('deviceAttest.notActive');
     case CODE_SOFTWARE_KEY:
-      return 'Thiết bị khai khóa phần mềm nên không thể xác nhận là khóa phần cứng.';
+      return i18n.t('deviceAttest.softwareKey');
     case CODE_PLATFORM_ATTESTED:
-      return 'Thiết bị đã có attestation thật của nền tảng; xác nhận thủ công không được ghi đè bằng chứng thật. Tải lại danh sách.';
+      return i18n.t('deviceAttest.platformAttested');
     case CODE_NOT_ADMIN_ATTESTED:
-      return 'Thiết bị không còn ở trạng thái xác nhận thủ công (có thể đã được gỡ trước đó). Tải lại danh sách.';
+      return i18n.t('deviceAttest.notAdminAttested');
     default:
       break;
   }
-  if (e.status === 400) return `CA từ chối ghi chú hoặc yêu cầu: ${errorMessage(e)}`;
-  if (e.status === 404) return 'Không tìm thấy thiết bị (có thể đã bị xóa). Tải lại danh sách.';
+  if (e.status === 400) return i18n.t('deviceAttest.badRequest', { message: errorMessage(e) });
+  if (e.status === 404) return i18n.t('deviceAttest.notFound');
   return null;
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Device, DeviceStatus } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -217,15 +217,14 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
           }}
         >
           <p>
-            Duyệt thiết bị <strong>{label}</strong>. Sau khi duyệt, thiết bị này có thể xin chứng chỉ SSH theo quyền của chủ sở
-            hữu.
+            <Trans i18nKey="devicesPageDialogs.approveIntro" values={{ label }} components={{ strong: <strong /> }} />
           </p>
           <DevicePendingGrants deviceId={device.id} />
           {device.key_protection === 'software' && (
-            <Alert kind="warn">Thiết bị dùng khóa phần mềm: không được cấp cert vào server prod.</Alert>
+            <Alert kind="warn">{t('devicesPage.softwareKeyProd')}</Alert>
           )}
           {keyAssurance(device) === 'declared' && (
-            <p className="text-secondary small">Thiết bị khai báo phần cứng nhưng chưa được xác nhận: CA xử lý như khóa phần mềm.</p>
+            <p className="text-secondary small">{t('devicesPage.declaredUnconfirmed')}</p>
           )}
         </ConfirmDialog>
       )}
@@ -244,11 +243,11 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
           }}
         >
           <p>
-            Thu hồi thiết bị <strong>{label}</strong> (ID <code>{device.id}</code>).
+            <Trans i18nKey="devicesPageDialogs.revokeIntro" values={{ label, id: device.id }} components={{ strong: <strong />, code: <code /> }} />
           </p>
           <ul>
-            <li>Mọi cert còn hạn do thiết bị này xin bị đưa vào KRL và hết hiệu lực trên các node.</li>
-            <li>Thiết bị không xin được cert mới; muốn dùng lại.</li>
+            <li>{t('devicesPageDialogs.revokeRuleCerts')}</li>
+            <li>{t('devicesPageDialogs.revokeRuleNew')}</li>
           </ul>
         </ConfirmDialog>
       )}

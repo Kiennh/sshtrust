@@ -1,4 +1,5 @@
 import type { Grant, GrantFilter, SubjectType } from '../api/types';
+import i18n from '../i18n';
 
 /** Loại chủ thể đang chọn ở màn hình "Theo người dùng / nhóm / role / thiết bị": '' = tất cả. */
 export type SubjectTypeChoice = SubjectType | '';
@@ -40,7 +41,7 @@ export function normalizeSubject(type: SubjectTypeChoice, raw: string): string {
 /** Nhãn đích gọn của một grant: `{account}:{server}` (vd. `ubuntu-dev:sshd-1`). Lưu ý ngược với principal `server:account`. */
 export function formatTarget(g: Pick<Grant, 'account' | 'server'> & Partial<Pick<Grant, 'target_type' | 'server_group' | 'server_group_id' | 'tag'>>): string {
   // Grant nhóm/tag (0.10.0) có `server` rỗng: nhãn theo mục tiêu thay vì "account:".
-  if (g.target_type === 'server_group') return `${g.account}@nhóm:${g.server_group || g.server_group_id || ''}`;
+  if (g.target_type === 'server_group') return i18n.t('grantList.groupTarget', { account: g.account, group: g.server_group || g.server_group_id || '' });
   if (g.target_type === 'tag') return `${g.account}@tag:${g.tag ?? ''}`;
   return `${g.account}:${g.server}`;
 }
@@ -54,9 +55,9 @@ export function pageRange(pageIndex: number, pageSize: number, count: number): {
 
 /** Dòng trạng thái phân trang, vd. "Hiển thị 26–50 trong tổng 120 quyền." (không có tổng nếu CA/CORS không trả). */
 export function describePage(range: { from: number; to: number } | null, total: number | undefined): string {
-  if (!range) return total === 0 || total === undefined ? '0 quyền.' : `0 quyền trên trang này (tổng ${total}).`;
+  if (!range) return total === 0 || total === undefined ? i18n.t('grantList.noneOnPage') : i18n.t('grantList.noneOnPageTotal', { total });
   const span = range.from === range.to ? `${range.from}` : `${range.from}–${range.to}`;
-  return total === undefined ? `Hiển thị ${span}.` : `Hiển thị ${span} trong tổng ${total} quyền.`;
+  return total === undefined ? i18n.t('grantList.showing', { span }) : i18n.t('grantList.showingTotal', { span, total });
 }
 
 /** Số quyền đã hết hạn trong một trang (hiển thị phụ; tổng toàn bộ không có từ CA). */

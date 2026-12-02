@@ -6,6 +6,7 @@ import type { AppConfig } from '../config';
 import { authTimeFromAccessToken, groupsFromAccessToken, isAdminGroup } from '../lib/claims';
 import { classifyPopupError, ElevatedTokenHolder, sameSubject, toElevatedToken, type ElevateOutcome } from '../lib/elevated';
 import { decodeLoginState, encodeLoginState, safeReturnPath } from '../lib/returnPath';
+import { tKey } from '../i18n';
 
 // Giữ export cũ: nơi khác (và test) import safeReturnPath từ đây.
 export { safeReturnPath };
@@ -52,7 +53,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function useAuth(): AuthContextValue {
   const v = useContext(AuthContext);
-  if (!v) throw new Error('useAuth phải nằm trong AuthProvider');
+  if (!v) throw new Error('useAuth must be used inside AuthProvider');
   return v;
 }
 
@@ -129,7 +130,7 @@ export function AuthProvider({ config, children }: { config: AppConfig; children
       const target = returnTo ?? window.location.pathname + window.location.search;
       manager.signinRedirect({ state: encodeLoginState(target, false) }).catch((e: unknown) => {
         loggingIn.current = false;
-        setState((s) => ({ ...s, status: 'error', error: describe(e, 'Không chuyển được tới trang đăng nhập Keycloak') }));
+        setState((s) => ({ ...s, status: 'error', error: describe(e, tKey('authFlow.redirectFailed')) }));
       });
     },
     [manager],
@@ -145,7 +146,7 @@ export function AuthProvider({ config, children }: { config: AppConfig; children
         .signinRedirect({ prompt: 'login', max_age: 0, state: encodeLoginState(target, true) })
         .catch((e: unknown) => {
           loggingIn.current = false;
-          setState((s) => ({ ...s, status: 'error', error: describe(e, 'Không chuyển được tới trang đăng nhập Keycloak') }));
+          setState((s) => ({ ...s, status: 'error', error: describe(e, tKey('authFlow.redirectFailed')) }));
         });
     },
     [manager],
@@ -256,7 +257,7 @@ export function AuthProvider({ config, children }: { config: AppConfig; children
           login();
         }
       } catch (e) {
-        setState({ status: 'error', username: '', isAdmin: false, error: describe(e, 'Đăng nhập thất bại') });
+        setState({ status: 'error', username: '', isAdmin: false, error: describe(e, tKey('authFlow.loginFailed')) });
       }
     })();
     // Chỉ chạy lúc mount: pathname đổi sau đó do router, không phải do xác thực.

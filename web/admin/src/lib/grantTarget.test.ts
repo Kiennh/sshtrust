@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EVERYONE_WARNING,
+  everyoneWarning,
   accountError,
   everyoneError,
   formWarnings,
@@ -153,10 +153,10 @@ describe('everyone: cảnh báo và chặn sớm', () => {
   });
   it('cảnh báo everyone nêu rõ không áp dụng prod/root/sensitive và buộc tick xác nhận', () => {
     const w = formWarnings('tag', undefined, 'ro', 'everyone');
-    expect(w.some((x) => x.kind === 'everyone' && x.text === EVERYONE_WARNING)).toBe(true);
-    expect(EVERYONE_WARNING).toMatch(/prod/);
-    expect(EVERYONE_WARNING).toMatch(/root/);
-    expect(EVERYONE_WARNING).toMatch(/sensitive/);
+    expect(w.some((x) => x.kind === 'everyone' && x.text === everyoneWarning())).toBe(true);
+    expect(everyoneWarning()).toMatch(/prod/);
+    expect(everyoneWarning()).toMatch(/root/);
+    expect(everyoneWarning()).toMatch(/sensitive/);
     expect(needsAck(w)).toBe(true);
   });
   it('nhóm/tag thường chỉ có lời nhắc mục tiêu động (không buộc xác nhận); prod/root như cũ', () => {

@@ -1,5 +1,6 @@
 import { ApiError, CODE_SELF_DELETE } from '../api/client';
 import type { Device } from '../api/types';
+import i18n from '../i18n';
 
 // Logic thuần cho "Xoá hẳn thiết bị" (api/openapi.yaml 0.6.0, docs/vi/dev/keys.md mục 3.2). Kiểm tra ở portal chỉ để báo sớm:
 // CA mới là nơi quyết định (so `sub`, từ chối 403 self_delete).
@@ -9,7 +10,7 @@ export function selfDeleteReason(d: Pick<Device, 'owner_username'>, currentUsern
   const owner = d.owner_username?.trim().toLowerCase();
   const me = currentUsername.trim().toLowerCase();
   if (!owner || !me || owner !== me) return null;
-  return 'Đây là thiết bị của chính bạn: quản trị viên không được tự xoá hẳn thiết bị của mình (tách nhiệm vụ). Dùng "Thu hồi" hoặc nhờ quản trị viên khác.';
+  return i18n.t('deviceDelete.ownDevice');
 }
 
 /** Chuỗi người dùng phải gõ lại để xác nhận: tên thiết bị (đúng từng ký tự). */
@@ -31,12 +32,12 @@ export function describeDeleteError(e: unknown): DeleteError {
   if (!(e instanceof ApiError)) return { message: null, stale: false };
   if (e.code === CODE_SELF_DELETE) {
     return {
-      message: 'CA từ chối: bạn không được xoá hẳn thiết bị của chính mình (tách nhiệm vụ). Dùng "Thu hồi" hoặc nhờ quản trị viên khác. Chưa có gì bị thay đổi.',
+      message: i18n.t('deviceDelete.caRejectedOwn'),
       stale: false,
     };
   }
   if (e.status === 404) {
-    return { message: 'Không tìm thấy thiết bị (có thể đã bị xoá trước đó). Danh sách sẽ được làm mới khi bạn đóng hộp thoại này.', stale: true };
+    return { message: i18n.t('deviceDelete.notFound'), stale: true };
   }
   return { message: null, stale: false };
 }

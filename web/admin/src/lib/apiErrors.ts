@@ -28,7 +28,7 @@ export function describeGrantError(e: unknown, subjectType: SubjectType): string
       return i18n.t('errors.device_revoked');
     }
     if (subjectType === 'device' && e.status === 409 && !e.code) {
-      return i18n.t('errors.grant_duplicate_device');
+      return i18n.t('grantErrors.duplicateDevice');
     }
   }
   return describeApiError(e, 'directory');

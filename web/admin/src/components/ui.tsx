@@ -139,8 +139,9 @@ export function PageHeader({ title, pretitle, actions }: { title: ReactNode; pre
 }
 
 export function Crumbs({ parent, current }: { parent: { to: string; label: string }; current: string }) {
+  const { t } = useTranslation();
   return (
-    <nav aria-label="Đường dẫn">
+    <nav aria-label={t('uiParts.breadcrumbAria')}>
       <ol className="breadcrumb breadcrumb-arrows">
         <li className="breadcrumb-item">
           <Link to={parent.to}>{parent.label}</Link>
@@ -240,6 +241,7 @@ export function Modal({
   wide?: boolean;
   status?: 'danger';
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -270,7 +272,7 @@ export function Modal({
               <h2 className="modal-title" id="modal-title">
                 {title}
               </h2>
-              <button type="button" className="btn-close" aria-label="Đóng" onClick={onClose} />
+              <button type="button" className="btn-close" aria-label={t('uiParts.close')} onClick={onClose} />
             </div>
             {children}
           </div>

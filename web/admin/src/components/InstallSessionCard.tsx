@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Trans, useTranslation } from 'react-i18next';
 import type { InstallSession, Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
@@ -42,6 +43,7 @@ export function InstallSessionCard({
   autoStart?: boolean;
   onDone?: () => void;
 }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const { features } = useFeatures();
   const dangerous = useDangerous('install-session');
@@ -104,16 +106,13 @@ export function InstallSessionCard({
   return (
     <div>
       {dangerous.dialog}
-      <h3 className="h4 mb-2">Cài node</h3>
+      <h3 className="h4 mb-2">{t('installCard.heading')}</h3>
       <p>
-        Chạy một lệnh trên server <strong>{server.name}</strong> ({server.hostname}); lệnh dùng sẵn secret <strong>hiện tại</strong> của
-        client node nên không cần đặt secret thủ công. Tạo lệnh <strong>không đổi secret</strong>: node đang chạy vẫn hoạt động bình
-        thường.
+        <Trans i18nKey="installCard.intro" values={{ name: server.name, hostname: server.hostname }} components={{ strong: <strong /> }} />
       </p>
 
       <Alert kind="warn">
-        Lệnh dùng <strong>một lần</strong> và chạy bằng <strong>quyền root</strong> trên server đích (Ubuntu 20.04+ hoặc Rocky Linux
-        8/9). Mỗi server chỉ có một lệnh còn hiệu lực: tạo lệnh mới sẽ hủy lệnh cũ chưa dùng (không ảnh hưởng gì khác).
+        <Trans i18nKey="installSessionCard.oneTimeAlert" components={{ strong: <strong /> }} />
       </Alert>
       <ShownErrorBox error={error} onElevated={create} />
 
@@ -122,12 +121,12 @@ export function InstallSessionCard({
           {busy ? (
             <>
               <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
-              Đang tạo lệnh…
+              {t('installCard.creating')}
             </>
           ) : (
             <>
               <Icon name="terminal-2" />
-              <span className="ms-1">Tạo lệnh cài</span>
+              <span className="ms-1">{t('installCard.create')}</span>
             </>
           )}
         </button>
@@ -135,7 +134,7 @@ export function InstallSessionCard({
 
       {live && (
         <>
-          <CopyBlock label="Lệnh cài (dùng một lần)" text={live.session.command} disabled={expired} />
+          <CopyBlock label={t('installCard.commandLabel')} text={live.session.command} disabled={expired} />
           {!expired && (
             <Alert kind="warn" strong>
               <strong>{warning.headline}</strong>
@@ -149,17 +148,21 @@ export function InstallSessionCard({
           )}
           <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
             {expired ? (
-              <span className="badge bg-red-lt">Đã hết hạn</span>
+              <span className="badge bg-red-lt">{t('installCard.expiredBadge')}</span>
             ) : (
               <span className={`badge ${phase === 'expiring' ? 'bg-yellow-lt' : 'bg-green-lt'}`}>
-                Còn hiệu lực: <span className="font-monospace">{formatRemaining(remaining)}</span>
+                <Trans
+                  i18nKey="installCard.remaining"
+                  values={{ time: formatRemaining(remaining) }}
+                  components={{ mono: <span className="font-monospace" /> }}
+                />
               </span>
             )}
             <button type="button" className={`btn btn-sm ${expired ? 'btn-primary' : ''}`} onClick={create} disabled={busy}>
               <Icon name="refresh" />
-              <span className="ms-1">{busy ? 'Đang tạo…' : 'Tạo lệnh mới'}</span>
+              <span className="ms-1">{busy ? t('installCard.creatingShort') : t('installCard.createNew')}</span>
             </button>
-            {!expired && <span className="small text-secondary">Lệnh cũ sẽ bị hủy.</span>}
+            {!expired && <span className="small text-secondary">{t('installCard.oldCancelled')}</span>}
           </div>
           {/* Chỉ đổi nội dung khi sắp hết hạn/đã hết hạn: đồng hồ hiển thị không bị đọc mỗi giây. */}
           <div className="visually-hidden" role="status" aria-live="polite">
@@ -169,49 +172,48 @@ export function InstallSessionCard({
       )}
 
       <p className="small text-secondary">
-        Lệnh hết hạn hoặc bị thay không làm hỏng gì: node đang chạy vẫn hoạt động. Nhưng lệnh đã bị <strong>mở</strong> (kể cả
-        bởi trình xem trước link) thì secret trong đó coi như đã lộ, vì phiên cài không đổi secret.{' '}
+        <Trans i18nKey="installCard.leakNote" components={{ strong: <strong /> }} />{' '}
         {canRotate ? (
-          <>
-            Muốn đổi secret (nghi bị lộ) dùng nút <strong>Tạo lại secret</strong> ở đầu trang: secret cũ mất hiệu lực ngay và
-            mọi lệnh chưa dùng bị hủy.
-          </>
+          <Trans i18nKey="installCard.rotateHint" components={{ strong: <strong /> }} />
         ) : (
-          <>Muốn đổi secret, nhờ quản trị Keycloak đặt lại secret của client node.</>
+          t('installCard.noRotateHint')
         )}{' '}
-        Lệnh cài chỉ dùng được với client do SSHTrust tạo cho server này (client tạo tay bị CA từ chối).
+        {t('installCard.onlySshtrustClient')}
       </p>
 
-      <p className="mb-1">Kết quả mong đợi (cuối đầu ra của lệnh):</p>
+      <p className="mb-1">{t('installCard.expectedResult')}</p>
       <ul className="small">
         <li>
-          <code>✔ CÀI XONG</code>: node đã chạy và đồng bộ được với CA.
+          <Trans i18nKey="installCard.successLine" components={{ code: <code /> }} />
         </li>
         <li>
-          <code>✘ LỖI ở bước …</code>: đọc tên bước báo lỗi, sửa rồi tạo lệnh mới và chạy lại.
+          <Trans i18nKey="installCard.failLine" components={{ code: <code /> }} />
         </li>
       </ul>
-      <p className="mb-1">Sau khi cài xong:</p>
+      <p className="mb-1">{t('installCard.afterInstall')}</p>
       <ul className="small">
         <li>
-          Cấp quyền cho người dùng tại{' '}
-          <Link to={`/grants?server=${server.id}`} onClick={onDone}>
-            Quản lý quyền
-          </Link>{' '}
-          (hiệu lực trên server sau tối đa 1 phút).
+          <Trans
+            i18nKey="installCard.grantLine"
+            components={{ link: <Link to={`/grants?server=${server.id}`} onClick={onDone} /> }}
+          />
         </li>
         <li>
-          Account Unix tương ứng
-          {server.accounts.length ? ` (${server.accounts.join(', ')})` : ''} phải tồn tại sẵn trên server: node chỉ ghi
-          principals, không tạo user.
+          {server.accounts.length ? (
+            <Trans i18nKey="installCard.accountLineWithList" values={{ accounts: server.accounts.join(', ') }} />
+          ) : (
+            t('installCard.accountLine')
+          )}
         </li>
       </ul>
 
       {uninstall && (
         <details className="mt-3">
-          <summary className="mb-2">Gỡ cài đặt</summary>
-          <p className="small text-secondary mb-2">Chạy trên server đích để gỡ <code>sshtrust-node</code> và cấu hình sshd đã ghi.</p>
-          <CopyBlock label="Gỡ cài đặt (khi cần)" text={uninstall} />
+          <summary className="mb-2">{t('installCard.uninstallSummary')}</summary>
+          <p className="small text-secondary mb-2">
+            <Trans i18nKey="installCard.uninstallDesc" components={{ code: <code /> }} />
+          </p>
+          <CopyBlock label={t('installCard.uninstallLabel')} text={uninstall} />
         </details>
       )}
     </div>

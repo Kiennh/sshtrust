@@ -1,22 +1,20 @@
 import { useState, type FormEvent } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { accountsAdded } from '../lib/dangerous';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { useFeatures } from '../auth/useFeatures';
-import { ConfirmDialog, RevokedCerts, type ConfirmOutcome } from '../components/ConfirmDialog';
+import { ConfirmDialog, RevokedCerts } from '../components/ConfirmDialog';
 import { InstallCard } from '../components/InstallCard';
 import { NodePinnedBadge } from '../components/NodePinnedBadge';
-import { SecretField } from '../components/SecretField';
+import { RotateSecretDialog, DeleteServerDialog } from '../components/ServerDangerDialogs';
 import { GrantSubject } from '../components/GrantSubject';
 import { ServerForm } from '../components/ServerForm';
 import { ServerTagsCard } from '../components/ServerTagsCard';
 import { Alert, Badge, Crumbs, Datagrid, DataItem, Empty, EnvBadge, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap, ctl } from '../components/ui';
 import { describeRevokedHostCerts } from '../lib/hostCerts';
-import { canRotateNodeSecret, describeCancelledSessions } from '../lib/nodeSecret';
-import { describeOldSecretStatus, describeRotatedSecretPurgeFailed } from '../lib/rotatedSecret';
-import { describeClientRemoval } from '../lib/provision';
+import { canRotateNodeSecret } from '../lib/nodeSecret';
 import { fmtTime } from '../lib/format';
 import { subjectView } from '../lib/grantSubject';
 import { useAsync } from '../lib/useAsync';
@@ -236,7 +234,7 @@ export function ServerDetailPage() {
         </TableWrap>
       )}
       <p className="text-secondary small">
-        {t('pages.serverDetail.grantsHintBefore')} <Link to="/grants?view=subject">{t('pages.grants.title')}</Link> {t('pages.serverDetail.grantsHintAfter')}
+        <Trans i18nKey="pages.serverDetail.grantsHint" components={{ link: <Link to="/grants?view=subject" /> }} />
       </p>
 
       {editing && (
@@ -279,100 +277,17 @@ export function ServerDetailPage() {
           </ul>
         </ConfirmDialog>
       )}
-      {rotating && (
-        <ConfirmDialog
-          title={t('pages.serverDetail.rotateTitle', { node: s.node_client })}
-          danger
-          confirmText={s.name}
-          reauth="node-secret-rotate"
-          keycloak="clients"
-          confirmLabel={t('components.newSecret')}
-          run={async () => {
-            const r = await api.rotateNodeClientSecret(s.id);
-            // Secret mới chỉ nằm trong ReactNode này (state của hộp thoại): đóng hộp thoại hoặc rời trang là mất.
-            const purgeWarning = describeRotatedSecretPurgeFailed(r);
-            const out: ConfirmOutcome = {
-              outcome: true,
-              // Cảnh báo purge nằm cùng hộp kết quả với secret mới (không tự ẩn), nên nâng cả hộp lên kiểu nguy hiểm.
-              kind: purgeWarning ? 'error' : 'warn',
-              node: (
-                <>
-                  {purgeWarning && (
-                    <p className="mb-2">
-                      <strong>{t('pages.serverDetail.securityWarning')}:</strong> {purgeWarning}
-                    </p>
-                  )}
-                  <p className="mb-2">
-                    {t('pages.serverDetail.secretCreated', { node: r.node_client })} {describeOldSecretStatus(r)} {describeCancelledSessions(r)}
-                  </p>
-                  {describeRevokedHostCerts(r.revoked_host_certs) && <p className="mb-2">{describeRevokedHostCerts(r.revoked_host_certs)}</p>}
-                  <p className="mb-2">
-                    {t('pages.serverDetail.secretOnce')}
-                  </p>
-                  <SecretField label={t('pages.serverDetail.newClientSecret')} secret={r.node_client_secret} />
-                </>
-              ),
-            };
-            return out;
-          }}
-          onClose={() => setRotating(false)}
-        >
-          <p>
-            {t('pages.serverDetail.rotatePrompt', { node: s.node_client, server: s.name, hostname: s.hostname, port: s.port })}
-          </p>
-          <ul>
-            <li>{t('pages.serverDetail.rotateRule1')}</li>
-            <li>{t('pages.serverDetail.rotateRule2')}</li>
-            <li>{t('pages.serverDetail.rotateRule3')}</li>
-            <li>{t('pages.serverDetail.rotateRule4')}</li>
-            <li>{t('pages.serverDetail.rotateRule5')}</li>
-          </ul>
-        </ConfirmDialog>
-      )}
+      {rotating && <RotateSecretDialog server={s} onClose={() => setRotating(false)} />}
       {deleting && (
-        <ConfirmDialog
-          title={t('pages.serverDetail.deleteTitle', { name: s.name })}
-          danger
-          confirmText={s.name}
-          reauth="server-delete"
-          keycloak="clients"
-          confirmLabel={t('pages.serverDetail.deleteServer')}
-          run={async () => {
-            const r = await api.deleteServer(s.id);
-            const kc = describeClientRemoval(r);
-            const out: ConfirmOutcome = {
-              outcome: true,
-              kind: kc?.kind ?? 'ok',
-              node: (
-                <>
-                  <RevokedCerts n={r.revoked_certs} hosts={r.revoked_host_certs} prefix={t('pages.serverDetail.deletedPrefix', { name: s.name })} />
-                  {kc && (
-                    <div className="mt-2">
-                      <strong>{t(kc.kind === 'warn' ? 'pages.serverDetail.keycloakNotDeleted' : 'pages.serverDetail.keycloakClient')}</strong>
-                      {kc.text}
-                    </div>
-                  )}
-                </>
-              ),
-            };
-            return out;
-          }}
+        <DeleteServerDialog
+          server={s}
+          grantsCount={grants.data?.length ?? 0}
+          features={features}
           onClose={(done) => {
             setDeleting(false);
             if (done) navigate('/servers', { replace: true });
           }}
-        >
-          <p>
-            {t('pages.serverDetail.deletePrompt', { name: s.name, hostname: s.hostname, port: s.port, environment: s.env })}
-          </p>
-          <ul>
-            <li>{t('pages.serverDetail.deleteRule1', { count: grants.data?.length ?? 0 })}</li>
-            <li>{t('pages.serverDetail.deleteRule2', { principal: `${s.name}:*` })}</li>
-            <li>{t('pages.serverDetail.deleteRule3', { hostname: s.hostname })}</li>
-            {features?.node_client_provisioning && s.node_client && <li>{t('pages.serverDetail.deleteRule4', { node: s.node_client })}</li>}
-            <li>{t('pages.serverDetail.deleteRule5')}</li>
-          </ul>
-        </ConfirmDialog>
+        />
       )}
     </>
   );

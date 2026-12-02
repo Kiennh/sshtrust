@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import type { Device } from '../api/types';
 import { describeDeleteError, deleteConfirmText } from '../lib/deviceDelete';
 import { useAuth } from '../auth/AuthProvider';
@@ -6,15 +7,16 @@ import { ConfirmDialog } from './ConfirmDialog';
 
 /** Hộp thoại "Xoá hẳn thiết bị": thao tác nguy hiểm (đăng nhập lại/token nâng quyền), bắt gõ lại tên thiết bị. */
 export function DeleteDeviceDialog({ device, onClose }: { device: Device; onClose: (done: boolean) => void }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   // 404: thiết bị đã biến mất => đóng hộp thoại cũng làm mới danh sách.
   const stale = useRef(false);
-  const label = `${device.name} (${device.owner_username ?? 'không rõ chủ'}, ${device.platform})`;
+  const label = `${device.name} (${device.owner_username ?? t('pages.devices.unknownOwner')}, ${device.platform})`;
   return (
     <ConfirmDialog
-      title="Xoá hẳn thiết bị"
+      title={t('components.deleteDevice')}
       danger
-      confirmLabel="Xoá hẳn thiết bị"
+      confirmLabel={t('components.deleteDevice')}
       confirmText={deleteConfirmText(device)}
       reauth="device-delete"
       describeError={(e) => {
@@ -24,26 +26,31 @@ export function DeleteDeviceDialog({ device, onClose }: { device: Device; onClos
       }}
       run={async () => {
         await api.deleteDevice(device.id);
-        return <>Đã xoá hẳn thiết bị {device.name}: chứng chỉ còn hạn đã được thu hồi và quyền gắn với thiết bị đã bị xoá.</>;
+        return t('deviceDelete.deletedResult', { name: device.name });
       }}
       onClose={(done) => onClose(done || stale.current)}
     >
       <p>
-        Xoá hẳn thiết bị <strong>{label}</strong> (ID <code>{device.id}</code>, trạng thái {device.status}).
+        <Trans
+          i18nKey="deviceDelete.intro"
+          values={{ label, id: device.id, status: device.status }}
+          components={{ strong: <strong />, code: <code /> }}
+        />
       </p>
       <ul>
         <li>
-          <strong>Mọi chứng chỉ còn hạn</strong> của thiết bị bị thu hồi ngay (đưa vào KRL).
+          <Trans i18nKey="deviceDelete.ruleCerts" components={{ strong: <strong /> }} />
         </li>
         <li>
-          Mọi quyền (grant) gắn riêng với thiết bị bị <strong>xoá</strong>.
+          <Trans i18nKey="deviceDelete.ruleGrants" components={{ strong: <strong /> }} />
         </li>
         <li>
-          <strong>Không hoàn tác được.</strong> Khóa của thiết bị bị loại vĩnh viễn: đăng ký lại bằng đúng khóa này bị CA từ chối
-          (<code>device_deleted</code>); chủ thiết bị phải tạo khóa mới và chờ duyệt lại.
+          <Trans i18nKey="deviceDelete.ruleIrreversible" components={{ strong: <strong />, code: <code /> }} />
         </li>
-        <li>Nhật ký audit cũ được giữ nguyên; thao tác này ghi thêm <code>device.delete</code>.</li>
-        <li>Chỉ muốn cắt quyền nhanh mà vẫn giữ bản ghi thì dùng "Thu hồi".</li>
+        <li>
+          <Trans i18nKey="deviceDelete.ruleAudit" components={{ code: <code /> }} />
+        </li>
+        <li>{t('deviceDelete.ruleRevokeInstead')}</li>
       </ul>
     </ConfirmDialog>
   );

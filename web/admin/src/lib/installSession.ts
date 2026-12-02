@@ -1,6 +1,8 @@
 import { ApiError } from '../api/client';
 import { describeApiError } from './apiErrors';
 import type { Features, InstallSession } from '../api/types';
+import i18n from '../i18n';
+import { sanitizeText } from './sanitize';
 
 export type InstallFlow = 'loading' | 'session' | 'manual';
 
@@ -46,12 +48,11 @@ export function sessionPhase(remaining: number): SessionPhase {
 
 /** Thông báo cho trình đọc màn hình; chỉ có nội dung khi sắp hết hạn/đã hết hạn (đồng hồ không ồn). */
 export function phaseAnnouncement(phase: SessionPhase): string {
-  if (phase === 'expiring') return 'Lệnh cài sắp hết hạn: còn dưới 1 phút.';
-  if (phase === 'expired') return 'Lệnh cài đã hết hạn. Hãy tạo lệnh mới.';
+  if (phase === 'expiring') return i18n.t('installSession.expiring');
+  if (phase === 'expired') return i18n.t('installSession.expired');
   return '';
 }
 
-const GENERIC_CA_ERROR = /^Lỗi từ CA \(HTTP \d+\)\.$/;
 
 /**
  * Thông điệp lỗi khi tạo phiên cài. 409 (CA chưa bật cài node, server không có node_client, client không do
@@ -59,10 +60,12 @@ const GENERIC_CA_ERROR = /^Lỗi từ CA \(HTTP \d+\)\.$/;
  */
 export function describeInstallSessionError(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 404) return 'Không tìm thấy server (có thể đã bị xóa). Tải lại trang rồi thử lại.';
+    if (e.status === 404) return i18n.t('installSession.notFound');
     if (e.status === 502) {
-      const detail = GENERIC_CA_ERROR.test(e.message) ? '' : ` ${e.message}`;
-      return `CA không làm việc được với Keycloak khi tạo lệnh cài.${detail} Thử lại sau ít phút.`;
+      // Lỗi chung "CA trả HTTP n" không có chi tiết riêng: so với thông điệp đã dịch cùng status.
+      const generic = i18n.t('common.caError', { status: e.status });
+      const detail = e.message === generic ? '' : sanitizeText(e.message);
+      return detail ? i18n.t('installSession.keycloakDownWithDetail', { detail }) : i18n.t('installSession.keycloakDown');
     }
   }
   // 403 keycloak_forbidden/auth_time_missing: nêu rõ quyền Keycloak cần có (tạo phiên cài đọc secret hiện tại của client node).

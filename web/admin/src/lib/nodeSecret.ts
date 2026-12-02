@@ -1,4 +1,5 @@
 import type { Features, NodeClientSecretResponse, Server } from '../api/types';
+import i18n from '../i18n';
 
 /**
  * Nút "Tạo lại secret" chỉ hiện khi CA bật tự quản lý client node (keycloak.admin_api) và server có node_client.
@@ -14,6 +15,6 @@ export function canRotateNodeSecret(
 /** Câu báo số phiên cài bị hủy sau khi tạo lại secret. */
 export function describeCancelledSessions(r: Pick<NodeClientSecretResponse, 'cancelled_install_sessions'>): string {
   const n = r.cancelled_install_sessions;
-  if (!Number.isFinite(n) || n <= 0) return 'Không có lệnh cài chưa dùng nào bị hủy.';
-  return `Đã hủy ${n} lệnh cài chưa dùng (chúng mang secret cũ).`;
+  if (!Number.isFinite(n) || n <= 0) return i18n.t('nodeSecret.noneCancelled');
+  return i18n.t('nodeSecret.cancelled', { n });
 }

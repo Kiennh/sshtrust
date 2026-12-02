@@ -1,4 +1,5 @@
 import type { Server, ServerGroup, ServerRef } from '../api/types';
+import i18n from '../i18n';
 
 // Nhóm server và tag (API 0.10.0, docs/vi/dev/access.md). Phần này chỉ để báo sớm; CA kiểm tra lại và quyết định.
 
@@ -8,13 +9,13 @@ export const MAX_TAGS = 16;
 export const MAX_GROUP_DESCRIPTION_BYTES = 1000;
 
 export function validateGroupName(name: string): string | null {
-  return RE_GROUP_NAME.test(name) ? null : 'Tên nhóm: chữ thường/số/dấu chấm/gạch ngang, bắt đầu bằng chữ hoặc số, tối đa 63 ký tự.';
+  return RE_GROUP_NAME.test(name) ? null : i18n.t('serverGroups.nameFormat');
 }
 
 export function validateGroupDescription(d: string): string | null {
-  if (new TextEncoder().encode(d).length > MAX_GROUP_DESCRIPTION_BYTES) return 'Tối đa 1000 byte.';
+  if (new TextEncoder().encode(d).length > MAX_GROUP_DESCRIPTION_BYTES) return i18n.t('validate.maxBytes', { max: MAX_GROUP_DESCRIPTION_BYTES });
   // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(d)) return 'Không chứa ký tự điều khiển.';
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(d)) return i18n.t('validate.noControlChars');
   return null;
 }
 
@@ -22,8 +23,8 @@ export function validateGroupDescription(d: string): string | null {
 export function validateTag(tag: string): string | null {
   if (RE_TAG.test(tag)) return null;
   return /[A-Z]/.test(tag)
-    ? 'Tag phân biệt hoa thường: chỉ chữ thường, số và dấu gạch ngang.'
-    : 'Tag: chữ thường/số/dấu gạch ngang, bắt đầu bằng chữ hoặc số, tối đa 32 ký tự.';
+    ? i18n.t('serverGroups.tagCase')
+    : i18n.t('serverGroups.tagFormat');
 }
 
 /** Thêm một tag vào tập hiện có: trả tập mới (đã sắp xếp, không trùng) hoặc lỗi tiếng Việt. */
@@ -31,8 +32,8 @@ export function addTag(current: readonly string[], raw: string): { tags: string[
   const tag = raw.trim();
   const err = validateTag(tag);
   if (err) return { tags: [...current], error: err };
-  if (current.includes(tag)) return { tags: [...current], error: 'Server đã có tag này.' };
-  if (current.length >= MAX_TAGS) return { tags: [...current], error: `Tối đa ${MAX_TAGS} tag mỗi server.` };
+  if (current.includes(tag)) return { tags: [...current], error: i18n.t('serverGroups.tagExists') };
+  if (current.length >= MAX_TAGS) return { tags: [...current], error: i18n.t('serverGroups.tagsMax', { max: MAX_TAGS }) };
   return { tags: [...current, tag].sort() };
 }
 
@@ -76,9 +77,9 @@ export function prodServers<T extends Pick<ServerRef, 'env' | 'name'>>(servers: 
 /** Hậu quả của việc xóa nhóm, nêu số grant bị xóa theo. */
 export function describeGroupDelete(g: Pick<ServerGroup, 'name' | 'grants' | 'servers'>): string[] {
   return [
-    `${g.grants} quyền (grant) nhắm nhóm này bị XÓA theo.`,
-    `Mọi cert còn hạn mang principal <server>:<account> của ${g.servers.length} server thành viên theo các grant đó bị THU HỒI (đưa vào KRL); phạm vi theo chủ thể như khi xóa grant (grant nhóm/role/mọi người thu hồi cert của mọi người dùng).`,
-    'Các server thành viên không bị xóa; quyền cấp trực tiếp cho server hoặc qua nhóm/tag khác không bị ảnh hưởng.',
-    'Không hoàn tác được.',
+    i18n.t('serverGroups.deleteGrants', { n: g.grants }),
+    i18n.t('serverGroups.deleteCerts', { n: g.servers.length }),
+    i18n.t('serverGroups.deleteMembers'),
+    i18n.t('serverGroups.irreversible'),
   ];
 }

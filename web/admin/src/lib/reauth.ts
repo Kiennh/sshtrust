@@ -43,33 +43,37 @@ export async function needsReauthNow(
 /** "5 phút" / "90 giây": thời hạn hiển thị cho người dùng (làm tròn lên phút khi từ 60 giây). */
 export function formatMaxAge(seconds: number): string {
   const s = Math.max(1, Math.round(seconds));
-  if (s < 60) return `${s} giây`;
-  return `${Math.ceil(s / 60)} phút`;
+  if (s < 60) return i18n.t('reauth.seconds', { n: s });
+  return i18n.t('reauth.minutes', { n: Math.ceil(s / 60) });
 }
 
 export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'device-attest' | 'device-delete' | 'host-allow-add' | 'host-allow-remove' | 'grant' | 'group-members' | 'server-tags' | 'server-accounts';
 
-/** Lý do tiếng Việt vì sao thao tác cần xác thực lại. */
-const REASONS: Record<ReauthPurpose, string> = {
-  'server-client': 'Thao tác này tạo hoặc đổi client Keycloak của node, gắn client có sẵn hoặc đổi hostname khi host_allow bật (node xin được host certificate cho hostname của server), hoặc đổi môi trường (env) của server (ảnh hưởng quyền gọi CA và chính sách cấp quyền)',
-  'server-delete': 'Xóa server thu hồi cert người dùng và host certificate của server (KRL của Host CA), xóa quyền và có thể xóa client Keycloak của node',
-  'install-session': 'Lệnh cài chứa thông tin xác thực của node và chạy bằng quyền root trên server',
-  'node-secret-rotate': 'Tạo lại secret làm secret cũ của node mất hiệu lực ngay, hủy các lệnh cài chưa dùng và thu hồi host certificate mà client đó đã xin',
-  'device-approve': 'Duyệt thiết bị cho phép thiết bị đó xin chứng chỉ SSH theo quyền của chủ sở hữu',
-  'device-attest': 'Xác nhận phần cứng thủ công khiến CA coi thiết bị là khóa phần cứng (có thể được cấp principal prod nếu có quyền)',
-  'device-delete': 'Xoá hẳn thiết bị thu hồi mọi chứng chỉ còn hạn, xoá quyền của thiết bị và loại vĩnh viễn khóa của thiết bị',
-  'host-allow-add': 'Thêm mẫu hostname mở rộng phạm vi hostname mà node của server được cấp host certificate',
-  'host-allow-remove': 'Gỡ mẫu hostname chặn node của các server khớp mẫu xin host certificate mới',
-  grant: 'Cấp quyền thay đổi ai được đăng nhập SSH vào server',
-  'group-members': 'Thêm server vào nhóm cấp ngay cho server đó mọi quyền (grant) đang nhắm nhóm',
-  'server-accounts': 'Thêm account vào server cấp ngay quyền theo mọi grant nhóm server/tag đang phủ server này',
-  'server-tags': 'Thêm tag cấp ngay cho server mọi quyền (grant) đang nhắm tag đó',
+/** Khóa lý do (theo ngôn ngữ đang chọn) vì sao thao tác cần xác thực lại. */
+const REASON_KEYS: Record<ReauthPurpose, string> = {
+  'server-client': 'reauth.reasons.serverClient',
+  'server-delete': 'reauth.reasons.serverDelete',
+  'install-session': 'reauth.reasons.installSession',
+  'node-secret-rotate': 'reauth.reasons.nodeSecretRotate',
+  'device-approve': 'reauth.reasons.deviceApprove',
+  'device-attest': 'reauth.reasons.deviceAttest',
+  'device-delete': 'reauth.reasons.deviceDelete',
+  'host-allow-add': 'reauth.reasons.hostAllowAdd',
+  'host-allow-remove': 'reauth.reasons.hostAllowRemove',
+  grant: 'reauth.reasons.grant',
+  'group-members': 'reauth.reasons.groupMembers',
+  'server-tags': 'reauth.reasons.serverTags',
+  'server-accounts': 'reauth.reasons.serverAccounts',
 };
 
+function reauthReason(purpose: ReauthPurpose): string {
+  return i18n.t(REASON_KEYS[purpose] as never);
+}
+
 export function reauthMessage(purpose: ReauthPurpose | undefined, maxAgeSeconds: number | undefined): string {
-  const within = maxAgeSeconds && maxAgeSeconds > 0 ? `${formatMaxAge(maxAgeSeconds)} gần nhất` : 'thời gian gần đây';
-  const why = purpose ? REASONS[purpose] : 'Thao tác này thay đổi quyền truy cập hoặc client Keycloak';
-  return `${why}, nên cần xác thực lại bằng thông tin đăng nhập trong ${within}.`;
+  const within = maxAgeSeconds && maxAgeSeconds > 0 ? i18n.t('reauth.withinRecent', { duration: formatMaxAge(maxAgeSeconds) }) : i18n.t('reauth.withinGeneric');
+  const why = purpose ? reauthReason(purpose) : i18n.t('reauth.defaultReason');
+  return i18n.t('reauth.message', { why, within });
 }
 
 export type KeycloakAccess = 'clients' | 'directory';
@@ -84,7 +88,7 @@ export function describeKeycloakAccessError(
   access: KeycloakAccess,
 ): string | null {
   if (code === 'keycloak_forbidden') {
-    const needed = i18n.t(access === 'directory' ? 'errors.keycloak_need_directory' : 'errors.keycloak_need_clients');
+    const needed = i18n.t(access === 'directory' ? 'keycloak.needDirectory' : 'keycloak.needClients');
     return i18n.t('errors.keycloak_forbidden', { needed, detail });
   }
   if (code === 'portal_token_overprivileged') return i18n.t('errors.portal_token_overprivileged', { detail });

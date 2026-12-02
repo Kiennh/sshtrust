@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 /** Đường dẫn file secret mặc định trên server đích (root, 0600). Secret không bao giờ đi qua portal. */
 export const DEFAULT_SECRET_FILE = '/etc/sshtrust/node-client-secret';
 
@@ -27,21 +28,21 @@ export type InstallCommandResult =
 export function buildInstallCommand(input: InstallCommandInput): InstallCommandResult {
   const nodeClient = input.nodeClient.trim();
   if (!nodeClient) {
-    return { ok: false, error: 'Server chưa có node_client (client Keycloak của node). Hãy đặt node_client trước.' };
+    return { ok: false, error: i18n.t('install.nodeMissing') };
   }
   if (!SAFE_VALUE.test(nodeClient)) {
-    return { ok: false, error: 'node_client chứa ký tự không an toàn cho dòng lệnh (chỉ nhận chữ, số và . _ : -).' };
+    return { ok: false, error: i18n.t('installCommand.unsafeNodeClient') };
   }
   if (!SAFE_VALUE.test(input.serverName)) {
-    return { ok: false, error: 'Tên server chứa ký tự không an toàn cho dòng lệnh (chỉ nhận chữ, số và . _ : -).' };
+    return { ok: false, error: i18n.t('installCommand.unsafeName') };
   }
   const secretFile = input.secretFile ?? DEFAULT_SECRET_FILE;
   if (!/^\/[A-Za-z0-9._/-]{1,200}$/.test(secretFile) || secretFile.includes('..')) {
-    return { ok: false, error: 'Đường dẫn file secret không hợp lệ.' };
+    return { ok: false, error: i18n.t('installCommand.badSecretPath') };
   }
   const publicUrl = input.publicUrl.trim().replace(/\/+$/, '');
   if (!SAFE_URL.test(publicUrl)) {
-    return { ok: false, error: 'public_url của CA không hợp lệ hoặc chứa ký tự không an toàn cho dòng lệnh.', field: 'url' };
+    return { ok: false, error: i18n.t('installCommand.unsafeUrl'), field: 'url' };
   }
 
   const fetch = `curl -fsSL ${publicUrl}/install.sh`;

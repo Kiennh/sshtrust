@@ -1,14 +1,14 @@
 import type { Grant, GrantFilter, ServerGroup, SubjectType, TargetType } from '../api/types';
 import { RE_ACCOUNT, grantWarnings, type GrantWarning } from './validate';
 import { RE_TAG } from './serverGroups';
+import i18n, { tKey } from '../i18n';
 
 // Mục tiêu của grant (0.10.0): server | nhóm server | tag. Grant nhóm/tag có `server` và `principal` RỖNG.
 
-export const TARGET_LABELS: Record<TargetType, string> = {
-  server: 'Server',
-  server_group: 'Nhóm server',
-  tag: 'Tag',
-};
+/** Nhãn loại mục tiêu (theo ngôn ngữ đang chọn). */
+export function targetTypeLabel(type: TargetType): string {
+  return tKey(`grantTarget.typeLabel.${type}`);
+}
 
 export function targetTypeOf(g: Pick<Grant, 'target_type'>): TargetType {
   return g.target_type ?? 'server';
@@ -16,6 +16,7 @@ export function targetTypeOf(g: Pick<Grant, 'target_type'>): TargetType {
 
 export interface TargetView {
   type: TargetType;
+  /** Nhãn loại (theo ngôn ngữ đang chọn, targetTypeLabel). */
   typeLabel: string;
   /** Tên hiển thị: tên server, tên nhóm hiện tại (hoặc id rút gọn nếu CA không trả) hoặc tag. */
   name: string;
@@ -28,35 +29,35 @@ export function targetView(g: Pick<Grant, 'target_type' | 'server_id' | 'server'
   if (type === 'server_group') {
     return {
       type,
-      typeLabel: TARGET_LABELS[type],
-      name: g.server_group || g.server_group_id || '(nhóm đã xóa)',
+      typeLabel: targetTypeLabel(type),
+      name: g.server_group || g.server_group_id || i18n.t('grantTarget.deletedGroup'),
       link: g.server_group_id ? `/server-groups/${g.server_group_id}` : undefined,
     };
   }
   if (type === 'tag') {
     const tag = g.tag ?? '';
-    return { type, typeLabel: TARGET_LABELS[type], name: tag, link: tag ? `/servers?tag=${encodeURIComponent(tag)}` : undefined };
+    return { type, typeLabel: targetTypeLabel(type), name: tag, link: tag ? `/servers?tag=${encodeURIComponent(tag)}` : undefined };
   }
-  return { type, typeLabel: TARGET_LABELS[type], name: g.server, link: g.server_id ? `/servers/${g.server_id}` : undefined };
+  return { type, typeLabel: targetTypeLabel(type), name: g.server, link: g.server_id ? `/servers/${g.server_id}` : undefined };
 }
 
 /** Một dòng: "server sshd-1", "nhóm server web", "tag web". */
 export function targetText(g: Parameters<typeof targetView>[0]): string {
   const v = targetView(g);
-  return `${v.type === 'server' ? 'server' : v.type === 'tag' ? 'tag' : 'nhóm server'} ${v.name}`;
+  return tKey(`grantTarget.text.${v.type}`, { name: v.name });
 }
 
 /** Mô tả phạm vi principal của grant (dùng trong hộp xóa, thay cho `principal` vốn rỗng với grant nhóm/tag). */
 export function principalScope(g: Pick<Grant, 'target_type' | 'principal' | 'account' | 'server' | 'server_group' | 'server_group_id' | 'tag' | 'server_id'>): string {
   if (targetTypeOf(g) === 'server') return g.principal;
-  return `<server>:${g.account} của mọi server thuộc ${targetText(g)}`;
+  return i18n.t('grantTarget.principalScope', { account: g.account, target: targetText(g) });
 }
 
 /** Hậu quả bổ sung khi xóa grant nhóm/tag: phạm vi theo mục tiêu (cộng với phạm vi theo chủ thể ở `deleteConsequence`). */
 export function targetDeleteNote(g: Parameters<typeof targetView>[0] & Pick<Grant, 'account'>): string | undefined {
   const t = targetTypeOf(g);
   if (t === 'server') return undefined;
-  return `Quyền này phủ MỌI server đang thuộc ${targetText(g)} có account ${g.account}: principal <server>:${g.account} của từng server đó đều mất (cert còn hạn bị thu hồi).`;
+  return i18n.t('grantTarget.targetDeleteNote', { target: targetText(g), account: g.account });
 }
 
 // ---- bộ lọc danh sách grant ----
@@ -112,18 +113,18 @@ export interface TargetSelection {
 export function targetSelectionError(sel: TargetSelection): string | null {
   switch (sel.type) {
     case 'server':
-      return sel.serverId ? null : 'Chọn server.';
+      return sel.serverId ? null : i18n.t('grantTarget.selectServer');
     case 'server_group':
-      return sel.groupId ? null : 'Chọn nhóm server.';
+      return sel.groupId ? null : i18n.t('grantTarget.selectGroup');
     default:
-      return RE_TAG.test(sel.tag) ? null : sel.tag ? 'Tag: chữ thường/số/dấu gạch ngang, bắt đầu bằng chữ hoặc số, tối đa 32 ký tự.' : 'Nhập tag.';
+      return RE_TAG.test(sel.tag) ? null : sel.tag ? i18n.t('serverGroups.tagFormat') : i18n.t('grantTarget.enterTag');
   }
 }
 
 /** Account của grant nhóm/tag không bắt buộc có sẵn trên server nào: chỉ kiểm định dạng. */
 export function accountError(type: TargetType, account: string, serverAccounts: readonly string[] | undefined): string | null {
-  if (type === 'server') return account && serverAccounts?.includes(account) ? null : 'Chọn account của server.';
-  return RE_ACCOUNT.test(account) ? null : 'Account: bắt đầu bằng chữ thường hoặc _, gồm a-z 0-9 _ -, tối đa 32 ký tự.';
+  if (type === 'server') return account && serverAccounts?.includes(account) ? null : i18n.t('grantTarget.pickServerAccount');
+  return RE_ACCOUNT.test(account) ? null : i18n.t('validate.accountFormat');
 }
 
 /** Các trường mục tiêu của GrantRequest (đúng một mục tiêu; CA trả 400 nếu gửi thừa). */
@@ -141,16 +142,18 @@ export function groupAccountHints(group: Pick<ServerGroup, 'servers'> | undefine
 }
 
 /** Chủ thể `everyone` (mọi người dùng đã xác thực): CA không bao giờ áp cho principal nhạy cảm. */
-export const EVERYONE_WARNING =
-  'Chủ thể "Mọi người dùng" cấp quyền cho MỌI người dùng đã xác thực, kể cả người mới. Quyền này KHÔNG áp dụng cho server prod, account root hay principal nhạy cảm (policy.sensitive; server staging vẫn nhận nếu không khớp policy.sensitive); những principal đó vẫn cần quyền cấp cho tên/nhóm/role. Nên đặt hạn và chỉ dùng cho account không đặc quyền.';
+/** Cảnh báo khi chủ thể là mọi người dùng (theo ngôn ngữ đang chọn). */
+export function everyoneWarning(): string {
+  return i18n.t('grantTarget.everyoneWarning');
+}
 
 /**
  * Lỗi chặn sớm cho everyone (CA chặn lại bằng 400): account root; mục tiêu server là server prod.
  * Nhóm/tag chứa server prod thì được tạo nhưng policy bỏ qua grant này cho các principal prod.
  */
 export function everyoneError(type: TargetType, account: string, serverEnv: string | undefined): string | null {
-  if (account === 'root') return 'Không cấp account root cho "Mọi người dùng".';
-  if (type === 'server' && serverEnv === 'prod') return 'Không cấp cho "Mọi người dùng" vào server prod.';
+  if (account === 'root') return i18n.t('grantTarget.everyoneRoot');
+  if (type === 'server' && serverEnv === 'prod') return i18n.t('grantTarget.everyoneProd');
   return null;
 }
 
@@ -170,9 +173,9 @@ export function formWarnings(
   if (type !== 'server') {
     w.push({
       kind: 'target',
-      text: `Mục tiêu ${type === 'tag' ? 'tag' : 'nhóm server'} có hiệu lực động: server nào thuộc mục tiêu (kể cả server thêm vào sau này) và có account này đều được cấp. Server prod trong mục tiêu vẫn theo luật prod (step-up MFA, không cấp cho khóa phần mềm).`,
+      text: i18n.t('grantTarget.dynamicTarget', { target: tKey(`grantTarget.nouns.${type}`) }),
     });
   }
-  if (subjectType === 'everyone') w.push({ kind: 'everyone', text: EVERYONE_WARNING });
+  if (subjectType === 'everyone') w.push({ kind: 'everyone', text: everyoneWarning() });
   return w;
 }

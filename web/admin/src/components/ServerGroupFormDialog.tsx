@@ -49,18 +49,18 @@ export function ServerGroupFormDialog({ group, onClose }: { group?: ServerGroup;
     <Modal title={group ? t('components.editGroup', { name: group.name }) : t('components.createGroup')} onClose={() => !busy && onClose()} wide>
       <form onSubmit={submit} noValidate>
         <div className="modal-body">
-          <Field label={`${t('pages.groups.name')} (duy nhất)`} error={errors.name}>
+          <Field label={t('serverGroupForm.uniqueName', { label: t('pages.groups.name') })} error={errors.name}>
             <input className={ctl(errors.name)} value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" placeholder="web-prod" />
           </Field>
-          <Field label={t('pages.groups.descriptionLabel', 'Mô tả (tùy chọn)')} error={errors.description}>
+          <Field label={t('serverGroupForm.description')} error={errors.description}>
             <input className={ctl(errors.description)} value={description} onChange={(e) => setDescription(e.target.value)} />
           </Field>
           {group ? (
-            <Alert>{t('pages.groups.renameNotice')} (quyền và thành viên gắn theo mã nhóm); log và nguồn quyền về sau hiện tên mới.</Alert>
+            <Alert>{t('serverGroupForm.renamed', { notice: t('pages.groups.renameNotice') })}</Alert>
           ) : (
             <fieldset className="mb-3">
               <legend className="form-label float-none">{t('pages.groups.initialMembers')}</legend>
-              <div className="form-hint text-secondary small mb-2">{t('pages.groups.memberHint')} Thêm sau cần đăng nhập gần đây.</div>
+              <div className="form-hint text-secondary small mb-2">{t('serverGroupForm.memberHint', { hint: t('pages.groups.memberHint') })}</div>
               {servers.loading && !servers.data && <div className="text-secondary">{t('common.loading')}</div>}
               {servers.error && <div className="text-danger small">{servers.error}</div>}
               <div className="border rounded p-2 member-pick">

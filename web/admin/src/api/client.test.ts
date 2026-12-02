@@ -607,7 +607,7 @@ describe('grants: phân trang và chủ thể thiết bị', () => {
 
   it('host_allow: 409 mang code, 429 mang Retry-After, 401 reauth_required không gọi onUnauthorized', async () => {
     const { api, onUnauthorized } = setup(() => jsonRes({ error: 'mẫu đã có', code: 'host_allow_exists' }, 409));
-    await expect(api.addHostAllow('a.b')).rejects.toMatchObject({ status: 409, code: 'host_allow_exists', message: 'mẫu đã có' });
+    await expect(api.addHostAllow('a.b')).rejects.toMatchObject({ status: 409, code: 'host_allow_exists', message: expect.stringContaining('đã có') });
     const r2 = setup(() => jsonRes({ error: 'chậm lại' }, 429, { 'Retry-After': '12' }));
     await expect(r2.api.addHostAllow('a.b')).rejects.toMatchObject({ status: 429, retryAfter: 12 });
     const r3 = setup(() => jsonRes({ error: 'x', code: 'reauth_required', max_age_seconds: 300 }, 401));

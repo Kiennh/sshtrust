@@ -1,4 +1,5 @@
 import type { NodeClientSecretResponse } from '../api/types';
+import i18n from '../i18n';
 
 // Xóa "rotated secret" (api/openapi.yaml 0.13.3): realm bật client policy secret-rotation giữ secret cũ làm rotated secret.
 // Nếu CA không xóa được (lỗi khác 404/405) thì secret CŨ vẫn có thể dùng trong thời gian ân hạn; admin phải xử lý tay.
@@ -16,9 +17,9 @@ export function rotatedSecretPurgeFailed(r: Pick<NodeClientSecretResponse, 'rota
  */
 export function describeOldSecretStatus(r: Pick<NodeClientSecretResponse, 'rotated_secret_purge_failed'>): string {
   if (rotatedSecretPurgeFailed(r)) {
-    return 'Secret cũ CHƯA chắc đã mất hiệu lực — xem cảnh báo ở trên và xóa rotated secret trong Keycloak.';
+    return i18n.t('rotatedSecret.oldStillValid');
   }
-  return 'Secret cũ đã mất hiệu lực.';
+  return i18n.t('rotatedSecret.oldRevoked');
 }
 
 /**
@@ -27,10 +28,6 @@ export function describeOldSecretStatus(r: Pick<NodeClientSecretResponse, 'rotat
  */
 export function describeRotatedSecretPurgeFailed(r: Pick<NodeClientSecretResponse, 'node_client' | 'rotated_secret_purge_failed'>): string | null {
   if (!rotatedSecretPurgeFailed(r)) return null;
-  return (
-    `CA đã tạo secret mới nhưng KHÔNG xóa được rotated secret (secret cũ) của client ${r.node_client} trên Keycloak. ` +
-    'Realm bật client policy secret-rotation nên secret CŨ có thể VẪN DÙNG ĐƯỢC trong thời gian ân hạn. ' +
-    `Cách xử lý: vào Keycloak → Clients → ${r.node_client} → Credentials và xóa rotated secret bằng tay; ` +
-    'hoặc bấm "Tạo lại secret" lần nữa để xoay lại secret.'
-  );
+  return i18n.t('rotatedSecret.purgeFailed', { node: r.node_client });
+
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Grant } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -123,8 +123,11 @@ export function GrantsPage() {
           }}
         >
           <p>
-            Xóa quyền: <strong>{subjectText(deleting)}</strong> vào <code>{principalScope(deleting)}</code>
-            {deleting.target_type && deleting.target_type !== 'server' ? '' : <> (server {deleting.server}, account {deleting.account})</>}.
+            <Trans
+              i18nKey="grantsPageDelete.intro"
+              values={{ subject: subjectText(deleting), scope: principalScope(deleting), target: deleting.target_type && deleting.target_type !== 'server' ? '' : t('grantsPageDelete.onServer', { server: deleting.server, account: deleting.account }) }}
+              components={{ strong: <strong />, code: <code /> }}
+            />
           </p>
           <ul>
             {targetDeleteNote(deleting) && <li>{targetDeleteNote(deleting)}</li>}
@@ -422,7 +425,7 @@ function BySubject({
       </FilterCard>
       {type === 'user' && single && (
         <p className="text-secondary small">
-          {t('pages.grants.userDescriptionBefore')} <Link to={`/users/${encodeURIComponent(subject)}`}>{t('pages.grants.userPage')}</Link> {t('pages.grants.userDescriptionAfter')}
+          <Trans i18nKey="pages.grants.userDescription" components={{ link: <Link to={`/users/${encodeURIComponent(subject)}`} /> }} />
         </p>
       )}
       {type === 'device' && single && (
@@ -469,7 +472,7 @@ function BySubject({
               <span className="text-secondary small">{t('pages.grants.pageSize')}</span>
               <select
                 className="form-select form-select-sm w-auto"
-                aria-label="Số quyền mỗi trang"
+                aria-label={t('grantsPage.pageSizeAria')}
                 value={pageSize}
                 onChange={(e) => setPageSize(Number(e.target.value))}
               >

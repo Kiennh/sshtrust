@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import type { Device } from '../api/types';
 import { adminAttestationInEffect, keyAssurance } from '../lib/deviceAttest';
 import { fmtTime, shorten } from '../lib/format';
@@ -10,50 +11,51 @@ import { Badge, Icon } from './ui';
  * `adminAttestationEnabled`: features.admin_attestation (undefined = chưa biết); false => CA bỏ qua xác nhận thủ công.
  */
 export function DeviceKeyCell({ device, adminAttestationEnabled }: { device: Device; adminAttestationEnabled?: boolean }) {
+  const { t } = useTranslation();
   const a = keyAssurance(device);
   return (
     <div data-assurance={a}>
       <span>{device.key_protection}</span>{' '}
-      {a === 'software' && <Badge kind="warn">khóa phần mềm</Badge>}
+      {a === 'software' && <Badge kind="warn">{t('deviceKeyCell.software')}</Badge>}
       {a === 'declared' && (
         <>
-          <Badge title="Thiết bị tự khai; chưa có bằng chứng hay xác nhận của quản trị viên">khai báo phần cứng, chưa xác nhận</Badge>
-          <div className="text-secondary small">CA xử lý như khóa phần mềm.</div>
+          <Badge title={t('deviceKeyCell.declaredTitle')}>{t('deviceKeyCell.declaredBadge')}</Badge>
+          <div className="text-secondary small">{t('deviceKeyCell.declaredNote')}</div>
         </>
       )}
       {a === 'platform' && (
-        <Badge kind="ok" title="Bộ xác minh attestation của CA đã kiểm bằng chứng của nền tảng">
-          <Icon name="shield-check" /> đã xác minh (attestation)
+        <Badge kind="ok" title={t('deviceKeyCell.platformTitle')}>
+          <Icon name="shield-check" /> {t('deviceKeyCell.platformBadge')}
         </Badge>
       )}
       {a === 'admin' && (
         <>
-          <Badge kind="attest-admin" title="Quản trị viên tự kiểm ngoài hệ thống; CA không chứng minh được khóa nằm trong chip">
-            quản trị viên xác nhận thủ công
+          <Badge kind="attest-admin" title={t('deviceKeyCell.adminTitle')}>
+            {t('deviceKeyCell.adminBadge')}
           </Badge>
           <div className="text-secondary small text-break">
             {device.attested_by && (
-              <>
-                Bởi <code title={device.attested_by}>{shorten(device.attested_by, 13)}</code> (sub Keycloak)
-              </>
+              <Trans
+                i18nKey="deviceKeyCell.attestedBy"
+                values={{ by: shorten(device.attested_by, 13) }}
+                components={{ code: <code title={device.attested_by} /> }}
+              />
             )}
-            {device.attested_at && <> lúc {fmtTime(device.attested_at)}</>}
+            {device.attested_at && <> {t('deviceKeyCell.attestedAt', { at: fmtTime(device.attested_at) })}</>}
           </div>
-          {device.attestation_note && <div className="small text-break">Ghi chú: {device.attestation_note}</div>}
-          <div className="text-secondary small">Tin vào đánh giá của quản trị viên, chưa phải bằng chứng phần cứng.</div>
-          {!adminAttestationInEffect(device, adminAttestationEnabled) && (
-            <div className="text-danger small">Tính năng xác nhận thủ công đang tắt trên CA: xác nhận này bị bỏ qua, CA xử lý như khóa phần mềm.</div>
-          )}
+          {device.attestation_note && <div className="small text-break">{t('deviceKeyCell.note', { note: device.attestation_note })}</div>}
+          <div className="text-secondary small">{t('deviceKeyCell.trust')}</div>
+          {!adminAttestationInEffect(device, adminAttestationEnabled) && <div className="text-danger small">{t('deviceKeyCell.disabledWarn')}</div>}
         </>
       )}
       {device.device_fingerprint && (
         <div className="text-secondary small text-break">
-          Vân tay khóa: <code>{device.device_fingerprint}</code>
+          <Trans i18nKey="deviceKeyCell.fingerprint" values={{ fp: device.device_fingerprint }} components={{ code: <code /> }} />
         </div>
       )}
       {device.serial && (
         <div className="text-secondary small text-break">
-          Serial (thiết bị tự khai): <code>{device.serial}</code>
+          <Trans i18nKey="deviceKeyCell.serial" values={{ serial: device.serial }} components={{ code: <code /> }} />
         </div>
       )}
     </div>

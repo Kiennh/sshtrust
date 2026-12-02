@@ -1,4 +1,5 @@
 import type { Env, Server, SubjectType } from '../api/types';
+import i18n from '../i18n';
 
 export const RE_SERVER_NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
 export const RE_ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/;
@@ -30,11 +31,11 @@ export interface ServerFormValues {
 export function validateServerAddress(raw: string): string | null {
   const a = raw.trim();
   if (a === '') return null;
-  if (a.length > 253) return 'Tối đa 253 ký tự.';
-  if (/[\s,\x00-\x1f\x7f]/.test(a)) return 'Không chứa khoảng trắng, dấu phẩy hoặc ký tự điều khiển.';
-  if (a.includes('*')) return 'Không nhận wildcard (*).';
-  if (a.startsWith('-')) return 'Không bắt đầu bằng dấu "-".';
-  if (a.split(':').length === 2) return 'Không kèm port: chỉ nhập IP hoặc tên DNS.';
+  if (a.length > 253) return i18n.t('validate.maxChars', { max: 253 });
+  if (/[\s,\x00-\x1f\x7f]/.test(a)) return i18n.t('validate.addressChars');
+  if (a.includes('*')) return i18n.t('validate.addressWildcard');
+  if (a.startsWith('-')) return i18n.t('validate.addressLeadingDash');
+  if (a.split(':').length === 2) return i18n.t('validate.addressPort');
   return null;
 }
 
@@ -42,30 +43,30 @@ export function validateServerAddress(raw: string): string | null {
 export function validateServerForm(v: ServerFormValues, creating: boolean): Record<string, string> {
   const e: Record<string, string> = {};
   if (creating && !RE_SERVER_NAME.test(v.name)) {
-    e.name = 'Tên: chữ thường/số/dấu chấm/gạch ngang, bắt đầu bằng chữ hoặc số, tối đa 63 ký tự.';
+    e.name = i18n.t('validate.nameFormat');
   }
   const host = v.hostname.trim();
-  if (!host) e.hostname = 'Bắt buộc.';
-  else if (host.length > 253) e.hostname = 'Tối đa 253 ký tự.';
-  else if (/[*\s]/.test(host)) e.hostname = 'Không nhận wildcard hoặc khoảng trắng.';
+  if (!host) e.hostname = i18n.t('validate.required');
+  else if (host.length > 253) e.hostname = i18n.t('validate.maxChars', { max: 253 });
+  else if (/[*\s]/.test(host)) e.hostname = i18n.t('validate.hostnameChars');
   const addrErr = validateServerAddress(v.address);
   if (addrErr) e.address = addrErr;
   if (v.port.trim() !== '') {
     const p = Number(v.port);
-    if (!Number.isInteger(p) || p < 1 || p > 65535) e.port = 'Cổng từ 1 đến 65535.';
+    if (!Number.isInteger(p) || p < 1 || p > 65535) e.port = i18n.t('validate.portRange');
   }
-  if (new TextEncoder().encode(v.description).length > 1000) e.description = 'Tối đa 1000 byte.';
-  else if (/[\x00-\x08\x0b-\x1f\x7f]/.test(v.description)) e.description = 'Không chứa ký tự điều khiển.';
+  if (new TextEncoder().encode(v.description).length > 1000) e.description = i18n.t('validate.maxBytes', { max: 1000 });
+  else if (/[\x00-\x08\x0b-\x1f\x7f]/.test(v.description)) e.description = i18n.t('validate.noControlChars');
   if (v.node_client.trim() !== '' && !RE_NODE_CLIENT.test(v.node_client.trim())) {
-    e.node_client = 'Client ID không hợp lệ (chữ, số, . _ -).';
+    e.node_client = i18n.t('validate.nodeClientId');
   }
   return e;
 }
 
 export function validateAccount(a: string, existing: readonly string[]): string | null {
-  if (!RE_ACCOUNT.test(a)) return 'Account: bắt đầu bằng chữ thường hoặc _, gồm a-z 0-9 _ -, tối đa 32 ký tự.';
-  if (existing.includes(a)) return 'Account đã có.';
-  if (existing.length >= 64) return 'Tối đa 64 account.';
+  if (!RE_ACCOUNT.test(a)) return i18n.t('validate.accountFormat');
+  if (existing.includes(a)) return i18n.t('validate.accountExists');
+  if (existing.length >= 64) return i18n.t('validate.accountsMax', { max: 64 });
   return null;
 }
 
@@ -76,22 +77,22 @@ export function isForbiddenRole(name: string): boolean {
 
 export function validateSubject(type: SubjectType, subject: string): string | null {
   // everyone: không có chủ thể cụ thể (CA nhận rỗng hoặc "everyone").
-  if (type === 'everyone') return subject === '' || subject === 'everyone' ? null : 'Chủ thể "Mọi người dùng" không có tên cụ thể.';
+  if (type === 'everyone') return subject === '' || subject === 'everyone' ? null : i18n.t('validate.everyoneSubject');
   if (type === 'role') {
     if (!RE_ROLE_SUBJECT.test(subject)) {
-      return 'Tên realm role: chữ/số và . _ -, bắt đầu bằng chữ hoặc số, tối đa 128 ký tự.';
+      return i18n.t('validate.roleFormat');
     }
     if (isForbiddenRole(subject)) {
-      return 'Không cấp quyền theo role mặc định của Keycloak (offline_access, uma_authorization, default-roles-*).';
+      return i18n.t('validate.defaultRole');
     }
     return null;
   }
   const re = type === 'user' ? RE_USER_SUBJECT : type === 'device' ? RE_DEVICE_ID : RE_GROUP_SUBJECT;
   if (re.test(subject)) return null;
-  if (type === 'device') return 'ID thiết bị gồm đúng 32 ký tự hex (0-9, a-f).';
+  if (type === 'device') return i18n.t('validate.deviceIdFormat');
   return type === 'user'
-    ? 'Username: chữ thường/số và . _ @ + -, bắt đầu bằng chữ hoặc số.'
-    : 'Tên nhóm: chữ/số và . _ -, bắt đầu bằng chữ hoặc số; chỉ ghi tên nhóm con ngay dưới /ssh/ (không gồm tiền tố hay dấu /).';
+    ? i18n.t('validate.usernameFormat')
+    : i18n.t('validate.groupFormat');
 }
 
 export interface GrantWarning {
@@ -105,13 +106,13 @@ export function grantWarnings(server: Pick<Server, 'env' | 'name'> | undefined, 
   if (server?.env === 'prod') {
     w.push({
       kind: 'prod',
-      text: 'Server môi trường PROD: cần step-up MFA, cert TTL ngắn, và không cấp cho thiết bị dùng khóa phần mềm.',
+      text: i18n.t('validate.prodWarning'),
     });
   }
   if (account === 'root') {
     w.push({
       kind: 'root',
-      text: 'Account ROOT: quyền cao nhất trên server, cần step-up MFA và cert TTL ngắn.',
+      text: i18n.t('validate.rootWarning'),
     });
   }
   return w;

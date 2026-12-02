@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '../api/client';
 import type { HostAllowEntry } from '../api/types';
@@ -14,7 +14,7 @@ import {
   entryKey,
   formatServer,
   normalizePatternInput,
-  SOURCE_LABELS,
+  sourceLabel,
   validateHostAllowPattern,
 } from '../lib/hostAllow';
 import { fmtTime } from '../lib/format';
@@ -93,11 +93,11 @@ export function HostAllowPage() {
                     </td>
                     <td>
                       {e.source === 'config' ? (
-                        <Badge title="policy.host_allow trong file cấu hình CA: chỉ sửa được bằng file cấu hình rồi khởi động lại CA">
+                        <Badge title={t('hostAllowPage.configSource')}>
                           <Icon name="lock" /> {t('pages.hostAllow.sourceConfig')}
                         </Badge>
                       ) : (
-                        <Badge kind="env-dev">{SOURCE_LABELS.admin}</Badge>
+                        <Badge kind="env-dev">{sourceLabel('admin')}</Badge>
                       )}
                     </td>
                     <td>{e.created_by_username || <span className="text-secondary">-</span>}</td>
@@ -128,8 +128,7 @@ export function HostAllowPage() {
             )}
           </TableWrap>
           <p className="text-secondary small">
-            Cột "Server khớp" đếm server có node client mà hostname khớp mẫu. Xem hostname từng server ở <Link to="/servers">Servers</Link>; lịch sử thay đổi ở{' '}
-            <Link to="/audit?action=host_allow.&range=all">Log truy cập</Link>.
+            <Trans i18nKey="hostAllowPage.serverMatchHint" components={{ servers: <Link to="/servers" />, audit: <Link to="/audit?action=host_allow.&range=all" /> }} />
           </p>
         </>
       )}

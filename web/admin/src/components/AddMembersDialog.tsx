@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import type { Server, ServerGroup } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { addableServers, prodServers } from '../lib/serverGroups';
@@ -10,6 +11,7 @@ import { Alert, Check, EnvBadge, Field } from './ui';
  * 401 reauth_required xử lý như thao tác khác, thử lại một lần, danh sách đã chọn được giữ nguyên).
  */
 export function AddMembersDialog({ group, servers, onClose }: { group: ServerGroup; servers: Server[]; onClose: (done: boolean) => void }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -19,16 +21,22 @@ export function AddMembersDialog({ group, servers, onClose }: { group: ServerGro
 
   return (
     <ConfirmDialog
-      title={`Thêm server vào nhóm ${group.name}`}
-      confirmLabel={chosen.length ? `Thêm ${chosen.length} server` : 'Thêm server'}
+      title={t('addMembers.title', { group: group.name })}
+      confirmLabel={chosen.length ? t('addMembers.confirmN', { n: chosen.length }) : t('addMembers.confirm')}
       reauth="group-members"
       confirmDisabled={chosen.length === 0}
       run={async () => {
         const r = await api.addServerGroupMembers(group.id, [...picked]);
+        const skipped = picked.size - r.added.length;
         const out: ConfirmOutcome = {
           outcome: true,
           kind: 'ok',
-          node: <>Đã thêm {r.added.length} server vào nhóm {group.name}{r.added.length < picked.size && ` (${picked.size - r.added.length} server đã là thành viên, bỏ qua)`}. Quyền có hiệu lực ở lần xin chứng chỉ kế tiếp.</>,
+          node:
+            skipped > 0 ? (
+              <Trans i18nKey="addMembers.doneSkipped" values={{ added: r.added.length, group: group.name, skipped }} />
+            ) : (
+              <Trans i18nKey="addMembers.done" values={{ added: r.added.length, group: group.name }} />
+            ),
         };
         return out;
       }}
@@ -36,16 +44,17 @@ export function AddMembersDialog({ group, servers, onClose }: { group: ServerGro
     >
       <p>
         {group.grants > 0 ? (
-          <>
-            Nhóm có <strong>{group.grants}</strong> quyền: server được thêm nhận <strong>NGAY</strong> các quyền đó (người dùng xin cert kế tiếp là
-            được principal <code>&lt;server&gt;:&lt;account&gt;</code> của server mới, nếu server có account tương ứng).
-          </>
+          <Trans
+            i18nKey="addMembers.hasGrants"
+            values={{ grants: group.grants, principal: '<server>:<account>' }}
+            components={{ strong: <strong />, code: <code /> }}
+          />
         ) : (
-          <>Nhóm chưa có quyền nào nên thêm thành viên lúc này chưa cấp gì; quyền cấp về sau cho nhóm sẽ phủ cả các server này.</>
+          t('addMembers.noGrants')
         )}
       </p>
-      <Field label="Tìm server chưa thuộc nhóm">
-        <input type="search" className="form-control" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="tên hoặc hostname" />
+      <Field label={t('addMembers.searchLabel')}>
+        <input type="search" className="form-control" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('addMembers.searchPlaceholder')} />
       </Field>
       <div className="border rounded p-2 mb-3 member-pick">
         {candidates.map((s) => (
@@ -64,12 +73,11 @@ export function AddMembersDialog({ group, servers, onClose }: { group: ServerGro
             {s.name} <EnvBadge env={s.env} /> <span className="text-secondary small">{s.hostname}</span>
           </Check>
         ))}
-        {candidates.length === 0 && <span className="text-secondary">Không có server nào để thêm.</span>}
+        {candidates.length === 0 && <span className="text-secondary">{t('addMembers.noCandidates')}</span>}
       </div>
       {prod.length > 0 && (
         <Alert kind="warn" strong>
-          <strong>Cảnh báo:</strong> {prod.map((s) => s.name).join(', ')} là server PROD. Quyền của nhóm cấp cho người có tên (user/nhóm/role) vẫn theo
-          luật prod (step-up MFA, TTL ngắn, không cấp cho khóa phần mềm); quyền "Mọi người dùng" không áp dụng cho prod.
+          <Trans i18nKey="addMembers.prodWarning" values={{ names: prod.map((s) => s.name).join(', ') }} components={{ strong: <strong /> }} />
         </Alert>
       )}
     </ConfirmDialog>

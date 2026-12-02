@@ -1,3 +1,4 @@
+import { tKey } from './i18n';
 export interface AppConfig {
   caUrl: string;
   oidcIssuer: string;
@@ -25,19 +26,19 @@ export function loadConfig(env: Env, origin: string = typeof window !== 'undefin
   if (!caUrl) missing.push('VITE_CA_URL');
   const oidcIssuer = get('VITE_OIDC_ISSUER');
   const oidcClientId = get('VITE_OIDC_CLIENT_ID');
-  if (missing.length) throw new Error(`Thiếu biến môi trường: ${missing.join(', ')} (xem .env.example).`);
+  if (missing.length) throw new Error(tKey('config.missingEnv', { names: missing.join(', ') }));
   for (const [k, v] of [['VITE_CA_URL', caUrl], ['VITE_OIDC_ISSUER', oidcIssuer]] as const) {
     let u: URL;
     try {
       u = new URL(v);
     } catch {
-      throw new Error(`${k} không phải URL hợp lệ.`);
+      throw new Error(tKey('config.notUrl', { name: k }));
     }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`${k} phải là http(s).`);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(tKey('config.notHttp', { name: k }));
   }
   const elevated = env.VITE_OIDC_ELEVATED_CLIENT_ID?.trim() || undefined;
   if (elevated && elevated === oidcClientId) {
-    throw new Error('VITE_OIDC_ELEVATED_CLIENT_ID phải khác VITE_OIDC_CLIENT_ID (hai client Keycloak riêng).');
+    throw new Error(tKey('config.elevatedSameClient'));
   }
   return {
     caUrl: caUrl.replace(/\/+$/, ''),

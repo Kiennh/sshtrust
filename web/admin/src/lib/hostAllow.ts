@@ -1,5 +1,7 @@
 import { ApiError, CODE_CONFIG_MANAGED, CODE_HOST_ALLOW_EXISTS, CODE_HOST_ALLOW_LIMIT } from '../api/client';
 import type { Features, HostAllowEntry, HostAllowServer } from '../api/types';
+import i18n from '../i18n';
+import { sanitizeText } from './sanitize';
 
 // Logic thuần cho "Hostname được phép cấp host certificate" (api/openapi.yaml 0.8.0, GET/POST/DELETE /v1/admin/host-allow).
 // Kiểm tra ở portal chỉ để báo sớm: CA mới là nơi quyết định và thông điệp cuối cùng khi 400 luôn là của CA.
@@ -27,17 +29,17 @@ export function literalLabels(pattern: string): number {
  */
 export function validateHostAllowPattern(raw: string): string | null {
   const p = normalizePatternInput(raw);
-  if (p === '') return 'Nhập mẫu hostname.';
-  if (new TextEncoder().encode(p).length > MAX_PATTERN_LEN) return `Tối đa ${MAX_PATTERN_LEN} ký tự.`;
+  if (p === '') return i18n.t('hostAllow.patternEmpty');
+  if (new TextEncoder().encode(p).length > MAX_PATTERN_LEN) return i18n.t('validate.maxChars', { max: MAX_PATTERN_LEN });
   const glob = GLOB_CHARS.test(p);
   if (glob ? !NAME_CHARS.test(p) : !EXACT_CHARS.test(p)) {
     if (/[[\]\\]/.test(p)) {
-      return 'Không dùng [ ] hoặc \\ trong mẫu: chỉ * và ? là ký tự đại diện (CA không hỗ trợ lớp ký tự), ví dụ db-?.prod.evg.internal.';
+      return i18n.t('hostAllow.patternBrackets');
     }
-    return 'Chỉ dùng chữ thường a-z, số 0-9 và các ký tự - . * ? (không khoảng trắng, không ! ^ /).';
+    return i18n.t('hostAllow.patternCharset');
   }
   if (glob && literalLabels(p) < 2) {
-    return 'Mẫu quá rộng: cần ít nhất 2 nhãn cố định (không có ký tự * hoặc ?), ví dụ *.prod.evg.internal.';
+    return i18n.t('hostAllow.patternTooBroad');
   }
   return null;
 }
@@ -57,10 +59,10 @@ export function canRemoveEntry(e: Pick<HostAllowEntry, 'source'>): boolean {
   return e.source === 'admin';
 }
 
-export const SOURCE_LABELS: Record<HostAllowEntry['source'], string> = {
-  config: 'Cấu hình CA (chỉ đọc)',
-  admin: 'Admin portal',
-};
+/** Nhãn nguồn của mẫu (theo ngôn ngữ đang chọn). */
+export function sourceLabel(source: HostAllowEntry['source']): string {
+  return source === 'config' ? i18n.t('hostAllow.sourceConfigReadOnly') : i18n.t('hostAllow.sourceAdminPortal');
+}
 
 /** "tên (hostname)" cho một server bị ảnh hưởng. */
 export function formatServer(s: Pick<HostAllowServer, 'name' | 'hostname'>): string {
@@ -68,19 +70,19 @@ export function formatServer(s: Pick<HostAllowServer, 'name' | 'hostname'>): str
 }
 
 /** Cảnh báo cố định khi gỡ: chỉ ngăn cấp MỚI. */
-export const REMOVE_NOTE =
-  'Gỡ mẫu chỉ ngăn cấp mới: các server không bị sửa, không host certificate nào bị thu hồi, và host certificate đã cấp vẫn hợp lệ cho tới khi hết hạn.';
+/** Cảnh báo cố định khi gỡ: chỉ ngăn cấp MỚI. */
+export function removeNote(): string {
+  return i18n.t('hostAllow.removeNote');
+}
 
 /** Câu mô tả số server bị ảnh hưởng khi gỡ (hiển thị trong hộp xác nhận và kết quả). */
 export function describeAffected(servers: readonly HostAllowServer[], tense: 'future' | 'past'): string {
   if (servers.length === 0) {
-    return tense === 'future'
-      ? 'Không server nào mất khả năng xin host certificate mới (mọi server khớp mẫu này vẫn khớp mẫu khác).'
-      : 'Không server nào bị ảnh hưởng.';
+    return tense === 'future' ? i18n.t('hostAllow.affectedNoneFuture') : i18n.t('hostAllow.affectedNonePast');
   }
   return tense === 'future'
-    ? `${servers.length} server sẽ không còn xin được host certificate mới:`
-    : `${servers.length} server không còn xin được host certificate mới:`;
+    ? i18n.t('hostAllow.affectedCountFuture', { count: servers.length })
+    : i18n.t('hostAllow.affectedCountPast', { count: servers.length });
 }
 
 /** "số mẫu admin / tối đa" cho phần tóm tắt. */
@@ -95,8 +97,8 @@ export interface HostAllowError {
 }
 
 function rateLimited(e: ApiError): string {
-  const wait = e.retryAfter ? ` Thử lại sau khoảng ${e.retryAfter} giây.` : ' Thử lại sau ít phút.';
-  return `Quá nhiều thao tác ghi host_allow (CA giới hạn 30 lần/phút mỗi quản trị viên).${wait}`;
+  const wait = e.retryAfter ? i18n.t('hostAllow.rateWaitSeconds', { seconds: e.retryAfter }) : i18n.t('hostAllow.rateWaitMinutes');
+  return i18n.t('hostAllow.rateLimited', { wait });
 }
 
 /** Lỗi khi thêm mẫu. 400 giữ nguyên thông điệp tiếng Việt của CA; `message` null => dùng thông điệp chuẩn. */
@@ -107,7 +109,7 @@ export function describeAddError(e: unknown): HostAllowError {
     return { message: e.message, stale: true };
   }
   if (e.status === 409 && e.code === CODE_HOST_ALLOW_LIMIT) {
-    return { message: `${e.message} Gỡ bớt mẫu không dùng hoặc gộp bằng mẫu rộng hơn.`, stale: false };
+    return { message: i18n.t('hostAllow.limitWithAdvice', { message: sanitizeText(e.message) }), stale: false };
   }
   return { message: null, stale: false };
 }
@@ -119,12 +121,12 @@ export function describeRemoveError(e: unknown): HostAllowError {
   if (e.status === 409 && e.code === CODE_CONFIG_MANAGED) {
     return {
       message:
-        'Mẫu này nằm trong policy.host_allow của cấu hình CA nên không gỡ được từ portal. Muốn bỏ, sửa file cấu hình CA rồi khởi động lại CA. Chưa có gì bị thay đổi.',
+        i18n.t('hostAllow.configManagedRemove'),
       stale: false,
     };
   }
   if (e.status === 404) {
-    return { message: 'Không tìm thấy mẫu (có thể quản trị viên khác vừa gỡ). Danh sách sẽ được tải lại khi bạn đóng hộp thoại này.', stale: true };
+    return { message: i18n.t('hostAllow.patternGone'), stale: true };
   }
   return { message: null, stale: false };
 }

@@ -1,4 +1,5 @@
 import type { Env } from '../api/types';
+import { tKey, tKeyList } from '../i18n';
 
 export interface EnvInfo {
   env: Env;
@@ -15,37 +16,22 @@ export interface EnvInfo {
  * ServerSensitive, ServerHardwareKeyRequired); `dev` và `staging` hiện cùng chính sách,
  * khác nhau ở nhãn để lọc/hiển thị. Giữ khớp với docs/vi/admin/access-management.md mục "Môi trường".
  */
-export const ENV_INFO: Record<Env, EnvInfo> = {
-  dev: {
-    env: 'dev',
-    title: 'dev — thử nghiệm, máy phát triển',
-    sensitive: false,
-    rules: ['Không bắt step-up MFA (trừ account root).', 'Chứng chỉ TTL mặc định.', 'Cho phép thiết bị dùng khóa phần mềm (TTL tối đa policy.software_key_ttl).'],
-  },
-  staging: {
-    env: 'staging',
-    title: 'staging — kiểm thử trước khi lên prod',
-    sensitive: false,
-    rules: [
-      'Hiện cùng chính sách với dev (chưa có quy tắc riêng); dùng để phân biệt và lọc.',
-      'Không bắt step-up MFA (trừ account root).',
-      'Cho phép thiết bị dùng khóa phần mềm (TTL tối đa policy.software_key_ttl).',
-    ],
-  },
-  prod: {
-    env: 'prod',
-    title: 'prod — sản xuất, dữ liệu thật',
-    sensitive: true,
-    rules: [
-      'Mọi account đều cần step-up MFA.',
-      'Chứng chỉ TTL ngắn (policy.sensitive_ttl).',
-      'Chỉ cấp cho thiết bị có khóa phần cứng đã được CA xác minh attestation (TPM / Secure Enclave); khóa phần mềm bị từ chối.',
-    ],
-  },
-};
+/** Mô tả môi trường (nhãn và quy tắc theo ngôn ngữ đang chọn). */
+export function envInfo(env: Env): EnvInfo {
+  return {
+    env,
+    sensitive: ENV_SENSITIVE[env],
+    title: tKey(`envInfo.${env}.title`),
+    rules: tKeyList(`envInfo.${env}.rules`),
+  };
+}
+
+/** Chỉ prod là nhạy cảm (đổi cách CA cấp chứng chỉ); không phụ thuộc ngôn ngữ. */
+const ENV_SENSITIVE: Record<Env, boolean> = { dev: false, staging: false, prod: true };
 
 export const ENVS: Env[] = ['dev', 'staging', 'prod'];
 
 /** Đổi env (mọi chiều) thu hồi mọi chứng chỉ còn hạn của các account trên server và cần đăng nhập lại (thao tác nguy hiểm). */
-export const ENV_CHANGE_NOTE =
-  'Đổi môi trường sẽ thu hồi mọi chứng chỉ còn hạn của các account trên server này (chứng chỉ cấp theo luật cũ không được giữ lại) và cần đăng nhập lại bằng client nâng quyền.';
+export function envChangeNote(): string {
+  return tKey('envInfo.changeNote');
+}

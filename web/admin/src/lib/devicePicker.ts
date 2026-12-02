@@ -1,5 +1,6 @@
 import type { Device } from '../api/types';
 import { RE_DEVICE_ID } from './validate';
+import i18n from '../i18n';
 
 /** Số thiết bị tối đa hiện trong danh sách chọn (còn nữa thì nhắc gõ thêm để lọc). */
 export const DEVICE_PICKER_LIMIT = 30;
@@ -35,8 +36,8 @@ export function asDeviceId(query: string): string | null {
 
 /** Kiểm tra thiết bị đã chọn trước khi gửi: null = hợp lệ. `known` = danh sách đã tải (undefined = chưa tải/lỗi). */
 export function deviceSelectionError(id: string, known: readonly Device[] | undefined): string | null {
-  if (!id) return 'Chọn một thiết bị hoặc nhập ID thiết bị.';
+  if (!id) return i18n.t('devicePicker.chooseOrId');
   const found = known?.find((d) => d.id === id);
-  if (found && !isGrantableDevice(found)) return 'Thiết bị đã bị thu hồi, không thể cấp quyền.';
+  if (found && !isGrantableDevice(found)) return i18n.t('devicePicker.revoked');
   return null;
 }

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage, type CsvExport } from '../api/client';
 import type { AuditEvent, AuditResult } from '../api/types';
@@ -7,9 +7,9 @@ import { useAuth } from '../auth/AuthProvider';
 import { Alert, Badge, Check, Datagrid, DataItem, Empty, ErrorBox, Field, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import {
   ACTION_GROUPS,
-  ACTION_LABELS,
   RANGES,
-  RANGE_LABELS,
+  actionLabel,
+  rangeLabel,
   auditViewToParams,
   isoToLocalInput,
   localInputToISO,
@@ -23,6 +23,7 @@ import { auditDetailSummary } from '../lib/auditDetail';
 import { CSV_MAX_ROWS } from '../lib/csv';
 import { fmtTime, shorten } from '../lib/format';
 import { usePaged } from '../lib/useAsync';
+import { tKey } from '../i18n';
 
 const COL = 'col-sm-6 col-lg-3';
 
@@ -117,7 +118,7 @@ export function AuditPage() {
             <select className="form-select" value={draft.range} onChange={(e) => setDraft((d) => ({ ...d, range: e.target.value as Range }))}>
               {RANGES.map((r) => (
                 <option key={r} value={r}>
-                  {RANGE_LABELS[r]}
+                  {rangeLabel(r)}
                 </option>
               ))}
             </select>
@@ -137,7 +138,7 @@ export function AuditPage() {
           <legend className="form-label float-none">{t('pages.audit.actionGroup')}</legend>
           {ACTION_GROUPS.map((g) => (
             <Check key={g.prefix} inline checked={(draft.action ?? []).includes(g.prefix)} onChange={() => toggleGroup(g.prefix)}>
-              {g.label} <code>{g.prefix}</code>
+              {tKey(g.labelKey)} <code>{g.prefix}</code>
             </Check>
           ))}
           {customActions.length > 0 && <span className="text-secondary small"> + other URL actions: {customActions.join(', ')}</span>}
@@ -165,13 +166,13 @@ export function AuditPage() {
             <thead>
               <tr>
                 <th />
-                <th>Thời gian</th>
-                <th>Hành động</th>
-                <th>Kết quả</th>
-                <th>Người dùng</th>
+                <th>{t('auditTable.time')}</th>
+                <th>{t('auditTable.action')}</th>
+                <th>{t('auditTable.result')}</th>
+                <th>{t('auditTable.user')}</th>
                 <th>Server / account</th>
-                <th>Thiết bị / serial</th>
-                <th>Nguồn</th>
+                <th>{t('auditTable.deviceSerial')}</th>
+                <th>{t('auditTable.source')}</th>
               </tr>
             </thead>
             <tbody>
@@ -224,7 +225,7 @@ function AuditRow({ e }: { e: AuditEvent }) {
         </td>
         <td className="text-nowrap">{fmtTime(e.at)}</td>
         <td>
-          {ACTION_LABELS[e.action] ?? e.action}
+          {actionLabel(e.action)}
           <div className="text-secondary small">
             <code>{e.action}</code>
           </div>
@@ -239,7 +240,7 @@ function AuditRow({ e }: { e: AuditEvent }) {
         </td>
         <td>
           {e.user ? <Link to={`/users/${enc(e.user)}`}>{e.user}</Link> : <span className="text-secondary">-</span>}
-          {e.actor_username && e.actor_username !== e.user && <div className="text-secondary small">bởi {e.actor_username}</div>}
+          {e.actor_username && e.actor_username !== e.user && <div className="text-secondary small">{t('auditPage.byActor', { actor: e.actor_username })}</div>}
         </td>
         <td>
           {e.server ? <Link to={`/servers/by-name/${enc(e.server)}`}>{e.server}</Link> : <span className="text-secondary">-</span>}
@@ -349,17 +350,14 @@ function ExportNotice({ exp }: { exp: Exporter }) {
           {last.truncated && (
             <>
               {' '}
-              <strong>{t('pages.audit.truncated')}</strong> (CA exports at most {CSV_MAX_ROWS.toLocaleString()} rows per request): the file does not include
-              toàn bộ sự kiện khớp bộ lọc.{' '}
+              <Trans i18nKey="auditExport.truncated" values={{ max: CSV_MAX_ROWS.toLocaleString() }} components={{ strong: <strong /> }} />{' '}
               {last.nextCursor ? (
                 <button className="btn btn-sm" disabled={busy} onClick={() => run(last.nextCursor)}>
                   {t('pages.audit.continueExport')}
                 </button>
               ) : (
                 <>
-                  Hãy thu hẹp khoảng thời gian rồi xuất lại, hoặc gọi API với <code>format=csv</code> và <code>cursor</code> lấy từ
-                  header <code>X-SSHTrust-Next-Cursor</code> (trình duyệt không đọc được header này khi CA chưa khai{' '}
-                  <code>Access-Control-Expose-Headers</code>).
+                  <Trans i18nKey="auditExport.hint" components={{ code: <code /> }} />
                 </>
               )}
             </>

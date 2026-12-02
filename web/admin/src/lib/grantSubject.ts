@@ -1,27 +1,21 @@
 import type { DeviceStatus, Grant, SubjectType } from '../api/types';
 import { shorten } from './format';
+import { tKey } from '../i18n';
 
 /** Nhãn ngắn (badge, câu văn): "Nhóm" và "Role" luôn khác nhau bằng chữ, không chỉ bằng màu. */
-export const SUBJECT_TYPE_SHORT: Record<SubjectType, string> = {
-  user: 'Người dùng',
-  group: 'Nhóm',
-  role: 'Role',
-  device: 'Thiết bị',
-  everyone: 'Mọi người dùng',
-};
+/** Nhãn ngắn (badge, câu văn): "Nhóm" và "Role" luôn khác nhau bằng chữ, không chỉ bằng màu. */
+export function subjectTypeShort(type: SubjectType): string {
+  return tKey(`grantSubject.typeShort.${type}`);
+}
 
-export const SUBJECT_TYPE_LABELS: Record<SubjectType, string> = {
-  user: 'người dùng',
-  group: 'nhóm (group Keycloak)',
-  role: 'role (realm role Keycloak)',
-  device: 'thiết bị',
-  everyone: 'mọi người dùng đã xác thực',
-};
+export function subjectTypeLabel(type: SubjectType): string {
+  return tKey(`grantSubject.typeLabel.${type}`);
+}
 
 /** Chú thích dưới ô nhập chủ thể của form thêm quyền (chỉ group/role cần giải thích). */
 export function subjectHint(type: SubjectType): string | undefined {
-  if (type === 'group') return 'Chỉ ghi tên nhóm con ngay dưới /ssh/, ví dụ dev-team.';
-  if (type === 'role') return 'Tên realm role, ví dụ ssh-ops; không dùng offline_access, uma_authorization, default-roles-*.';
+  if (type === 'group') return tKey('grantSubject.hintGroup');
+  if (type === 'role') return tKey('grantSubject.hintRole');
   return undefined;
 }
 
@@ -44,7 +38,7 @@ export interface SubjectView {
 type SubjectFields = Pick<Grant, 'subject_type' | 'subject' | 'device_owner' | 'device_name' | 'device_status'>;
 
 export function subjectView(g: SubjectFields): SubjectView {
-  const typeLabel = SUBJECT_TYPE_LABELS[g.subject_type];
+  const typeLabel = subjectTypeLabel(g.subject_type);
   if (g.subject_type === 'user') {
     return { type: 'user', typeLabel, primary: g.subject, link: `/users/${encodeURIComponent(g.subject)}` };
   }
@@ -53,7 +47,7 @@ export function subjectView(g: SubjectFields): SubjectView {
   }
   // `everyone`: CA lưu và trả "everyone" nhưng vẫn chịu được subject rỗng (bản ghi/CA khác).
   if (g.subject_type === 'everyone') {
-    return { type: 'everyone', typeLabel, primary: SUBJECT_TYPE_SHORT.everyone };
+    return { type: 'everyone', typeLabel, primary: subjectTypeShort('everyone') };
   }
   return {
     type: 'device',
@@ -73,20 +67,20 @@ export function subjectText(g: SubjectFields): string {
 }
 
 export function viewText(v: SubjectView): string {
-  if (v.type === 'everyone') return 'mọi người dùng';
-  if (v.type !== 'device') return `${SUBJECT_TYPE_SHORT[v.type].toLowerCase()} ${v.primary}`;
-  return `thiết bị ${v.primary}${v.owner ? ` (chủ ${v.owner})` : ''}`;
+  if (v.type === 'everyone') return tKey('grantSubject.everyoneText');
+  if (v.type !== 'device') return `${subjectTypeShort(v.type).toLowerCase()} ${v.primary}`;
+  return v.owner ? tKey('grantSubject.deviceTextOwner', { primary: v.primary, owner: v.owner }) : tKey('grantSubject.deviceText', { primary: v.primary });
 }
 
 /** Giải thích trạng thái thiết bị trong grant (tooltip/ghi chú); active không cần giải thích. */
 export function deviceStatusNote(status: DeviceStatus | undefined): string | undefined {
   switch (status) {
     case 'pending':
-      return 'Thiết bị đang chờ duyệt: quyền này chỉ có hiệu lực sau khi thiết bị được duyệt.';
+      return tKey('grantSubject.pendingNote');
     case 'revoked':
-      return 'Thiết bị đã bị thu hồi: quyền này không còn cấp được cert.';
+      return tKey('grantSubject.revokedNote');
     case undefined:
-      return 'Không còn bản ghi thiết bị này.';
+      return tKey('grantSubject.missingNote');
     default:
       return undefined;
   }
@@ -96,26 +90,26 @@ export function deviceStatusNote(status: DeviceStatus | undefined): string | und
 export function deleteConsequence(g: Pick<Grant, 'subject_type' | 'subject' | 'device_name' | 'device_owner'>): string {
   switch (g.subject_type) {
     case 'user':
-      return `Chỉ cert còn hạn của ${g.subject} mang principal này bị thu hồi.`;
+      return tKey('grantSubject.deleteUser', { subject: g.subject });
     case 'device': {
       const name = g.device_name?.trim() ? `${g.device_name.trim()} ` : '';
-      return `Chỉ cert còn hạn của thiết bị này (${name}ID ${g.subject}) mang principal này bị thu hồi (đưa vào KRL); cert của các thiết bị khác, kể cả cùng chủ, không bị ảnh hưởng.`;
+      return tKey('grantSubject.deleteDevice', { name, subject: g.subject });
     }
     case 'everyone':
-      return 'Cert còn hạn mang principal này của MỌI người dùng (CA không biết cert đến từ grant nào) bị thu hồi (đưa vào KRL).';
+      return tKey('grantSubject.deleteEveryone');
     case 'role':
-      return 'Cert còn hạn mang principal này của MỌI người dùng cấp từ quyền theo role (realm role Keycloak) bị thu hồi (đưa vào KRL).';
+      return tKey('grantSubject.deleteRole');
     default:
-      return 'Cert còn hạn mang principal này của MỌI người dùng cấp từ quyền nhóm bị thu hồi (đưa vào KRL).';
+      return tKey('grantSubject.deleteGroup');
   }
 }
 
 /** Câu thứ hai của hộp xóa: ai không còn principal này khi xin cert mới. */
 export function deleteFollowUp(type: SubjectType): string {
-  if (type === 'everyone') return 'Người dùng xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal, vd. cấp cho tên, nhóm hoặc role).';
+  if (type === 'everyone') return tKey('grantSubject.followEveryone');
   return type === 'device'
-    ? 'Thiết bị này xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal, vd. cấp cho chủ, nhóm hoặc role).'
-    : 'Người dùng xin cert mới sẽ không còn principal này (trừ khi có quyền khác cùng principal).';
+    ? tKey('grantSubject.followDevice')
+    : tKey('grantSubject.followUser');
 }
 
 /** `via` tách thành chủ thể và (0.10.0) mục tiêu nhóm/tag: `role:ops@tag:web` => { subject: 'role:ops', target: { kind: 'tag', name: 'web' } }. */
@@ -139,8 +133,11 @@ export function parseVia(via: string): ParsedVia {
 }
 
 function subjectViaLabel(subject: string): string {
-  if (subject.startsWith('role:')) return `role ${subject.slice('role:'.length)}`;
-  return subject === 'device' ? 'thiết bị' : subject === 'user' ? 'người dùng' : subject === 'everyone' ? 'mọi người dùng' : subject;
+  if (subject.startsWith('role:')) return tKey('grantSubject.viaRole', { name: subject.slice('role:'.length) });
+  if (subject === 'device') return subjectTypeLabel('device');
+  if (subject === 'user') return subjectTypeLabel('user');
+  if (subject === 'everyone') return tKey('grantSubject.viaEveryone');
+  return subject;
 }
 
 /** Nhãn cột "Nguồn" ở trang người dùng (`UserGrant.via`), kể cả hậu tố nhóm server/tag (0.10.0). */
@@ -148,5 +145,7 @@ export function viaLabel(via: string): string {
   const { subject, target } = parseVia(via);
   const base = subjectViaLabel(subject);
   if (!target) return base;
-  return `${base} · ${target.kind === 'tag' ? 'tag' : 'nhóm server'} ${target.name}`;
+  return target.kind === 'tag'
+    ? tKey('grantSubject.viaTargetTag', { base, name: target.name })
+    : tKey('grantSubject.viaTargetGroup', { base, name: target.name });
 }

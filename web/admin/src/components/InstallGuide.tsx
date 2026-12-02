@@ -79,7 +79,7 @@ export function InstallGuide({
       <Alert kind={server.node_client.trim() ? "error" : "warn"}>
         {r.error}{" "}
         <button type="button" className="btn btn-sm ms-2" onClick={onEdit}>
-          Sửa server
+          {t('installGuide.editServer')}
         </button>
       </Alert>
     );

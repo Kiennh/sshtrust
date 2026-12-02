@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 // Tóm tắt các trường chính của detail audit để hiển thị dễ đọc (JSON đầy đủ vẫn hiện bên dưới).
 
 export interface DetailItem {
@@ -5,25 +6,35 @@ export interface DetailItem {
   value: string;
 }
 
-const yesNo = (v: unknown): string | null => (typeof v === 'boolean' ? (v ? 'Có' : 'Không') : null);
+const yesNo = (v: unknown): string | null => (typeof v === 'boolean' ? (v ? i18n.t('auditDetail.yes') : i18n.t('auditDetail.no')) : null);
 const num = (v: unknown): string | null => (typeof v === 'number' && Number.isFinite(v) ? String(v) : null);
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 const strList = (v: unknown): string | null =>
   Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string') ? (v as string[]).join(', ') : null;
 
 /** Lý do từ chối host_allow.* (detail.reason) => tiếng Việt; lý do lạ giữ nguyên. */
-export const HOST_ALLOW_DENY_REASONS: Record<string, string> = {
-  'admin authorization failed': 'Không đủ quyền quản trị',
-  'invalid body': 'Thân yêu cầu không hợp lệ',
-  'invalid pattern': 'Mẫu không hợp lệ hoặc quá rộng',
-  'pattern in config': 'Mẫu thuộc cấu hình CA (cố định)',
-  'pattern exists': 'Mẫu đã có',
-  'limit reached': 'Đã đủ số mẫu admin tối đa',
-  'invalid query': 'Tham số pattern không hợp lệ',
-  'pattern not found': 'Không có mẫu này',
+/** Nhãn lý do từ chối host_allow (detail.reason); lý do lạ giữ nguyên. */
+const DENY_REASON_KEYS: Record<string, string> = {
+  'admin authorization failed': 'auditDetail.denyReasons.adminAuthorization',
+  'invalid body': 'auditDetail.denyReasons.invalidBody',
+  'invalid pattern': 'auditDetail.denyReasons.invalidPattern',
+  'pattern in config': 'auditDetail.denyReasons.patternInConfig',
+  'pattern exists': 'auditDetail.denyReasons.patternExists',
+  'limit reached': 'auditDetail.denyReasons.limitReached',
+  'invalid query': 'auditDetail.denyReasons.invalidQuery',
+  'pattern not found': 'auditDetail.denyReasons.patternNotFound',
 };
 
-const SOURCE_NAMES: Record<string, string> = { admin: 'admin', config: 'cấu hình CA' };
+function denyReasonLabel(reason: string): string {
+  const key = DENY_REASON_KEYS[reason];
+  return key ? i18n.t(key as never) : reason;
+}
+
+/** Nguồn mẫu (admin/config) theo ngôn ngữ; giá trị lạ giữ nguyên. */
+function sourceName(source: string): string {
+  return source === 'admin' || source === 'config' ? i18n.t(`auditDetail.sources.${source}`) : source;
+}
+
 
 /**
  * - device.delete: thiết bị đã thu hồi từ trước chưa, số cert bị thu hồi lúc xoá, số grant bị xoá theo.
@@ -35,23 +46,23 @@ export function auditDetailSummary(action: string, detail: Record<string, unknow
   const items: DetailItem[] = [];
   const add = (title: string, value: string | null) => value !== null && items.push({ title, value });
   if (action === 'device.delete') {
-    add('Đã thu hồi trước khi xoá', yesNo(detail.previously_revoked));
-    add('Chứng chỉ bị thu hồi lúc xoá', num(detail.revoked_certs));
-    add('Quyền (grant) bị xoá theo', num(detail.deleted_grants));
+    add(i18n.t('auditDetail.labels.previouslyRevoked'), yesNo(detail.previously_revoked));
+    add(i18n.t('auditDetail.labels.revokedCerts'), num(detail.revoked_certs));
+    add(i18n.t('auditDetail.labels.deletedGrants'), num(detail.deleted_grants));
   } else if (action === 'host_allow.add' || action === 'host_allow.remove') {
-    add('Mẫu', str(detail.pattern));
+    add(i18n.t('auditDetail.labels.pattern'), str(detail.pattern));
     const source = str(detail.source);
-    add('Nguồn', source === null ? null : (SOURCE_NAMES[source] ?? source));
-    add('Server đang khớp mẫu', num(detail.matching_servers));
-    add('Mẫu rộng', yesNo(detail.broad));
-    add('Người thêm mẫu', str(detail.created_by_username));
-    add('Server không còn khớp mẫu nào', num(detail.affected_servers));
-    add('Tên server bị ảnh hưởng', strList(detail.affected_server_names));
+    add(i18n.t('auditDetail.labels.source'), source === null ? null : sourceName(source));
+    add(i18n.t('auditDetail.labels.matchingServers'), num(detail.matching_servers));
+    add(i18n.t('auditDetail.labels.broad'), yesNo(detail.broad));
+    add(i18n.t('auditDetail.labels.addedBy'), str(detail.created_by_username));
+    add(i18n.t('auditDetail.labels.affectedServers'), num(detail.affected_servers));
+    add(i18n.t('auditDetail.labels.affectedServerNames'), strList(detail.affected_server_names));
     const reason = str(detail.reason);
-    add('Lý do từ chối', reason === null ? null : (HOST_ALLOW_DENY_REASONS[reason] ?? reason));
+    add(i18n.t('auditDetail.labels.denyReason'), reason === null ? null : denyReasonLabel(reason));
   } else if (action === 'node_client.rotate_secret') {
-    add('Đã ghim danh tính node', yesNo(detail.pinned));
-    add('Lỗi ghim danh tính node (secret vẫn đã xoay)', str(detail.pin_error));
+    add(i18n.t('auditDetail.labels.pinned'), yesNo(detail.pinned));
+    add(i18n.t('auditDetail.labels.pinError'), str(detail.pin_error));
   }
   return items;
 }

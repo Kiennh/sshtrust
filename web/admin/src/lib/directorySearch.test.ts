@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { DirectoryUser } from '../api/types';
 import {
-  DIRECTORY_HINTS,
-  PICK_USER_ERROR,
+  directoryHint,
+  pickUserError,
   checkDirectoryQuery,
   createDirectorySearch,
   directoryErrorMessage,
@@ -72,21 +72,21 @@ describe('checkDirectoryQuery', () => {
 
 describe('DIRECTORY_HINTS (gợi ý tiếng Việt)', () => {
   it('underscore: nói không tìm được theo _ và gợi ý phần trước _, họ/tên, email', () => {
-    const m = DIRECTORY_HINTS.underscore;
+    const m = directoryHint('underscore');
     expect(m).toContain('gạch dưới');
     expect(m).toContain('phần trước dấu _');
     expect(m).toContain('họ/tên');
     expect(m).toContain('email');
   });
   it('chars: liệt kê các ký tự cấm và nhắc ký tự điều khiển/ẩn', () => {
-    const m = DIRECTORY_HINTS.chars;
+    const m = directoryHint('chars');
     for (const c of ['*', '"', '%', '_', '\\']) expect(m).toContain(c);
     expect(m).toContain('điều khiển');
     expect(m).toContain('ẩn');
   });
   it('long nói đơn vị byte; mọi lý do đều có thông điệp', () => {
-    expect(DIRECTORY_HINTS.long).toContain('byte');
-    for (const r of ['short', 'long', 'chars', 'underscore'] as const) expect(DIRECTORY_HINTS[r].length).toBeGreaterThan(10);
+    expect(directoryHint('long')).toContain('byte');
+    for (const r of ['short', 'long', 'chars', 'underscore'] as const) expect(directoryHint(r).length).toBeGreaterThan(10);
   });
 });
 
@@ -271,7 +271,7 @@ describe('moveActive', () => {
 describe('resolveSubject (chọn bắt buộc)', () => {
   it('thư mục bật + loại user: chưa chọn thì lỗi, dù đã gõ tự do', () => {
     const r = resolveSubject({ directory: true, type: 'user', picked: '', free: 'kien' });
-    expect(r.pickError).toBe(PICK_USER_ERROR);
+    expect(r.pickError).toBe(pickUserError());
     expect(r.subject).toBe('');
   });
   it('thư mục bật + loại user: dùng giá trị đã chọn, bỏ qua ô tự do', () => {

@@ -8,7 +8,8 @@ import { updateRevokesHostCerts } from '../lib/hostCerts';
 import { Link } from 'react-router-dom';
 import type { Env, Server } from '../api/types';
 import { canProvision } from '../lib/provision';
-import { ENVS, ENV_CHANGE_NOTE, ENV_INFO } from '../lib/envInfo';
+import { ENVS, envChangeNote, envInfo } from '../lib/envInfo';
+import { Trans, useTranslation } from 'react-i18next';
 import { suggestNodeClient, validateAccount, validateServerForm, type ServerFormValues } from '../lib/validate';
 import { ShownErrorBox } from './ElevateAction';
 import { Alert, Check, Field, Modal, ctl } from './ui';
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export function ServerForm({ server, onClose }: Props) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const dangerous = useDangerous('server-client');
   const creating = !server;
@@ -122,10 +124,10 @@ export function ServerForm({ server, onClose }: Props) {
 
   return (
     <>
-      <Modal title={creating ? 'Tạo server' : `Sửa server ${server.name}`} onClose={() => !busy && onClose(null)} wide>
+      <Modal title={creating ? t('components.createServer') : t('components.editServer', { name: server.name })} onClose={() => !busy && onClose(null)} wide>
         <form onSubmit={submit} noValidate>
           <div className="modal-body">
-            <Field label="Tên (không đổi được sau khi tạo)" error={errors.name}>
+            <Field label={t('serverForm.nameLabel')} error={errors.name}>
               <input
                 className={ctl(errors.name)}
                 value={v.name}
@@ -137,13 +139,13 @@ export function ServerForm({ server, onClose }: Props) {
               />
             </Field>
             <div className="row g-3 mb-3">
-              <Field label="Hostname / IP" error={errors.hostname} className="col-sm-6 col-md-6">
+              <Field label={t('serverForm.hostnameLabel')} error={errors.hostname} className="col-sm-6 col-md-6">
                 <input className={ctl(errors.hostname)} value={v.hostname} onChange={(e) => set('hostname', e.target.value)} spellCheck={false} required />
               </Field>
-              <Field label="Cổng" error={errors.port} className="col-6 col-sm-3 col-md-3">
+              <Field label={t('serverForm.portLabel')} error={errors.port} className="col-6 col-sm-3 col-md-3">
                 <input className={ctl(errors.port)} value={v.port} onChange={(e) => set('port', e.target.value)} inputMode="numeric" />
               </Field>
-              <Field label="Môi trường" className="col-6 col-sm-3 col-md-3">
+              <Field label={t('serverForm.envLabel')} className="col-6 col-sm-3 col-md-3">
                 <select className="form-select" value={v.env} onChange={(e) => set('env', e.target.value as Env)}>
                   {ENVS.map((e) => (
                     <option key={e} value={e}>
@@ -153,52 +155,49 @@ export function ServerForm({ server, onClose }: Props) {
                 </select>
               </Field>
             </div>
-            <Field label="Địa chỉ kết nối (IP/DNS, tùy chọn)" error={errors.address} className="mb-1">
+            <Field label={t('serverForm.addressLabel')} error={errors.address} className="mb-1">
               <input
                 className={ctl(errors.address)}
                 value={v.address}
                 onChange={(e) => set('address', e.target.value)}
-                placeholder="Để trống = nối thẳng tới hostname"
+                placeholder={t('serverForm.addressPlaceholder')}
                 spellCheck={false}
                 autoComplete="off"
               />
             </Field>
             <div className="form-hint mb-3">
-              Nơi client thực sự nối tới, khi khác hostname (ví dụ IP nội bộ). Không kèm port. Đây không phải tên host trong host certificate: cert
-              vẫn chỉ ký hostname, và đổi địa chỉ không thu hồi host certificate.
+              {t('serverForm.addressHint')}
             </div>
-            <Alert kind={ENV_INFO[v.env].sensitive ? 'warn' : 'info'}>
-              <strong>{ENV_INFO[v.env].title}</strong>
+            <Alert kind={envInfo(v.env).sensitive ? 'warn' : 'info'}>
+              <strong>{envInfo(v.env).title}</strong>
               <ul className="mb-0 mt-1 ps-3">
-                {ENV_INFO[v.env].rules.map((r) => (
+                {envInfo(v.env).rules.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
               </ul>
               <div className="small text-secondary mt-2">
-                Môi trường là thuộc tính của từng server, lưu trong CA và chỉ đổi ở form này (hoặc <code>PUT /v1/admin/servers/{'{id}'}</code>); ngưỡng TTL
-                và mức MFA đặt trong cấu hình CA (<code>policy</code>).
+                <Trans i18nKey="serverForm.envNote" components={{ code: <code /> }} />
               </div>
             </Alert>
-            {!creating && v.env !== server.env && <Alert kind="warn">{ENV_CHANGE_NOTE}</Alert>}
+            {!creating && v.env !== server.env && <Alert kind="warn">{envChangeNote()}</Alert>}
             {!creating && updateRevokesHostCerts(server, { hostname: v.hostname, node_client: v.node_client }) && (
               <Alert kind="warn">
-                Đổi hostname hoặc node client của server này thu hồi ngay host certificate đã cấp cho hostname/client cũ (đưa vào KRL của Host
-                CA). Node sẽ xin host certificate mới theo hostname/client mới.
+                {t('serverForm.hostnameRevoke')}
               </Alert>
             )}
-            <Field label="Mô tả" error={errors.description}>
+            <Field label={t('serverForm.descriptionLabel')} error={errors.description}>
               <textarea className={ctl(errors.description)} value={v.description} onChange={(e) => set('description', e.target.value)} rows={2} />
             </Field>
             {hostAllowActive(features) && (
               <div className="form-hint mb-3">
-                host_allow đang bật: server có node client phải có hostname khớp một mẫu (hiện có {features?.host_allow?.length} mẫu; xem mục{' '}
-                <Link to="/host-allow" onClick={() => onClose(null)}>
-                  Host cert
-                </Link>
-                ), và không được trùng hostname với server khác có node client. Gắn node client có sẵn hoặc đổi hostname của server có node client cần đăng nhập lại gần đây.
+                <Trans
+                  i18nKey="serverForm.hostAllowOn"
+                  values={{ n: features?.host_allow?.length ?? 0 }}
+                  components={{ link: <Link to="/host-allow" onClick={() => onClose(null)} /> }}
+                />
               </div>
             )}
-            <Field label="Node client (Keycloak client ID của sshtrust-node; cần để hiện lệnh cài đặt)" error={errors.node_client}>
+            <Field label={t('serverForm.nodeClientLabel')} error={errors.node_client}>
               <input className={ctl(errors.node_client)} value={v.node_client} onChange={(e) => {
                   setClientEdited(true);
                   set('node_client', e.target.value);
@@ -207,33 +206,29 @@ export function ServerForm({ server, onClose }: Props) {
             {provisionAvailable && (
               <div className="mb-3">
                 <Check disabled={!canProvision(features, v.node_client)} checked={provision && canProvision(features, v.node_client)} onChange={setProvision}>
-                  Tự tạo client Keycloak cho node (xóa theo khi xóa server)
+                  {t('serverForm.provisionCheck')}
                 </Check>
-                {!canProvision(features, v.node_client) && <div className="form-hint">Nhập node client để bật tùy chọn này.</div>}
+                {!canProvision(features, v.node_client) && <div className="form-hint">{t('serverForm.nodeClientHint')}</div>}
               </div>
             )}
             {creating && (
-              <Field label="Account ban đầu (phân tách bằng dấu phẩy hoặc khoảng trắng; có thể thêm sau)" error={errors.accounts}>
+              <Field label={t('serverForm.accountsLabel')} error={errors.accounts}>
                 <input className={ctl(errors.accounts)} value={accountsText} onChange={(e) => setAccountsText(e.target.value)} spellCheck={false} />
               </Field>
             )}
             <ShownErrorBox error={apiError} onElevated={() => submitRef.current()} />
             {hostAllowHint && (
               <div className="form-hint mb-3">
-                Danh sách hostname được phép cấp host certificate quản trị ở mục{' '}
-                <Link to="/host-allow" onClick={() => onClose(null)}>
-                  Host cert
-                </Link>
-                .
+                <Trans i18nKey="serverForm.hostAllowHint" components={{ link: <Link to="/host-allow" onClick={() => onClose(null)} /> }} />
               </div>
             )}
           </div>
           <div className="modal-footer">
             <button type="button" className="btn" disabled={busy} onClick={() => onClose(null)}>
-              Hủy
+                            {t('portal.cancel')}
             </button>
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? 'Đang lưu…' : creating ? 'Tạo server' : 'Lưu'}
+              {busy ? t('serverForm.saving') : creating ? t('components.createServer') : t('components.save')}
             </button>
           </div>
         </form>

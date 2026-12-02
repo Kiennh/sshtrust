@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { DirectoryUser } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import {
-  DIRECTORY_HINTS,
+  directoryHint,
   DIRECTORY_LIMIT,
   DIRECTORY_MAX_QUERY,
   createDirectorySearch,
@@ -12,6 +12,7 @@ import {
 } from '../lib/directorySearch';
 import { ElevateButton } from './ElevateAction';
 import { Icon } from './ui';
+import { useTranslation } from 'react-i18next';
 
 interface Props {
   label: string;
@@ -27,6 +28,7 @@ interface Props {
  */
 export function UserPicker({ label, value, onChange, error }: Props) {
   const { api } = useAuth();
+  const { t } = useTranslation();
   const uid = useId();
   const inputId = `${uid}-input`;
   const listId = `${uid}-list`;
@@ -142,19 +144,19 @@ export function UserPicker({ label, value, onChange, error }: Props) {
   let status: { text: string; kind: 'muted' | 'error' } | undefined;
   switch (state.status) {
     case 'idle':
-      status = { text: DIRECTORY_HINTS.short, kind: 'muted' };
+      status = { text: directoryHint('short'), kind: 'muted' };
       break;
     case 'invalid':
-      status = { text: DIRECTORY_HINTS[state.reason], kind: state.reason === 'short' ? 'muted' : 'error' };
+      status = { text: directoryHint(state.reason), kind: state.reason === 'short' ? 'muted' : 'error' };
       break;
     case 'loading':
-      status = { text: 'Đang tìm…', kind: 'muted' };
+      status = { text: t('userPicker.searching'), kind: 'muted' };
       break;
     case 'error':
       status = { text: state.message, kind: 'error' };
       break;
     case 'ok':
-      status = items.length === 0 ? { text: 'Không tìm thấy người dùng', kind: 'muted' } : undefined;
+      status = items.length === 0 ? { text: t('userPicker.notFound'), kind: 'muted' } : undefined;
       break;
   }
 
@@ -170,8 +172,8 @@ export function UserPicker({ label, value, onChange, error }: Props) {
             {pickedInfo?.display_name && <span className="text-secondary ms-2">{pickedInfo.display_name}</span>}
             {pickedInfo?.email && <span className="text-secondary ms-2 small">{pickedInfo.email}</span>}
           </span>
-          <button type="button" className="btn btn-sm" aria-label={`Đổi người dùng đã chọn (${value})`} onClick={reselect}>
-            Đổi
+          <button type="button" className="btn btn-sm" aria-label={t('userPicker.changeAria', { value })} onClick={reselect}>
+            {t('userPicker.change')}
           </button>
         </div>
       ) : (
@@ -189,7 +191,7 @@ export function UserPicker({ label, value, onChange, error }: Props) {
             aria-invalid={error ? true : undefined}
             value={text}
             maxLength={DIRECTORY_MAX_QUERY + 16}
-            placeholder="Gõ username, họ tên hoặc email"
+            placeholder={t('userPicker.placeholder')}
             onChange={(e) => onInput(e.target.value)}
             onKeyDown={onKeyDown}
             onFocus={() => items.length > 0 && setOpen(true)}
@@ -198,7 +200,7 @@ export function UserPicker({ label, value, onChange, error }: Props) {
             autoComplete="off"
           />
           {/* Listbox luôn có trong DOM để aria-controls hợp lệ; ẩn khi đóng. */}
-          <ul id={listId} role="listbox" aria-label={`${label}: kết quả tìm`} className="list-group picker-list mt-1" hidden={!expanded}>
+          <ul id={listId} role="listbox" aria-label={t('userPicker.resultsAria', { label })} className="list-group picker-list mt-1" hidden={!expanded}>
             {items.map((u, i) => (
               <li
                 key={u.username}
@@ -230,7 +232,7 @@ export function UserPicker({ label, value, onChange, error }: Props) {
       )}
       {!value && (
         <div id={hintId} role="status" aria-live="polite" className={`form-hint small mt-1 ${status?.kind === 'error' ? 'text-danger' : 'text-secondary'}`}>
-          {status?.text ?? (expanded || items.length > 0 ? `Có ${items.length} kết quả. Dùng mũi tên lên/xuống và Enter để chọn.` : '')}
+          {status?.text ?? (expanded || items.length > 0 ? t('userPicker.resultCount', { n: items.length }) : '')}
         </div>
       )}
     </div>

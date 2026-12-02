@@ -1,5 +1,6 @@
 import type { Features, Server } from '../api/types';
 import { canRotateNodeSecret } from './nodeSecret';
+import i18n from '../i18n';
 
 export interface InstallLinkWarning {
   /** Dòng đầu, in đậm. */
@@ -24,13 +25,13 @@ export function installLinkWarning(
 ): InstallLinkWarning {
   const rotate = canRotateNodeSecret(features, server);
   return {
-    headline: 'Link này chứa secret đang dùng của node.',
+    headline: i18n.t('installLink.headline'),
     points: [
-      'KHÔNG dán vào chat, email hay ticket có xem trước link (Slack, Teams, Zalo...): trình xem trước có thể tự mở link và lấy mất secret mà bạn không hay biết.',
-      'Chỉ dán thẳng vào terminal của server đích.',
+      i18n.t('installLink.noChat'),
+      i18n.t('installLink.pasteOnlyTarget'),
     ],
     suspicion: rotate
-      ? 'Nếu đã dán ở nơi khác, hoặc lệnh trên server báo phiên đã dùng/hết hạn dù bạn chưa chạy lần nào: coi như secret đã lộ, bấm "Tạo lại secret" ở đầu trang (secret cũ mất hiệu lực ngay).'
-      : 'Nếu đã dán ở nơi khác, hoặc lệnh trên server báo phiên đã dùng/hết hạn dù bạn chưa chạy lần nào: coi như secret đã lộ và báo quản trị Keycloak đổi secret của client node.',
+      ? i18n.t('installLink.suspicionRotate')
+      : i18n.t('installLink.suspicionNoRotate'),
   };
 }

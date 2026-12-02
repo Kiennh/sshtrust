@@ -51,7 +51,7 @@ export function CertsPage() {
           <Check checked={active} onChange={(c) => apply({ user, server, active: c })}>
             {t('pages.certs.activeOnly')}
           </Check>
-          <button className="btn btn-primary">Lọc</button>
+          <button className="btn btn-primary">{t('certsPage.filter')}</button>
         </div>
       </FilterCard>
       <ErrorBox message={list.error} onRetry={list.reload} />
@@ -62,11 +62,11 @@ export function CertsPage() {
             <thead>
               <tr>
                 <th>Serial</th>
-                <th>Người dùng</th>
+                <th>{t('certsTable.user')}</th>
                 <th>Principals</th>
-                <th>Hiệu lực</th>
-                <th>Trạng thái</th>
-                <th>Thiết bị / IP</th>
+                <th>{t('certsTable.validity')}</th>
+                <th>{t('certsTable.status')}</th>
+                <th>{t('certsTable.deviceIp')}</th>
               </tr>
             </thead>
             <tbody>
@@ -82,7 +82,7 @@ export function CertsPage() {
                     </td>
                     <td>
                       <Link to={`/users/${encodeURIComponent(u)}`}>{u}</Link>
-                      <div className="text-secondary small">cấp {fmtTime(c.created_at)}</div>
+                      <div className="text-secondary small">{t('certsPage.issuedAt', { time: fmtTime(c.created_at) })}</div>
                     </td>
                     <td>
                       {c.principals.map((p) => (
@@ -91,7 +91,7 @@ export function CertsPage() {
                     </td>
                     <td>
                       {fmtTime(c.valid_after)}
-                      <div className="text-secondary small">đến {fmtTime(c.valid_until)}</div>
+                      <div className="text-secondary small">{t('certsPage.validUntil', { time: fmtTime(c.valid_until) })}</div>
                     </td>
                     <td>
                       {c.revoked ? <Badge kind="bad">{t('status.revoked')}</Badge> : expired ? <Badge>{t('portal.expired')}</Badge> : <Badge kind="ok">{t('portal.active')}</Badge>}

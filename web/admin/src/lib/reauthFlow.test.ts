@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import { CANCELLED, ELEVATED_NOT_CONFIGURED, runWithReauth, runWithReauthOnDemand } from './reauthFlow';
+import { CANCELLED, elevatedNotConfiguredMessage, runWithReauth, runWithReauthOnDemand } from './reauthFlow';
 
 const reauthErr = (elevated = false) =>
   new ApiError(401, 'cần đăng nhập lại', undefined, { code: 'reauth_required', maxAgeSeconds: 300, elevated: elevated || undefined });
@@ -63,7 +63,7 @@ describe('runWithReauth', () => {
   it('CA đòi token nâng quyền mà portal không có client nâng quyền => lỗi cấu hình rõ ràng, không đăng nhập lại', async () => {
     const d = deps({ elevatedEnabled: false });
     const op = vi.fn().mockRejectedValue(reauthErr(true));
-    await expect(runWithReauth(op, d)).rejects.toThrow(ELEVATED_NOT_CONFIGURED);
+    await expect(runWithReauth(op, d)).rejects.toThrow(elevatedNotConfiguredMessage());
     expect(d.acquire).not.toHaveBeenCalled();
   });
   it('không có client nâng quyền, reauth_required thường => hành vi cũ (hỏi đăng nhập lại)', async () => {

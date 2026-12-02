@@ -1,13 +1,15 @@
 import { Link } from 'react-router-dom';
 import { shorten } from '../lib/format';
-import { deviceStatusNote, SUBJECT_TYPE_SHORT, type SubjectView } from '../lib/grantSubject';
+import { deviceStatusNote, subjectTypeShort, type SubjectView } from '../lib/grantSubject';
 import { Badge, StatusBadge } from './ui';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Ô "Được cấp cho": người dùng (link trang người dùng), nhóm (group Keycloak), role (realm role Keycloak) hoặc thiết bị (tên + chủ + trạng thái).
  * Grant thiết bị cho thiết bị `pending` vẫn hiển thị rõ trạng thái: quyền có hiệu lực khi thiết bị được duyệt.
  */
 export function GrantSubject({ view }: { view: SubjectView }) {
+  const { t } = useTranslation();
   const name = view.link ? <Link to={view.link}>{view.primary}</Link> : <>{view.primary}</>;
   if (view.type !== 'device') {
     return (
@@ -16,11 +18,11 @@ export function GrantSubject({ view }: { view: SubjectView }) {
         <div className="text-secondary small">
           {view.type === 'group' || view.type === 'role' ? (
             <Badge kind={view.type === 'role' ? 'subject-role' : 'subject-group'} title={view.typeLabel}>
-              {SUBJECT_TYPE_SHORT[view.type]}
+              {subjectTypeShort(view.type)}
             </Badge>
           ) : view.type === 'everyone' ? (
-            <Badge kind="warn" title="Áp dụng cho mọi người dùng đã xác thực (trừ principal prod/root/nhạy cảm)">
-              mọi người
+            <Badge kind="warn" title={t('grantSubjectView.everyoneTitle')}>
+              {t('grantSubjectView.everyoneBadge')}
             </Badge>
           ) : null}
           {view.typeLabel}
@@ -38,12 +40,12 @@ export function GrantSubject({ view }: { view: SubjectView }) {
         </span>
       ) : (
         <Badge kind="bad" title={note}>
-          không còn bản ghi
+          {t('grantSubjectView.noRecord')}
         </Badge>
       )}
       <div className="text-secondary small">
         {view.typeLabel}
-        {view.owner && <> · chủ {view.owner}</>}
+        {view.owner && <>{t('grantSubjectView.ownerSuffix', { owner: view.owner })}</>}
         {view.deviceId && (
           <>
             {' · '}
@@ -51,7 +53,7 @@ export function GrantSubject({ view }: { view: SubjectView }) {
           </>
         )}
       </div>
-      {view.status === 'pending' && <div className="text-warning small">Có hiệu lực khi thiết bị được duyệt.</div>}
+      {view.status === 'pending' && <div className="text-warning small">{t('grantSubjectView.pendingEffective')}</div>}
     </>
   );
 }

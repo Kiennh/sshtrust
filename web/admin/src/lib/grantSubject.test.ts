@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteConsequence, deleteFollowUp, deviceStatusNote, parseVia, SUBJECT_TYPE_SHORT, subjectHint, subjectText, subjectView, viaLabel } from './grantSubject';
+import { deleteConsequence, deleteFollowUp, deviceStatusNote, parseVia, subjectTypeShort, subjectHint, subjectText, subjectView, viaLabel } from './grantSubject';
 
 const id = '0123456789abcdef0123456789abcdef';
 
@@ -22,7 +22,7 @@ describe('subjectView', () => {
     expect(v).toMatchObject({ type: 'role', primary: 'ssh-ops', typeLabel: 'role (realm role Keycloak)' });
     expect(v.link).toBeUndefined();
     expect(subjectText({ subject_type: 'role', subject: 'ssh-ops' })).toBe('role ssh-ops');
-    expect(SUBJECT_TYPE_SHORT.role).not.toBe(SUBJECT_TYPE_SHORT.group);
+    expect(subjectTypeShort('role')).not.toBe(subjectTypeShort('group'));
     expect(deleteConsequence({ subject_type: 'role', subject: 'ssh-ops' })).toContain('role');
   });
   it('chú thích form theo loại', () => {

@@ -1,57 +1,69 @@
 import type { AuditFilter, AuditResult } from '../api/types';
+import { tKey } from '../i18n';
 
-export const ACTION_GROUPS: { prefix: string; label: string }[] = [
-  { prefix: 'ssh.', label: 'Đăng nhập SSH' },
-  { prefix: 'cert.', label: 'Cấp cert người dùng' },
-  { prefix: 'host_cert.', label: 'Cấp cert máy chủ' },
-  { prefix: 'grant.', label: 'Quyền' },
-  { prefix: 'server.', label: 'Server' },
-  { prefix: 'device.', label: 'Thiết bị' },
-  { prefix: 'user.', label: 'Người dùng' },
-  { prefix: 'install_session.', label: 'Lệnh cài node' },
-  { prefix: 'node_client.', label: 'Client của node' },
-  { prefix: 'host_allow.', label: 'Hostname cho host cert' },
+export const ACTION_GROUPS: { prefix: string; labelKey: string }[] = [
+  { prefix: 'ssh.', labelKey: 'auditFilter.groups.ssh' },
+  { prefix: 'cert.', labelKey: 'auditFilter.groups.cert' },
+  { prefix: 'host_cert.', labelKey: 'auditFilter.groups.hostCert' },
+  { prefix: 'grant.', labelKey: 'auditFilter.groups.grant' },
+  { prefix: 'server.', labelKey: 'auditFilter.groups.server' },
+  { prefix: 'device.', labelKey: 'auditFilter.groups.device' },
+  { prefix: 'user.', labelKey: 'auditFilter.groups.user' },
+  { prefix: 'install_session.', labelKey: 'auditFilter.groups.installSession' },
+  { prefix: 'node_client.', labelKey: 'auditFilter.groups.nodeClient' },
+  { prefix: 'host_allow.', labelKey: 'auditFilter.groups.hostAllow' },
 ];
 
-export const ACTION_LABELS: Record<string, string> = {
-  'device.enroll': 'Đăng ký thiết bị',
-  'device.approve': 'Duyệt thiết bị',
-  'device.revoke': 'Thu hồi thiết bị',
-  'device.attest': 'Xác nhận phần cứng thủ công',
-  'device.unattest': 'Gỡ xác nhận phần cứng thủ công',
-  'device.delete': 'Xoá hẳn thiết bị',
-  'device.attest_revoked_policy': 'CA thu hồi cert của thiết bị xác nhận thủ công (cờ tắt)',
-  'cert.issue': 'Cấp cert',
-  'cert.deny': 'Từ chối cấp cert',
-  'host_cert.issue': 'Cấp cert máy chủ',
-  'host_cert.deny': 'Từ chối cert máy chủ',
-  'server.create': 'Tạo server',
-  'server.update': 'Sửa server',
-  'server.delete': 'Xóa server',
-  'grant.create': 'Cấp quyền',
-  'grant.delete': 'Xóa quyền',
-  'user.revoke': 'Thu hồi người dùng',
-  'ssh.login': 'Đăng nhập SSH',
-  'ssh.login_failed': 'Đăng nhập SSH thất bại',
-  'install_session.create': 'Tạo lệnh cài node',
-  'install_session.consume': 'Lệnh cài node được dùng',
-  'node_client.rotate_secret': 'Tạo lại secret của node',
-  'host_allow.add': 'Thêm hostname được cấp host cert',
-  'host_allow.remove': 'Gỡ hostname được cấp host cert',
+/** Khóa nhãn cho từng sự kiện audit đã biết; sự kiện lạ hiện nguyên văn (docs/i18n.md). */
+const ACTION_LABEL_KEYS: Record<string, string> = {
+  'device.enroll': 'auditFilter.actions.deviceEnroll',
+  'device.approve': 'auditFilter.actions.deviceApprove',
+  'device.revoke': 'auditFilter.actions.deviceRevoke',
+  'device.attest': 'auditFilter.actions.deviceAttest',
+  'device.unattest': 'auditFilter.actions.deviceUnattest',
+  'device.delete': 'auditFilter.actions.deviceDelete',
+  'device.attest_revoked_policy': 'auditFilter.actions.deviceAttestRevokedPolicy',
+  'cert.issue': 'auditFilter.actions.certIssue',
+  'cert.deny': 'auditFilter.actions.certDeny',
+  'host_cert.issue': 'auditFilter.actions.hostCertIssue',
+  'host_cert.deny': 'auditFilter.actions.hostCertDeny',
+  'server.create': 'auditFilter.actions.serverCreate',
+  'server.update': 'auditFilter.actions.serverUpdate',
+  'server.delete': 'auditFilter.actions.serverDelete',
+  'grant.create': 'auditFilter.actions.grantCreate',
+  'grant.delete': 'auditFilter.actions.grantDelete',
+  'user.revoke': 'auditFilter.actions.userRevoke',
+  'ssh.login': 'auditFilter.actions.sshLogin',
+  'ssh.login_failed': 'auditFilter.actions.sshLoginFailed',
+  'install_session.create': 'auditFilter.actions.installSessionCreate',
+  'install_session.consume': 'auditFilter.actions.installSessionConsume',
+  'node_client.rotate_secret': 'auditFilter.actions.nodeClientRotateSecret',
+  'host_allow.add': 'auditFilter.actions.hostAllowAdd',
+  'host_allow.remove': 'auditFilter.actions.hostAllowRemove',
 };
+
+/** Nhãn hiển thị của một sự kiện audit (theo ngôn ngữ đang chọn); sự kiện không có nhãn thì giữ nguyên. */
+export function actionLabel(action: string): string {
+  const key = ACTION_LABEL_KEYS[action];
+  return key ? tKey(key) : action;
+}
 
 export const RANGES = ['1h', '24h', '7d', '30d', 'all', 'custom'] as const;
 export type Range = (typeof RANGES)[number];
 export const DEFAULT_RANGE: Range = '24h';
 
-export const RANGE_LABELS: Record<Range, string> = {
-  '1h': '1 giờ qua',
-  '24h': '24 giờ qua',
-  '7d': '7 ngày qua',
-  '30d': '30 ngày qua',
-  all: 'Tất cả',
-  custom: 'Tùy chọn',
+const RANGE_LABEL_KEYS: Record<Range, string> = {
+  '1h': 'auditFilter.ranges.1h',
+  '24h': 'auditFilter.ranges.24h',
+  '7d': 'auditFilter.ranges.7d',
+  '30d': 'auditFilter.ranges.30d',
+  all: 'auditFilter.ranges.all',
+  custom: 'auditFilter.ranges.custom',
 };
+
+export function rangeLabel(range: Range): string {
+  return tKey(RANGE_LABEL_KEYS[range]);
+}
 
 const RANGE_MS: Record<string, number> = {
   '1h': 3600_000,
@@ -119,15 +131,15 @@ export function resolveAuditFilter(v: AuditView, now: Date = new Date()): AuditF
   return f;
 }
 
-/** Kiểm tra from < to (API trả 400 nếu không). Trả thông điệp lỗi tiếng Việt hoặc null. */
+/** Kiểm tra from < to (API trả 400 nếu không). Trả thông điệp lỗi (theo ngôn ngữ đang chọn) hoặc null. */
 export function validateAuditView(v: AuditView): string | null {
   if (v.range === 'custom' && v.from && v.to) {
     const a = Date.parse(v.from);
     const b = Date.parse(v.to);
-    if (Number.isNaN(a) || Number.isNaN(b)) return 'Thời gian không hợp lệ.';
-    if (a >= b) return '"Từ" phải sớm hơn "Đến".';
+    if (Number.isNaN(a) || Number.isNaN(b)) return tKey('auditFilter.invalidTime');
+    if (a >= b) return tKey('auditFilter.fromBeforeTo');
   }
-  if ((v.action?.length ?? 0) > MAX_ACTIONS) return `Tối đa ${MAX_ACTIONS} hành động.`;
+  if ((v.action?.length ?? 0) > MAX_ACTIONS) return tKey('auditFilter.maxActions', { max: MAX_ACTIONS });
   return null;
 }
 

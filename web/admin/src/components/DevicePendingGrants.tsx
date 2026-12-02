@@ -3,11 +3,12 @@ import { useAuth } from '../auth/AuthProvider';
 import {
   moreText,
   PENDING_GRANTS_FETCH_LIMIT,
-  PENDING_GRANTS_UNAVAILABLE,
+  pendingGrantsUnavailable,
   summarizePendingGrants,
 } from '../lib/pendingGrants';
 import { useAsync } from '../lib/useAsync';
 import { Alert, Badge } from './ui';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Khối trong hộp xác nhận duyệt thiết bị: các quyền cấp RIÊNG cho thiết bị (grant subject_type=device) sẽ có hiệu lực
@@ -15,6 +16,7 @@ import { Alert, Badge } from './ui';
  */
 export function DevicePendingGrants({ deviceId }: { deviceId: string }) {
   const { api } = useAuth();
+  const { t } = useTranslation();
   const state = useAsync(async () => {
     // Env của server chỉ để tô cảnh báo prod; không tra được thì bỏ qua (grant không mang env).
     const [page, envs] = await Promise.all([
@@ -28,9 +30,9 @@ export function DevicePendingGrants({ deviceId }: { deviceId: string }) {
   }, [api, deviceId]);
 
   if (state.loading && !state.data) {
-    return <p className="text-secondary small">Đang kiểm tra quyền cấp sẵn của thiết bị…</p>;
+    return <p className="text-secondary small">{t('devicePendingGrants.checking')}</p>;
   }
-  if (!state.data) return <Alert kind="warn">{PENDING_GRANTS_UNAVAILABLE}</Alert>;
+  if (!state.data) return <Alert kind="warn">{pendingGrantsUnavailable()}</Alert>;
 
   const s = state.data;
   return (
@@ -49,7 +51,7 @@ export function DevicePendingGrants({ deviceId }: { deviceId: string }) {
         )}
         {s.riskWarnings.map((w) => (
           <div key={w} className="mt-2">
-            <strong>Chú ý: {w}</strong>
+            <strong>{t('devicePendingGrantsNote.attention', { text: w })}</strong>
           </div>
         ))}
         {s.notes.map((n) => (

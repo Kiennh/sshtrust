@@ -1,4 +1,5 @@
 import { isReauthRequired } from './apiErrors';
+import i18n from '../i18n';
 
 /** Kết quả khi người dùng hủy hoặc trang chuyển hướng: thao tác KHÔNG chạy (hoặc không chạy lại). */
 export const CANCELLED = Symbol('dangerous-cancelled');
@@ -15,8 +16,10 @@ export interface ReauthFlowDeps {
   acquire: (rejectedByServer: boolean, maxAgeSeconds?: number) => Promise<boolean>;
 }
 
-export const ELEVATED_NOT_CONFIGURED =
-  'CA yêu cầu token nâng quyền nhưng portal chưa cấu hình VITE_OIDC_ELEVATED_CLIENT_ID. Báo quản trị hệ thống.';
+/** Thông điệp khi CA yêu cầu token nâng quyền nhưng portal chưa cấu hình client nâng quyền. */
+export function elevatedNotConfiguredMessage(): string {
+  return i18n.t('reauthFlow.elevatedNotConfigured');
+}
 
 /**
  * Thao tác mà UI tưởng KHÔNG nguy hiểm (chỉ gỡ tag, chỉ bớt account) nhưng CA vẫn có thể đòi đăng nhập lại (vd. tag vừa bị
@@ -48,7 +51,7 @@ export async function runWithReauth<T>(op: () => Promise<T>, d: ReauthFlowDeps):
   } catch (e) {
     if (!isReauthRequired(e)) throw e;
     // CA đòi token nâng quyền mà portal không có client nâng quyền: đăng nhập lại cùng client không giúp được.
-    if (e.elevated && !d.elevatedEnabled) throw new Error(ELEVATED_NOT_CONFIGURED);
+    if (e.elevated && !d.elevatedEnabled) throw new Error(elevatedNotConfiguredMessage());
     if (!(await d.acquire(true, e.maxAgeSeconds))) return CANCELLED;
     return await op();
   }

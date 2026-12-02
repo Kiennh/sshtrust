@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACTION_GROUPS,
-  ACTION_LABELS,
+  actionLabel,
   auditViewToParams,
   isoToLocalInput,
   localInputToISO,
@@ -98,19 +98,19 @@ describe('datetime-local', () => {
 
 describe('nhãn action audit', () => {
   it('có nhãn tiếng Việt cho action cài node', () => {
-    expect(ACTION_LABELS['install_session.create']).toBe('Tạo lệnh cài node');
-    expect(ACTION_LABELS['install_session.consume']).toBeTruthy();
+    expect(actionLabel('install_session.create')).toBe('Tạo lệnh cài node');
+    expect(actionLabel('install_session.consume')).toBeTruthy();
     expect(ACTION_GROUPS.some((g) => g.prefix === 'install_session.')).toBe(true);
-    expect(ACTION_LABELS['node_client.rotate_secret']).toBe('Tạo lại secret của node');
+    expect(actionLabel('node_client.rotate_secret')).toBe('Tạo lại secret của node');
     expect(ACTION_GROUPS.some((g) => g.prefix === 'node_client.')).toBe(true);
   });
   it('có nhãn cho xác nhận/gỡ xác nhận phần cứng thủ công, nằm trong nhóm lọc Thiết bị', () => {
-    expect(ACTION_LABELS['host_allow.add']).toBeTruthy();
-    expect(ACTION_LABELS['host_allow.remove']).toBeTruthy();
+    expect(actionLabel('host_allow.add')).toBeTruthy();
+    expect(actionLabel('host_allow.remove')).toBeTruthy();
     expect(ACTION_GROUPS.some((g) => g.prefix === 'host_allow.')).toBe(true);
-    expect(ACTION_LABELS['device.attest']).toBe('Xác nhận phần cứng thủ công');
-    expect(ACTION_LABELS['device.unattest']).toBe('Gỡ xác nhận phần cứng thủ công');
-    expect(ACTION_LABELS['device.attest_revoked_policy']).toBeTruthy();
+    expect(actionLabel('device.attest')).toBe('Xác nhận phần cứng thủ công');
+    expect(actionLabel('device.unattest')).toBe('Gỡ xác nhận phần cứng thủ công');
+    expect(actionLabel('device.attest_revoked_policy')).toBeTruthy();
     expect(ACTION_GROUPS.some((g) => g.prefix === 'device.')).toBe(true);
   });
 });

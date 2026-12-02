@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -43,45 +43,53 @@ export function ServerTagsCard({ server, onChanged }: { server: Server; onChange
       <div className="card mb-3">
         <div className="card-body">
           <p className="text-secondary small">
-            Quyền cấp theo <Link to="/grants?view=subject&target=tag">tag</Link> hoặc <Link to="/server-groups">nhóm server</Link> phủ server này
-            tự động. Tag chỉ là nhãn: tag tên <code>prod</code> không làm server thành prod (chỉ môi trường quyết định).
+            <Trans
+              i18nKey="serverTags.intro"
+              components={{ tag: <Link to="/grants?view=subject&target=tag" />, group: <Link to="/server-groups" />, code: <code /> }}
+            />
           </p>
           <ul className="tags-list list-unstyled mb-3 p-0">
-            {draft.map((t) => (
-              <li key={t} className="tag">
-                <code>{t}</code>
-                {!saved.includes(t) && <Badge kind="warn">mới</Badge>}
-                <button type="button" className="btn-close" aria-label={`Gỡ tag ${t}`} title="Gỡ tag" onClick={() => setDraft(draft.filter((x) => x !== t))} />
+            {draft.map((tg) => (
+              <li key={tg} className="tag">
+                <code>{tg}</code>
+                {!saved.includes(tg) && <Badge kind="warn">{t('serverTags.new')}</Badge>}
+                <button
+                  type="button"
+                  className="btn-close"
+                  aria-label={t('serverTags.removeAria', { tag: tg })}
+                  title={t('serverTags.remove')}
+                  onClick={() => setDraft(draft.filter((x) => x !== tg))}
+                />
               </li>
             ))}
-            {draft.length === 0 && <li className="text-secondary">Chưa có tag.</li>}
+            {draft.length === 0 && <li className="text-secondary">{t('serverTags.none')}</li>}
           </ul>
           <form className="row g-2 align-items-end" onSubmit={add} noValidate>
-            <Field label="Thêm tag" error={err} className="col-sm-6 col-md-4">
+            <Field label={t('serverTags.addLabel')} error={err} className="col-sm-6 col-md-4">
               <input className={ctl(err)} value={input} onChange={(e) => setInput(e.target.value)} list="server-known-tags" spellCheck={false} autoComplete="off" placeholder="web" />
               <datalist id="server-known-tags">
-                {known.data?.filter((t) => !draft.includes(t.tag)).map((t) => <option key={t.tag} value={t.tag} />)}
+                {known.data?.filter((kt) => !draft.includes(kt.tag)).map((kt) => <option key={kt.tag} value={kt.tag} />)}
               </datalist>
             </Field>
             <div className="col-auto">
               <button className="btn" disabled={!input.trim()}>
                 <Icon name="plus" />
-                <span className="ms-1">Thêm</span>
+                <span className="ms-1">{t('serverTags.add')}</span>
               </button>
             </div>
             <div className="col-auto ms-auto">
               <button type="button" className="btn" disabled={!dirty} onClick={() => { setDraft(saved); setErr(undefined); }}>
-                Hoàn tác
+                {t('serverTags.undo')}
               </button>{' '}
               <button type="button" className="btn btn-primary" disabled={!dirty} onClick={() => setConfirming(true)}>
-                Lưu tag
+                {t('serverTags.save')}
               </button>
             </div>
           </form>
           <div className="mt-3">
-            <span className="form-label me-2">Nhóm server chứa server này:</span>
+            <span className="form-label me-2">{t('serverTags.memberOf')}</span>
             {memberOf.length === 0 ? (
-              <span className="text-secondary">{groups.error ? 'không tải được danh sách nhóm' : 'không thuộc nhóm nào'}</span>
+              <span className="text-secondary">{groups.error ? t('serverTags.groupsError') : t('serverTags.noGroup')}</span>
             ) : (
               memberOf.map((g) => (
                 <Link key={g.id} to={`/server-groups/${g.id}`} className="me-2">
@@ -94,21 +102,22 @@ export function ServerTagsCard({ server, onChanged }: { server: Server; onChange
       </div>
       {confirming && (
         <ConfirmDialog
-          title={`Lưu tag của ${server.name}`}
+          title={t('serverTags.dialogTitle', { name: server.name })}
           danger={diff.removed.length > 0}
-          confirmLabel="Lưu tag"
+          confirmLabel={t('serverTags.save')}
           // Chỉ THÊM tag mới là cấp quyền (cần đăng nhập gần đây, 401 reauth_required xử lý như thao tác nguy hiểm khác).
           reauth={tagsAdded(saved, draft) ? 'server-tags' : undefined}
           // Chỉ gỡ tag mà CA vẫn đòi đăng nhập lại (tag vừa đổi song song): thử lại bằng token nâng quyền.
           reauthOnDemand="server-tags"
           run={async (retry) => {
             const r = await api.setServerTags(server.id, draft, { dangerous: tagsAdded(saved, draft) || retry === true });
+            const none = t('serverTags.noneWord');
             const out: ConfirmOutcome = {
               outcome: true,
               kind: 'ok',
               node: (
                 <>
-                  Đã lưu tag. Thêm: {r.added.join(', ') || 'không'}; gỡ: {r.removed.join(', ') || 'không'}.{' '}
+                  {t('serverTags.saved', { added: r.added.join(', ') || none, removed: r.removed.join(', ') || none })}{' '}
                   {r.removed.length > 0 && <RevokedCerts n={r.revoked_certs} />}
                 </>
               ),
@@ -124,19 +133,21 @@ export function ServerTagsCard({ server, onChanged }: { server: Server; onChange
           }}
         >
           <p>
-            Đặt lại toàn bộ tag của server <strong>{server.name}</strong> ({server.env}).
+            <Trans i18nKey="serverTags.dialogIntro" values={{ name: server.name, env: server.env }} components={{ strong: <strong /> }} />
           </p>
           <ul>
             {diff.added.length > 0 && (
               <li>
-                <strong>Thêm</strong> {diff.added.map((t) => <code key={t} className="me-1">{t}</code>)}: server nhận NGAY mọi quyền đang nhắm
-                các tag này (ở lần xin cert kế tiếp), nên cần đăng nhập gần đây.
+                <Trans i18nKey="serverTags.ruleAdded" values={{ tags: diff.added.join(', ') }} components={{ strong: <strong />, code: <code /> }} />
               </li>
             )}
             {diff.removed.length > 0 && (
               <li>
-                <strong>Gỡ</strong> {diff.removed.map((t) => <code key={t} className="me-1">{t}</code>)}: cert còn hạn mang <code>{server.name}:&lt;account&gt;</code>{' '}
-                theo các quyền nhắm tag bị gỡ bị THU HỒI (đưa vào KRL); phạm vi theo chủ thể như khi xóa quyền.
+                <Trans
+                  i18nKey="serverTags.ruleRemoved"
+                  values={{ tags: diff.removed.join(', '), pattern: `${server.name}:<account>` }}
+                  components={{ strong: <strong />, code: <code /> }}
+                />
               </li>
             )}
           </ul>

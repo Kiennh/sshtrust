@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { describeGrantError, toShownError, type ShownError } from '../lib/apiErrors';
+import { Trans, useTranslation } from 'react-i18next';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import type { Server, SubjectType, TargetType } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -10,7 +11,7 @@ import { useAsync } from '../lib/useAsync';
 import { deviceSelectionError } from '../lib/devicePicker';
 import { validateSubject } from '../lib/validate';
 import {
-  TARGET_LABELS,
+  targetTypeLabel,
   accountError,
   everyoneError,
   formWarnings,
@@ -42,6 +43,7 @@ interface Props {
 }
 
 export function GrantForm({ servers, draft, onClose }: Props) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const dangerous = useDangerous('grant');
   const users = useAsync(() => api.listUsers(), [api]);
@@ -106,10 +108,10 @@ export function GrantForm({ servers, draft, onClose }: Props) {
         : (resolved.pickError ?? validateSubject(subjectType, resolved.subject));
     if (subjectMsg && !errs.subject) errs.subject = subjectMsg;
     const expISO = localInputToISO(expires);
-    if (expires && !expISO) errs.expires = 'Thời gian không hợp lệ.';
-    else if (expISO && Date.parse(expISO) <= Date.now()) errs.expires = 'Hạn phải ở tương lai.';
-    if (reason.length > 500) errs.reason = 'Tối đa 500 ký tự.';
-    if (sensitive && !ack) errs.ack = 'Cần xác nhận đã hiểu rủi ro.';
+    if (expires && !expISO) errs.expires = t('grantForm.expiresInvalid');
+    else if (expISO && Date.parse(expISO) <= Date.now()) errs.expires = t('grantForm.expiresFuture');
+    if (reason.length > 500) errs.reason = t('validate.maxChars', { max: 500 });
+    if (sensitive && !ack) errs.ack = t('grantForm.ackRequired');
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setApiError(undefined);
@@ -144,23 +146,23 @@ export function GrantForm({ servers, draft, onClose }: Props) {
 
   return (
     <>
-      <Modal title="Thêm quyền" onClose={() => !busy && onClose(false)} wide>
+      <Modal title={t('pages.grants.add')} onClose={() => !busy && onClose(false)} wide>
         <form onSubmit={submit} noValidate>
           <div className="modal-body">
             <fieldset className="mb-3">
-              <legend className="form-label float-none">Mục tiêu</legend>
-              {(['server', 'server_group', 'tag'] as const).map((t) => (
+              <legend className="form-label float-none">{t('grantForm.targetLegend')}</legend>
+              {(['server', 'server_group', 'tag'] as const).map((tt) => (
                 <Check
-                  key={t}
+                  key={tt}
                   type="radio"
                   inline
-                  checked={targetType === t}
+                  checked={targetType === tt}
                   onChange={() => {
-                    setTargetType(t);
+                    setTargetType(tt);
                     setErrors((e) => ({ ...e, server: '', account: '' }));
                   }}
                 >
-                  {t === 'server' ? 'Một server' : t === 'server_group' ? 'Nhóm server' : 'Tag'}
+                  {t(`grantForm.targetOption.${tt}`)}
                 </Check>
               ))}
             </fieldset>
@@ -175,7 +177,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                       setAccount('');
                     }}
                   >
-                    <option value="">- chọn server -</option>
+                    <option value="">{t('pages.grants.selectServer')}</option>
                     {servers.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.env})
@@ -185,9 +187,9 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 </Field>
               )}
               {targetType === 'server_group' && (
-                <Field label="Nhóm server" error={errors.server} className="col-sm-8">
+                <Field label={t('grantForm.groupField')} error={errors.server} className="col-sm-8">
                   <select className={ctl(errors.server, 'form-select')} value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-                    <option value="">{groups.loading && !groups.data ? 'Đang tải…' : '- chọn nhóm -'}</option>
+                    <option value="">{groups.loading && !groups.data ? t('portal.loading') : t('grantForm.pickGroup')}</option>
                     {groups.data?.map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.name} ({g.servers.length} server)
@@ -195,7 +197,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                     ))}
                   </select>
                   {groups.error && <div className="text-danger small">{groups.error}</div>}
-                  {groups.data?.length === 0 && <div className="form-hint text-secondary small mt-1">Chưa có nhóm server nào; tạo ở trang "Nhóm server".</div>}
+                  {groups.data?.length === 0 && <div className="form-hint text-secondary small mt-1">{t('grantForm.noGroups')}</div>}
                 </Field>
               )}
               {targetType === 'tag' && (
@@ -210,19 +212,19 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                     placeholder="vd. web"
                   />
                   <datalist id="known-tags">
-                    {tags.data?.map((t) => (
-                      <option key={t.tag} value={t.tag} />
+                    {tags.data?.map((tt) => (
+                      <option key={tt.tag} value={tt.tag} />
                     ))}
                   </datalist>
                   <div className="form-hint text-secondary small mt-1">
-                    Chữ thường/số/gạch ngang, so khớp chính xác. Tag chưa gắn cho server nào vẫn tạo được (có hiệu lực khi gắn).
+                    {t('grantForm.tagHint')}
                   </div>
                 </Field>
               )}
               <Field label="Account" error={errors.account} className="col-sm-4">
                 {targetType === 'server' ? (
                   <select className={ctl(errors.account, 'form-select')} value={account} onChange={(e) => setAccount(e.target.value)} disabled={!server}>
-                    <option value="">- chọn -</option>
+                    <option value="">{t('grantForm.pickGeneric')}</option>
                     {server?.accounts.map((a) => (
                       <option key={a} value={a}>
                         {a}
@@ -251,42 +253,42 @@ export function GrantForm({ servers, draft, onClose }: Props) {
             </div>
             {targetType !== 'server' && (
               <p className="text-secondary small">
-                {TARGET_LABELS[targetType]}: quyền phủ mọi server thuộc mục tiêu <strong>có account này</strong>; server không có account thì không được gì
-                (không lỗi). Tính lúc xin chứng chỉ.
+                <Trans i18nKey="grantForm.targetNote" values={{ type: targetTypeLabel(targetType) }} components={{ strong: <strong /> }} />
+                
               </p>
             )}
             {targetType === 'server' && server && server.accounts.length === 0 && (
-              <Alert kind="warn">Server này chưa có account. Thêm account ở trang chi tiết server trước.</Alert>
+              <Alert kind="warn">{t('grantForm.noAccountServer')}</Alert>
             )}
             <div className="row g-3 mb-3">
               <fieldset className="col-sm-5 mb-3">
-                <legend className="form-label float-none">Loại chủ thể</legend>
+                <legend className="form-label float-none">{t('grantForm.subjectTypeLegend')}</legend>
                 <Check type="radio" checked={subjectType === 'user'} onChange={() => setSubjectType('user')}>
-                  Người dùng
+                  {t('pages.grants.subjectUser')}
                 </Check>
                 <Check type="radio" checked={subjectType === 'group'} onChange={() => setSubjectType('group')}>
-                  Nhóm (group Keycloak)
+                  {t('pages.grants.subjectGroup')}
                 </Check>
                 <Check type="radio" checked={subjectType === 'role'} onChange={() => setSubjectType('role')}>
                   Role (realm role Keycloak)
                 </Check>
                 <Check type="radio" checked={subjectType === 'device'} onChange={() => setSubjectType('device')}>
-                  Thiết bị
+                  {t('pages.grants.subjectDevice')}
                 </Check>
                 <Check type="radio" checked={subjectType === 'everyone'} onChange={() => setSubjectType('everyone')}>
-                  Mọi người dùng
+                  {t('pages.grants.subjectEveryone')}
                 </Check>
               </fieldset>
               {subjectType === 'everyone' ? (
                 <div className="col-sm-7">
-                  <div className="form-label">Chủ thể</div>
-                  <div>Mọi người dùng đã xác thực (không gồm service account).</div>
+                  <div className="form-label">{t('grantForm.subject')}</div>
+                  <div>{t('grantForm.everyoneText')}</div>
                   {errors.subject && <div className="text-danger small mt-1">{errors.subject}</div>}
                 </div>
               ) : subjectType === 'device' ? (
                 <div className="col-sm-7">
                   <DevicePicker
-                    label="Thiết bị (chỉ thiết bị này dùng được quyền)"
+                    label={t('grantForm.deviceLabel')}
                     devices={devices.data}
                     loading={devices.loading && !devices.data}
                     loadError={devices.error}
@@ -301,7 +303,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
               ) : directory && subjectType === 'user' ? (
                 <div className="col-sm-7">
                   <UserPicker
-                    label="Người dùng (chọn từ Keycloak)"
+                    label={t('grantForm.userLabel')}
                     value={picked}
                     onChange={(u) => {
                       setPicked(u);
@@ -312,7 +314,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                 </div>
               ) : (
                 <Field
-                  label={subjectType === 'user' ? 'Username' : subjectType === 'group' ? 'Tên nhóm (vd. dev-team)' : 'Tên realm role (vd. ssh-ops)'}
+                  label={subjectType === 'user' ? t('grantForm.usernameLabel') : subjectType === 'group' ? t('grantForm.groupNameLabel') : t('grantForm.roleNameLabel')}
                   error={errors.subject}
                   className="col-sm-7"
                 >
@@ -340,7 +342,7 @@ export function GrantForm({ servers, draft, onClose }: Props) {
               )}
             </div>
             <div className="row g-3 mb-3">
-              <Field label="Hạn (tùy chọn)" error={errors.expires} className="col-sm-5">
+              <Field label={t('grantForm.expiresLabel')} error={errors.expires} className="col-sm-5">
                 <input
                   type="datetime-local"
                   className={ctl(errors.expires)}
@@ -349,19 +351,19 @@ export function GrantForm({ servers, draft, onClose }: Props) {
                   onChange={(e) => setExpires(e.target.value)}
                 />
               </Field>
-              <Field label="Lý do (tùy chọn, tối đa 500 ký tự)" error={errors.reason} className="col-sm-7">
+              <Field label={t('grantForm.reasonLabel')} error={errors.reason} className="col-sm-7">
                 <input className={ctl(errors.reason)} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
               </Field>
             </div>
             {warnings.map((w) => (
               <Alert key={w.kind} kind="warn" strong>
-                <strong>Cảnh báo:</strong> {w.text}
+                <strong>{t('grantForm.warningPrefix')}</strong> {w.text}
               </Alert>
             ))}
             {sensitive && (
               <div className="mb-3">
                 <Check checked={ack} onChange={setAck}>
-                  Tôi hiểu đây là quyền nhạy cảm và chịu trách nhiệm cấp quyền này.
+                  {t('grantForm.ackText')}
                 </Check>
                 {errors.ack && <div className="text-danger small">{errors.ack}</div>}
               </div>
@@ -370,10 +372,10 @@ export function GrantForm({ servers, draft, onClose }: Props) {
           </div>
           <div className="modal-footer">
             <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
-              Hủy
+              {t('portal.cancel')}
             </button>
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? 'Đang cấp…' : 'Cấp quyền'}
+              {busy ? t('grantForm.granting') : t('pages.grants.grant')}
             </button>
           </div>
         </form>

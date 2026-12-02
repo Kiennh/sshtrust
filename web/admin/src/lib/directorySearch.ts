@@ -5,6 +5,7 @@ import { ApiError } from '../api/client';
 import { canElevateToFix } from './apiErrors';
 import { describeKeycloakAccessError } from './reauth';
 import type { DirectoryUser, SubjectType } from '../api/types';
+import i18n from '../i18n';
 
 export const DIRECTORY_MIN_QUERY = 2;
 export const DIRECTORY_MAX_QUERY = 64;
@@ -55,37 +56,40 @@ export function checkDirectoryQuery(raw: string): QueryCheck {
   return { ok: true, q };
 }
 
-/** Gợi ý tiếng Việt cho truy vấn không hợp lệ (hiện ngay trong combobox, không gửi request). */
-export const DIRECTORY_HINTS: Record<QueryInvalidReason, string> = {
-  short: `Nhập ít nhất ${DIRECTORY_MIN_QUERY} ký tự để tìm.`,
-  long: `Ô tìm quá dài (tối đa ${DIRECTORY_MAX_QUERY} byte; chữ có dấu chiếm 2-3 byte). Hãy gõ ngắn lại.`,
-  chars:
-    'Không tìm được theo các ký tự * " % _ \\ hoặc ký tự điều khiển/ẩn (kể cả khi dán từ nơi khác). ' +
-    'Hãy bỏ chúng, gõ phần đầu của username, họ/tên hoặc email.',
-  underscore:
-    'Không tìm được theo dấu gạch dưới (_). Hãy gõ phần trước dấu _ (vd. "kien" thay cho "kien_nguyen"), họ/tên hoặc email.',
-};
+/** Gợi ý hiển thị ngay trong combobox cho truy vấn không hợp lệ (không gửi request). */
+export function directoryHint(reason: QueryInvalidReason): string {
+  switch (reason) {
+    case 'short':
+      return i18n.t('directorySearch.hintShort', { min: DIRECTORY_MIN_QUERY });
+    case 'long':
+      return i18n.t('directorySearch.hintLong', { max: DIRECTORY_MAX_QUERY });
+    case 'chars':
+      return i18n.t('directorySearch.hintChars');
+    case 'underscore':
+      return i18n.t('directorySearch.hintUnderscore');
+  }
+}
 
-/** Thông điệp tiếng Việt cho lỗi tra cứu thư mục. */
+/** Thông điệp cho lỗi tra cứu thư mục. */
 export function directoryErrorMessage(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.status) {
       case 429:
         return e.retryAfter
-          ? `Tra cứu quá nhanh, thử lại sau ${e.retryAfter} giây.`
-          : 'Tra cứu quá nhanh, vui lòng thử lại sau ít giây.';
+          ? i18n.t('directorySearch.rateWithRetry', { seconds: e.retryAfter })
+          : i18n.t('directorySearch.rateNoRetry');
       case 502:
-        return 'Không tra cứu được Keycloak. Thử lại sau hoặc báo quản trị hệ thống.';
+        return i18n.t('directorySearch.unavailable');
       case 403:
         // keycloak_forbidden: tài khoản admin thiếu view-users trên Keycloak; auth_time_missing: token thiếu claim.
         return describeKeycloakAccessError(e.code, e.message, 'directory') ?? e.message;
       case 409:
-        return 'CA chưa bật thư mục người dùng Keycloak. Tải lại trang để dùng ô nhập thủ công.';
+        return i18n.t('directorySearch.notEnabled');
       default:
         return e.message;
     }
   }
-  return e instanceof Error ? e.message : 'Đã xảy ra lỗi không xác định.';
+  return e instanceof Error ? e.message : i18n.t('common.unknownError');
 }
 
 export type DirectoryState =
@@ -172,7 +176,9 @@ export function moveActive(current: number, count: number, key: 'ArrowDown' | 'A
   }
 }
 
-export const PICK_USER_ERROR = 'Chọn người dùng từ danh sách.';
+export function pickUserError(): string {
+  return i18n.t('directorySearch.pickUser');
+}
 
 /**
  * Xác định `subject` gửi lên khi submit. Chế độ thư mục + loại user: bắt buộc đã chọn (không có đường
@@ -185,7 +191,7 @@ export function resolveSubject(opts: {
   free: string;
 }): { subject: string; pickError?: string } {
   if (opts.directory && opts.type === 'user') {
-    return opts.picked ? { subject: opts.picked } : { subject: '', pickError: PICK_USER_ERROR };
+    return opts.picked ? { subject: opts.picked } : { subject: '', pickError: pickUserError() };
   }
   return { subject: opts.free.trim() };
 }

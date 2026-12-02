@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { runWithReauthOnDemand } from '../lib/reauthFlow';
 import type { KeycloakAccess, ReauthPurpose } from '../lib/reauth';
@@ -125,11 +125,11 @@ export function RevokedCerts({ n, hosts, prefix }: { n: number; hosts?: number; 
   return (
     <>
       {prefix ? `${prefix} ` : ''}
-      Đã thu hồi <strong>{n}</strong> chứng chỉ đang chạy (đưa vào KRL).
+      <Trans i18nKey="revokedCerts.certs" values={{ n }} components={{ strong: <strong /> }} />
       {typeof hosts === 'number' && (
         <>
           {' '}
-          Đã thu hồi <strong>{hosts}</strong> host certificate (KRL của Host CA).
+          <Trans i18nKey="revokedCerts.hostCerts" values={{ hosts }} components={{ strong: <strong /> }} />
         </>
       )}
     </>

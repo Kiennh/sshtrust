@@ -1,12 +1,15 @@
 import type { Env, Grant } from '../api/types';
+import i18n from '../i18n';
 
 /** Số grant tải về khi kiểm tra trước lúc duyệt (CA cho phép tới 500; đủ cho thực tế, phần còn lại chỉ báo "và M quyền khác"). */
 export const PENDING_GRANTS_FETCH_LIMIT = 100;
 /** Số dòng tối đa liệt kê trong hộp xác nhận. */
 export const PENDING_GRANTS_SHOWN = 10;
 
-export const PENDING_GRANTS_UNAVAILABLE =
-  'Không kiểm tra được quyền cấp sẵn của thiết bị này (lỗi mạng hoặc không đủ quyền). Bạn vẫn có thể duyệt, nhưng hãy xem lại các quyền của thiết bị ở màn hình Quyền để biết thiết bị sẽ được phép vào đâu.';
+/** Thông điệp khi không kiểm tra được quyền cấp sẵn của thiết bị. */
+export function pendingGrantsUnavailable(): string {
+  return i18n.t('pendingGrants.unavailable');
+}
 
 export interface PendingGrantItem {
   id: string;
@@ -63,26 +66,26 @@ export function summarizePendingGrants(
   const hasProd = all.some((i) => i.prod);
 
   const notes: string[] = [];
-  if (expired > 0) notes.push(`${expired} quyền đã hết hạn nên không có hiệu lực (không tính ở trên).`);
+  if (expired > 0) notes.push(i18n.t('pendingGrants.expiredNote', { n: expired }));
   if (truncated) {
     notes.push(
-      `Thiết bị có tổng ${total} quyền cấp riêng (kể cả đã hết hạn); chỉ kiểm tra ${grants.length} quyền đầu tiên, có thể còn quyền khác không hiện ở đây. Xem đủ ở màn hình Quyền.`,
+      i18n.t('pendingGrants.truncatedNote', { total, shown: grants.length }),
     );
   }
 
   const riskWarnings: string[] = [];
-  if (hasRoot) riskWarnings.push('Có quyền vào account root: quyền cao nhất trên server.');
-  if (hasProd) riskWarnings.push('Có quyền vào server môi trường PROD.');
+  if (hasRoot) riskWarnings.push(i18n.t('pendingGrants.riskRoot'));
+  if (hasProd) riskWarnings.push(i18n.t('pendingGrants.riskProd'));
 
   const headline =
     all.length === 0
-      ? 'Thiết bị này chưa có quyền cấp riêng nào.'
-      : `Thiết bị này đã có ${truncated ? 'ít nhất ' : ''}${all.length} quyền cấp riêng, sẽ có hiệu lực ngay khi duyệt:`;
+      ? i18n.t('pendingGrants.headlineNone')
+      : truncated ? i18n.t('pendingGrants.headlineAtLeast', { n: all.length }) : i18n.t('pendingGrants.headlineCount', { n: all.length });
 
   return { active: all.length, expired, items, more, truncated, risky: hasRoot || hasProd, headline, notes, riskWarnings };
 }
 
 /** Dòng "và M quyền khác" (rỗng khi không có). */
 export function moreText(more: number): string {
-  return more > 0 ? `và ${more} quyền khác` : '';
+  return more > 0 ? i18n.t('pendingGrants.moreGrants', { n: more }) : '';
 }

@@ -1,5 +1,7 @@
 import i18n from '../i18n';
 import { buildQuery } from '../lib/query';
+import { sanitizeParams, sanitizeText } from '../lib/sanitize';
+import { isKnownErrorCode } from './errorCodes';
 import { needsElevatedToken } from '../lib/dangerous';
 import { describeElevatedRejection } from '../lib/elevated';
 import { chooseToken, routeKey, shouldRetryWithElevated } from '../lib/tokenChoice';
@@ -155,18 +157,24 @@ export function readPageHeaders(h: Pick<Headers, 'get'>): { nextCursor?: string;
   };
 }
 
-function messageFor(status: number, body: ApiErrorBody | null): string {
-  const code = body?.code;
-  const params = body?.params ?? {};
-  // Preserve the CA diagnostic for Keycloak configuration errors; describeApiError localizes it with context.
+/**
+ * Thông điệp cho lỗi HTTP, theo thứ tự ưu tiên:
+ * (1) 401 reauth_required => thông điệp đăng nhập lại; 403 keycloak_* => `error` của CA (chẩn đoán có quyền cần thiết) hoặc thông điệp 403;
+ * (2) mã đã biết (openapi Error.code) => `errors.<code>` với params đã sanitize; (3) mã lạ kèm `error` => `error` đã sanitize;
+ * (4) không mã: 401/403 theo status, `error` (CA cũ), 404/409/khác theo status.
+ */
+export function messageFor(status: number, body: ApiErrorBody | null): string {
+  const code = typeof body?.code === 'string' ? body.code : undefined;
+  const detail = sanitizeText(body?.error);
   if (status === 401 && code === CODE_REAUTH_REQUIRED) return i18n.t('errors.reauth_required');
-  if (status === 403 && isKeycloakAccessCode(code) && body?.error?.trim()) return body.error.trim();
+  // reauth_required trên 403 không đổi nghĩa: vẫn là 403 thường (không gợi ý đăng nhập lại).
+  if (status === 403 && code === CODE_REAUTH_REQUIRED) return i18n.t('errors.forbidden');
+  if (status === 403 && isKeycloakAccessCode(code)) return detail || i18n.t('errors.forbidden');
+  if (isKnownErrorCode(code)) return i18n.t(`errors.${code}` as never, sanitizeParams(body?.params));
+  if (code && detail) return detail;
   if (status === 401) return i18n.t('errors.unauthorized');
   if (status === 403) return i18n.t('errors.forbidden');
-  // Only known catalog keys are used as format strings. Unknown CA codes fall back to its diagnostic text.
-  if (code && i18n.exists(`errors.${code}`)) return i18n.t(`errors.${code}` as never, params);
-  const m = body?.error?.trim();
-  if (m) return m;
+  if (detail) return detail;
   if (status === 404) return i18n.t('common.notFound');
   if (status === 409) return i18n.t('common.duplicate');
   return i18n.t('common.caError', { status });
@@ -224,7 +232,7 @@ export function createApi(opts: ClientOptions) {
       const elevated = reauth && parsed?.elevated === true;
       throw new ApiError(
         res.status,
-        elevatedRejected ? describeElevatedRejection(parsed?.error ?? '') : messageFor(res.status, parsed),
+        elevatedRejected ? describeElevatedRejection(sanitizeText(parsed?.error)) : messageFor(res.status, parsed),
         Number.isFinite(ra) && ra > 0 ? ra : undefined,
         {
           code,
@@ -363,7 +371,7 @@ export function createApi(opts: ClientOptions) {
       } catch {
         throw new ApiError(res.status, i18n.t('common.caInvalidResponse'));
       }
-      if (!Array.isArray(items)) throw new ApiError(res.status, 'CA trả dữ liệu không hợp lệ.');
+      if (!Array.isArray(items)) throw new ApiError(res.status, i18n.t('common.caInvalidResponse'));
       return { items, ...readPageHeaders(res.headers) };
     },
     createGrant: (req: GrantRequest) => json<Grant>('POST', '/v1/admin/grants', req),

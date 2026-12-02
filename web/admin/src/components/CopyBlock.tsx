@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Icon } from './ui';
 
 /** Khối lệnh có nút "Sao chép"; không vỡ khi Clipboard API không khả dụng (ví dụ HTTP không an toàn). */
 export function CopyBlock({ label, text, disabled }: { label: string; text: string; disabled?: boolean }) {
+  const { t } = useTranslation();
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -27,7 +29,7 @@ export function CopyBlock({ label, text, disabled }: { label: string; text: stri
         <span className="form-label mb-0">{label}</span>
         <button type="button" className="btn btn-sm" onClick={copy} disabled={disabled}>
           <Icon name={state === 'done' ? 'check' : 'copy'} />
-          <span className="ms-1">{state === 'done' ? 'Đã chép' : 'Sao chép'}</span>
+          <span className="ms-1">{state === 'done' ? t('copy.done') : t('copy.copy')}</span>
         </button>
       </div>
       <pre
@@ -38,7 +40,7 @@ export function CopyBlock({ label, text, disabled }: { label: string; text: stri
         <code>{text}</code>
       </pre>
       <div role="status" className="small text-secondary">
-        {state === 'failed' && 'Không sao chép được (trình duyệt chặn clipboard). Hãy bôi đen lệnh ở trên rồi chép thủ công.'}
+        {state === 'failed' && t('copy.failedBlock')}
       </div>
     </div>
   );
