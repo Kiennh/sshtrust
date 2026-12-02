@@ -1209,10 +1209,24 @@ func writeErrCause(w http.ResponseWriter, code int, err error) {
 	writeErrCauseParams(w, code, err, nil)
 }
 
+// hostServerParamCodes are the host refusal codes that may carry the node's
+// own server name: they describe that server's registry entry, not the
+// caller's identity. An allowlist so a new code never leaks it by default.
+var hostServerParamCodes = []string{
+	api.ErrCodeHostAllowOff,
+	api.ErrCodeServerHostnameInvalid,
+	api.ErrCodeServerHostnameNotAllowed,
+	api.ErrCodeServerHostnameShared,
+}
+
 // writeErrCauseParams is writeErrCause plus params the caller knows
 // (device status...). It adds those every refusal of that code shares: max for
-// too_many_hostnames and, for a host refusal attributed to a registry server,
-// that server's name (the node's own).
+// too_many_hostnames and, for a host refusal about a registry server's own
+// configuration (hostServerParamCodes), that server's name, but only when the
+// token was verified against that server (HostError.ServerOwned). Refusals of
+// identity (node_subject_mismatch, node_unknown, not_node_identity,
+// node_token_rotated...) never carry it: a caller that has not proven its
+// right to the server learns nothing about it (L7).
 func writeErrCauseParams(w http.ResponseWriter, code int, err error, params map[string]string) {
 	errCode, _ := policy.ErrorCode(err)
 	merged := map[string]string{}
@@ -1221,7 +1235,7 @@ func writeErrCauseParams(w http.ResponseWriter, code int, err error, params map[
 		merged["max"] = strconv.Itoa(policy.MaxHostnames)
 	}
 	var he *policy.HostError
-	if errors.As(err, &he) && he.Server != "" {
+	if errors.As(err, &he) && he.Server != "" && he.ServerOwned && slices.Contains(hostServerParamCodes, errCode) {
 		merged["server"] = he.Server
 	}
 	writeErrParams(w, code, errCode, err.Error(), merged)

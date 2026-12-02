@@ -298,3 +298,32 @@ func TestHostnameConflict(t *testing.T) {
 		}
 	}
 }
+
+// L7: HostError.ServerOwned is true only when the token was verified against
+// the server (client and pinned sub) before the refusal, so the wire response
+// names the server only to its own node. host_allow_off is checked first yet
+// still records it; the identity refusals and a stale token never do.
+func TestHostErrorServerOwned(t *testing.T) {
+	servers := regServers() // db1 pinned to sa-node-db1
+	wrong := &authn.Identity{Subject: "evil", PreferredUsername: "service-account-node-db1", AuthorizedParty: "node-db1"}
+	for _, tc := range []struct {
+		name  string
+		cfg   *Config
+		id    *authn.Identity
+		hosts []string
+		want  error
+		owned bool
+	}{
+		{"owner, registry off", regCfg(), node("node-db1"), []string{"db1.prod.evg.internal"}, ErrHostAllowOff, true},
+		{"wrong sub, registry off", regCfg(), wrong, []string{"db1.prod.evg.internal"}, ErrHostAllowOff, false},
+		{"wrong sub", regCfg("*.prod.evg.internal"), wrong, []string{"db1.prod.evg.internal"}, ErrNodeSubject, false},
+		{"owner, hostname outside host_allow", regCfg("*.other.internal"), node("node-db1"), []string{"db1.prod.evg.internal"}, ErrServerHostNotAllowed, true},
+		{"wrong sub, hostname outside host_allow", regCfg("*.other.internal"), wrong, []string{"db1.prod.evg.internal"}, ErrNodeSubject, false},
+	} {
+		_, err := tc.cfg.DecideHostWith(tc.id, tc.hosts, servers)
+		var he *HostError
+		if !errors.Is(err, tc.want) || !errors.As(err, &he) || he.Server != "db1" || he.ServerOwned != tc.owned {
+			t.Errorf("%s: %#v, want %v owned=%v", tc.name, err, tc.want, tc.owned)
+		}
+	}
+}

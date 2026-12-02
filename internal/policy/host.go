@@ -68,7 +68,11 @@ type HostError struct {
 	Source        string
 	Server        string // SourceServerRegistry only
 	SubjectPinned bool
-	Err           error
+	// ServerOwned: the token's identity was verified against Server (same
+	// client and, when pinned, the same sub) before this refusal. Only then
+	// may the wire response name the server (L7); Server alone is for audit.
+	ServerOwned bool
+	Err         error
 }
 
 func (e *HostError) Error() string { return e.Err.Error() }
@@ -298,8 +302,12 @@ func (c *Config) decideServer(id *authn.Identity, requested []string, sv *regist
 	// static pin must not be bypassable through an unpinned server row.
 	staticSub := c.staticSubject(id.AuthorizedParty)
 	pinned := sv.NodeClientSub != "" || staticSub != ""
+	// Evaluated before any refusal so each one records whether the caller
+	// proved its right to this server; host_allow_off comes first but says
+	// nothing about the server to a token that does not own it.
+	owned := NodeOwnsServer(id, sv) && (staticSub == "" || staticSub == id.Subject)
 	fail := func(err error) error {
-		return &HostError{Source: SourceServerRegistry, Server: sv.Name, SubjectPinned: pinned, Err: err}
+		return &HostError{Source: SourceServerRegistry, Server: sv.Name, SubjectPinned: pinned, ServerOwned: owned, Err: err}
 	}
 	if len(allow) == 0 {
 		return nil, fail(ErrHostAllowOff)

@@ -321,8 +321,9 @@ func TestHostSignRefusalCodes(t *testing.T) {
 	wantErr(t, "unparsable key", post("node", badKey), 400, api.ErrCodeInvalidPublicKey, map[string]string{"field": "host_public_key"})
 }
 
-// A node bound to a registry server gets the server's name with a refusal
-// of the registry path (its own server: nothing about other servers).
+// A node bound to a registry server and verified against it (no pinned sub
+// here) gets the server's name with a refusal about that server's entry (its
+// own server: nothing about other servers).
 func TestHostSignRegistryRefusalCarriesServerName(t *testing.T) {
 	f := newAccessFixture(t)
 	sv := f.createServer(t, api.ServerRequest{Name: "web1", Hostname: "web1.dev.evg.internal", Env: "dev", Accounts: []string{"a"}, NodeClient: "sshtrust-node-web1"})
@@ -331,6 +332,65 @@ func TestHostSignRegistryRefusalCarriesServerName(t *testing.T) {
 	key := signer(t)
 	rec := do(t, f.h, "POST", "/v1/hosts/sign", "node-web1", hostReq(t, key, []string{"web1.dev.evg.internal"}, f.now.Unix()))
 	wantErr(t, "host_allow off", rec, 403, api.ErrCodeHostAllowOff, map[string]string{"server": sv.Name})
+}
+
+// L7: a refusal names the node's server only when the token was verified
+// against that server and the code describes the server's own entry. Refusals
+// of identity never carry it, so a token of the right client with the wrong
+// sub (or a stale one) learns nothing about the server it is bound to.
+func TestHostSignRefusalServerParamOnlyForVerifiedNode(t *testing.T) {
+	f := newAccessFixture(t)
+	ctx := context.Background()
+	sv := f.createServer(t, api.ServerRequest{Name: "web1", Hostname: "web1.dev.evg.internal", Env: "dev", Accounts: []string{"a"}, NodeClient: "sshtrust-node-web1"})
+	if err := f.store.PinNodeClientSub(ctx, sv.ID, "sshtrust-node-web1", "saw"); err != nil {
+		t.Fatal(err)
+	}
+	tokens := f.srv.Tokens.(fakeTokens)
+	owner := &authn.Identity{Subject: "saw", PreferredUsername: "service-account-sshtrust-node-web1", AuthorizedParty: "sshtrust-node-web1", IssuedAt: f.now.Unix()}
+	tokens["web1-owner"] = owner
+	tokens["web1-wrongsub"] = &authn.Identity{Subject: "evil", PreferredUsername: "service-account-sshtrust-node-web1", AuthorizedParty: "sshtrust-node-web1", IssuedAt: f.now.Unix()}
+	key := signer(t)
+	sign := func(token string) *httptest.ResponseRecorder {
+		return do(t, f.h, "POST", "/v1/hosts/sign", token, hostReq(t, key, []string{"web1.dev.evg.internal"}, f.now.Unix()))
+	}
+	named := map[string]string{"server": "web1"}
+
+	// host_allow off: the owner gets its server's name, a wrong sub does not.
+	wantErr(t, "host_allow_off, owner", sign("web1-owner"), 403, api.ErrCodeHostAllowOff, named)
+	wantErr(t, "host_allow_off, wrong sub", sign("web1-wrongsub"), 403, api.ErrCodeHostAllowOff, nil)
+
+	// host_allow on and covering the server: the wrong sub is a plain
+	// node_subject_mismatch with no params at all.
+	f.srv.Policy.HostAllow = []string{"*.dev.evg.internal"}
+	rec := sign("web1-wrongsub")
+	wantErr(t, "node_subject_mismatch", rec, 403, api.ErrCodeNodeSubjectMismatch, nil)
+	if e := decode[api.ErrorResponse](t, rec); e.Params["server"] != "" {
+		t.Errorf("node_subject_mismatch carries server %q", e.Params["server"])
+	}
+
+	// The owner's hostname outside host_allow: its own entry, so the name stays.
+	f.srv.Policy.HostAllow = []string{"*.other.internal"}
+	wantErr(t, "server_hostname_not_allowed, owner", sign("web1-owner"), 403, api.ErrCodeServerHostnameNotAllowed, named)
+	wantErr(t, "server_hostname_not_allowed, wrong sub", sign("web1-wrongsub"), 403, api.ErrCodeNodeSubjectMismatch, nil)
+
+	// A hostname shared with a server of another node: owner only.
+	f.srv.Policy.HostAllow = []string{"*.dev.evg.internal"}
+	f.srv.Policy.Hosts = append(f.srv.Policy.Hosts, policy.HostRule{Client: "sshtrust-node-other", Hostnames: []string{"web1.dev.evg.internal"}})
+	wantErr(t, "server_hostname_shared, owner", sign("web1-owner"), 403, api.ErrCodeServerHostnameShared, named)
+	wantErr(t, "server_hostname_shared, wrong sub", sign("web1-wrongsub"), 403, api.ErrCodeNodeSubjectMismatch, nil)
+	f.srv.Policy.Hosts = f.srv.Policy.Hosts[:len(f.srv.Policy.Hosts)-1]
+
+	// A token predating a secret rotation: node_token_rotated without the
+	// server, on every node endpoint that can refuse it.
+	if _, err := f.store.RotateNodeClient(ctx, sv.ID, "sshtrust-node-web1", f.now); err != nil {
+		t.Fatal(err)
+	}
+	tokens["web1-owner"] = &authn.Identity{Subject: "saw", PreferredUsername: owner.PreferredUsername, AuthorizedParty: owner.AuthorizedParty, IssuedAt: f.now.Add(-time.Hour).Unix()}
+	wantErr(t, "node_token_rotated", sign("web1-owner"), 403, api.ErrCodeNodeTokenRotated, nil)
+
+	// Refusals of identity before any server is involved stay param-free.
+	wantErr(t, "not_node_identity", do(t, f.h, "POST", "/v1/hosts/sign", "kien", hostReq(t, key, []string{"web1.dev.evg.internal"}, f.now.Unix())), 403, api.ErrCodeNotNodeIdentity, nil)
+	wantErr(t, "node_unknown", do(t, f.h, "POST", "/v1/hosts/sign", "nodeX", hostReq(t, key, []string{"web1.dev.evg.internal"}, f.now.Unix())), 403, api.ErrCodeNodeUnknown, nil)
 }
 
 func TestNodeEndpointCodes(t *testing.T) {

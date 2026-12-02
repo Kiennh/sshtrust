@@ -261,7 +261,11 @@ components:
             Host certificate và node (POST /v1/hosts/sign, /v1/node/*; 403 trừ khi ghi khác): not_node_identity,
             node_subject_mismatch, node_unknown, no_hostnames, too_many_hostnames (params max), hostname_invalid,
             hostname_not_allowed, node_token_rotated, host_allow_off, server_hostname_invalid,
-            server_hostname_not_allowed, server_hostname_shared (đều có thể kèm params server = server gắn với node),
+            server_hostname_not_allowed, server_hostname_shared. Chỉ bốn mã host_allow_off, server_hostname_invalid,
+            server_hostname_not_allowed, server_hostname_shared (nói về chính cấu hình server) mới có thể kèm
+            params server = server gắn với node, và chỉ khi token đã khớp server đó (client và, nếu CA ghim, cả sub);
+            token đúng client nhưng sai sub nhận host_allow_off hoặc node_subject_mismatch KHÔNG kèm server. Các mã từ chối
+            danh tính (not_node_identity, node_subject_mismatch, node_unknown, node_token_rotated) không bao giờ có params server.
             server_changed (409, server đổi trong lúc cấp/tạo client), node_not_assigned (node chưa gắn server),
             too_many_events (400; params max), host_ca_missing (404, GET /v1/krl/host khi CA không có Host CA).
 
