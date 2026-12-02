@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Grant } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -35,6 +36,7 @@ import { useAsync } from '../lib/useAsync';
 import { validateSubject } from '../lib/validate';
 
 export function GrantsPage() {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const [sp, setSp] = useSearchParams();
   const view = sp.get('view') === 'subject' ? 'subject' : 'server';
@@ -49,18 +51,18 @@ export function GrantsPage() {
   return (
     <>
       <PageHeader
-        title="Quyền (Grants)"
+        title={t('pages.grants.title')}
         actions={
           <button className="btn btn-primary" disabled={!servers.data} onClick={() => setAdding({ serverId: sp.get('server') ?? undefined })}>
             <Icon name="plus" />
-            <span className="ms-1">Thêm quyền</span>
+            <span className="ms-1">{t('pages.grants.add')}</span>
           </button>
         }
       />
       <ul className="nav nav-tabs mb-3" role="tablist">
         <li className="nav-item" role="presentation">
           <button role="tab" aria-selected={view === 'server'} className={`nav-link${view === 'server' ? ' active' : ''}`} onClick={() => setParams({})}>
-            Theo server
+            {t('pages.grants.byServer')}
           </button>
         </li>
         <li className="nav-item" role="presentation">
@@ -70,7 +72,7 @@ export function GrantsPage() {
             className={`nav-link${view === 'subject' ? ' active' : ''}`}
             onClick={() => setParams({ view: 'subject' })}
           >
-            Theo chủ thể / mục tiêu
+            {t('pages.grants.bySubject')}
           </button>
         </li>
       </ul>
@@ -108,12 +110,12 @@ export function GrantsPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title="Xóa quyền"
+          title={t('pages.grants.delete')}
           danger
-          confirmLabel="Xóa quyền"
+          confirmLabel={t('pages.grants.delete')}
           run={async () => {
             const r = await api.deleteGrant(deleting.id);
-            return <RevokedCerts n={r.revoked_certs} prefix="Đã xóa quyền." />;
+            return <RevokedCerts n={r.revoked_certs} prefix={t('pages.grants.deletedPrefix')} />;
           }}
           onClose={(done) => {
             setDeleting(null);
@@ -150,6 +152,7 @@ function ByServer({
   onAdd: (d: GrantDraft) => void;
   onDelete: (g: Grant) => void;
 }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const server = servers.find((s) => s.id === serverId);
   const grants = useAsync(() => (server ? api.listGrants({ server_id: server.id }) : Promise.resolve([] as Grant[])), [api, server?.id, version]);
@@ -158,9 +161,9 @@ function ByServer({
   return (
     <>
       <FilterCard>
-        <Field label="Server" className="col-md-6">
+        <Field label={t('portal.server')} className="col-md-6">
           <select className="form-select" value={serverId} onChange={(e) => onSelect(e.target.value)}>
-            <option value="">- chọn server -</option>
+            <option value="">{t('pages.grants.selectServer')}</option>
             {servers.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.env})
@@ -169,7 +172,7 @@ function ByServer({
           </select>
         </Field>
       </FilterCard>
-      {!server && <Empty>Chọn một server để xem ma trận quyền (account x chủ thể).</Empty>}
+      {!server && <Empty>{t('pages.grants.noServer')}</Empty>}
       <ErrorBox message={grants.error} onRetry={grants.reload} />
       {server && grants.loading && !grants.data && <Loading />}
       {server && matrix && (
@@ -181,10 +184,10 @@ function ByServer({
             </span>
           </p>
           {matrix.rows.length === 0 ? (
-            <Empty>Server chưa có account. Thêm account ở trang chi tiết server.</Empty>
+            <Empty>{t('pages.grants.noAccounts')}</Empty>
           ) : matrix.subjects.length === 0 ? (
             <>
-              <Empty>Chưa có quyền nào trên server này.</Empty>
+              <Empty>{t('pages.grants.noServerGrants')}</Empty>
               <MatrixAddRow server={server} onAdd={onAdd} />
             </>
           ) : (
@@ -192,7 +195,7 @@ function ByServer({
               <table className={`${TABLE_CLASS} matrix`}>
                 <thead>
                   <tr>
-                    <th>Account</th>
+                    <th>{t('portal.account')}</th>
                     {matrix.subjects.map((s) => (
                       <th key={s.key}>
                         <GrantSubject view={s.view} />
@@ -213,16 +216,16 @@ function ByServer({
                             {g ? (
                               <button
                                 className="btn btn-sm cell cell-on"
-                                title={`${subjectText(g)}: ${g.reason || 'không có lý do'} - cấp bởi ${g.created_by} lúc ${fmtTime(g.created_at)}. Bấm để xóa.`}
+                                title={t('pages.grants.cellTitle', { subject: subjectText(g), reason: g.reason || t('pages.grants.noReason'), createdBy: g.created_by, time: fmtTime(g.created_at) })}
                                 onClick={() => onDelete(g)}
                               >
-                                {g.expired ? 'hết hạn' : g.expires_at ? `đến ${fmtTime(g.expires_at)}` : '✓'}
+                                {g.expired ? t('portal.expired') : g.expires_at ? t('pages.grants.expiresAt', { time: fmtTime(g.expires_at) }) : '✓'}
                               </button>
                             ) : (
                               <button
                                 className="btn btn-sm btn-outline-secondary cell cell-off"
-                                aria-label={`Cấp ${viewText(s.view)} vào ${r.account}`}
-                                title="Cấp quyền"
+                                aria-label={t('pages.grants.addAria', { subject: viewText(s.view), account: r.account })}
+                                title={t('pages.grants.grant')}
                                 onClick={() =>
                                   onAdd({
                                     serverId: server.id,
@@ -244,10 +247,8 @@ function ByServer({
               </table>
             </TableWrap>
           )}
-          <p className="text-secondary small">✓ = có quyền (bấm để xóa); + = chưa có (bấm để cấp). Quyền hết hạn bị làm mờ.</p>
-          <p className="text-secondary small">
-            Ma trận chỉ gồm quyền nhắm đúng server này. Quyền theo nhóm server, tag hoặc "Mọi người dùng" phủ server này xem ở tab "Theo chủ thể / mục tiêu".
-          </p>
+          <p className="text-secondary small">{t('pages.grants.matrixLegend')}</p>
+          <p className="text-secondary small">{t('pages.grants.matrixDescription')}</p>
         </>
       )}
     </>
@@ -255,9 +256,10 @@ function ByServer({
 }
 
 function MatrixAddRow({ server, onAdd }: { server: import('../api/types').Server; onAdd: (d: GrantDraft) => void }) {
+  const { t } = useTranslation();
   return (
     <button className="btn" onClick={() => onAdd({ serverId: server.id })}>
-      Cấp quyền đầu tiên
+      {t('pages.grants.firstGrant')}
     </button>
   );
 }
@@ -277,6 +279,7 @@ function BySubject({
   version: number;
   onDelete: (g: Grant) => void;
 }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const users = useAsync(() => api.listUsers(), [api]);
   const [draftType, setDraftType] = useState<SubjectTypeChoice>(type);
@@ -294,7 +297,7 @@ function BySubject({
     setErr(undefined);
   }, [type, subject, targetKey(target)]);
 
-  const subjectError = subject !== '' ? (type === '' ? 'Chọn loại chủ thể.' : validateSubject(type, subject)) : null;
+  const subjectError = subject !== '' ? (type === '' ? t('pages.grants.chooseSubjectType') : validateSubject(type, subject)) : null;
   const single = subject !== '' && subjectError === null;
 
   // Phân trang phía CA theo con trỏ: đổi bộ lọc hoặc kích thước trang => về trang đầu (cursor cũ không dùng lại được).
@@ -319,12 +322,12 @@ function BySubject({
         onSubmit={(e) => {
           e.preventDefault();
           const s = normalizeSubject(draftType, draft);
-          const msg = s === '' ? null : draftType === '' ? 'Chọn loại chủ thể trước khi nhập tên.' : validateSubject(draftType, s);
+          const msg = s === '' ? null : draftType === '' ? t('pages.grants.chooseSubjectBeforeName') : validateSubject(draftType, s);
           setErr(msg ?? undefined);
           if (!msg) onChange(draftType, s, draftTarget);
         }}
       >
-        <Field label="Loại" className="col-md-3">
+        <Field label={t('pages.grants.subjectType')} className="col-md-3">
           <select
             className="form-select"
             value={draftType}
@@ -335,27 +338,27 @@ function BySubject({
               setErr(undefined);
             }}
           >
-            <option value="">Tất cả</option>
-            <option value="user">Người dùng</option>
-            <option value="group">Nhóm (group Keycloak)</option>
-            <option value="role">Role (realm role Keycloak)</option>
-            <option value="device">Thiết bị</option>
-            <option value="everyone">Mọi người dùng</option>
+            <option value="">{t('portal.all')}</option>
+            <option value="user">{t('pages.grants.subjectUser')}</option>
+            <option value="group">{t('pages.grants.subjectGroup')}</option>
+            <option value="role">{t('pages.grants.subjectRole')}</option>
+            <option value="device">{t('pages.grants.subjectDevice')}</option>
+            <option value="everyone">{t('pages.grants.subjectEveryone')}</option>
           </select>
         </Field>
         <Field
           label={
             draftType === 'group'
-              ? 'Tên nhóm, ngay dưới /ssh/ (tùy chọn)'
+              ? t('pages.grants.subjectLabelGroup')
               : draftType === 'role'
-                ? 'Tên realm role (tùy chọn)'
+                ? t('pages.grants.subjectLabelRole')
               : draftType === 'user'
-                ? 'Username (tùy chọn)'
+                ? t('pages.grants.subjectLabelUser')
                 : draftType === 'device'
-                  ? 'ID thiết bị, 32 ký tự hex (tùy chọn)'
+                  ? t('pages.grants.subjectLabelDevice')
                   : draftType === 'everyone'
-                    ? 'Chủ thể (không có tên cụ thể)'
-                    : 'Chủ thể (tùy chọn)'
+                    ? t('pages.grants.subjectLabelEveryone')
+                    : t('pages.grants.subjectLabelAny')
           }
           error={err}
           className="col-md-7"
@@ -365,7 +368,7 @@ function BySubject({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             list={draftType === 'user' ? 'subj-users' : undefined}
-            placeholder={draftType === '' ? 'Để trống để xem mọi chủ thể; chọn loại để lọc theo tên chính xác' : 'Để trống để xem mọi chủ thể của loại này'}
+            placeholder={draftType === '' ? t('pages.grants.subjectPlaceholderAny') : t('pages.grants.subjectPlaceholderType')}
             disabled={draftType === '' || draftType === 'everyone'}
             spellCheck={false}
           />
@@ -375,22 +378,22 @@ function BySubject({
             ))}
           </datalist>
         </Field>
-        <Field label="Mục tiêu" className="col-md-3">
+        <Field label={t('pages.grants.target')} className="col-md-3">
           <select
             className="form-select"
             value={draftTarget.type}
             onChange={(e) => setDraftTarget({ type: e.target.value as TargetChoice['type'], group: '', tag: '' })}
           >
-            <option value="">Tất cả</option>
-            <option value="server">Một server</option>
-            <option value="server_group">Nhóm server</option>
-            <option value="tag">Tag</option>
+            <option value="">{t('portal.all')}</option>
+            <option value="server">{t('pages.grants.targetServer')}</option>
+            <option value="server_group">{t('pages.grants.targetGroup')}</option>
+            <option value="tag">{t('pages.grants.targetTag')}</option>
           </select>
         </Field>
         {draftTarget.type === 'server_group' && (
-          <Field label="Nhóm server" className="col-md-5">
+          <Field label={t('pages.grants.serverGroup')} className="col-md-5">
             <select className="form-select" value={draftTarget.group} onChange={(e) => setDraftTarget({ ...draftTarget, group: e.target.value })}>
-              <option value="">Mọi nhóm</option>
+              <option value="">{t('pages.grants.allGroups')}</option>
               {groups.data?.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -401,9 +404,9 @@ function BySubject({
           </Field>
         )}
         {draftTarget.type === 'tag' && (
-          <Field label="Tag" className="col-md-5">
+          <Field label={t('pages.grants.tag')} className="col-md-5">
             <select className="form-select" value={draftTarget.tag} onChange={(e) => setDraftTarget({ ...draftTarget, tag: e.target.value })}>
-              <option value="">Mọi tag</option>
+              <option value="">{t('pages.grants.allTags')}</option>
               {tags.data?.map((t) => (
                 <option key={t.tag} value={t.tag}>
                   {t.tag}
@@ -414,21 +417,20 @@ function BySubject({
           </Field>
         )}
         <div className="col-md-2">
-          <button className="btn btn-primary w-100">Xem</button>
+          <button className="btn btn-primary w-100">{t('portal.view')}</button>
         </div>
       </FilterCard>
       {type === 'user' && single && (
         <p className="text-secondary small">
-          Chỉ gồm quyền cấp trực tiếp cho username này. Quyền cấp cho thiết bị của người dùng lọc ở loại "Thiết bị"; quyền theo nhóm hoặc role
-          Keycloak xem ở <Link to={`/users/${encodeURIComponent(subject)}`}>trang người dùng</Link> (cert còn hạn) hoặc tìm theo nhóm/role.
+          {t('pages.grants.userDescriptionBefore')} <Link to={`/users/${encodeURIComponent(subject)}`}>{t('pages.grants.userPage')}</Link> {t('pages.grants.userDescriptionAfter')}
         </p>
       )}
       {type === 'device' && single && (
-        <p className="text-secondary small">Chỉ gồm quyền cấp riêng cho thiết bị này: chỉ cert cấp cho đúng thiết bị này mang các principal đó.</p>
+        <p className="text-secondary small">{t('pages.grants.deviceDescription')}</p>
       )}
       {type === 'everyone' && (
         <p className="text-secondary small">
-          Quyền cấp cho MỌI người dùng đã xác thực. Không áp dụng cho server prod, account root hay principal nhạy cảm.
+          {t('pages.grants.everyoneDescription')}
         </p>
       )}
       {subjectError && <Alert kind="warn">{subjectError}</Alert>}
@@ -438,17 +440,17 @@ function BySubject({
         <>
           <p className="text-secondary small" data-testid="grants-total">
             {describePage(pageRange(index, pageSize, page.items.length), page.total)}
-            {countExpired(page.items) > 0 && <> ({countExpired(page.items)} đã hết hạn trên trang này)</>}
+            {countExpired(page.items) > 0 && <> ({t('pages.grants.expiredOnPage', { count: countExpired(page.items) })})</>}
           </p>
           {page.items.length === 0 ? (
             <Empty>
               {single
-                ? 'Không có quyền nào cấp cho chủ thể này.'
+                ? t('pages.grants.noSubjectGrants')
                 : type === '' && target.type === ''
-                  ? 'Chưa có quyền nào được cấp.'
+                  ? t('pages.grants.noGrants')
                   : type === ''
-                    ? 'Không có quyền nào khớp mục tiêu này.'
-                    : `Chưa có quyền nào cấp cho ${type === 'user' ? 'người dùng' : type === 'group' ? 'nhóm' : type === 'role' ? 'role' : type === 'everyone' ? 'mọi người dùng' : 'thiết bị'}${target.type ? ' với mục tiêu này' : ''}.`}
+                    ? t('pages.grants.noTargetGrants')
+                    : t(target.type ? 'pages.grants.noTypedTargetGrants' : 'pages.grants.noTypedGrants', { subjectType: t(`pages.grants.subjectShort.${type}`) })}
             </Empty>
           ) : (
             <div className={grants.loading ? 'opacity-50' : undefined} aria-busy={grants.loading}>
@@ -457,14 +459,14 @@ function BySubject({
           )}
           <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
             <button className="btn" disabled={index === 0 || grants.loading} onClick={() => setPager(pagerPrev(pager))}>
-              Trước
+              {t('portal.previous')}
             </button>
             <button className="btn" disabled={!page.nextCursor || grants.loading} onClick={() => setPager(pagerNext(pager, page.nextCursor))}>
-              Sau
+              {t('portal.next')}
             </button>
-            <span className="text-secondary small">Trang {index + 1}</span>
+            <span className="text-secondary small">{t('portal.page', { page: index + 1 })}</span>
             <label className="ms-auto d-flex align-items-center gap-2">
-              <span className="text-secondary small">Mỗi trang</span>
+              <span className="text-secondary small">{t('pages.grants.pageSize')}</span>
               <select
                 className="form-select form-select-sm w-auto"
                 aria-label="Số quyền mỗi trang"
@@ -486,16 +488,17 @@ function BySubject({
 }
 
 function GrantsTable({ grants, onDelete }: { grants: Grant[]; onDelete: (g: Grant) => void }) {
+  const { t } = useTranslation();
   return (
     <TableWrap>
       <table className={TABLE_CLASS}>
         <thead>
           <tr>
-            <th title="account:server, hoặc account của mọi server thuộc nhóm/tag">Account : Mục tiêu</th>
-            <th>Được cấp cho</th>
-            <th>Hạn</th>
-            <th>Lý do</th>
-            <th>Cấp bởi</th>
+            <th title={t('pages.grants.accountTargetHint')}>{t('pages.grants.accountTarget')}</th>
+            <th>{t('pages.grants.grantedTo')}</th>
+            <th>{t('portal.time')}</th>
+            <th>{t('portal.reason')}</th>
+            <th>{t('portal.createdBy')}</th>
             <th />
           </tr>
         </thead>
@@ -509,7 +512,7 @@ function GrantsTable({ grants, onDelete }: { grants: Grant[]; onDelete: (g: Gran
                 <GrantSubject view={subjectView(g)} />
               </td>
               <td>
-                {g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}
+                {g.expires_at ? fmtTime(g.expires_at) : t('portal.notExpired')} {g.expired && <Badge kind="bad">{t('portal.expired')}</Badge>}
               </td>
               <td>{g.reason}</td>
               <td>
@@ -518,7 +521,7 @@ function GrantsTable({ grants, onDelete }: { grants: Grant[]; onDelete: (g: Gran
               </td>
               <td>
                 <button className="btn btn-sm btn-outline-danger" onClick={() => onDelete(g)}>
-                  Xóa
+                  {t('portal.delete')}
                 </button>
               </td>
             </tr>

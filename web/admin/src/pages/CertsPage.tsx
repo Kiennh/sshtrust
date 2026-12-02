@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { Badge, Check, Empty, ErrorBox, Field, FilterCard, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
@@ -6,6 +7,7 @@ import { fmtTime, shorten } from '../lib/format';
 import { usePaged } from '../lib/useAsync';
 
 export function CertsPage() {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const [sp, setSp] = useSearchParams();
   const user = sp.get('user') ?? '';
@@ -32,22 +34,22 @@ export function CertsPage() {
 
   return (
     <>
-      <PageHeader title="Chứng chỉ đã cấp" />
+      <PageHeader title={t('pages.certs.title')} />
       <FilterCard
         onSubmit={(e) => {
           e.preventDefault();
           apply({ user: userDraft.trim(), server: serverDraft.trim(), active });
         }}
       >
-        <Field label="Người dùng (chính xác)" className="col-md-4">
+        <Field label={t('pages.certs.exactUser')} className="col-md-4">
           <input className="form-control" value={userDraft} onChange={(e) => setUserDraft(e.target.value)} spellCheck={false} />
         </Field>
-        <Field label="Server (tên)" className="col-md-4">
+        <Field label={t('pages.certs.serverName')} className="col-md-4">
           <input className="form-control" value={serverDraft} onChange={(e) => setServerDraft(e.target.value)} spellCheck={false} />
         </Field>
         <div className="col-md-4 d-flex align-items-center justify-content-between gap-3">
           <Check checked={active} onChange={(c) => apply({ user, server, active: c })}>
-            Chỉ cert đang hiệu lực
+            {t('pages.certs.activeOnly')}
           </Check>
           <button className="btn btn-primary">Lọc</button>
         </div>
@@ -74,7 +76,7 @@ export function CertsPage() {
                 return (
                   <tr key={c.serial}>
                     <td>
-                      <Link to={`/audit?serial=${encodeURIComponent(c.serial)}&range=all`} title="Xem log của cert">
+                      <Link to={`/audit?serial=${encodeURIComponent(c.serial)}&range=all`} title={t('pages.certs.certLog')}>
                         {c.serial}
                       </Link>
                     </td>
@@ -92,7 +94,7 @@ export function CertsPage() {
                       <div className="text-secondary small">đến {fmtTime(c.valid_until)}</div>
                     </td>
                     <td>
-                      {c.revoked ? <Badge kind="bad">đã thu hồi</Badge> : expired ? <Badge>hết hạn</Badge> : <Badge kind="ok">hiệu lực</Badge>}
+                      {c.revoked ? <Badge kind="bad">{t('status.revoked')}</Badge> : expired ? <Badge>{t('portal.expired')}</Badge> : <Badge kind="ok">{t('portal.active')}</Badge>}
                     </td>
                     <td>
                       <Link to={`/audit?device_id=${encodeURIComponent(c.device_id)}&range=all`}>
@@ -105,12 +107,12 @@ export function CertsPage() {
               })}
             </tbody>
           </table>
-          {list.items.length === 0 && <Empty>Không có chứng chỉ khớp bộ lọc.</Empty>}
+          {list.items.length === 0 && <Empty>{t('pages.certs.noMatch')}</Empty>}
         </TableWrap>
       )}
       {list.hasMore && (
         <button className="btn mb-3" disabled={list.loadingMore} onClick={list.loadMore}>
-          {list.loadingMore ? 'Đang tải…' : 'Tải thêm'}
+          {list.loadingMore ? t('portal.loading') : t('portal.loadMore')}
         </button>
       )}
     </>

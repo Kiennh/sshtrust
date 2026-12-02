@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import type { Server } from "../api/types";
 import { useFeatures } from "../auth/useFeatures";
@@ -13,20 +14,12 @@ import { SecretField } from "./SecretField";
 import { Alert, Icon, Loading } from "./ui";
 
 /** Nhập secret ở terminal (không echo, không vào history/argv); file root:root 0600. */
-export function secretCommand(secretFile: string): string {
+export function secretCommand(secretFile: string, prompt = "Client secret: "): string {
   const dir = secretFile.replace(/\/[^/]+$/, "") || "/";
-  return `sudo install -d -m 0700 ${dir} && sudo bash -c 'umask 077; read -rsp "Secret của client: " s; echo; printf %s "$s" > ${secretFile}'`;
+  return `sudo install -d -m 0700 ${dir} && sudo bash -c 'umask 077; read -rsp "${prompt}" s; echo; printf %s "$s" > ${secretFile}'`;
 }
 
-const NO_PUBLIC_URL =
-  "CA chưa bật cài node: đặt public_url (CA_PUBLIC_URL trong .env) rồi chạy lại make up";
-
-const STEPS = [
-  "Tạo client Keycloak",
-  "Đặt secret trên server",
-  "Chạy lệnh cài",
-  "Kiểm tra & cấp quyền",
-] as const;
+const STEPS = ["install.keycloakClient", "install.storeSecret", "install.runInstall", "install.verifyGrant"] as const;
 
 /**
  * Hướng dẫn từng bước đưa một server SSH vào hệ thống. Hiển thị trong hộp thoại ngay sau khi tạo
@@ -44,6 +37,7 @@ export function InstallGuide({
   /** Secret CA vừa tạo (chỉ có ngay sau khi tạo server); chỉ hiển thị ở bước 2, không đưa vào lệnh. */
   nodeClientSecret?: string;
 }) {
+  const { t } = useTranslation();
   const auto = !!nodeClientSecret;
   const [step, setStep] = useState(0);
   const { features, loading } = useFeatures();
@@ -55,16 +49,16 @@ export function InstallGuide({
     serverName: server.name,
   });
 
-  if (flow === "loading") return <Loading text="Đang tải cấu hình CA…" />;
+  if (flow === "loading") return <Loading text={t("install.loadingConfig")} />;
 
   // Luồng chính: lệnh cài một dòng do CA cấp. Secret (nếu CA vừa tạo client) không hiển thị và không cần.
   if (flow === "session") {
     if (!server.node_client.trim()) {
       return (
         <Alert kind="warn">
-          Server chưa có node_client (client Keycloak của node). Hãy đặt node_client trước.{" "}
+          {t("install.nodeMissing")} {" "}
           <button type="button" className="btn btn-sm ms-2" onClick={onEdit}>
-            Sửa server
+            {t("install.editServer")}
           </button>
         </Alert>
       );
@@ -99,13 +93,12 @@ export function InstallGuide({
     <div>
       {features && (
         <Alert kind="info">
-          Bật tính năng tự tạo client Keycloak cho node và đặt <code>public_url</code> trên CA để dùng lệnh cài một
-          dòng; dưới đây là hướng dẫn thủ công.
+          {t("install.sessionHint")}
         </Alert>
       )}
       <ol className="list-unstyled d-flex flex-wrap gap-2 mb-3 p-0">
-        {STEPS.map((t, i) => (
-          <li key={t}>
+        {STEPS.map((stepKey, i) => (
+          <li key={stepKey}>
             <button
               type="button"
               className={`btn btn-sm ${i === step ? "btn-primary" : i < step ? "" : "btn-outline-secondary"}`}
@@ -114,7 +107,7 @@ export function InstallGuide({
             >
               {i < step ? <Icon name="check" /> : `${i + 1}.`}{" "}
               <span className="ms-1">
-                {auto && i === 0 ? "Client Keycloak đã được tạo tự động" : t}
+                {auto && i === 0 ? t("install.autoClient") : t(stepKey)}
               </span>
             </button>
           </li>
@@ -123,85 +116,40 @@ export function InstallGuide({
 
       {step === 0 && auto && (
         <>
-          <p>
-            CA đã tạo client Keycloak <code>{server.node_client}</code>{" "}
-            (confidential, chỉ service account, có mapper audience{" "}
-            <code>sshtrust-ca</code>) cho server <strong>{server.name}</strong>.
-            Client này sẽ bị xóa theo khi xóa server.
-          </p>
-          <Alert kind="info">
-            Mỗi server một client riêng: lộ secret của server này không ảnh
-            hưởng server khác.
-          </Alert>
+          <p>{t("install.autoCreated", { client: server.node_client, server: server.name })}</p>
+          <Alert kind="info">{t("install.isolatedSecret")}</Alert>
         </>
       )}
 
       {step === 0 && !auto && (
         <>
-          <p>
-            Trong Keycloak, tạo client <code>{server.node_client}</code> cho
-            riêng server <strong>{server.name}</strong>:
-          </p>
+          <p>{t("install.createClient", { client: server.node_client, server: server.name })}</p>
           <ul className="small">
-            <li>
-              <em>Client authentication</em>: bật (confidential).
-            </li>
-            <li>
-              Chỉ bật <em>Service accounts roles</em>; tắt{" "}
-              <em>Standard flow</em> và <em>Direct access grants</em>.
-            </li>
-            <li>
-              Thêm mapper <em>Audience</em> với giá trị <code>sshtrust-ca</code>{" "}
-              (included in access token).
-            </li>
-            <li>
-              Vào tab <em>Credentials</em> và sao chép{" "}
-              <strong>Client secret</strong> cho bước sau.
-            </li>
+            <li>{t("install.clientAuth")}</li>
+            <li>{t("install.serviceAccounts")}</li>
+            <li>{t("install.audience")}</li>
+            <li>{t("install.credentials")}</li>
           </ul>
-          <Alert kind="info">
-            Mỗi server một client riêng: lộ secret của server này không ảnh
-            hưởng server khác.
-          </Alert>
+          <Alert kind="info">{t("install.isolatedSecret")}</Alert>
         </>
       )}
 
       {step === 1 && (
         <>
-          <p>
-            Trên server <strong>{server.hostname}</strong>, lưu secret vào{" "}
-            <code>{DEFAULT_SECRET_FILE}</code> (root, <code>0600</code>). Lệnh
-            dưới sẽ hỏi secret ở terminal, không hiển thị và không lưu vào
-            history:
-          </p>
+          <p>{t("install.storeOnServer", { hostname: server.hostname, file: DEFAULT_SECRET_FILE })}</p>
           <CopyBlock
-            label={
-              auto && nodeClientSecret
-                ? "Bước 1: chạy lệnh này trên server (sẽ hỏi secret)"
-                : "Lưu secret"
-            }
-            text={secretCommand(DEFAULT_SECRET_FILE)}
+            label={auto && nodeClientSecret ? t("install.runSecret") : t("install.saveSecret")}
+            text={secretCommand(DEFAULT_SECRET_FILE, t("install.secretLabel") + ": ")}
           />
           {auto && nodeClientSecret && (
             <>
-              <p className="mb-1">
-                <strong>Bước 2:</strong> khi lệnh hỏi{" "}
-                <code>Secret của client:</code>, dán secret dưới đây rồi nhấn
-                Enter (không hiển thị khi dán).
-              </p>
-              <Alert kind="warn" strong>
-                Secret chỉ hiện một lần, đóng hộp thoại là mất; mất thì dùng
-                "Tạo lại secret" ở trang server (secret cũ mất hiệu lực) hoặc
-                tạo lệnh cài mới (dùng secret hiện tại).
-              </Alert>
-              <SecretField label="Client secret" secret={nodeClientSecret} />
+              <p className="mb-1">{t("install.secretPrompt")}</p>
+              <Alert kind="warn" strong>{t("install.secretOnce")}</Alert>
+              <SecretField label={t("install.secretLabel")} secret={nodeClientSecret} />
             </>
           )}
           <Alert kind="warn">
-            Không dán secret vào lệnh cài, chat hay ticket.
-            {auto
-              ? " Lệnh cài ở bước sau không chứa secret."
-              : " Portal cũng không hiển thị secret."}
+            {t("install.noPaste")}{auto ? t("install.commandNoSecret") : t("install.portalNoSecret")}
           </Alert>
         </>
       )}
@@ -209,21 +157,14 @@ export function InstallGuide({
       {step === 2 && (
         <>
           {!r.ok ? (
-            <Alert kind="warn">{publicUrl ? r.error : NO_PUBLIC_URL}</Alert>
+            <Alert kind="warn">{publicUrl ? r.error : t("install.noPublicURL")}</Alert>
           ) : (
             <>
-              <p>
-                Chạy trên server <strong>{server.name}</strong> (cần quyền
-                sudo). Nên xem trước bằng dry-run, không thay đổi gì:
-              </p>
-              <CopyBlock label="1. Xem trước (dry-run)" text={r.dryRun} />
-              <CopyBlock label="2. Cài đặt" text={r.install} />
-              <p className="small text-secondary mb-1">
-                Script cài <code>sshtrust-node</code>, chạy như dịch vụ systemd,
-                ghi drop-in sshd (tin cậy User CA, đồng bộ KRL và principals) và
-                tự kiểm tra cấu hình sshd trước khi nạp lại. Gỡ cài đặt:
-              </p>
-              <CopyBlock label="Gỡ cài đặt (khi cần)" text={r.uninstall} />
+              <p>{t("install.runOnServer", { server: server.name })}</p>
+              <CopyBlock label={t("install.dryRun")} text={r.dryRun} />
+              <CopyBlock label={t("install.install")} text={r.install} />
+              <p className="small text-secondary mb-1">{t("install.script")}</p>
+              <CopyBlock label={t("install.uninstall")} text={r.uninstall} />
             </>
           )}
         </>
@@ -231,33 +172,25 @@ export function InstallGuide({
 
       {step === 3 && (
         <>
-          <p>Kiểm tra node đã chạy và đồng bộ được với CA:</p>
+          <p>{t("install.verifyNode")}</p>
           <CopyBlock
-            label="Trạng thái dịch vụ"
+            label={t("install.serviceStatus")}
             text="sudo systemctl status sshtrust-node --no-pager && sudo journalctl -u sshtrust-node -n 20 --no-pager"
           />
-          <p className="mb-1">Rồi hoàn tất phía CA:</p>
+          <p className="mb-1">{t("install.finishCA")}</p>
           <ul className="small">
             <li>
-              Trên server, tạo sẵn account Unix tương ứng
-              {nodeAccounts ? ` (${nodeAccounts})` : ""}: node chỉ ghi
-              principals, không tạo user.
-              {!nodeAccounts &&
-                ' Server chưa khai báo account nào: thêm ở mục "Account đăng nhập" của trang server.'}
+              {t("install.account", { accounts: nodeAccounts ? ` (${nodeAccounts})` : "" })}
+              {!nodeAccounts && t("install.missingAccounts")}
             </li>
             <li>
-              Cấp quyền cho người dùng tại{" "}
+              {t("install.grant")} {" "}
               <Link to={`/grants?server=${server.id}`} onClick={onDone}>
-                Quản lý quyền
+                {t("install.grantsLink")}
               </Link>
-              ; quyền có hiệu lực trên server sau tối đa 1 phút (chu kỳ đồng
-              bộ).
+              {t("install.grantDelay")}
             </li>
-            <li>
-              Nếu log báo <code>-server ... but the CA lists only [...]</code>,{" "}
-              <code>node_client</code> đang gắn với server khác: sửa lại ở trang
-              server.
-            </li>
+            <li>{t("install.mismatch")}</li>
           </ul>
         </>
       )}
@@ -269,7 +202,7 @@ export function InstallGuide({
           disabled={step === 0}
           onClick={() => setStep(step - 1)}
         >
-          Quay lại
+          {t("install.back")}
         </button>
         {step < STEPS.length - 1 ? (
           <button
@@ -277,12 +210,12 @@ export function InstallGuide({
             className="btn btn-primary"
             onClick={() => setStep(step + 1)}
           >
-            Tiếp tục
+            {t("install.next")}
           </button>
         ) : (
           onDone && (
             <button type="button" className="btn btn-primary" onClick={onDone}>
-              Xong
+              {t("install.done")}
             </button>
           )
         )}

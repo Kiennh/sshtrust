@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { Device, DeviceStatus } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -17,6 +18,7 @@ import { useAsync } from '../lib/useAsync';
 const STATUSES: DeviceStatus[] = ['pending', 'active', 'revoked'];
 
 export function DevicesPage() {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const [sp, setSp] = useSearchParams();
   const statusParam = sp.get('status');
@@ -37,26 +39,26 @@ export function DevicesPage() {
 
   return (
     <>
-      <PageHeader title="Thiết bị" />
+      <PageHeader title={t('pages.devices.title')} />
       <FilterCard
         onSubmit={(e) => {
           e.preventDefault();
           update({ owner: ownerDraft.trim() });
         }}
       >
-        <Field label="Trạng thái" className="col-md-3">
+        <Field label={t('portal.status')} className="col-md-3">
           <select className="form-select" value={status} onChange={(e) => update({ status: e.target.value })}>
-            <option value="">Tất cả</option>
-            <option value="pending">Chờ duyệt</option>
-            <option value="active">Hoạt động</option>
-            <option value="revoked">Đã thu hồi</option>
+            <option value="">{t('pages.devices.all')}</option>
+            <option value="pending">{t('status.pending')}</option>
+            <option value="active">{t('status.active')}</option>
+            <option value="revoked">{t('status.revoked')}</option>
           </select>
         </Field>
-        <Field label="Chủ sở hữu (username hoặc sub, khớp chính xác)" className="col-md-7">
+        <Field label={t('pages.devices.owner')} className="col-md-7">
           <input className="form-control" value={ownerDraft} onChange={(e) => setOwnerDraft(e.target.value)} spellCheck={false} />
         </Field>
         <div className="col-md-2">
-          <button className="btn btn-primary w-100">Lọc</button>
+          <button className="btn btn-primary w-100">{t('portal.filter')}</button>
         </div>
       </FilterCard>
       <ErrorBox message={devices.error} onRetry={devices.reload} />
@@ -66,12 +68,12 @@ export function DevicesPage() {
           <table className={TABLE_CLASS}>
             <thead>
               <tr>
-                <th>Thiết bị</th>
-                <th>Chủ sở hữu</th>
-                <th>Nền tảng</th>
-                <th>Khóa</th>
-                <th>Trạng thái</th>
-                <th>Tạo / lần cuối thấy</th>
+                <th>{t('portal.device')}</th>
+                <th>{t('pages.devices.owner')}</th>
+                <th>Platform</th>
+                <th>Key</th>
+                <th>{t('portal.status')}</th>
+                <th>Created / last seen</th>
                 <th />
               </tr>
             </thead>
@@ -81,7 +83,7 @@ export function DevicesPage() {
                   <td>
                     {d.name}
                     <div className="text-secondary small">
-                      <Link to={`/audit?device_id=${encodeURIComponent(d.id)}&range=all`} title="Xem log của thiết bị">
+                      <Link to={`/audit?device_id=${encodeURIComponent(d.id)}&range=all`} title={t('pages.devices.deviceLog')}>
                         <code>{shorten(d.id, 10)}</code>
                       </Link>
                     </div>
@@ -107,7 +109,7 @@ export function DevicesPage() {
               ))}
             </tbody>
           </table>
-          {devices.data.length === 0 && <Empty>Không có thiết bị khớp bộ lọc.</Empty>}
+          {devices.data.length === 0 && <Empty>{t('pages.devices.noMatch')}</Empty>}
         </TableWrap>
       )}
     </>
@@ -115,18 +117,19 @@ export function DevicesPage() {
 }
 
 export function DeviceActions({ device, onChanged }: { device: Device; onChanged: () => void }) {
+  const { t } = useTranslation();
   const { api, username } = useAuth();
   const { features } = useFeatures();
   const [mode, setMode] = useState<'approve' | 'revoke' | 'attest' | 'unattest' | 'delete' | null>(null);
   const { showAttest, attestDisabledReason: selfReason, showUnattest } = attestActions(device, features, username);
   const deleteReason = selfDeleteReason(device, username);
-  const label = `${device.name} (${device.owner_username ?? 'không rõ chủ'}, ${device.platform})`;
+  const label = `${device.name} (${device.owner_username ?? t('pages.devices.unknownOwner')}, ${device.platform})`;
   return (
     <>
       <div className="btn-list">
         {device.status === 'pending' && (
           <button className="btn btn-sm btn-primary" onClick={() => setMode('approve')}>
-            Duyệt
+            {t('pages.devices.approve')}
           </button>
         )}
         {showAttest && (
@@ -137,7 +140,7 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
               aria-describedby={selfReason ? `self-attest-${device.id}` : undefined}
               onClick={() => setMode('attest')}
             >
-              {keyAssurance(device) === 'admin' ? 'Xác nhận lại phần cứng' : 'Xác nhận phần cứng'}
+              {keyAssurance(device) === 'admin' ? t('pages.devices.reattest') : t('pages.devices.attest')}
             </button>
             {selfReason && (
               <span id={`self-attest-${device.id}`} className="d-block text-secondary small" style={{ maxWidth: '16rem' }}>
@@ -148,12 +151,12 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
         )}
         {showUnattest && (
           <button className="btn btn-sm btn-outline-secondary" onClick={() => setMode('unattest')}>
-            Gỡ xác nhận
+            {t('portal.remove')}
           </button>
         )}
         {device.status !== 'revoked' && (
           <button className="btn btn-sm btn-outline-danger" onClick={() => setMode('revoke')}>
-            Thu hồi
+            {t('pages.devices.revoke')}
           </button>
         )}
         <span title={deleteReason ?? undefined}>
@@ -163,7 +166,7 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
             aria-describedby={deleteReason ? `self-delete-${device.id}` : undefined}
             onClick={() => setMode('delete')}
           >
-            Xoá hẳn
+            {t('pages.devices.delete')}
           </button>
           {deleteReason && (
             <span id={`self-delete-${device.id}`} className="d-block text-secondary small" style={{ maxWidth: '16rem' }}>
@@ -201,12 +204,12 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
       )}
       {mode === 'approve' && (
         <ConfirmDialog
-          title="Duyệt thiết bị"
-          confirmLabel="Duyệt"
+          title={t('pages.devices.approveTitle')}
+          confirmLabel={t('pages.devices.approve')}
           reauth="device-approve"
           run={async () => {
             await api.approveDevice(device.id);
-            return <>Đã duyệt thiết bị {device.name}.</>;
+            return <>{t('pages.devices.approve')} {device.name}.</>;
           }}
           onClose={(done) => {
             setMode(null);
@@ -228,12 +231,12 @@ export function DeviceActions({ device, onChanged }: { device: Device; onChanged
       )}
       {mode === 'revoke' && (
         <ConfirmDialog
-          title="Thu hồi thiết bị"
+          title={t('pages.devices.revokeTitle')}
           danger
-          confirmLabel="Thu hồi thiết bị"
+          confirmLabel={t('pages.devices.revoke')}
           run={async () => {
             await api.revokeDevice(device.id);
-            return <>Đã thu hồi thiết bị {device.name}; cert còn hạn của thiết bị đã được đưa vào KRL.</>;
+            return <>{t('pages.devices.revoke')} {device.name}; active certificates were added to the KRL.</>;
           }}
           onClose={(done) => {
             setMode(null);

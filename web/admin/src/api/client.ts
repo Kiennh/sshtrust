@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { buildQuery } from '../lib/query';
 import { needsElevatedToken } from '../lib/dangerous';
 import { describeElevatedRejection } from '../lib/elevated';
@@ -46,6 +47,8 @@ export class ApiError extends Error {
   readonly retryAfter?: number;
   /** Mã máy đọc được trong body lỗi của CA (vd. reauth_required, keycloak_forbidden, auth_time_missing). */
   readonly code?: string;
+  /** Tham số bản địa hóa do CA trả về; chỉ được chèn vào catalog đã biết. */
+  readonly params?: Readonly<Record<string, string>>;
   /** Chỉ có khi code = reauth_required: số giây tối đa kể từ lần đăng nhập CA chấp nhận. */
   readonly maxAgeSeconds?: number;
   /** Chỉ có khi code = reauth_required: CA đòi token của client nâng quyền (azp) chứ không chỉ auth_time mới. */
@@ -56,13 +59,20 @@ export class ApiError extends Error {
     status: number,
     message: string,
     retryAfter?: number,
-    extra?: { code?: string; maxAgeSeconds?: number; elevated?: boolean; usedElevatedToken?: boolean },
+    extra?: {
+      code?: string;
+      params?: Readonly<Record<string, string>>;
+      maxAgeSeconds?: number;
+      elevated?: boolean;
+      usedElevatedToken?: boolean;
+    },
   ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.retryAfter = retryAfter;
     this.code = extra?.code;
+    this.params = extra?.params;
     this.maxAgeSeconds = extra?.maxAgeSeconds;
     this.elevated = extra?.elevated;
     this.usedElevatedToken = extra?.usedElevatedToken;
@@ -146,17 +156,20 @@ export function readPageHeaders(h: Pick<Headers, 'get'>): { nextCursor?: string;
 }
 
 function messageFor(status: number, body: ApiErrorBody | null): string {
-  if (status === 401 && body?.code === CODE_REAUTH_REQUIRED) {
-    return 'Thao tác này cần xác thực lại: hãy đăng nhập lại rồi thực hiện lại.';
-  }
-  if (status === 403 && isKeycloakAccessCode(body?.code) && body?.error?.trim()) return body.error.trim();
-  if (status === 401) return 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.';
-  if (status === 403) return 'Bạn không đủ quyền thực hiện thao tác này.';
+  const code = body?.code;
+  const params = body?.params ?? {};
+  // Preserve the CA diagnostic for Keycloak configuration errors; describeApiError localizes it with context.
+  if (status === 401 && code === CODE_REAUTH_REQUIRED) return i18n.t('errors.reauth_required');
+  if (status === 403 && isKeycloakAccessCode(code) && body?.error?.trim()) return body.error.trim();
+  if (status === 401) return i18n.t('errors.unauthorized');
+  if (status === 403) return i18n.t('errors.forbidden');
+  // Only known catalog keys are used as format strings. Unknown CA codes fall back to its diagnostic text.
+  if (code && i18n.exists(`errors.${code}`)) return i18n.t(`errors.${code}` as never, params);
   const m = body?.error?.trim();
   if (m) return m;
-  if (status === 404) return 'Không tìm thấy.';
-  if (status === 409) return 'Dữ liệu bị trùng.';
-  return `Lỗi từ CA (HTTP ${status}).`;
+  if (status === 404) return i18n.t('common.notFound');
+  if (status === 409) return i18n.t('common.duplicate');
+  return i18n.t('common.caError', { status });
 }
 
 export function createApi(opts: ClientOptions) {
@@ -188,7 +201,7 @@ export function createApi(opts: ClientOptions) {
     } catch (e) {
       // Bị hủy chủ động (gõ tiếp): để nơi gọi nhận lỗi hủy gốc, không báo "mất kết nối".
       if (signal?.aborted) throw e;
-      throw new ApiError(0, 'Không kết nối được tới CA. Kiểm tra mạng, địa chỉ CA và cấu hình CORS.');
+      throw new ApiError(0, i18n.t('common.networkError'));
     }
     if (!res.ok) {
       let parsed: ApiErrorBody | null = null;
@@ -215,6 +228,7 @@ export function createApi(opts: ClientOptions) {
         Number.isFinite(ra) && ra > 0 ? ra : undefined,
         {
           code,
+          params: parsed?.params,
           maxAgeSeconds: reauth && Number.isFinite(maxAge) && maxAge > 0 ? maxAge : undefined,
           elevated: elevated || undefined,
           usedElevatedToken: choice.elevated || undefined,
@@ -259,7 +273,7 @@ export function createApi(opts: ClientOptions) {
     try {
       return (await res.json()) as T;
     } catch {
-      throw new ApiError(res.status, 'CA trả dữ liệu không hợp lệ.');
+      throw new ApiError(res.status, i18n.t('common.caInvalidResponse'));
     }
   }
 
@@ -347,7 +361,7 @@ export function createApi(opts: ClientOptions) {
       try {
         items = (await res.json()) as Grant[];
       } catch {
-        throw new ApiError(res.status, 'CA trả dữ liệu không hợp lệ.');
+        throw new ApiError(res.status, i18n.t('common.caInvalidResponse'));
       }
       if (!Array.isArray(items)) throw new ApiError(res.status, 'CA trả dữ liệu không hợp lệ.');
       return { items, ...readPageHeaders(res.headers) };
@@ -412,5 +426,5 @@ export type Api = ReturnType<typeof createApi>;
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) return e.message;
   if (e instanceof Error) return e.message;
-  return 'Đã xảy ra lỗi không xác định.';
+  return i18n.t('common.unknownError');
 }

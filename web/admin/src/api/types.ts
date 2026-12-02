@@ -18,6 +18,8 @@ export interface ApiErrorBody {
    * Không dựa vào header WWW-Authenticate (CORS không expose).
    */
   code?: string;
+  /** Tham số bản địa hóa từ CA; client chỉ dùng giá trị để chèn vào catalog đã biết. */
+  params?: Record<string, string>;
   max_age_seconds?: number;
   /**
    * Chỉ với reauth_required: CA đòi token của client nâng quyền (azp) + auth_time mới. (Hợp đồng đề xuất cùng CA;

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ServerGroup } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useAsync } from '../lib/useAsync';
@@ -11,6 +12,7 @@ import { Alert, Check, EnvBadge, Field, Modal, ctl } from './ui';
  * không cần đăng nhập lại); đổi tên không đổi quyền vì grant gắn theo id nhóm.
  */
 export function ServerGroupFormDialog({ group, onClose }: { group?: ServerGroup; onClose: (saved?: ServerGroup) => void }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const servers = useAsync(() => (group ? Promise.resolve([]) : api.listServers()), [api, group?.id]);
   const [name, setName] = useState(group?.name ?? '');
@@ -44,22 +46,22 @@ export function ServerGroupFormDialog({ group, onClose }: { group?: ServerGroup;
   }
 
   return (
-    <Modal title={group ? `Sửa nhóm ${group.name}` : 'Tạo nhóm server'} onClose={() => !busy && onClose()} wide>
+    <Modal title={group ? t('components.editGroup', { name: group.name }) : t('components.createGroup')} onClose={() => !busy && onClose()} wide>
       <form onSubmit={submit} noValidate>
         <div className="modal-body">
-          <Field label="Tên nhóm (duy nhất)" error={errors.name}>
+          <Field label={`${t('pages.groups.name')} (duy nhất)`} error={errors.name}>
             <input className={ctl(errors.name)} value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} autoComplete="off" placeholder="web-prod" />
           </Field>
-          <Field label="Mô tả (tùy chọn)" error={errors.description}>
+          <Field label={t('pages.groups.descriptionLabel', 'Mô tả (tùy chọn)')} error={errors.description}>
             <input className={ctl(errors.description)} value={description} onChange={(e) => setDescription(e.target.value)} />
           </Field>
           {group ? (
-            <Alert>Đổi tên không đổi quyền và không thu hồi gì (quyền và thành viên gắn theo mã nhóm); log và nguồn quyền về sau hiện tên mới.</Alert>
+            <Alert>{t('pages.groups.renameNotice')} (quyền và thành viên gắn theo mã nhóm); log và nguồn quyền về sau hiện tên mới.</Alert>
           ) : (
             <fieldset className="mb-3">
-              <legend className="form-label float-none">Thành viên ban đầu (tùy chọn)</legend>
-              <div className="form-hint text-secondary small mb-2">Nhóm mới chưa có quyền nào nên thêm thành viên lúc này chưa cấp gì. Thêm sau cần đăng nhập gần đây.</div>
-              {servers.loading && !servers.data && <div className="text-secondary">Đang tải…</div>}
+              <legend className="form-label float-none">{t('pages.groups.initialMembers')}</legend>
+              <div className="form-hint text-secondary small mb-2">{t('pages.groups.memberHint')} Thêm sau cần đăng nhập gần đây.</div>
+              {servers.loading && !servers.data && <div className="text-secondary">{t('common.loading')}</div>}
               {servers.error && <div className="text-danger small">{servers.error}</div>}
               <div className="border rounded p-2 member-pick">
                 {servers.data?.map((s) => (
@@ -78,7 +80,7 @@ export function ServerGroupFormDialog({ group, onClose }: { group?: ServerGroup;
                     {s.name} <EnvBadge env={s.env} />
                   </Check>
                 ))}
-                {servers.data?.length === 0 && <span className="text-secondary">Chưa có server nào.</span>}
+                {servers.data?.length === 0 && <span className="text-secondary">{t('components.noServers')}</span>}
               </div>
             </fieldset>
           )}
@@ -90,10 +92,10 @@ export function ServerGroupFormDialog({ group, onClose }: { group?: ServerGroup;
         </div>
         <div className="modal-footer">
           <button type="button" className="btn" disabled={busy} onClick={() => onClose()}>
-            Hủy
+            {t('portal.cancel')}
           </button>
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Đang lưu…' : group ? 'Lưu' : 'Tạo nhóm'}
+            {busy ? t('components.saveProgress') : group ? t('portal.save') : t('pages.groups.create')}
           </button>
         </div>
       </form>

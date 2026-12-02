@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { describeApiError, toShownError, type ShownError } from '../lib/apiErrors';
 import { runWithReauthOnDemand } from '../lib/reauthFlow';
 import type { KeycloakAccess, ReauthPurpose } from '../lib/reauth';
@@ -43,6 +44,7 @@ interface Props {
 }
 
 export function ConfirmDialog({ title, children, confirmLabel, danger, confirmText, confirmDisabled, describeError, reauth, reauthOnDemand, keycloak = 'clients', run, onClose }: Props) {
+  const { t } = useTranslation();
   const dangerous = useDangerous(reauth ?? reauthOnDemand);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ShownError | undefined>();
@@ -72,13 +74,13 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
 
   if (result) {
     return (
-      <Modal title="Hoàn tất" onClose={() => onClose(true)}>
+      <Modal title={t('components.done')} onClose={() => onClose(true)}>
         <div className="modal-body">
-          <Alert kind={result.kind}>{result.node ?? 'Thao tác đã thực hiện thành công.'}</Alert>
+          <Alert kind={result.kind}>{result.node ?? t('components.confirmDone')}</Alert>
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-primary" autoFocus onClick={() => onClose(true)}>
-            Đóng
+            {t('common.close')}
           </button>
         </div>
       </Modal>
@@ -91,7 +93,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
         <div className="modal-body">
           <div className="mb-3">{children}</div>
           {confirmText && (
-            <Field label={<>Gõ <code>{confirmText}</code> để xác nhận</>}>
+            <Field label={t('components.typeToConfirm', { text: confirmText })}>
               <input className="form-control" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
             </Field>
           )}
@@ -99,7 +101,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
         </div>
         <div className="modal-footer">
           <button type="button" className="btn" disabled={busy} onClick={() => onClose(false)}>
-            Hủy
+            {t('portal.cancel')}
           </button>
           <button
             type="button"
@@ -107,7 +109,7 @@ export function ConfirmDialog({ title, children, confirmLabel, danger, confirmTe
             disabled={!canConfirm}
             onClick={go}
           >
-            {busy ? 'Đang xử lý…' : confirmLabel}
+            {busy ? t('components.processing') : confirmLabel}
           </button>
         </div>
       </Modal>

@@ -1,12 +1,15 @@
 import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { STATUS_LABELS } from '../lib/format';
+import { statusLabel } from '../lib/format';
 
 export function Icon({ name }: { name: string }) {
   return <i className={`ti ti-${name}`} aria-hidden="true" />;
 }
 
-export function Loading({ text = 'Đang tải…' }: { text?: string }) {
+export function Loading({ text }: { text?: string }) {
+  const { t } = useTranslation();
+  text ??= t('common.loading');
   return (
     <div className="text-secondary d-flex align-items-center gap-2 py-3" role="status">
       <span className="spinner-border spinner-border-sm" aria-hidden="true" />
@@ -16,13 +19,14 @@ export function Loading({ text = 'Đang tải…' }: { text?: string }) {
 }
 
 export function ErrorBox({ message, onRetry }: { message?: string; onRetry?: () => void }) {
+  const { t } = useTranslation();
   if (!message) return null;
   return (
     <div className="alert alert-danger d-flex align-items-center justify-content-between gap-3" role="alert">
       <span>{message}</span>
       {onRetry && (
         <button type="button" className="btn btn-sm btn-outline-danger" onClick={onRetry}>
-          Thử lại
+          {t('common.retry')}
         </button>
       )}
     </div>
@@ -75,7 +79,7 @@ export function EnvBadge({ env }: { env: string }) {
 
 export function StatusBadge({ status }: { status: string }) {
   const kind = status === 'active' ? 'ok' : status === 'pending' ? 'warn' : 'bad';
-  return <Badge kind={kind}>{STATUS_LABELS[status] ?? status}</Badge>;
+  return <Badge kind={kind}>{statusLabel(status)}</Badge>;
 }
 
 /** Màn hình trạng thái căn giữa kiểu trang đăng nhập Tabler. */

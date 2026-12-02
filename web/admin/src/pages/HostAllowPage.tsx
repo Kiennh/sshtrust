@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { errorMessage } from '../api/client';
 import type { HostAllowEntry } from '../api/types';
@@ -22,6 +23,7 @@ import { CANCELLED, useDangerous } from '../lib/useDangerous';
 
 /** /host-allow: mẫu hostname được phép cấp host certificate cho node (GET/POST/DELETE /v1/admin/host-allow, 0.8.0). */
 export function HostAllowPage() {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const list = useAsync(() => api.getHostAllow(), [api]);
   const [removing, setRemoving] = useState<HostAllowEntry | null>(null);
@@ -36,12 +38,9 @@ export function HostAllowPage() {
   const data = list.data;
   return (
     <>
-      <PageHeader title="Hostname được phép cấp host certificate" />
+      <PageHeader title={t('pages.hostAllow.title')} />
       <p className="text-secondary">
-        Node của một server (có <code>node_client</code>) chỉ xin được host certificate cho <strong>đúng hostname của server</strong> nếu hostname đó khớp
-        một mẫu dưới đây. Mẫu là tên chính xác hoặc glob theo nhãn (<code>*.prod.evg.internal</code>; <code>*</code> không vượt dấu chấm).
-        Không có mẫu nào thì nhánh này tắt (CA từ chối, chỉ còn <code>policy.hosts</code> tĩnh). Thay đổi có hiệu lực ngay, không cần khởi động lại CA.
-        Thêm hoặc gỡ mẫu là thao tác nguy hiểm: cần đăng nhập lại gần đây.
+        {t('pages.hostAllow.description')}
       </p>
 
       <AddForm
@@ -54,13 +53,8 @@ export function HostAllowPage() {
       />
       {added && (
         <Alert kind={added.warning ? 'warn' : 'ok'}>
-          Đã thêm mẫu <code>{added.pattern}</code>: {added.servers} server có node client đang khớp.
-          {added.warning && (
-            <>
-              {' '}
-              <strong>Mẫu rộng.</strong> {added.warning}
-            </>
-          )}
+          {t('pages.hostAllow.addedNotice', { pattern: added.pattern, servers: added.servers })}
+          {added.warning && <> {t('pages.hostAllow.broadNotice')} {added.warning}</>}
         </Alert>
       )}
 
@@ -69,17 +63,17 @@ export function HostAllowPage() {
       {data && (
         <>
           <p className="text-secondary small">
-            Mẫu do admin thêm: <strong>{adminQuota(data.admin_patterns, data.max_admin_patterns)}</strong> (mẫu từ cấu hình CA không tính vào giới hạn).
+            {t('pages.hostAllow.adminPatterns', { value: adminQuota(data.admin_patterns, data.max_admin_patterns) })}
           </p>
           <TableWrap>
             <table className={TABLE_CLASS}>
               <thead>
                 <tr>
-                  <th>Mẫu</th>
-                  <th>Nguồn</th>
-                  <th>Người thêm</th>
-                  <th>Ngày thêm</th>
-                  <th>Server khớp</th>
+                  <th>{t('pages.hostAllow.pattern')}</th>
+                  <th>{t('pages.hostAllow.source')}</th>
+                  <th>{t('pages.hostAllow.addedBy')}</th>
+                  <th>{t('pages.hostAllow.addedAt')}</th>
+                  <th>{t('pages.hostAllow.matchingServers')}</th>
                   <th />
                 </tr>
               </thead>
@@ -91,7 +85,7 @@ export function HostAllowPage() {
                       {e.warning && (
                         <div className="mt-1">
                           <Badge kind="warn" title={e.warning}>
-                            <Icon name="alert-triangle" /> mẫu quá rộng
+                            <Icon name="alert-triangle" /> {t('pages.hostAllow.broadPattern')}
                           </Badge>
                           <div className="text-warning small">{e.warning}</div>
                         </div>
@@ -100,7 +94,7 @@ export function HostAllowPage() {
                     <td>
                       {e.source === 'config' ? (
                         <Badge title="policy.host_allow trong file cấu hình CA: chỉ sửa được bằng file cấu hình rồi khởi động lại CA">
-                          <Icon name="lock" /> {SOURCE_LABELS.config}
+                          <Icon name="lock" /> {t('pages.hostAllow.sourceConfig')}
                         </Badge>
                       ) : (
                         <Badge kind="env-dev">{SOURCE_LABELS.admin}</Badge>
@@ -112,17 +106,17 @@ export function HostAllowPage() {
                       {e.servers}
                       {e.affected_if_removed.length > 0 && (
                         <div className="text-secondary small" title={e.affected_if_removed.map(formatServer).join(', ')}>
-                          {e.affected_if_removed.length} chỉ khớp mẫu này
+                          {t('pages.hostAllow.matchingOnly', { count: e.affected_if_removed.length })}
                         </div>
                       )}
                     </td>
                     <td className="text-end">
                       {canRemoveEntry(e) ? (
                         <button className="btn btn-sm btn-outline-danger" onClick={() => setRemoving(e)}>
-                          Gỡ
+                          {t('pages.hostAllow.remove')}
                         </button>
                       ) : (
-                        <span className="text-secondary small">không gỡ được</span>
+                        <span className="text-secondary small">{t('pages.hostAllow.noRemove')}</span>
                       )}
                     </td>
                   </tr>
@@ -130,7 +124,7 @@ export function HostAllowPage() {
               </tbody>
             </table>
             {data.patterns.length === 0 && (
-              <Empty>Chưa có mẫu nào: node không xin được host certificate theo hostname của server (chỉ còn cấu hình tĩnh policy.hosts).</Empty>
+              <Empty>{t('pages.hostAllow.noPatterns')}</Empty>
             )}
           </TableWrap>
           <p className="text-secondary small">
@@ -161,6 +155,7 @@ function AddForm({
   onAdded: (e: HostAllowEntry) => void;
   onStale: () => void;
 }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const dangerous = useDangerous('host-allow-add');
   const [value, setValue] = useState('');
@@ -196,7 +191,7 @@ function AddForm({
       <form className="card mb-3" onSubmit={submit} noValidate>
         <div className="card-body">
           <label className="form-label" htmlFor="host-allow-pattern">
-            Thêm mẫu hostname
+            {t('pages.hostAllow.addPattern')}
           </label>
           <div className="input-group">
             <input
@@ -204,7 +199,7 @@ function AddForm({
               className={ctl(fieldError)}
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder="*.prod.evg.internal hoặc ads3.evg.internal"
+              placeholder={t('pages.hostAllow.placeholder')}
               autoComplete="off"
               spellCheck={false}
               aria-describedby="host-allow-hint"
@@ -212,15 +207,14 @@ function AddForm({
             />
             <button className="btn btn-primary" disabled={busy || full}>
               <Icon name="plus" />
-              <span className="ms-1">{busy ? 'Đang thêm…' : 'Thêm mẫu'}</span>
+              <span className="ms-1">{busy ? t('pages.hostAllow.adding') : t('pages.hostAllow.addPattern')}</span>
             </button>
             {fieldError && <div className="invalid-feedback">{fieldError}</div>}
           </div>
           <div className="form-hint mt-2" id="host-allow-hint">
-            Chữ thường a-z, số, <code>- . * ?</code> (chỉ <code>*</code> và <code>?</code> là ký tự đại diện, không có lớp ký tự <code>[ ]</code>); glob cần ít nhất 2 nhãn cố định (không nhận <code>*</code>, <code>*.internal</code>). CA chuẩn hóa mẫu và
-            kiểm tra lại. Mẫu mới mở rộng phạm vi hostname được cấp host certificate (không thu hồi được tới khi hết hạn).
+            {t('pages.hostAllow.hint')}
           </div>
-          {full && count && <div className="text-danger small mt-2">Đã đủ {count.max} mẫu do admin thêm: gỡ bớt mẫu không dùng hoặc gộp bằng mẫu rộng hơn.</div>}
+          {full && count && <div className="text-danger small mt-2">{t('pages.hostAllow.quotaFull', { count: count.max })}</div>}
           {apiError && (
             <div className="alert alert-danger mt-3 mb-0" role="alert">
               {apiError}

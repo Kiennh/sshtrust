@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CANCELLED, useDangerous } from '../lib/useDangerous';
 import { accountsAdded } from '../lib/dangerous';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -25,6 +26,7 @@ import { errorMessage } from '../api/client';
 /** /servers/by-name/:name: tra id từ danh sách (audit chỉ có tên server) rồi chuyển trang. */
 export function ServerByName() {
   const { name = '' } = useParams();
+  const { t } = useTranslation();
   const { api } = useAuth();
   const navigate = useNavigate();
   const r = useAsync(async () => {
@@ -36,7 +38,7 @@ export function ServerByName() {
   if (r.data === null) {
     return (
       <Alert kind="warn">
-        Không còn server tên <code>{name}</code> (có thể đã bị xóa). <Link to={`/audit?server=${encodeURIComponent(name)}`}>Xem log của server này</Link>.
+        {t('pages.serverDetail.notFoundByName', { name })} <Link to={`/audit?server=${encodeURIComponent(name)}`}>{t('pages.serverDetail.viewAudit')}</Link>.
       </Alert>
     );
   }
@@ -45,6 +47,7 @@ export function ServerByName() {
 
 export function ServerDetailPage() {
   const { id = '' } = useParams();
+  const { t } = useTranslation();
   const { api } = useAuth();
   const navigate = useNavigate();
   const srv = useAsync(() => api.getServer(id), [api, id]);
@@ -100,24 +103,24 @@ export function ServerDetailPage() {
         actions={
           <>
             <Link className="btn" to={`/grants?server=${s.id}`}>
-              Quản lý quyền
+              {t('pages.serverDetail.manageGrants')}
             </Link>
             <Link className="btn" to={`/audit?server=${encodeURIComponent(s.name)}`}>
-              Log truy cập
+              {t('portal.audit')}
             </Link>
             <Link className="btn" to={`/certs?server=${encodeURIComponent(s.name)}`}>
-              Chứng chỉ
+              {t('portal.certificates')}
             </Link>
             <button className="btn" onClick={() => setEditing(true)}>
-              Sửa
+              {t('portal.edit')}
             </button>
             {canRotateNodeSecret(features, s) && (
               <button className="btn btn-outline-warning" onClick={() => setRotating(true)}>
-                Tạo lại secret
+                {t('components.newSecret')}
               </button>
             )}
             <button className="btn btn-outline-danger" onClick={() => setDeleting(true)}>
-              Xóa server
+              {t('pages.serverDetail.deleteServer')}
             </button>
           </>
         }
@@ -129,31 +132,31 @@ export function ServerDetailPage() {
             <DataItem title="Hostname">
               {s.hostname}:{s.port}
             </DataItem>
-            <DataItem title="Địa chỉ kết nối">
+            <DataItem title={t('pages.serverDetail.connectionAddress')}>
               {s.address ? (
                 <>
                   {s.address}
-                  <div className="form-hint">Client nối tới địa chỉ này; host certificate vẫn ký hostname.</div>
+                  <div className="form-hint">{t('pages.serverDetail.addressHint')}</div>
                 </>
               ) : (
-                <span className="text-secondary">trống (nối thẳng hostname)</span>
+                <span className="text-secondary">{t('pages.serverDetail.emptyAddress')}</span>
               )}
             </DataItem>
-            <DataItem title="Mô tả">{s.description || <span className="text-secondary">-</span>}</DataItem>
-            <DataItem title="Node client">
+            <DataItem title={t('pages.serverDetail.description')}>{s.description || <span className="text-secondary">{t('pages.serverDetail.empty')}</span>}</DataItem>
+            <DataItem title={t('pages.serverDetail.nodeClient')}>
               {s.node_client ? (
                 <>
                   {s.node_client}
                   <NodePinnedBadge server={s} />
                 </>
               ) : (
-                <span className="text-secondary">chưa gán</span>
+                <span className="text-secondary">{t('pages.servers.unassigned')}</span>
               )}
             </DataItem>
             <DataItem title="ID">
               <code>{s.id}</code>
             </DataItem>
-            <DataItem title="Tạo / cập nhật">
+            <DataItem title={t('pages.serverDetail.createdUpdated')}>
               {fmtTime(s.created_at)} / {fmtTime(s.updated_at)}
             </DataItem>
           </Datagrid>
@@ -163,25 +166,24 @@ export function ServerDetailPage() {
       <InstallCard server={s} onEdit={() => setEditing(true)} />
       {addDanger.dialog}
 
-      <h2 className="h3 mt-4 mb-3">Account đăng nhập</h2>
+      <h2 className="h3 mt-4 mb-3">{t('pages.serverDetail.accountsTitle')}</h2>
       <div className="card mb-3">
         <div className="card-body">
           <p className="text-secondary small">
-            Principal của mỗi account là <code>{s.name}:&lt;account&gt;</code>. Bớt account sẽ xóa quyền của account đó và thu
-            hồi cert đang chạy mang principal này.
+            {t('pages.serverDetail.accountsHint')}
           </p>
           <ul className="tags-list list-unstyled mb-3 p-0">
             {s.accounts.map((a) => (
               <li key={a} className="tag">
                 <code>{a}</code>
                 {a === 'root' && <Badge kind="bad">root</Badge>}
-                <button type="button" className="btn-close" aria-label={`Bớt account ${a}`} title="Bớt account" onClick={() => setRemoving(a)} />
+                <button type="button" className="btn-close" aria-label={t('pages.serverDetail.removeAccountAria', { account: a })} title={t('pages.serverDetail.removeAccount')} onClick={() => setRemoving(a)} />
               </li>
             ))}
-            {s.accounts.length === 0 && <li className="text-secondary">Chưa có account.</li>}
+            {s.accounts.length === 0 && <li className="text-secondary">{t('pages.serverDetail.noAccounts')}</li>}
           </ul>
           <form className="row g-2 align-items-end" onSubmit={addAccount} noValidate>
-            <Field label="Thêm account" error={accountErr} className="col-sm-6 col-md-4">
+            <Field label={t('pages.serverDetail.addAccount')} error={accountErr} className="col-sm-6 col-md-4">
               <input
                 className={ctl(accountErr)}
                 value={newAccount}
@@ -193,7 +195,7 @@ export function ServerDetailPage() {
             <div className="col-auto">
               <button className="btn btn-primary" disabled={adding || !newAccount.trim()}>
                 <Icon name="plus" />
-                <span className="ms-1">{adding ? 'Đang thêm…' : 'Thêm'}</span>
+                <span className="ms-1">{adding ? t('components.addProgress') : t('portal.add')}</span>
               </button>
             </div>
           </form>
@@ -202,17 +204,17 @@ export function ServerDetailPage() {
 
       <ServerTagsCard server={s} onChanged={srv.reload} />
 
-      <h2 className="h3 mt-4 mb-3">Quyền trên server này</h2>
+      <h2 className="h3 mt-4 mb-3">{t('pages.serverDetail.grantsTitle')}</h2>
       <ErrorBox message={grants.error} onRetry={grants.reload} />
       {grants.data && (
         <TableWrap>
           <table className={TABLE_CLASS}>
             <thead>
               <tr>
-                <th>Account</th>
-                <th>Chủ thể</th>
-                <th>Hạn</th>
-                <th>Lý do</th>
+                <th>{t('portal.account')}</th>
+                <th>{t('pages.grants.grantedTo')}</th>
+                <th>{t('portal.time')}</th>
+                <th>{t('portal.reason')}</th>
               </tr>
             </thead>
             <tbody>
@@ -224,17 +226,17 @@ export function ServerDetailPage() {
                   <td>
                     <GrantSubject view={subjectView(g)} />
                   </td>
-                  <td>{g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}</td>
+                  <td>{g.expires_at ? fmtTime(g.expires_at) : t('portal.notExpired')} {g.expired && <Badge kind="bad">{t('portal.expired')}</Badge>}</td>
                   <td>{g.reason}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {grants.data.length === 0 && <Empty>Chưa có quyền nào nhắm đúng server này.</Empty>}
+          {grants.data.length === 0 && <Empty>{t('pages.serverDetail.noServerGrants')}</Empty>}
         </TableWrap>
       )}
       <p className="text-secondary small">
-        Chỉ gồm quyền nhắm đúng server này; quyền qua nhóm server hoặc tag phủ server xem ở <Link to="/grants?view=subject">trang Quyền</Link> (lọc theo mục tiêu).
+        {t('pages.serverDetail.grantsHintBefore')} <Link to="/grants?view=subject">{t('pages.grants.title')}</Link> {t('pages.serverDetail.grantsHintAfter')}
       </p>
 
       {editing && (
@@ -244,7 +246,7 @@ export function ServerDetailPage() {
             setEditing(false);
             if (changed) {
               const hostCerts = describeRevokedHostCerts(info?.revokedHosts);
-              setNotice(hostCerts ? `Đã lưu thay đổi. ${hostCerts}` : 'Đã lưu thay đổi.');
+              setNotice(hostCerts ? t('pages.serverDetail.savedWithDetails', { details: hostCerts }) : t('pages.serverDetail.saved'));
               srv.reload();
             }
           }}
@@ -252,13 +254,13 @@ export function ServerDetailPage() {
       )}
       {removing && (
         <ConfirmDialog
-          title={`Bớt account ${removing}`}
+          title={t('pages.serverDetail.removeAccountTitle', { account: removing })}
           danger
-          confirmLabel="Bớt account"
+          confirmLabel={t('pages.serverDetail.removeAccount')}
           reauthOnDemand="server-accounts"
           run={async (retry) => {
             const r = await api.updateServer(s.id, serverToRequest(s, { accounts: s.accounts.filter((x) => x !== removing) }), { dangerous: retry === true });
-            return <RevokedCerts n={r.revoked_certs} prefix={`Đã bớt account ${r.removed_accounts.join(', ') || removing}.`} />;
+            return <RevokedCerts n={r.revoked_certs} prefix={t('pages.serverDetail.removedAccountPrefix', { accounts: r.removed_accounts.join(', ') || removing })} />;
           }}
           onClose={(done) => {
             setRemoving(null);
@@ -269,25 +271,22 @@ export function ServerDetailPage() {
           }}
         >
           <p>
-            Bớt account <code>{removing}</code> khỏi server <strong>{s.name}</strong>.
+            {t('pages.serverDetail.removeAccountPrompt', { account: removing, server: s.name })}
           </p>
           <ul>
-            <li>Mọi quyền (grant) vào <code>{s.name}:{removing}</code> bị xóa.</li>
-            <li>
-              Mọi cert còn hạn mang principal <code>{s.name}:{removing}</code> bị thu hồi (đưa vào KRL) - người dùng đang
-              đăng nhập bằng cert đó sẽ mất truy cập.
-            </li>
+            <li>{t('pages.serverDetail.removeAccountRule1', { principal: `${s.name}:${removing}` })}</li>
+            <li>{t('pages.serverDetail.removeAccountRule2', { principal: `${s.name}:${removing}` })}</li>
           </ul>
         </ConfirmDialog>
       )}
       {rotating && (
         <ConfirmDialog
-          title={`Tạo lại secret của node ${s.node_client}`}
+          title={t('pages.serverDetail.rotateTitle', { node: s.node_client })}
           danger
           confirmText={s.name}
           reauth="node-secret-rotate"
           keycloak="clients"
-          confirmLabel="Tạo lại secret"
+          confirmLabel={t('components.newSecret')}
           run={async () => {
             const r = await api.rotateNodeClientSecret(s.id);
             // Secret mới chỉ nằm trong ReactNode này (state của hộp thoại): đóng hộp thoại hoặc rời trang là mất.
@@ -300,19 +299,17 @@ export function ServerDetailPage() {
                 <>
                   {purgeWarning && (
                     <p className="mb-2">
-                      <strong>Cảnh báo bảo mật:</strong> {purgeWarning}
+                      <strong>{t('pages.serverDetail.securityWarning')}:</strong> {purgeWarning}
                     </p>
                   )}
                   <p className="mb-2">
-                    Đã tạo secret mới cho client <code>{r.node_client}</code>. {describeOldSecretStatus(r)} {describeCancelledSessions(r)}
+                    {t('pages.serverDetail.secretCreated', { node: r.node_client })} {describeOldSecretStatus(r)} {describeCancelledSessions(r)}
                   </p>
                   {describeRevokedHostCerts(r.revoked_host_certs) && <p className="mb-2">{describeRevokedHostCerts(r.revoked_host_certs)}</p>}
                   <p className="mb-2">
-                    <strong>Secret chỉ hiện một lần</strong>: đóng hộp thoại này là mất, CA không lưu. Hãy cập nhật vào file secret
-                    của node trên server (mặc định <code>/etc/sshtrust/node-client-secret</code>) rồi khởi động lại{' '}
-                    <code>sshtrust-node</code>, hoặc tạo lệnh cài mới ở mục "Cài node" (lệnh đó dùng secret mới).
+                    {t('pages.serverDetail.secretOnce')}
                   </p>
-                  <SecretField label="Client secret mới" secret={r.node_client_secret} />
+                  <SecretField label={t('pages.serverDetail.newClientSecret')} secret={r.node_client_secret} />
                 </>
               ),
             };
@@ -321,35 +318,25 @@ export function ServerDetailPage() {
           onClose={() => setRotating(false)}
         >
           <p>
-            Tạo lại secret của client Keycloak <code>{s.node_client}</code> cho server <strong>{s.name}</strong> ({s.hostname}:{s.port}).
+            {t('pages.serverDetail.rotatePrompt', { node: s.node_client, server: s.name, hostname: s.hostname, port: s.port })}
           </p>
           <ul>
-            <li>
-              Secret cũ mất hiệu lực <strong>NGAY</strong>.
-            </li>
-            <li>
-              Node đang chạy trên server này sẽ <strong>ngừng đồng bộ</strong> (KRL, principals, cert máy chủ) với CA cho tới khi bạn
-              cài lại hoặc cập nhật secret mới vào node.
-            </li>
-            <li>Mọi lệnh cài chưa dùng của server này bị hủy.</li>
-            <li>
-              Host certificate còn hạn do client này xin bị thu hồi ngay (đưa vào KRL của Host CA). Node xin cert mới ở lần gia hạn kế.
-            </li>
-            <li>
-              Chỉ áp dụng cho client do SSHTrust tạo cho đúng server này; client tạo tay trên Keycloak sẽ bị CA từ chối. Cần quyền{' '}
-              <code>manage-clients</code> trên Keycloak.
-            </li>
+            <li>{t('pages.serverDetail.rotateRule1')}</li>
+            <li>{t('pages.serverDetail.rotateRule2')}</li>
+            <li>{t('pages.serverDetail.rotateRule3')}</li>
+            <li>{t('pages.serverDetail.rotateRule4')}</li>
+            <li>{t('pages.serverDetail.rotateRule5')}</li>
           </ul>
         </ConfirmDialog>
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Xóa server ${s.name}`}
+          title={t('pages.serverDetail.deleteTitle', { name: s.name })}
           danger
           confirmText={s.name}
           reauth="server-delete"
           keycloak="clients"
-          confirmLabel="Xóa server"
+          confirmLabel={t('pages.serverDetail.deleteServer')}
           run={async () => {
             const r = await api.deleteServer(s.id);
             const kc = describeClientRemoval(r);
@@ -358,10 +345,10 @@ export function ServerDetailPage() {
               kind: kc?.kind ?? 'ok',
               node: (
                 <>
-                  <RevokedCerts n={r.revoked_certs} hosts={r.revoked_host_certs} prefix={`Đã xóa server ${s.name}.`} />
+                  <RevokedCerts n={r.revoked_certs} hosts={r.revoked_host_certs} prefix={t('pages.serverDetail.deletedPrefix', { name: s.name })} />
                   {kc && (
                     <div className="mt-2">
-                      <strong>{kc.kind === 'warn' ? 'Client Keycloak chưa được xóa: ' : 'Client Keycloak: '}</strong>
+                      <strong>{t(kc.kind === 'warn' ? 'pages.serverDetail.keycloakNotDeleted' : 'pages.serverDetail.keycloakClient')}</strong>
                       {kc.text}
                     </div>
                   )}
@@ -376,21 +363,14 @@ export function ServerDetailPage() {
           }}
         >
           <p>
-            Xóa vĩnh viễn server <strong>{s.name}</strong> ({s.hostname}:{s.port}, môi trường {s.env}).
+            {t('pages.serverDetail.deletePrompt', { name: s.name, hostname: s.hostname, port: s.port, environment: s.env })}
           </p>
           <ul>
-            <li>Toàn bộ quyền (grant) vào server này bị xóa ({grants.data ? grants.data.length : '?'} quyền hiện có).</li>
-            <li>Mọi cert còn hạn mang principal <code>{s.name}:*</code> bị thu hồi (đưa vào KRL).</li>
-            <li>
-              Host certificate còn hạn mang hostname của server (<code>{s.hostname}</code>), hoặc do client node của nó xin, bị thu hồi ngay
-              (KRL của Host CA).
-            </li>
-            {features?.node_client_provisioning && s.node_client && (
-              <li>
-                Nếu client Keycloak <code>{s.node_client}</code> do SSHTrust tạo, nó cũng sẽ bị xóa theo (node trên server này mất quyền gọi CA).
-              </li>
-            )}
-            <li>Không hoàn tác được; tên server có thể bị tạo lại nhưng quyền cũ không khôi phục.</li>
+            <li>{t('pages.serverDetail.deleteRule1', { count: grants.data?.length ?? 0 })}</li>
+            <li>{t('pages.serverDetail.deleteRule2', { principal: `${s.name}:*` })}</li>
+            <li>{t('pages.serverDetail.deleteRule3', { hostname: s.hostname })}</li>
+            {features?.node_client_provisioning && s.node_client && <li>{t('pages.serverDetail.deleteRule4', { node: s.node_client })}</li>}
+            <li>{t('pages.serverDetail.deleteRule5')}</li>
           </ul>
         </ConfirmDialog>
       )}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { AddMembersDialog } from '../components/AddMembersDialog';
@@ -13,6 +14,7 @@ import { subjectView } from '../lib/grantSubject';
 import { useAsync } from '../lib/useAsync';
 
 export function ServerGroupDetailPage() {
+  const { t } = useTranslation();
   const { id = '' } = useParams();
   const { api } = useAuth();
   const group = useAsync(() => api.getServerGroup(id), [api, id]);
@@ -35,16 +37,16 @@ export function ServerGroupDetailPage() {
   return (
     <>
       <PageHeader
-        pretitle={<Crumbs parent={{ to: '/server-groups', label: 'Nhóm server' }} current={g.name} />}
+        pretitle={<Crumbs parent={{ to: '/server-groups', label: t('groupDetail.crumb') }} current={g.name} />}
         title={g.name}
         actions={
           <>
             <button className="btn" onClick={() => setEditing(true)}>
-              Đổi tên
+              {t('groupDetail.rename')}
             </button>
             <button className="btn btn-primary" disabled={!allServers.data} onClick={() => setAdding(true)}>
               <Icon name="plus" />
-              <span className="ms-1">Thêm server</span>
+              <span className="ms-1">{t('groupDetail.addServer')}</span>
             </button>
           </>
         }
@@ -53,27 +55,27 @@ export function ServerGroupDetailPage() {
       <div className="card mb-3">
         <div className="card-body">
           <Datagrid>
-            <DataItem title="Mô tả">{g.description || <span className="text-secondary">-</span>}</DataItem>
-            <DataItem title="Server thành viên">{g.servers.length}</DataItem>
-            <DataItem title="Quyền nhắm nhóm">{g.grants}</DataItem>
-            <DataItem title="ID">
+            <DataItem title={t('groupDetail.description')}>{g.description || <span className="text-secondary">-</span>}</DataItem>
+            <DataItem title={t('groupDetail.memberServers')}>{g.servers.length}</DataItem>
+            <DataItem title={t('groupDetail.targetedGrants')}>{g.grants}</DataItem>
+            <DataItem title={t('groupDetail.id')}>
               <code>{g.id}</code>
             </DataItem>
-            <DataItem title="Tạo bởi / lúc">
+            <DataItem title={t('groupDetail.createdAt')}>
               {g.created_by} / {fmtTime(g.created_at)}
             </DataItem>
           </Datagrid>
         </div>
       </div>
 
-      <h2 className="h3 mt-4 mb-3">Server thành viên</h2>
+      <h2 className="h3 mt-4 mb-3">{t('groupDetail.membersTitle')}</h2>
       <ErrorBox message={allServers.error} onRetry={allServers.reload} />
       <TableWrap>
         <table className={TABLE_CLASS}>
           <thead>
             <tr>
-              <th>Server</th>
-              <th>Môi trường</th>
+              <th>{t('groupDetail.server')}</th>
+              <th>{t('groupDetail.environment')}</th>
               <th />
             </tr>
           </thead>
@@ -88,27 +90,27 @@ export function ServerGroupDetailPage() {
                 </td>
                 <td className="text-end">
                   <button className="btn btn-sm btn-outline-danger" onClick={() => setRemoving(s)}>
-                    Bớt khỏi nhóm
+                    {t('groupDetail.remove')}
                   </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {g.servers.length === 0 && <Empty>Nhóm chưa có server nào.</Empty>}
+        {g.servers.length === 0 && <Empty>{t('groupDetail.emptyServers')}</Empty>}
       </TableWrap>
 
-      <h2 className="h3 mt-4 mb-3">Quyền của nhóm</h2>
+      <h2 className="h3 mt-4 mb-3">{t('groupDetail.grantsTitle')}</h2>
       <ErrorBox message={grants.error} onRetry={grants.reload} />
       {grants.data && (
         <TableWrap>
           <table className={TABLE_CLASS}>
             <thead>
               <tr>
-                <th>Account</th>
-                <th>Được cấp cho</th>
-                <th>Hạn</th>
-                <th>Lý do</th>
+                <th>{t('groupDetail.account')}</th>
+                <th>{t('groupDetail.grantedTo')}</th>
+                <th>{t('groupDetail.expires')}</th>
+                <th>{t('groupDetail.reason')}</th>
               </tr>
             </thead>
             <tbody>
@@ -121,18 +123,18 @@ export function ServerGroupDetailPage() {
                     <GrantSubject view={subjectView(x)} />
                   </td>
                   <td>
-                    {x.expires_at ? fmtTime(x.expires_at) : 'không hết hạn'} {x.expired && <Badge kind="bad">hết hạn</Badge>}
+                    {x.expires_at ? fmtTime(x.expires_at) : t('groupDetail.never')} {x.expired && <Badge kind="bad">{t('groupDetail.expired')}</Badge>}
                   </td>
                   <td>{x.reason}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {grants.data.length === 0 && <Empty>Chưa có quyền nào nhắm nhóm này.</Empty>}
+          {grants.data.length === 0 && <Empty>{t('groupDetail.emptyGrants')}</Empty>}
         </TableWrap>
       )}
       <p>
-        <Link to={`/grants?view=subject&target=server_group&group=${g.id}`}>Quản lý quyền của nhóm này</Link> (thêm quyền: mục tiêu "Nhóm server").
+        <Link to={`/grants?view=subject&target=server_group&group=${g.id}`}>{t('groupDetail.manage')}</Link>{t('groupDetail.manageHint')}
       </p>
 
       {adding && allServers.data && (
@@ -151,7 +153,7 @@ export function ServerGroupDetailPage() {
           onClose={(saved) => {
             setEditing(false);
             if (saved) {
-              setNotice('Đã lưu thay đổi.');
+              setNotice(t('groupDetail.saved'));
               group.reload();
             }
           }}
@@ -159,28 +161,23 @@ export function ServerGroupDetailPage() {
       )}
       {removing && (
         <ConfirmDialog
-          title={`Bớt ${removing.name} khỏi nhóm ${g.name}`}
+          title={t('groupDetail.removeTitle', { server: removing.name, group: g.name })}
           danger
-          confirmLabel="Bớt khỏi nhóm"
+          confirmLabel={t('groupDetail.removeLabel')}
           run={async () => {
             const r = await api.removeServerGroupMember(g.id, removing.id);
-            return <RevokedCerts n={r.revoked_certs} prefix={`Đã bớt ${removing.name} khỏi nhóm.`} />;
+            return <RevokedCerts n={r.revoked_certs} prefix={t('groupDetail.removeResult', { server: removing.name })} />;
           }}
-          describeError={(e) => (e instanceof ApiError && e.status === 404 ? 'Server không còn trong nhóm (có thể đã bị bớt hoặc nhóm đã xóa).' : undefined)}
+          describeError={(e) => (e instanceof ApiError && e.status === 404 ? t('groupDetail.notInGroup') : undefined)}
           onClose={(done) => {
             setRemoving(null);
             if (done) reloadAll();
           }}
         >
-          <p>
-            Bớt server <strong>{removing.name}</strong> ({removing.env}) khỏi nhóm <strong>{g.name}</strong>.
-          </p>
+          <p>{t('groupDetail.removePrompt', { server: removing.name, environment: removing.env, group: g.name })}</p>
           <ul>
-            <li>
-              Server mất mọi quyền cấp qua nhóm này ({g.grants} quyền): cert còn hạn mang <code>{removing.name}:&lt;account&gt;</code> theo các quyền đó bị
-              THU HỒI (đưa vào KRL); phạm vi theo chủ thể (quyền nhóm/role/mọi người thu hồi cert của mọi người dùng).
-            </li>
-            <li>Quyền cấp trực tiếp cho server hoặc qua nhóm/tag khác không bị ảnh hưởng.</li>
+            <li>{t('groupDetail.revokeRule', { count: g.grants, principal: `${removing.name}:<account>` })}</li>
+            <li>{t('groupDetail.directRule')}</li>
           </ul>
         </ConfirmDialog>
       )}

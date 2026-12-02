@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { Server } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -12,6 +13,7 @@ import { Badge, Field, Icon, ctl } from './ui';
  * rồi "Lưu tag" qua hộp xác nhận nêu rõ tag thêm (cấp quyền ngay, cần đăng nhập gần đây) và tag gỡ (thu hồi cert).
  */
 export function ServerTagsCard({ server, onChanged }: { server: Server; onChanged: () => void }) {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const saved = useMemo(() => [...(server.tags ?? [])].sort(), [server.tags]);
   const [draft, setDraft] = useState<string[]>(saved);
@@ -37,7 +39,7 @@ export function ServerTagsCard({ server, onChanged }: { server: Server; onChange
 
   return (
     <>
-      <h2 className="h3 mt-4 mb-3">Tag và nhóm server</h2>
+      <h2 className="h3 mt-4 mb-3">{t('components.serverTagsTitle', 'Tags and server groups')}</h2>
       <div className="card mb-3">
         <div className="card-body">
           <p className="text-secondary small">

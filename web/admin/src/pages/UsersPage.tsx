@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -12,6 +13,7 @@ import { useFeatures } from '../auth/useFeatures';
 import { DeviceActions } from './DevicesPage';
 
 export function UsersPage() {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const users = useAsync(() => api.listUsers(), [api]);
   const [q, setQ] = useState('');
@@ -21,14 +23,13 @@ export function UsersPage() {
   }, [users.data, q]);
   return (
     <>
-      <PageHeader title="Người dùng" />
+      <PageHeader title={t('pages.users.title')} />
       <Alert>
-        Danh sách suy ra từ các thiết bị đã đăng ký. Người dùng chưa từng đăng ký thiết bị sẽ không xuất hiện ở đây, nhưng vẫn
-        mở được trang chi tiết bằng cách nhập trực tiếp username trên URL.
+        {t('pages.users.accessDescription')}
       </Alert>
       <FilterCard>
-        <Field label="Tìm kiếm" className="col-12">
-          <input type="search" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder="username hoặc sub" />
+        <Field label={t('portal.search')} className="col-12">
+          <input type="search" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('pages.users.searchPlaceholder')} />
         </Field>
       </FilterCard>
       <ErrorBox message={users.error} onRetry={users.reload} />
@@ -38,10 +39,10 @@ export function UsersPage() {
           <table className={TABLE_CLASS}>
             <thead>
               <tr>
-                <th>Username</th>
-                <th>Sub</th>
-                <th>Thiết bị (hoạt động / tổng)</th>
-                <th>Lần cuối thấy</th>
+                <th>{t('pages.users.username')}</th>
+                <th>{t('pages.users.subject')}</th>
+                <th>{t('pages.users.devices')}</th>
+                <th>{t('pages.users.lastSeen')}</th>
               </tr>
             </thead>
             <tbody>
@@ -61,7 +62,7 @@ export function UsersPage() {
               ))}
             </tbody>
           </table>
-          {rows.length === 0 && <Empty>Không có người dùng.</Empty>}
+          {rows.length === 0 && <Empty>{t('pages.users.noUsers')}</Empty>}
         </TableWrap>
       )}
     </>
@@ -69,6 +70,7 @@ export function UsersPage() {
 }
 
 export function UserDetailPage() {
+  const { t } = useTranslation();
   const { username = '' } = useParams();
   const { api } = useAuth();
   const access = useAsync(() => api.userAccess(username), [api, username]);
@@ -84,46 +86,43 @@ export function UserDetailPage() {
   return (
     <>
       <PageHeader
-        pretitle={<Crumbs parent={{ to: '/users', label: 'Người dùng' }} current={username} />}
+        pretitle={<Crumbs parent={{ to: '/users', label: t('pages.users.title') }} current={username} />}
         title={username}
         actions={
           <>
             <Link className="btn" to={`/audit?user=${encodeURIComponent(username)}`}>
-              Log truy cập
+              {t('pages.users.accessLog')}
             </Link>
             <Link className="btn" to={`/certs?user=${encodeURIComponent(username)}`}>
-              Mọi chứng chỉ
+              {t('pages.users.allCerts')}
             </Link>
             <button className="btn btn-outline-danger" disabled={!a || a.subs.length === 0} onClick={() => setRevoking(true)}>
-              Thu hồi người dùng
+              {t('pages.users.revoke')}
             </button>
           </>
         }
       />
       <Alert>
-        Chỉ hiện quyền cấp <strong>trực tiếp</strong> cho username và quyền cấp riêng cho các <strong>thiết bị</strong> của người
-        dùng (nguồn "thiết bị": chỉ có hiệu lực trên đúng thiết bị đó). Quyền cấp theo nhóm Keycloak không hiện ở bảng quyền vì CA
-        không biết thành viên nhóm trước khi người dùng trình token; xem các cert còn hạn bên dưới để biết quyền thực tế đang
-        dùng (kể cả từ nhóm).
+        {t('pages.users.accessDescription')}
       </Alert>
       <ErrorBox message={access.error} onRetry={access.reload} />
       {access.loading && !a && <Loading />}
       {a && (
         <>
           <p className="text-secondary small">
-            Sub: {a.subs.length ? a.subs.map((s) => <code key={s}>{s} </code>) : 'chưa biết (người dùng chưa đăng ký thiết bị)'}
+            {t('pages.users.subject')}: {a.subs.length ? a.subs.map((s) => <code key={s}>{s} </code>) : t('pages.users.unknownSub')}
           </p>
-          <h2 className="h3 mt-4 mb-3">Quyền trực tiếp</h2>
+          <h2 className="h3 mt-4 mb-3">{t('pages.users.directGrants')}</h2>
           <TableWrap>
             <table className={TABLE_CLASS}>
               <thead>
                 <tr>
-                  <th>Server</th>
-                  <th>Account</th>
+                  <th>{t('portal.server')}</th>
+                  <th>{t('portal.account')}</th>
                   <th>Principal</th>
-                  <th>Nguồn</th>
-                  <th>Hạn</th>
-                  <th>Ghi chú</th>
+                  <th>{t('portal.createdBy')}</th>
+                  <th>{t('portal.time')}</th>
+                  <th>{t('portal.details')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -148,37 +147,37 @@ export function UserDetailPage() {
                           <Link to={`/grants?view=subject&type=device&subject=${encodeURIComponent(g.device_id)}`} title={g.device_id}>
                             <code>{shorten(g.device_id, 10)}</code>
                           </Link>
-                          {' · chỉ thiết bị này'}
+                          {' · '}{t('pages.users.directDevice')}
                         </div>
                       )}
                     </td>
                     <td>
-                      {g.expires_at ? fmtTime(g.expires_at) : 'không hết hạn'} {g.expired && <Badge kind="bad">hết hạn</Badge>}
+                      {g.expires_at ? fmtTime(g.expires_at) : t('pages.users.noExpiry')} {g.expired && <Badge kind="bad">{t('portal.expired')}</Badge>}
                     </td>
                     <td>
-                      {g.sensitive && <Badge kind="warn">nhạy cảm (MFA)</Badge>}
-                      {g.hardware_key_required && <Badge kind="warn">cần khóa phần cứng</Badge>}
+                      {g.sensitive && <Badge kind="warn">{t('pages.users.sensitive')}</Badge>}
+                      {g.hardware_key_required && <Badge kind="warn">{t('pages.users.hardwareRequired')}</Badge>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {a.grants.length === 0 && <Empty>Không có quyền cấp trực tiếp.</Empty>}
+            {a.grants.length === 0 && <Empty>{t('pages.users.noGrants')}</Empty>}
           </TableWrap>
           <p>
-            <Link to={`/grants?view=subject&type=user&subject=${encodeURIComponent(username)}`}>Quản lý quyền của người dùng này</Link>
+            <Link to={`/grants?view=subject&type=user&subject=${encodeURIComponent(username)}`}>{t('pages.users.manage')}</Link>
           </p>
 
-          <h2 className="h3 mt-4 mb-3">Chứng chỉ còn hạn</h2>
+          <h2 className="h3 mt-4 mb-3">{t('pages.users.liveCerts')}</h2>
           <TableWrap>
             <table className={TABLE_CLASS}>
               <thead>
                 <tr>
                   <th>Serial</th>
                   <th>Principals</th>
-                  <th>Thiết bị</th>
-                  <th>Hiệu lực</th>
-                  <th>Trạng thái</th>
+                  <th>{t('portal.device')}</th>
+                  <th>{t('portal.status')}</th>
+                  <th>{t('portal.status')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -194,29 +193,29 @@ export function UserDetailPage() {
                     <td>
                       {fmtTime(c.valid_after)} - {fmtTime(c.valid_until)}
                     </td>
-                    <td>{c.revoked ? <Badge kind="bad">đã thu hồi</Badge> : <Badge kind="ok">hiệu lực</Badge>}</td>
+                    <td>{c.revoked ? <Badge kind="bad">{t('portal.revoked')}</Badge> : <Badge kind="ok">{t('portal.active')}</Badge>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {a.live_certs.length === 0 && <Empty>Không có cert còn hạn.</Empty>}
+            {a.live_certs.length === 0 && <Empty>{t('pages.users.noCerts')}</Empty>}
           </TableWrap>
         </>
       )}
 
-      <h2 className="h3 mt-4 mb-3">Thiết bị</h2>
+      <h2 className="h3 mt-4 mb-3">{t('pages.users.deviceSection')}</h2>
       <ErrorBox message={devices.error} onRetry={devices.reload} />
       {devices.data && <DeviceTable devices={devices.data} onChanged={reloadAll} />}
 
       {revoking && a && (
         <ConfirmDialog
-          title={`Thu hồi người dùng ${username}`}
+          title={`${t('pages.users.revoke')} ${username}`}
           danger
           confirmText={username}
-          confirmLabel="Thu hồi người dùng"
+          confirmLabel={t('pages.users.revoke')}
           run={async () => {
             for (const sub of a.subs) await api.revokeUser(sub);
-            return <>Đã thu hồi mọi thiết bị và chứng chỉ của {username}.</>;
+            return <>{t('pages.users.revokeResult', { username })}</>;
           }}
           onClose={(done) => {
             setRevoking(false);
@@ -224,12 +223,12 @@ export function UserDetailPage() {
           }}
         >
           <p>
-            Thu hồi <strong>toàn bộ thiết bị và chứng chỉ</strong> của <strong>{username}</strong> (sub: {a.subs.join(', ')}).
+            {t('pages.users.revokeConfirm', { username, subs: a.subs.join(', ') })}
           </p>
           <ul>
-            <li>Mọi thiết bị của người dùng chuyển sang "đã thu hồi"; cert còn hạn bị đưa vào KRL.</li>
-            <li>Phiên SSH mới bằng cert cũ bị chặn; người dùng phải đăng ký lại thiết bị.</li>
-            <li>Không xóa quyền (grant) của người dùng.</li>
+            <li>{t('pages.users.revokeRule1')}</li>
+            <li>{t('pages.users.revokeRule2')}</li>
+            <li>{t('pages.users.revokeRule3')}</li>
           </ul>
         </ConfirmDialog>
       )}
@@ -238,6 +237,7 @@ export function UserDetailPage() {
 }
 
 function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () => void }) {
+  const { t } = useTranslation();
   const { features } = useFeatures();
   return (
     <TableWrap>
@@ -278,7 +278,7 @@ function DeviceTable({ devices, onChanged }: { devices: Device[]; onChanged: () 
           ))}
         </tbody>
       </table>
-      {devices.length === 0 && <Empty>Chưa có thiết bị.</Empty>}
+      {devices.length === 0 && <Empty>{t('pages.users.noDevices')}</Empty>}
     </TableWrap>
   );
 }

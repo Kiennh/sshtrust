@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { AddServerGuideModal } from '../components/AddServerGuideModal';
@@ -10,6 +11,7 @@ import { groupsOfServer } from '../lib/serverGroups';
 import { useAsync } from '../lib/useAsync';
 
 export function ServersPage() {
+  const { t } = useTranslation();
   const { api } = useAuth();
   const servers = useAsync(() => api.listServers(), [api]);
   const [q, setQ] = useState('');
@@ -37,17 +39,17 @@ export function ServersPage() {
   return (
     <>
       <PageHeader
-        title="Servers"
+        title={t('pages.servers.title')}
         actions={
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             <Icon name="plus" />
-            <span className="ms-1">Tạo server</span>
+            <span className="ms-1">{t('pages.servers.create')}</span>
           </button>
         }
       />
       <FilterCard>
-        <Field label="Tìm kiếm" className="col-md-5">
-          <input type="search" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder="tên, hostname, mô tả, account…" />
+        <Field label={t('portal.search')} className="col-md-5">
+          <input type="search" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('pages.servers.searchPlaceholder')} />
         </Field>
         <Field label="Tag" className="col-md-3">
           <select
@@ -55,7 +57,7 @@ export function ServersPage() {
             value={tag}
             onChange={(e) => setSp(e.target.value ? new URLSearchParams({ tag: e.target.value }) : new URLSearchParams(), { replace: true })}
           >
-            <option value="">Tất cả</option>
+            <option value="">{t('portal.all')}</option>
             {/* Tag đang lọc luôn có trong danh sách, kể cả khi GET /v1/admin/tags chưa tải hoặc lỗi. */}
             {[...new Set([...(tags.data?.map((t) => t.tag) ?? []), ...(tag ? [tag] : [])])].sort().map((t) => (
               <option key={t} value={t}>
@@ -64,9 +66,9 @@ export function ServersPage() {
             ))}
           </select>
         </Field>
-        <Field label="Môi trường" className="col-md-4">
+        <Field label={t('portal.environment')} className="col-md-4">
           <select className="form-select" value={env} onChange={(e) => setEnv(e.target.value)}>
-            <option value="">Tất cả</option>
+            <option value="">{t('portal.all')}</option>
             <option value="dev">dev</option>
             <option value="staging">staging</option>
             <option value="prod">prod</option>
@@ -80,12 +82,12 @@ export function ServersPage() {
           <table className={TABLE_CLASS}>
             <thead>
               <tr>
-                <th>Tên</th>
-                <th>Hostname</th>
-                <th>Môi trường</th>
-                <th>Account</th>
+                <th>{t('portal.name')}</th>
+                <th>{t('portal.hostname')}</th>
+                <th>{t('portal.environment')}</th>
+                <th>{t('portal.account')}</th>
                 <th>Tag</th>
-                <th>Nhóm server</th>
+                <th>{t('pages.groups.title')}</th>
                 <th>Node client</th>
               </tr>
             </thead>
@@ -98,14 +100,14 @@ export function ServersPage() {
                   </td>
                   <td>
                     {s.hostname}:{s.port}
-                    {s.address && <div className="text-secondary small">kết nối: {s.address}</div>}
+                    {s.address && <div className="text-secondary small">{t('pages.servers.connected')} {s.address}</div>}
                   </td>
                   <td>
                     <EnvBadge env={s.env} />
                   </td>
                   <td>
                     {s.accounts.length === 0 ? (
-                      <span className="text-secondary">chưa có</span>
+                      <span className="text-secondary">{t('portal.noData')}</span>
                     ) : (
                       s.accounts.map((a) => (
                         <Badge key={a} kind={a === 'root' ? 'bad' : undefined}>
@@ -118,9 +120,9 @@ export function ServersPage() {
                     {(s.tags ?? []).length === 0 ? (
                       <span className="text-secondary">-</span>
                     ) : (
-                      (s.tags ?? []).map((t) => (
-                        <Link key={t} to={`/servers?tag=${encodeURIComponent(t)}`} title={`Lọc theo tag ${t}`}>
-                          <Badge kind={t === tag ? 'ok' : undefined}>{t}</Badge>
+                      (s.tags ?? []).map((tagValue) => (
+                        <Link key={tagValue} to={`/servers?tag=${encodeURIComponent(tagValue)}`} title={t('pages.servers.filterTag', { tag: tagValue })}>
+                          <Badge kind={tagValue === tag ? 'ok' : undefined}>{tagValue}</Badge>
                         </Link>
                       ))
                     )}
@@ -143,14 +145,14 @@ export function ServersPage() {
                         <NodePinnedBadge server={s} />
                       </>
                     ) : (
-                      <span className="text-secondary">chưa gán</span>
+                      <span className="text-secondary">{t('pages.servers.unassigned')}</span>
                     )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {rows.length === 0 && <Empty>{servers.data.length === 0 ? 'Chưa có server nào.' : 'Không có server khớp bộ lọc.'}</Empty>}
+          {rows.length === 0 && <Empty>{servers.data.length === 0 ? t('pages.servers.noServers') : t('pages.servers.noMatch')}</Empty>}
         </TableWrap>
       )}
       {creating && (

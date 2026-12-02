@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../auth/AuthProvider';
 import type { ShownError } from '../lib/apiErrors';
-import { ELEVATE_BUTTON_LABEL, elevateThenRetry } from '../lib/elevateRetry';
+import { elevateThenRetry } from '../lib/elevateRetry';
 import { Alert } from './ui';
 
 /**
@@ -10,6 +11,7 @@ import { Alert } from './ui';
  * nâng quyền (VITE_OIDC_ELEVATED_CLIENT_ID).
  */
 export function ElevateButton({ onElevated, small }: { onElevated: () => void | Promise<void>; small?: boolean }) {
+  const { t } = useTranslation();
   const { elevatedEnabled, elevate } = useAuth();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | undefined>();
@@ -28,10 +30,10 @@ export function ElevateButton({ onElevated, small }: { onElevated: () => void | 
   return (
     <div>
       <button type="button" className={`btn btn-primary${small ? ' btn-sm' : ''}`} disabled={busy} onClick={() => void click()}>
-        {busy ? 'Đang chờ đăng nhập…' : ELEVATE_BUTTON_LABEL}
+        {busy ? t('components.processing') : t('components.signInElevated')}
       </button>
       <span className="text-secondary small ms-2">
-        Mở cửa sổ Keycloak để đăng nhập bằng client nâng quyền, rồi tự chạy lại thao tác.
+        {t('components.elevatedHint')}
       </span>
       {msg && (
         <div className="mt-2">

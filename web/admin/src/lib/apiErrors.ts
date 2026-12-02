@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { ApiError, CODE_DEVICE_NOT_FOUND, CODE_DEVICE_REVOKED, CODE_KEYCLOAK_FORBIDDEN, CODE_REAUTH_REQUIRED, errorMessage } from '../api/client';
 import type { SubjectType } from '../api/types';
 import { describeKeycloakAccessError, type KeycloakAccess } from './reauth';
@@ -21,13 +22,13 @@ export function describeApiError(e: unknown, access: KeycloakAccess): string {
 export function describeGrantError(e: unknown, subjectType: SubjectType): string {
   if (e instanceof ApiError) {
     if (e.code === CODE_DEVICE_NOT_FOUND) {
-      return 'Không tìm thấy thiết bị với ID này (sai ID hoặc thiết bị không còn). Chọn lại từ danh sách thiết bị.';
+      return i18n.t('errors.device_not_found');
     }
     if (e.code === CODE_DEVICE_REVOKED) {
-      return 'Thiết bị này đã bị thu hồi nên không thể cấp quyền. Hãy chọn thiết bị khác.';
+      return i18n.t('errors.device_revoked');
     }
     if (subjectType === 'device' && e.status === 409 && !e.code) {
-      return 'Thiết bị này đã có quyền vào account đó của server (trùng server, account và thiết bị).';
+      return i18n.t('errors.grant_duplicate_device');
     }
   }
   return describeApiError(e, 'directory');

@@ -1,3 +1,5 @@
+import i18n from '../i18n';
+
 // Logic thuần cho "thao tác nguy hiểm cần đăng nhập gần đây". Kiểm tra phía portal chỉ phục vụ UX
 // (báo trước, tránh gửi request chắc chắn bị từ chối); CA mới là nơi quyết định.
 
@@ -82,27 +84,10 @@ export function describeKeycloakAccessError(
   access: KeycloakAccess,
 ): string | null {
   if (code === 'keycloak_forbidden') {
-    const need =
-      access === 'directory'
-        ? 'vai trò view-users của client realm-management'
-        : 'vai trò manage-clients của client realm-management';
-    return (
-      `Tài khoản quản trị của bạn chưa đủ quyền trên Keycloak: cần ${need} (CA gọi Keycloak bằng chính token của bạn). ` +
-      `Nhờ quản trị Keycloak cấp quyền rồi đăng nhập lại. Chi tiết từ CA: ${detail}`
-    );
+    const needed = i18n.t(access === 'directory' ? 'errors.keycloak_need_directory' : 'errors.keycloak_need_clients');
+    return i18n.t('errors.keycloak_forbidden', { needed, detail });
   }
-  if (code === 'portal_token_overprivileged') {
-    return (
-      'Cấu hình Keycloak chưa an toàn: token của client portal thường (VITE_OIDC_CLIENT_ID) đang mang quyền realm-management ' +
-      '(manage-clients) nên CA từ chối mọi thao tác quản trị. Đăng nhập lại không giúp được; báo quản trị Keycloak gỡ quyền này ' +
-      `khỏi client/nhóm của portal và chỉ gán cho client nâng quyền. Chi tiết từ CA: ${detail}`
-    );
-  }
-  if (code === 'auth_time_missing') {
-    return (
-      'Access token thiếu claim auth_time nên CA không xác định được thời điểm đăng nhập. Đây là lỗi cấu hình ' +
-      `client Keycloak của portal (cần đưa auth_time vào access token); báo quản trị hệ thống. Chi tiết từ CA: ${detail}`
-    );
-  }
+  if (code === 'portal_token_overprivileged') return i18n.t('errors.portal_token_overprivileged', { detail });
+  if (code === 'auth_time_missing') return i18n.t('errors.auth_time_missing', { detail });
   return null;
 }

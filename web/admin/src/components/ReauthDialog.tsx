@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { reauthMessage, type ReauthPurpose } from '../lib/reauth';
 import { Alert, Modal } from './ui';
 
@@ -30,30 +31,29 @@ export function ReauthDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <Modal title="Cần đăng nhập lại" status="danger" onClose={onCancel}>
+    <Modal title={t('auth.signInAgain')} status="danger" onClose={onCancel}>
       <div className="modal-body">
         <p>{reauthMessage(purpose, maxAgeSeconds)}</p>
-        {rejectedByServer && <p className="text-secondary small">CA đã từ chối thao tác vì lần đăng nhập gần nhất quá cũ.</p>}
+        {rejectedByServer && <p className="text-secondary small">{t('auth.reauthRejected')}</p>}
         {elevated ? (
           <Alert kind="info">
-            Một cửa sổ Keycloak sẽ mở để bạn nhập lại thông tin đăng nhập. Dữ liệu đang nhập <strong>được giữ nguyên</strong>
-            ; đăng nhập xong thao tác sẽ tự chạy tiếp. Quyền nâng cao chỉ tồn tại ngắn hạn trong bộ nhớ của trang này.
+            {t('auth.reauthPopup')}
           </Alert>
         ) : (
           <Alert kind="warn">
-            Bạn sẽ được chuyển tới Keycloak để nhập lại thông tin đăng nhập. Dữ liệu đang nhập trong form{' '}
-            <strong>không được giữ lại</strong>; sau khi quay về hãy thực hiện lại thao tác.
+            {t('auth.reauthRedirect')}
           </Alert>
         )}
         {error && <Alert kind="error">{error}</Alert>}
       </div>
       <div className="modal-footer">
         <button type="button" className="btn" disabled={busy} onClick={onCancel}>
-          Hủy
+          {t('portal.cancel')}
         </button>
         <button type="button" className="btn btn-primary" disabled={busy} onClick={onConfirm}>
-          {busy ? 'Đang chờ đăng nhập…' : 'Đăng nhập lại'}
+          {busy ? t('components.processing') : t('auth.signInAgain')}
         </button>
       </div>
     </Modal>

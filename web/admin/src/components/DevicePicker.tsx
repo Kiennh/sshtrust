@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Device } from '../api/types';
 import { DEVICE_PICKER_LIMIT, asDeviceId, filterDevices, isGrantableDevice } from '../lib/devicePicker';
 import { deviceStatusNote } from '../lib/grantSubject';
@@ -22,6 +23,7 @@ interface Props {
  * hiện nhưng không chọn được; thiết bị chờ duyệt chọn được kèm cảnh báo. Không gọi thư mục Keycloak.
  */
 export function DevicePicker({ label, devices, loading, loadError, value, onChange, error }: Props) {
+  const { t } = useTranslation();
   const uid = useId();
   const [q, setQ] = useState('');
   const matches = useMemo(() => (devices ? filterDevices(devices, q) : []), [devices, q]);
@@ -40,7 +42,7 @@ export function DevicePicker({ label, devices, loading, loadError, value, onChan
             {selected ? (
               <>
                 {selected.name}
-                {selected.owner_username && <span className="text-secondary"> (chủ {selected.owner_username})</span>}
+                {selected.owner_username && <span className="text-secondary"> ({t('components.owner', { name: selected.owner_username })})</span>}
               </>
             ) : (
               <code>{shorten(value, 12)}</code>
@@ -48,7 +50,7 @@ export function DevicePicker({ label, devices, loading, loadError, value, onChan
           </span>
           {selected && <StatusBadge status={selected.status} />}
           <button type="button" className="btn btn-sm" onClick={() => onChange('')}>
-            Đổi
+            {t('components.change')}
           </button>
         </div>
         <div className="text-secondary small mt-1">
@@ -56,11 +58,11 @@ export function DevicePicker({ label, devices, loading, loadError, value, onChan
         </div>
         {selected?.status === 'pending' && (
           <Alert kind="warn">
-            <strong>Thiết bị đang chờ duyệt.</strong> {note} Quyền vẫn được tạo ngay.
+            <strong>{t('components.pendingDevice')}</strong> {note} {t('components.pendingDeviceNote')}
           </Alert>
         )}
         {!selected && devices && (
-          <Alert kind="warn">ID này không có trong danh sách thiết bị đã tải; CA sẽ từ chối nếu thiết bị không tồn tại hoặc đã bị thu hồi.</Alert>
+          <Alert kind="warn">{t('components.unknownDevice')}</Alert>
         )}
         {error && <div className="text-danger small">{error}</div>}
       </div>
@@ -78,20 +80,20 @@ export function DevicePicker({ label, devices, loading, loadError, value, onChan
         className={error ? 'form-control is-invalid' : 'form-control'}
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Tìm theo chủ, tên thiết bị hoặc dán ID (32 ký tự hex)"
+        placeholder={t('components.chooseDevice')}
         spellCheck={false}
         autoComplete="off"
       />
       {error && <div className="invalid-feedback d-block">{error}</div>}
-      {loading && <div className="text-secondary small mt-1">Đang tải danh sách thiết bị…</div>}
-      {loadError && <div className="text-danger small mt-1">Không tải được danh sách thiết bị: {loadError} Vẫn có thể dán ID thiết bị.</div>}
+      {loading && <div className="text-secondary small mt-1">{t('components.loadingDevices')}</div>}
+      {loadError && <div className="text-danger small mt-1">{t('components.loadDevicesError', { error: loadError })}</div>}
       {typedId && !typedKnown && (
         <button type="button" className="btn btn-sm mt-2" onClick={() => onChange(typedId)}>
-          Dùng ID <code>{typedId}</code>
+          {t('components.useId')} <code>{typedId}</code>
         </button>
       )}
       {devices && (
-        <div className="list-group mt-2" style={{ maxHeight: '14rem', overflowY: 'auto' }} aria-label="Danh sách thiết bị">
+        <div className="list-group mt-2" style={{ maxHeight: '14rem', overflowY: 'auto' }} aria-label={t('components.deviceList')}>
           {shown.map((d) => {
             const ok = isGrantableDevice(d);
             return (
@@ -100,13 +102,13 @@ export function DevicePicker({ label, devices, loading, loadError, value, onChan
                 type="button"
                 className="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
                 disabled={!ok}
-                title={ok ? d.id : 'Thiết bị đã bị thu hồi, không thể chọn'}
+                title={ok ? d.id : t('components.revokedDevice')}
                 onClick={() => onChange(d.id)}
               >
                 <span>
                   {d.name}{' '}
                   <span className="text-secondary small">
-                    {d.owner_username ? `chủ ${d.owner_username} · ` : ''}
+                    {d.owner_username ? `${t('components.owner', { name: d.owner_username })} · ` : ''}
                     <code>{shorten(d.id, 8)}</code>
                   </span>
                 </span>
@@ -114,11 +116,11 @@ export function DevicePicker({ label, devices, loading, loadError, value, onChan
               </button>
             );
           })}
-          {shown.length === 0 && <div className="list-group-item text-secondary">Không có thiết bị khớp.</div>}
+          {shown.length === 0 && <div className="list-group-item text-secondary">{t('components.noMatchingDevices')}</div>}
         </div>
       )}
       {matches.length > shown.length && (
-        <div className="text-secondary small mt-1">Còn {matches.length - shown.length} thiết bị nữa: gõ thêm để thu hẹp.</div>
+        <div className="text-secondary small mt-1">{t('components.moreDevices', { count: matches.length - shown.length })}</div>
       )}
     </div>
   );
