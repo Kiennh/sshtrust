@@ -94,12 +94,12 @@ extension TerminalSource {
         TerminalSource(title: "\(account)@\(Validation.clean(server.name))",
                        historyKey: model.historyKey(serverName: server.name, account: account),
                        prepare: { _ in await model.prepareTerminal(server: server, account: account).map(TerminalLaunch.trusted) },
-                       failureText: { model.banner?.text ?? "Không chuẩn bị được kết nối." })
+                       failureText: { model.banner?.text ?? String(localized: "Không chuẩn bị được kết nối.") })
     }
 
     /// Máy chủ tự thêm: khóa SSH hoặc mật khẩu, host key ghim.
     @MainActor static func external(store: ExternalStore, server: ExternalServer) -> TerminalSource {
-        final class Box { var text = "Không chuẩn bị được kết nối." }
+        final class Box { var text = String(localized: "Không chuẩn bị được kết nối.") }
         let box = Box()
         var s = TerminalSource(title: "\(Validation.clean(server.username))@\(Validation.clean(server.name))",
                                historyKey: server.historyKey,
@@ -229,7 +229,7 @@ struct ServersTab: View {
                     DisclosureGroup(isExpanded: tagExpansionBinding(caID: s.id, tag: group.tag)) {
                         serverRows(group.rows, model: model)
                     } label: {
-                        Text(group.tag)
+                        Text(verbatim: group.tag == "Không có thẻ" ? String(localized: "Không có thẻ") : group.tag)
                     }
                 }
             } else {
@@ -298,7 +298,7 @@ struct ServersTab: View {
     @ViewBuilder
     func footer(_ model: AppModel) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(model.lastFetch.map { "Cập nhật \($0.formatted(.relative(presentation: .named)))" } ?? "Chưa tải")
+            Text(model.lastFetch.map { String(localized: "Cập nhật \($0.formatted(.relative(presentation: .named)))") } ?? String(localized: "Chưa tải"))
             if model.rejectedServerCount > 0 {
                 Text("\(model.rejectedServerCount) server bị bỏ (dữ liệu không an toàn)").foregroundColor(.orange)
             }
@@ -403,7 +403,7 @@ struct CertDetailView: View {
             LabeledContent("Principals", value: Validation.clean(h.cert.principals.joined(separator: ", ")))
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let left = h.cert.remaining(now: ctx.date)
-                LabeledContent("Còn lại", value: left.map { $0 > 0 ? ServerLogic.humanDuration($0) : "đã hết hạn" } ?? "không hết hạn")
+                LabeledContent("Còn lại", value: left.map { $0 > 0 ? ServerLogic.humanDuration($0) : String(localized: "đã hết hạn") } ?? String(localized: "không hết hạn"))
                     .foregroundColor((left ?? 1) <= 0 ? .red : .primary)
             }
             Button("Xin lại chứng chỉ") { Task { await model.requestCert(server: server, account: account.account) } }
@@ -419,7 +419,7 @@ struct CertDetailView: View {
             if !model.canConnectTerminal {
                 Text(TerminalText.needsHostPattern).foregroundColor(.red)
             } else {
-                Text("Mở phiên SSH ngay trong app, xác thực bằng chứng chỉ ở trên và khóa của thiết bị (\(model.keyProtection == .secureEnclave ? "trong Secure Enclave, hỏi Face ID/Touch ID" : "khóa phần mềm")). Chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký; máy khác bị từ chối. App xuống nền thì phiên đóng.")
+                Text("Mở phiên SSH ngay trong app, xác thực bằng chứng chỉ ở trên và khóa của thiết bị (\(model.keyProtection == .secureEnclave ? String(localized: "trong Secure Enclave, hỏi Face ID/Touch ID") : String(localized: "khóa phần mềm"))). Chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký; máy khác bị từ chối. App xuống nền thì phiên đóng.")
             }
         }
     }
@@ -458,7 +458,7 @@ struct CertDetailView: View {
 
     func exportRow(_ title: String, _ file: String, _ text: String, secret: Bool) -> some View {
         HStack {
-            Text(title)
+            Text(LocalizedStringKey(title))
             Spacer()
             Button {
                 copyLocally(text); copied = file
@@ -775,7 +775,7 @@ struct CASettingsForm: View {
                 if saved { Text("Đã lưu.").foregroundColor(.green) }
             }
             Section {
-                LabeledContent("Host CA đã ghim", value: model.hostCAPin ?? "chưa có")
+                LabeledContent("Host CA đã ghim", value: model.hostCAPin ?? String(localized: "chưa có"))
                 if model.settings.managed.hostCAFingerprint != nil {
                     Text("Dùng fingerprint host CA cấp sẵn của tổ chức (chỉ áp cho CA chính).").font(.callout).foregroundColor(.secondary)
                 }
@@ -788,8 +788,8 @@ struct CASettingsForm: View {
                 LabeledContent("Giai đoạn", value: model.stage.title)
                 LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
                 LabeledContent("Khóa", value: model.keyStatus.label)
-                LabeledContent("Issuer (từ CA)", value: model.client.map { Validation.clean($0.issuer) } ?? "chưa lấy")
-                LabeledContent("Mẫu host (từ CA)", value: model.hostPattern.isEmpty ? "CA không cấp" : Validation.clean(model.hostPattern))
+                LabeledContent("Issuer (từ CA)", value: model.client.map { Validation.clean($0.issuer) } ?? String(localized: "chưa lấy"))
+                LabeledContent("Mẫu host (từ CA)", value: model.hostPattern.isEmpty ? String(localized: "CA không cấp") : Validation.clean(model.hostPattern))
             }
             Section {
                 if model.stage == .signedOut {

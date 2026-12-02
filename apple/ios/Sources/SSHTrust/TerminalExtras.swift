@@ -176,7 +176,7 @@ struct ShortcutForm: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Section("Hành động") {
-                    Picker("Loại", selection: $kind) { ForEach(Kind.allCases) { Text($0.rawValue).tag($0) } }
+                    Picker("Loại", selection: $kind) { ForEach(Kind.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) } }
                     switch kind {
                     case .key:
                         Picker("Phím", selection: $key) { ForEach(SpecialKey.allCases, id: \.self) { Text($0.title).tag($0) } }

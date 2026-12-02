@@ -38,12 +38,12 @@ final class TerminalController: ObservableObject {
             switch self {
             case .preparing: return "Đang chuẩn bị…"
             case .connecting: return "Đang kết nối…"
-            case .verifyingHost: return "Đang xác minh host…"
-            case .authenticating: return "Đang xác thực (Face ID/Touch ID nếu được hỏi)…"
+            case .verifyingHost: return String(localized: "Đang xác minh host…")
+            case .authenticating: return String(localized: "Đang xác thực (Face ID/Touch ID nếu được hỏi)…")
             case .openingShell: return "Đang mở shell…"
-            case .connected: return "Đã kết nối"
-            case .awaitingPassword: return "Nhập mật khẩu để kết nối"
-            case .awaitingHostTrust: return "Xác nhận máy chủ"
+            case .connected: return String(localized: "Đã kết nối")
+            case .awaitingPassword: return String(localized: "Nhập mật khẩu để kết nối")
+            case .awaitingHostTrust: return String(localized: "Xác nhận máy chủ")
             case .closed(let m, _): return m
             }
         }
@@ -120,7 +120,7 @@ final class TerminalController: ObservableObject {
                                           principal: target.principal,
                                           certificateLine: target.certificateLine, signingKey: target.signingKey,
                                           hostCA: target.hostCA, hostPattern: target.hostPattern, columns: cols, rows: rows,
-                                          authenticationReason: "Xác nhận đăng nhập SSH tới \(Validation.clean(target.serverName))")
+                                          authenticationReason: String(localized: "Xác nhận đăng nhập SSH tới \(Validation.clean(target.serverName))"))
             s = SSHClientSession(config: config, onEvent: handler)
             externalEndpoint = nil
         case .external(let t):
@@ -176,11 +176,11 @@ final class TerminalController: ObservableObject {
 
     func declineHost() {
         heldPassword = nil
-        phase = .closed(message: "Chưa tin máy chủ nên không kết nối. Không có dữ liệu nào được gửi.", isError: false)
+        phase = .closed(message: String(localized: "Chưa tin máy chủ nên không kết nối. Không có dữ liệu nào được gửi."), isError: false)
     }
 
     func cancelPassword() {
-        phase = .closed(message: "Đã hủy.", isError: false)
+        phase = .closed(message: String(localized: "Đã hủy."), isError: false)
     }
 
     func sizeChanged(cols: Int, rows: Int) {
@@ -248,7 +248,7 @@ final class TerminalController: ObservableObject {
         session = nil
         heldPassword = nil
         recorder.reset()
-        if phase.isLive || phase == .awaitingPassword { phase = .closed(message: message ?? "Đã ngắt kết nối.", isError: false) }
+        if phase.isLive || phase == .awaitingPassword { phase = .closed(message: message ?? String(localized: "Đã ngắt kết nối."), isError: false) }
     }
 }
 
@@ -303,7 +303,7 @@ struct TerminalScreen: View {
         .task { controller.begin() }
         .onChange(of: scenePhase) { phase in
             // Quyết định: xuống nền thì ĐÓNG phiên (iOS sẽ giết socket sớm; giữ phiên đang xác thực/mở shell lúc nền không có lợi).
-            if phase == .background { controller.disconnect(message: "Đã ngắt kết nối vì app xuống nền. Bấm Kết nối lại để mở phiên mới (cần xác thực lại).") }
+            if phase == .background { controller.disconnect(message: String(localized: "Đã ngắt kết nối vì app xuống nền. Bấm Kết nối lại để mở phiên mới (cần xác thực lại).")) }
         }
         .onDisappear { controller.disconnect() }
         .sheet(isPresented: $showHistory, onDismiss: {

@@ -1,34 +1,3606 @@
 {
-  "sourceLanguage" : "vi",
-  "version" : "1.0",
-  "strings" : {
-    "Máy chủ" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Servers" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Máy chủ" } } } },
-    "Nhật ký" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Audit log" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Nhật ký" } } } },
-    "Cài đặt" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cài đặt" } } } },
-    "Đăng nhập" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign in" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đăng nhập" } } } },
-    "Đăng ký thiết bị" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Enroll device" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đăng ký thiết bị" } } } },
-    "Kiểm tra ngay" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Check now" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kiểm tra ngay" } } } },
-    "Chưa có CA nào. Vào Cài đặt > Các CA để thêm CA của tổ chức." : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "No CA configured. Open Settings > CAs to add your organization's CA." } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa có CA nào. Vào Cài đặt > Các CA để thêm CA của tổ chức." } } } },
-    "Không gom nhóm" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Do not group" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không gom nhóm" } } } },
-    "Gom nhóm theo thẻ" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Group by tag" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Gom nhóm theo thẻ" } } } },
-    "Cách hiển thị máy chủ" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Server display" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cách hiển thị máy chủ" } } } },
-    "Không có server khớp." : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "No matching servers." } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không có server khớp." } } } },
-    "Bạn chưa được cấp quyền server nào." : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "You have not been granted access to any servers." } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Bạn chưa được cấp quyền server nào." } } } },
-    "Thêm máy chủ" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add server" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thêm máy chủ" } } } },
-    "Xóa" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xóa" } } } },
-    "Sửa" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Edit" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Sửa" } } } },
-    "Lưu" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Lưu" } } } },
-    "Hủy" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Hủy" } } } },
-    "Tìm server hoặc account" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search servers or accounts" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Tìm server hoặc account" } } } },
-    "Đang chuẩn bị…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Preparing…" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang chuẩn bị…" } } } },
-    "Đang kết nối…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting…" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang kết nối…" } } } },
-    "Đang xác minh host…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Verifying host…" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang xác minh host…" } } } },
-    "Đang xác thực (Face ID/Touch ID nếu được hỏi)…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Authenticating (Face ID/Touch ID if requested)…" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang xác thực (Face ID/Touch ID nếu được hỏi)…" } } } },
-    "Đã kết nối" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Connected" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã kết nối" } } } },
-    "Nhập mật khẩu để kết nối" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Enter a password to connect" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Nhập mật khẩu để kết nối" } } } },
-    "Xác nhận máy chủ" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Confirm host" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xác nhận máy chủ" } } } },
-    "Ngắt kết nối" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Disconnect" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Ngắt kết nối" } } } },
-    "Kết nối lại" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Reconnect" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kết nối lại" } } } },
-    "Đóng" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Close" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đóng" } } } }
+  "sourceLanguage": "vi",
+  "version": "1.0",
+  "strings": {
+    "Máy chủ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Servers"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ"
+          }
+        }
+      }
+    },
+    "Nhật ký": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audit log"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhật ký"
+          }
+        }
+      }
+    },
+    "Cài đặt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cài đặt"
+          }
+        }
+      }
+    },
+    "Đăng nhập": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập"
+          }
+        }
+      }
+    },
+    "Đăng ký thiết bị": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enroll device"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng ký thiết bị"
+          }
+        }
+      }
+    },
+    "Kiểm tra ngay": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check now"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra ngay"
+          }
+        }
+      }
+    },
+    "Chưa có CA nào. Vào Cài đặt > Các CA để thêm CA của tổ chức.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No CA configured. Open Settings > CAs to add your organization's CA."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có CA nào. Vào Cài đặt > Các CA để thêm CA của tổ chức."
+          }
+        }
+      }
+    },
+    "Không gom nhóm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do not group"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không gom nhóm"
+          }
+        }
+      }
+    },
+    "Gom nhóm theo thẻ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group by tag"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gom nhóm theo thẻ"
+          }
+        }
+      }
+    },
+    "Cách hiển thị máy chủ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server display"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cách hiển thị máy chủ"
+          }
+        }
+      }
+    },
+    "Không có server khớp.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching servers."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có server khớp."
+          }
+        }
+      }
+    },
+    "Bạn chưa được cấp quyền server nào.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have not been granted access to any servers."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn chưa được cấp quyền server nào."
+          }
+        }
+      }
+    },
+    "Thêm máy chủ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add server"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm máy chủ"
+          }
+        }
+      }
+    },
+    "Xóa": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa"
+          }
+        }
+      }
+    },
+    "Sửa": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sửa"
+          }
+        }
+      }
+    },
+    "Lưu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu"
+          }
+        }
+      }
+    },
+    "Hủy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hủy"
+          }
+        }
+      }
+    },
+    "Tìm server hoặc account": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search servers or accounts"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tìm server hoặc account"
+          }
+        }
+      }
+    },
+    "Đang chuẩn bị…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang chuẩn bị…"
+          }
+        }
+      }
+    },
+    "Đang kết nối…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang kết nối…"
+          }
+        }
+      }
+    },
+    "Đang xác minh host…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying host…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang xác minh host…"
+          }
+        }
+      }
+    },
+    "Đang xác thực (Face ID/Touch ID nếu được hỏi)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authenticating (Face ID/Touch ID if requested)…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang xác thực (Face ID/Touch ID nếu được hỏi)…"
+          }
+        }
+      }
+    },
+    "Đã kết nối": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã kết nối"
+          }
+        }
+      }
+    },
+    "Nhập mật khẩu để kết nối": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a password to connect"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập mật khẩu để kết nối"
+          }
+        }
+      }
+    },
+    "Xác nhận máy chủ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm host"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận máy chủ"
+          }
+        }
+      }
+    },
+    "Ngắt kết nối": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngắt kết nối"
+          }
+        }
+      }
+    },
+    "Kết nối lại": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnect"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kết nối lại"
+          }
+        }
+      }
+    },
+    "Đóng": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng"
+          }
+        }
+      }
+    },
+    "%lld server bị bỏ (dữ liệu không an toàn)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld server bị bỏ (dữ liệu không an toàn)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld server(s) skipped (unsafe data)"
+          }
+        }
+      }
+    },
+    "Alt (giữ)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt (giữ)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt (hold)"
+          }
+        }
+      }
+    },
+    "Alt + ký tự": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt + ký tự"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt + character"
+          }
+        }
+      }
+    },
+    "App tự kiểm tra lại mỗi 5 giây.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App tự kiểm tra lại mỗi 5 giây."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app checks again every 5 seconds."
+          }
+        }
+      }
+    },
+    "CA cấp chứng chỉ ngắn hạn cho khóa Secure Enclave của thiết bị này, đúng principal ở trên. Bạn sẽ được hỏi Face ID/Touch ID.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA cấp chứng chỉ ngắn hạn cho khóa Secure Enclave của thiết bị này, đúng principal ở trên. Bạn sẽ được hỏi Face ID/Touch ID."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA issues a short-lived certificate for this device's Secure Enclave key, for the principal above. You will be asked for Face ID/Touch ID."
+          }
+        }
+      }
+    },
+    "CA cấp chứng chỉ ngắn hạn cho khóa phần mềm của thiết bị này, đúng principal ở trên.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA cấp chứng chỉ ngắn hạn cho khóa phần mềm của thiết bị này, đúng principal ở trên."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA issues a short-lived certificate for this device's software key, for the principal above."
+          }
+        }
+      }
+    },
+    "CA do tổ chức cấp sẵn: tên không đổi được.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA do tổ chức cấp sẵn: tên không đổi được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This CA is provided by your organization: its name cannot be changed."
+          }
+        }
+      }
+    },
+    "CA không cấp": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cấp"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA did not issue"
+          }
+        }
+      }
+    },
+    "CA này không còn trong danh sách.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA này không còn trong danh sách."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This CA is no longer in the list."
+          }
+        }
+      }
+    },
+    "Chia sẻ khóa công khai": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chia sẻ khóa công khai"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share public key"
+          }
+        }
+      }
+    },
+    "Chèn": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chèn"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert"
+          }
+        }
+      }
+    },
+    "Chèn văn bản": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chèn văn bản"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert text"
+          }
+        }
+      }
+    },
+    "Chưa có CA nào.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có CA nào."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No CA yet."
+          }
+        }
+      }
+    },
+    "Chưa có khóa nào.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có khóa nào."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No keys yet."
+          }
+        }
+      }
+    },
+    "Chưa có khóa nào. Tạo khóa mới (rồi dán khóa công khai vào ~/.ssh/authorized_keys của máy chủ) hoặc nhập khóa có sẵn.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có khóa nào. Tạo khóa mới (rồi dán khóa công khai vào ~/.ssh/authorized_keys của máy chủ) hoặc nhập khóa có sẵn."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No keys yet. Create a new key (then paste its public key into ~/.ssh/authorized_keys on the server) or import an existing key."
+          }
+        }
+      }
+    },
+    "Chưa có lệnh nào được lưu cho máy này.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có lệnh nào được lưu cho máy này."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No commands are saved for this server yet."
+          }
+        }
+      }
+    },
+    "Chưa có máy chủ nào. Bấm \"Thêm máy chủ\" để kết nối tới máy ngoài SSHTrust bằng khóa SSH hoặc mật khẩu.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có máy chủ nào. Bấm \"Thêm máy chủ\" để kết nối tới máy ngoài SSHTrust bằng khóa SSH hoặc mật khẩu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No servers yet. Tap \"Add server\" to connect to a server outside SSHTrust with an SSH key or a password."
+          }
+        }
+      }
+    },
+    "Chưa có sự kiện.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có sự kiện."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No events yet."
+          }
+        }
+      }
+    },
+    "Chưa kết nối nên chưa chèn được.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa kết nối nên chưa chèn được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected, so nothing can be inserted yet."
+          }
+        }
+      }
+    },
+    "Chưa tin máy chủ nên không kết nối. Không có dữ liệu nào được gửi.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa tin máy chủ nên không kết nối. Không có dữ liệu nào được gửi."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server is not trusted yet, so not connecting. No data is sent."
+          }
+        }
+      }
+    },
+    "Chưa tải": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa tải"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not loaded"
+          }
+        }
+      }
+    },
+    "Chạm để sửa, vuốt để xóa, bấm Sửa để đổi thứ tự. Ctrl/Alt \"giữ\" sáng lên và áp cho phím kế tiếp bạn gõ. Mũi tên, trang, xóa lặp khi giữ.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạm để sửa, vuốt để xóa, bấm Sửa để đổi thứ tự. Ctrl/Alt \"giữ\" sáng lên và áp cho phím kế tiếp bạn gõ. Mũi tên, trang, xóa lặp khi giữ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to edit, swipe to delete, tap Edit to reorder. Ctrl/Alt \"hold\" lights up and applies to the next key you press. Arrows, page keys and delete repeat when held."
+          }
+        }
+      }
+    },
+    "Chạy lệnh (Enter)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy lệnh (Enter)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run command (Enter)"
+          }
+        }
+      }
+    },
+    "Chạy ngay": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy ngay"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run now"
+          }
+        }
+      }
+    },
+    "Chấp nhận -----BEGIN OPENSSH PRIVATE KEY----- không đặt passphrase: Ed25519 hoặc ECDSA P-256/384/521. Khóa RSA hoặc có passphrase chưa hỗ trợ. Sau khi nhập, nội dung trên màn hình bị xóa; hãy xóa cả clipboard/file tạm nếu cần.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chấp nhận -----BEGIN OPENSSH PRIVATE KEY----- không đặt passphrase: Ed25519 hoặc ECDSA P-256/384/521. Khóa RSA hoặc có passphrase chưa hỗ trợ. Sau khi nhập, nội dung trên màn hình bị xóa; hãy xóa cả clipboard/file tạm nếu cần."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepts an -----BEGIN OPENSSH PRIVATE KEY----- without a passphrase: Ed25519 or ECDSA P-256/384/521. RSA keys and keys with a passphrase are not supported. After import, the text on screen is cleared; also clear the clipboard and any temporary file if needed."
+          }
+        }
+      }
+    },
+    "Chế độ tương thích": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ tương thích"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility mode"
+          }
+        }
+      }
+    },
+    "Chế độ tương thích (Termius...)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ tương thích (Termius...)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility mode (Termius...)"
+          }
+        }
+      }
+    },
+    "Chỉ cần nhập địa chỉ CA (https). Issuer, client ID và mẫu host lấy tự động từ CA khi đăng nhập. Đổi địa chỉ sẽ hỏi xác nhận host đích và xóa khóa thiết bị của CA cũ trên máy này.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ cần nhập địa chỉ CA (https). Issuer, client ID và mẫu host lấy tự động từ CA khi đăng nhập. Đổi địa chỉ sẽ hỏi xác nhận host đích và xóa khóa thiết bị của CA cũ trên máy này."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Just enter the CA address (https). The issuer, client ID and host pattern are fetched from the CA automatically at sign-in. Changing the address asks you to confirm the new target host and deletes the device key for the old CA on this device."
+          }
+        }
+      }
+    },
+    "Chỉ xóa khi quản trị viên máy chủ xác nhận đã đổi host key (cài lại máy, đổi khóa). Lần kết nối sau sẽ hỏi xác nhận dấu vân tay mới.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ xóa khi quản trị viên máy chủ xác nhận đã đổi host key (cài lại máy, đổi khóa). Lần kết nối sau sẽ hỏi xác nhận dấu vân tay mới."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove only when the server administrator confirms the host key was changed (server reinstalled, key rotated). The next connection will ask you to confirm the new fingerprint."
+          }
+        }
+      }
+    },
+    "Chọn file…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn file…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose file…"
+          }
+        }
+      }
+    },
+    "Chọn…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose…"
+          }
+        }
+      }
+    },
+    "Chứng chỉ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate"
+          }
+        }
+      }
+    },
+    "Ctrl (giữ)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ctrl (giữ)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ctrl (hold)"
+          }
+        }
+      }
+    },
+    "Ctrl + ký tự": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ctrl + ký tự"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ctrl + character"
+          }
+        }
+      }
+    },
+    "Các CA": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các CA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CAs"
+          }
+        }
+      }
+    },
+    "Còn lại": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Còn lại"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remaining"
+          }
+        }
+      }
+    },
+    "Cấu hình phím tắt": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cấu hình phím tắt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure shortcuts"
+          }
+        }
+      }
+    },
+    "Cập nhật %@": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cập nhật %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated %@"
+          }
+        }
+      }
+    },
+    "Cổng": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cổng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port"
+          }
+        }
+      }
+    },
+    "Cổng phải là số từ 1 đến 65535.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cổng phải là số từ 1 đến 65535."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The port must be a number from 1 to 65535."
+          }
+        }
+      }
+    },
+    "Dán từ clipboard": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dán từ clipboard"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste from clipboard"
+          }
+        }
+      }
+    },
+    "Dùng": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use"
+          }
+        }
+      }
+    },
+    "Dùng fingerprint host CA cấp sẵn của tổ chức (chỉ áp cho CA chính).": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng fingerprint host CA cấp sẵn của tổ chức (chỉ áp cho CA chính)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the host CA fingerprint provided by your organization (applies only to the main CA)."
+          }
+        }
+      }
+    },
+    "Dùng khóa trong chip nếu máy có (iPhone thật; Simulator thì tự dùng khóa phần mềm). Chỉ áp dụng cho lần đăng ký tiếp theo. ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng khóa trong chip nếu máy có (iPhone thật; Simulator thì tự dùng khóa phần mềm). Chỉ áp dụng cho lần đăng ký tiếp theo. "
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a key in the chip if the device has one (real iPhone; Simulator always uses a software key). Applies only to the next enrollment."
+          }
+        }
+      }
+    },
+    "Dấu vân tay": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dấu vân tay"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fingerprint"
+          }
+        }
+      }
+    },
+    "Giai đoạn": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giai đoạn"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage"
+          }
+        }
+      }
+    },
+    "Host CA đã ghim": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA đã ghim"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned host CA"
+          }
+        }
+      }
+    },
+    "Host key đã ghim": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host key đã ghim"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned host key"
+          }
+        }
+      }
+    },
+    "Hành động": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hành động"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action"
+          }
+        }
+      }
+    },
+    "Hỏi mật khẩu mỗi lần kết nối": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hỏi mật khẩu mỗi lần kết nối"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask for password on every connection"
+          }
+        }
+      }
+    },
+    "Issuer (từ CA)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issuer (từ CA)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issuer (from CA)"
+          }
+        }
+      }
+    },
+    "Khóa": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key"
+          }
+        }
+      }
+    },
+    "Khóa SSH": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa SSH"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH keys"
+          }
+        }
+      }
+    },
+    "Khóa SSH của tôi": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa SSH của tôi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My SSH keys"
+          }
+        }
+      }
+    },
+    "Khóa công khai": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa công khai"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public key"
+          }
+        }
+      }
+    },
+    "Khóa riêng (OpenSSH)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa riêng (OpenSSH)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Private key (OpenSSH)"
+          }
+        }
+      }
+    },
+    "Khóa riêng lưu trong Keychain của máy này (không đồng bộ iCloud). Chỉ khóa công khai được hiển thị/sao chép.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa riêng lưu trong Keychain của máy này (không đồng bộ iCloud). Chỉ khóa công khai được hiển thị/sao chép."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The private key is stored in this device's Keychain (not synced to iCloud). Only the public key can be shown or copied."
+          }
+        }
+      }
+    },
+    "Khóa riêng nằm trong Keychain của máy này, không bao giờ hiển thị hay gửi đi.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa riêng nằm trong Keychain của máy này, không bao giờ hiển thị hay gửi đi."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The private key stays in this device's Keychain and is never shown or sent."
+          }
+        }
+      }
+    },
+    "Khóa tạm (OpenSSH PEM)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa tạm (OpenSSH PEM)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporary key (OpenSSH PEM)"
+          }
+        }
+      }
+    },
+    "Khóa đã bị xóa.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa đã bị xóa."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key deleted."
+          }
+        }
+      }
+    },
+    "Khôi phục": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khôi phục"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        }
+      }
+    },
+    "Khôi phục mặc định": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khôi phục mặc định"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore defaults"
+          }
+        }
+      }
+    },
+    "Khôi phục thanh phím tắt mặc định? Các nút bạn đã thêm/sửa sẽ mất.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khôi phục thanh phím tắt mặc định? Các nút bạn đã thêm/sửa sẽ mất."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore the default shortcut bar? Buttons you added or edited will be lost."
+          }
+        }
+      }
+    },
+    "Không chuẩn bị được kết nối.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không chuẩn bị được kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not prepare the connection."
+          }
+        }
+      }
+    },
+    "Không có lệnh khớp.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có lệnh khớp."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching commands."
+          }
+        }
+      }
+    },
+    "Không có thẻ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có thẻ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tags"
+          }
+        }
+      }
+    },
+    "Không đọc được file (hoặc quá lớn: khóa SSH nhỏ hơn 16 KB).": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không đọc được file (hoặc quá lớn: khóa SSH nhỏ hơn 16 KB)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file could not be read (or it is too large: SSH keys must be under 16 KB)."
+          }
+        }
+      }
+    },
+    "Kết nối": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kết nối"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        }
+      }
+    },
+    "Loại": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loại"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type"
+          }
+        }
+      }
+    },
+    "Lưu cài đặt": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu cài đặt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save settings"
+          }
+        }
+      }
+    },
+    "Lưu lịch sử lệnh theo máy chủ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu lịch sử lệnh theo máy chủ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save command history per server"
+          }
+        }
+      }
+    },
+    "Lần xuất known_hosts đầu tiên ghim fingerprint host CA. Nếu sau đó khác, app từ chối xuất. Chỉ xóa ghim khi quản trị viên xác nhận đã đổi CA.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lần xuất known_hosts đầu tiên ghim fingerprint host CA. Nếu sau đó khác, app từ chối xuất. Chỉ xóa ghim khi quản trị viên xác nhận đã đổi CA."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The first known_hosts export pins the host CA fingerprint. If it later differs, the app refuses to export. Remove the pin only when the administrator confirms the CA changed."
+          }
+        }
+      }
+    },
+    "Lần đầu kết nối tới %@:%lld. Đối chiếu dấu vân tay host key dưới đây với máy chủ (trên máy đó chạy `ssh-keygen -lf /etc/ssh/ssh_host_%@_key.pub`). Chỉ tin cậy nếu khớp hoàn toàn; chưa có mật khẩu hay khóa nào được gửi đi.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lần đầu kết nối tới %@:%lld. Đối chiếu dấu vân tay host key dưới đây với máy chủ (trên máy đó chạy `ssh-keygen -lf /etc/ssh/ssh_host_%@_key.pub`). Chỉ tin cậy nếu khớp hoàn toàn; chưa có mật khẩu hay khóa nào được gửi đi."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First connection to %@:%lld. Compare the host key fingerprint below with the server (on that machine run `ssh-keygen -lf /etc/ssh/ssh_host_%@_key.pub`). Trust only if it matches exactly; no password or key has been sent yet."
+          }
+        }
+      }
+    },
+    "Lịch sử lưu trên máy này (mã hóa theo khóa màn hình, không vào bản sao lưu) và bỏ qua dòng gõ ở lời nhắc mật khẩu, trong vim/less..., hoặc bắt đầu bằng dấu cách.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lịch sử lưu trên máy này (mã hóa theo khóa màn hình, không vào bản sao lưu) và bỏ qua dòng gõ ở lời nhắc mật khẩu, trong vim/less..., hoặc bắt đầu bằng dấu cách."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History is stored on this device (encrypted with the screen lock key, not included in backups). Lines typed at a password prompt, inside vim/less..., or starting with a space are skipped."
+          }
+        }
+      }
+    },
+    "Lịch sử lệnh": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lịch sử lệnh"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command history"
+          }
+        }
+      }
+    },
+    "Lịch sử · %@": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lịch sử · %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History · %@"
+          }
+        }
+      }
+    },
+    "Muốn dùng chứng chỉ này với app SSH khác (Termius...), bật \"Chế độ tương thích\" trong Cài đặt của CA này. Mặc định tắt vì phải xuất khóa riêng phần mềm.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muốn dùng chứng chỉ này với app SSH khác (Termius...), bật \"Chế độ tương thích\" trong Cài đặt của CA này. Mặc định tắt vì phải xuất khóa riêng phần mềm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To use this certificate with another SSH app (Termius...), turn on \"Compatibility mode\" in this CA's Settings. It is off by default because it requires exporting the software private key."
+          }
+        }
+      }
+    },
+    "Máy": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server"
+          }
+        }
+      }
+    },
+    "Máy chủ của tôi": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ của tôi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My servers"
+          }
+        }
+      }
+    },
+    "Máy chủ mới": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ mới"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New server"
+          }
+        }
+      }
+    },
+    "Máy chủ ngoài không đi qua CA của SSHTrust: host key được ghim ở lần kết nối đầu (bạn đối chiếu dấu vân tay), đổi host key sẽ bị từ chối.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ ngoài không đi qua CA của SSHTrust: host key được ghim ở lần kết nối đầu (bạn đối chiếu dấu vân tay), đổi host key sẽ bị từ chối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External servers do not go through the SSHTrust CA: the host key is pinned on the first connection (you compare the fingerprint), and a changed host key is refused."
+          }
+        }
+      }
+    },
+    "Mã thiết bị: %@": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mã thiết bị: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device ID: %@"
+          }
+        }
+      }
+    },
+    "Mẫu host (từ CA)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mẫu host (từ CA)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host pattern (from CA)"
+          }
+        }
+      }
+    },
+    "Mật khẩu": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mật khẩu"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password"
+          }
+        }
+      }
+    },
+    "Mật khẩu (để trống = giữ mật khẩu đã lưu)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mật khẩu (để trống = giữ mật khẩu đã lưu)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password (leave empty to keep the saved password)"
+          }
+        }
+      }
+    },
+    "Mật khẩu lưu trong Keychain của máy này (không đồng bộ iCloud, không vào bản sao lưu). Khóa SSH an toàn hơn mật khẩu.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mật khẩu lưu trong Keychain của máy này (không đồng bộ iCloud, không vào bản sao lưu). Khóa SSH an toàn hơn mật khẩu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The password is stored in this device's Keychain (not synced to iCloud, not included in backups). SSH keys are safer than passwords."
+          }
+        }
+      }
+    },
+    "Mỗi CA là một profile riêng. Sau khi thêm, mở CA đó trong Cài đặt để đăng nhập và đăng ký thiết bị.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mỗi CA là một profile riêng. Sau khi thêm, mở CA đó trong Cài đặt để đăng nhập và đăng ký thiết bị."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each CA is a separate profile. After adding it, open that CA in Settings to sign in and enroll the device."
+          }
+        }
+      }
+    },
+    "Mỗi CA là một profile riêng: đăng nhập, thiết bị, khóa, chứng chỉ, lịch sử lệnh và ghim host CA không dùng chung với CA khác. Ô có khóa do tổ chức cấp sẵn, không sửa hay xóa được.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mỗi CA là một profile riêng: đăng nhập, thiết bị, khóa, chứng chỉ, lịch sử lệnh và ghim host CA không dùng chung với CA khác. Ô có khóa do tổ chức cấp sẵn, không sửa hay xóa được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each CA is a separate profile: sign-in, device, keys, certificates, command history and the host CA pin are not shared with other CAs. Fields with a lock are provided by your organization and cannot be edited or deleted."
+          }
+        }
+      }
+    },
+    "Mỗi lần xuất là một khóa tạm mới, chỉ hợp lệ tới khi chứng chỉ hết hạn và không lưu trong app. Sao chép: chỉ trên máy này, tự xóa sau 60 giây. Khóa riêng không có nút chia sẻ; chỉ chứng chỉ và known_hosts (công khai) mới chia sẻ được.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mỗi lần xuất là một khóa tạm mới, chỉ hợp lệ tới khi chứng chỉ hết hạn và không lưu trong app. Sao chép: chỉ trên máy này, tự xóa sau 60 giây. Khóa riêng không có nút chia sẻ; chỉ chứng chỉ và known_hosts (công khai) mới chia sẻ được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each export creates a new temporary key, valid only until its certificate expires, and it is not saved in the app. Copy: this device only, cleared automatically after 60 seconds. The private key has no share button; only the certificate and known_hosts (public data) can be shared."
+          }
+        }
+      }
+    },
+    "Một ký tự (ví dụ c)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Một ký tự (ví dụ c)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One character (for example c)"
+          }
+        }
+      }
+    },
+    "Mở lịch sử": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở lịch sử"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open history"
+          }
+        }
+      }
+    },
+    "Mở phiên SSH ngay trong app, xác thực bằng chứng chỉ ở trên và khóa của thiết bị (%@). Chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký; máy khác bị từ chối. App xuống nền thì phiên đóng.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở phiên SSH ngay trong app, xác thực bằng chứng chỉ ở trên và khóa của thiết bị (%@). Chỉ kết nối tới máy chủ có chứng chỉ host do host CA của SSHTrust ký; máy khác bị từ chối. App xuống nền thì phiên đóng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens an SSH session inside the app, authenticated with the certificate above and the device key (%@). It connects only to servers whose host certificate is signed by the SSHTrust host CA; other machines are refused. The session closes when the app goes to the background."
+          }
+        }
+      }
+    },
+    "Nhãn (tối đa %lld ký tự)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhãn (tối đa %lld ký tự)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Label (up to %lld characters)"
+          }
+        }
+      }
+    },
+    "Nhãn nút": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhãn nút"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Button label"
+          }
+        }
+      }
+    },
+    "Nhập": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import"
+          }
+        }
+      }
+    },
+    "Nhập khóa": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập khóa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import key"
+          }
+        }
+      }
+    },
+    "Nhập khóa riêng có sẵn…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập khóa riêng có sẵn…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import an existing private key…"
+          }
+        }
+      }
+    },
+    "Nhập mật khẩu cho %@. Mật khẩu chỉ giữ trong bộ nhớ cho lần kết nối này.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập mật khẩu cho %@. Mật khẩu chỉ giữ trong bộ nhớ cho lần kết nối này."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the password for %@. The password is kept in memory for this connection only."
+          }
+        }
+      }
+    },
+    "Nhật ký của tôi": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhật ký của tôi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My audit log"
+          }
+        }
+      }
+    },
+    "Phím": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key"
+          }
+        }
+      }
+    },
+    "Phím tắt": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím tắt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts"
+          }
+        }
+      }
+    },
+    "Phím tắt bàn phím": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím tắt bàn phím"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keyboard shortcuts"
+          }
+        }
+      }
+    },
+    "Phím đặc biệt": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím đặc biệt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Special keys"
+          }
+        }
+      }
+    },
+    "Quên thiết bị": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quên thiết bị"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget device"
+          }
+        }
+      }
+    },
+    "Quên thiết bị…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quên thiết bị…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget device…"
+          }
+        }
+      }
+    },
+    "Quản lý khóa SSH": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quản lý khóa SSH"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage SSH keys"
+          }
+        }
+      }
+    },
+    "Sao chép khóa công khai": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sao chép khóa công khai"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy public key"
+          }
+        }
+      }
+    },
+    "Sinh khóa %@ ngay trên máy này. Sau khi tạo, sao chép khóa công khai và thêm vào ~/.ssh/authorized_keys của máy chủ.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sinh khóa %@ ngay trên máy này. Sau khi tạo, sao chép khóa công khai và thêm vào ~/.ssh/authorized_keys của máy chủ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generate a %@ key on this device. After creating it, copy the public key and add it to ~/.ssh/authorized_keys on the server."
+          }
+        }
+      }
+    },
+    "Sửa máy chủ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sửa máy chủ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit server"
+          }
+        }
+      }
+    },
+    "Sửa nút": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sửa nút"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit button"
+          }
+        }
+      }
+    },
+    "Terminal & máy chủ ngoài": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal & máy chủ ngoài"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal & external servers"
+          }
+        }
+      }
+    },
+    "Thanh phím tắt (thứ tự từ trái sang phải)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thanh phím tắt (thứ tự từ trái sang phải)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut bar (order from left to right)"
+          }
+        }
+      }
+    },
+    "Thiết bị": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device"
+          }
+        }
+      }
+    },
+    "Thiết bị này đã bị thu hồi. Vào Cài đặt, mở CA này, chọn \"Quên thiết bị\" rồi đăng ký lại.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị này đã bị thu hồi. Vào Cài đặt, mở CA này, chọn \"Quên thiết bị\" rồi đăng ký lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has been revoked. Go to Settings, open this CA, choose \"Forget device\", then enroll again."
+          }
+        }
+      }
+    },
+    "Thêm CA": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm CA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add CA"
+          }
+        }
+      }
+    },
+    "Thêm CA…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm CA…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add CA…"
+          }
+        }
+      }
+    },
+    "Thêm dòng này vào ~/.ssh/authorized_keys của tài khoản trên máy chủ. Đây là khóa công khai nên chia sẻ được; khóa riêng không bao giờ rời máy.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm dòng này vào ~/.ssh/authorized_keys của tài khoản trên máy chủ. Đây là khóa công khai nên chia sẻ được; khóa riêng không bao giờ rời máy."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add this line to ~/.ssh/authorized_keys for the account on the server. This is the public key, so it can be shared; the private key never leaves the device."
+          }
+        }
+      }
+    },
+    "Thêm nút": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm nút"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add button"
+          }
+        }
+      }
+    },
+    "Thông tin": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thông tin"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Info"
+          }
+        }
+      }
+    },
+    "Tin cậy và kết nối": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tin cậy và kết nối"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trust and connect"
+          }
+        }
+      }
+    },
+    "Trạng thái": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trạng thái"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status"
+          }
+        }
+      }
+    },
+    "Tên": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        }
+      }
+    },
+    "Tên (tùy chọn)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên (tùy chọn)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name (optional)"
+          }
+        }
+      }
+    },
+    "Tên hiển thị": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên hiển thị"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display name"
+          }
+        }
+      }
+    },
+    "Tên hiển thị trong danh sách server và cài đặt.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên hiển thị trong danh sách server và cài đặt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display name in the server list and settings."
+          }
+        }
+      }
+    },
+    "Tên khóa": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên khóa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key name"
+          }
+        }
+      }
+    },
+    "Tên khóa (ví dụ iPhone của tôi)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên khóa (ví dụ iPhone của tôi)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key name (for example My iPhone)"
+          }
+        }
+      }
+    },
+    "Tên thiết bị": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên thiết bị"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device name"
+          }
+        }
+      }
+    },
+    "Tên đăng nhập": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên đăng nhập"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Username"
+          }
+        }
+      }
+    },
+    "Tìm lệnh": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tìm lệnh"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search commands"
+          }
+        }
+      }
+    },
+    "Tôi hiểu rủi ro, tạo khóa tạm": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tôi hiểu rủi ro, tạo khóa tạm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I understand the risk, create temporary key"
+          }
+        }
+      }
+    },
+    "Tương thích": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tương thích"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility"
+          }
+        }
+      }
+    },
+    "Tạo": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create"
+          }
+        }
+      }
+    },
+    "Tạo khóa": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo khóa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create key"
+          }
+        }
+      }
+    },
+    "Tạo khóa ECDSA P-256": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo khóa ECDSA P-256"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create ECDSA P-256 key"
+          }
+        }
+      }
+    },
+    "Tạo khóa Ed25519 (khuyên dùng)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo khóa Ed25519 (khuyên dùng)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Ed25519 key (recommended)"
+          }
+        }
+      }
+    },
+    "Tạo khóa tạm + chứng chỉ để dùng app khác…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạo khóa tạm + chứng chỉ để dùng app khác…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create temporary key + certificate for another app…"
+          }
+        }
+      }
+    },
+    "Tải thêm": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tải thêm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load more"
+          }
+        }
+      }
+    },
+    "Vuốt trái: dùng lệnh · Vuốt phải: xóa khỏi lịch sử · Chạm: chọn": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vuốt trái: dùng lệnh · Vuốt phải: xóa khỏi lịch sử · Chạm: chọn"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe left: use command · Swipe right: delete from history · Tap: select"
+          }
+        }
+      }
+    },
+    "Văn bản (ví dụ sudo , | grep )": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Văn bản (ví dụ sudo , | grep )"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text (for example sudo , | grep )"
+          }
+        }
+      }
+    },
+    "Xin chứng chỉ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xin chứng chỉ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request certificate"
+          }
+        }
+      }
+    },
+    "Xin lại chứng chỉ": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xin lại chứng chỉ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request certificate again"
+          }
+        }
+      }
+    },
+    "Xác nhận đăng nhập SSH tới %@": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận đăng nhập SSH tới %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm SSH sign-in to %@"
+          }
+        }
+      }
+    },
+    "Xác thực": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác thực"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authenticate"
+          }
+        }
+      }
+    },
+    "Xóa CA": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa CA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete CA"
+          }
+        }
+      }
+    },
+    "Xóa CA %@ khỏi máy này? Mọi dữ liệu của CA này trên máy (token, khóa, cache, lịch sử lệnh) bị xóa; không hoàn tác được.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa CA %@ khỏi máy này? Mọi dữ liệu của CA này trên máy (token, khóa, cache, lịch sử lệnh) bị xóa; không hoàn tác được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete CA %@ from this device? All of this CA's data on the device (tokens, keys, cache, command history) will be deleted. This cannot be undone."
+          }
+        }
+      }
+    },
+    "Xóa CA này…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa CA này…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this CA…"
+          }
+        }
+      }
+    },
+    "Xóa bản xuất khỏi màn hình": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa bản xuất khỏi màn hình"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear export from screen"
+          }
+        }
+      }
+    },
+    "Xóa ghim": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa ghim"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove pin"
+          }
+        }
+      }
+    },
+    "Xóa ghim host CA? Chỉ làm khi quản trị viên xác nhận đã đổi CA.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa ghim host CA? Chỉ làm khi quản trị viên xác nhận đã đổi CA."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the host CA pin? Do this only if the administrator confirms the CA has changed."
+          }
+        }
+      }
+    },
+    "Xóa ghim host CA…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa ghim host CA…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove host CA pin…"
+          }
+        }
+      }
+    },
+    "Xóa ghim host key của máy này?": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa ghim host key của máy này?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the pinned host key for this server?"
+          }
+        }
+      }
+    },
+    "Xóa ghim host key…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa ghim host key…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove pinned host key…"
+          }
+        }
+      }
+    },
+    "Xóa khóa và thông tin thiết bị của CA này trên máy này? Bạn phải đăng ký lại và chờ admin duyệt.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa khóa và thông tin thiết bị của CA này trên máy này? Bạn phải đăng ký lại và chờ admin duyệt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the key and device information for this CA on this device? You must enroll again and wait for admin approval."
+          }
+        }
+      }
+    },
+    "Xóa lịch sử": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa lịch sử"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear history"
+          }
+        }
+      }
+    },
+    "Xóa lịch sử máy này": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa lịch sử máy này"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear history for this server"
+          }
+        }
+      }
+    },
+    "Xóa máy chủ %@? Mật khẩu đã lưu của máy này cũng bị xóa (khóa SSH và lịch sử lệnh giữ nguyên).": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa máy chủ %@? Mật khẩu đã lưu của máy này cũng bị xóa (khóa SSH và lịch sử lệnh giữ nguyên)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete server %@? The saved password for this server is also deleted (SSH keys and command history are kept)."
+          }
+        }
+      }
+    },
+    "Xóa mọi máy chủ ngoài, khóa SSH, mật khẩu đã lưu và host key đã ghim? Không hoàn tác được.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa mọi máy chủ ngoài, khóa SSH, mật khẩu đã lưu và host key đã ghim? Không hoàn tác được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all external servers, SSH keys, saved passwords and pinned host keys? This cannot be undone."
+          }
+        }
+      }
+    },
+    "Xóa mọi máy chủ ngoài, khóa và mật khẩu…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa mọi máy chủ ngoài, khóa và mật khẩu…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all external servers, keys and passwords…"
+          }
+        }
+      }
+    },
+    "Xóa token, khóa, cache, cài đặt, ghim host CA và lịch sử lệnh của CA này trên máy này. Các CA khác không bị ảnh hưởng.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa token, khóa, cache, cài đặt, ghim host CA và lịch sử lệnh của CA này trên máy này. Các CA khác không bị ảnh hưởng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the tokens, keys, cache, settings, host CA pin and command history of this CA on this device. Other CAs are not affected."
+          }
+        }
+      }
+    },
+    "Xóa toàn bộ lịch sử lệnh của máy này?": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa toàn bộ lịch sử lệnh của máy này?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all command history for this server?"
+          }
+        }
+      }
+    },
+    "Xóa toàn bộ lịch sử lệnh của mọi máy chủ?": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa toàn bộ lịch sử lệnh của mọi máy chủ?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all command history for all servers?"
+          }
+        }
+      }
+    },
+    "Xóa toàn bộ lịch sử lệnh…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa toàn bộ lịch sử lệnh…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all command history…"
+          }
+        }
+      }
+    },
+    "Xóa tất cả": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa tất cả"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all"
+          }
+        }
+      }
+    },
+    "chưa có": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "chưa có"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "none yet"
+          }
+        }
+      }
+    },
+    "chưa lấy": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "chưa lấy"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not fetched yet"
+          }
+        }
+      }
+    },
+    "khóa?": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "khóa?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "key?"
+          }
+        }
+      }
+    },
+    "không hết hạn": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không hết hạn"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "does not expire"
+          }
+        }
+      }
+    },
+    "Ô có biểu tượng khóa do tổ chức cấp sẵn, không sửa được. Issuer, client ID và mẫu host lấy tự động từ CA khi đăng nhập.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ô có biểu tượng khóa do tổ chức cấp sẵn, không sửa được. Issuer, client ID và mẫu host lấy tự động từ CA khi đăng nhập."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fields with a lock are provided by your organization and cannot be edited. The issuer, client ID and host pattern are fetched automatically from the CA at sign-in."
+          }
+        }
+      }
+    },
+    "Đang chờ admin duyệt thiết bị…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang chờ admin duyệt thiết bị…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for admin approval of the device…"
+          }
+        }
+      }
+    },
+    "Đang lấy cấu hình từ CA…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang lấy cấu hình từ CA…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading configuration from the CA…"
+          }
+        }
+      }
+    },
+    "Đang mở shell…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang mở shell…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening shell…"
+          }
+        }
+      }
+    },
+    "Đang tải…": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang tải…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading…"
+          }
+        }
+      }
+    },
+    "Đang tắt lưu lịch sử (Cài đặt > Terminal). Lệnh mới sẽ không được ghi.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang tắt lưu lịch sử (Cài đặt > Terminal). Lệnh mới sẽ không được ghi."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command history is turned off (Settings > Terminal). New commands will not be recorded."
+          }
+        }
+      }
+    },
+    "Đã hủy.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã hủy."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled."
+          }
+        }
+      }
+    },
+    "Đã lưu.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã lưu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved."
+          }
+        }
+      }
+    },
+    "Đã ngắt kết nối vì app xuống nền. Bấm Kết nối lại để mở phiên mới (cần xác thực lại).": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ngắt kết nối vì app xuống nền. Bấm Kết nối lại để mở phiên mới (cần xác thực lại)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected because the app went to the background. Tap Reconnect to open a new session (authentication is required again)."
+          }
+        }
+      }
+    },
+    "Đã ngắt kết nối.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ngắt kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected."
+          }
+        }
+      }
+    },
+    "Đã sao chép": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã sao chép"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        }
+      }
+    },
+    "Đích": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đích"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target"
+          }
+        }
+      }
+    },
+    "Đúng, đổi sang máy chủ này": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đúng, đổi sang máy chủ này"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yes, switch to this server"
+          }
+        }
+      }
+    },
+    "Đăng ký thiết bị này. %@; thiết bị cần admin duyệt trước khi xin được chứng chỉ.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng ký thiết bị này. %@; thiết bị cần admin duyệt trước khi xin được chứng chỉ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enroll this device. %@; the device needs admin approval before a certificate can be requested."
+          }
+        }
+      }
+    },
+    "Đăng nhập bằng": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập bằng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with"
+          }
+        }
+      }
+    },
+    "Đăng nhập bằng tài khoản công ty để bắt đầu. Trình duyệt hệ thống sẽ mở trang Keycloak.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập bằng tài khoản công ty để bắt đầu. Trình duyệt hệ thống sẽ mở trang Keycloak."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with your company account to begin. The system browser will open the Keycloak page."
+          }
+        }
+      }
+    },
+    "Đăng nhập lại để MFA": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập lại để MFA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in again for MFA"
+          }
+        }
+      }
+    },
+    "Đăng nhập để xem nhật ký của CA này.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập để xem nhật ký của CA này."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to view this CA's audit log."
+          }
+        }
+      }
+    },
+    "Đăng xuất": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng xuất"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign out"
+          }
+        }
+      }
+    },
+    "Địa chỉ (tên miền hoặc IP)": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ (tên miền hoặc IP)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address (domain name or IP)"
+          }
+        }
+      }
+    },
+    "Địa chỉ CA": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ CA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA address"
+          }
+        }
+      }
+    },
+    "Địa chỉ CA, ví dụ https://trust.example.com": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ CA, ví dụ https://trust.example.com"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA address, for example https://trust.example.com"
+          }
+        }
+      }
+    },
+    "Đổi máy chủ đích? Từ nay app gửi token và yêu cầu chứng chỉ tới CA %@. Cấu hình đăng nhập được lấy từ CA mới. Khóa thiết bị của CA cũ trên máy này bị xóa; bạn phải đăng nhập và đăng ký lại.": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đổi máy chủ đích? Từ nay app gửi token và yêu cầu chứng chỉ tới CA %@. Cấu hình đăng nhập được lấy từ CA mới. Khóa thiết bị của CA cũ trên máy này bị xóa; bạn phải đăng nhập và đăng ký lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change the target server? From now on the app sends tokens and certificate requests to CA %@. Sign-in configuration is taken from the new CA. The device key for the old CA on this device will be deleted; you must sign in and enroll again."
+          }
+        }
+      }
+    },
+    "Đổi tên": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đổi tên"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename"
+          }
+        }
+      }
+    },
+    "đã hết hạn": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "đã hết hạn"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "expired"
+          }
+        }
+      }
+    },
+    "Ưu tiên Secure Enclave": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ưu tiên Secure Enclave"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prefer Secure Enclave"
+          }
+        }
+      }
+    },
+    "%@ · đã nhập": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · đã nhập"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · imported"
+          }
+        }
+      }
+    },
+    "trong Secure Enclave, hỏi Face ID/Touch ID": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "trong Secure Enclave, hỏi Face ID/Touch ID"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in the Secure Enclave, asks for Face ID/Touch ID"
+          }
+        }
+      }
+    },
+    "khóa phần mềm": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "khóa phần mềm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "software key"
+          }
+        }
+      }
+    }
   }
 }

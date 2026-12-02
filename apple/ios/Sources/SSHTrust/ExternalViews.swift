@@ -44,7 +44,7 @@ struct ExternalServersSection: View {
             }
             Spacer()
             switch s.auth {
-            case .key(let id): Label(external.keyName(id).map(Validation.clean) ?? "khóa?", systemImage: "key.fill").labelStyle(.titleAndIcon).font(.caption).foregroundColor(.secondary)
+            case .key(let id): Label(external.keyName(id).map(Validation.clean) ?? String(localized: "khóa?"), systemImage: "key.fill").labelStyle(.titleAndIcon).font(.caption).foregroundColor(.secondary)
             case .password: Image(systemName: "textformat.abc.dottedunderline").foregroundColor(.secondary)
             }
             Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
@@ -82,7 +82,7 @@ struct ExternalServerForm: View {
                 TextField("Tên đăng nhập", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             Section {
-                Picker("Đăng nhập bằng", selection: $method) { ForEach(Method.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                Picker("Đăng nhập bằng", selection: $method) { ForEach(Method.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) } }.pickerStyle(.segmented)
                 switch method {
                 case .key:
                     if external.keys.isEmpty {
@@ -137,7 +137,7 @@ struct ExternalServerForm: View {
     }
 
     func save() {
-        guard let p = Int(port.trimmingCharacters(in: .whitespaces)) else { error = "Cổng phải là số từ 1 đến 65535."; return }
+        guard let p = Int(port.trimmingCharacters(in: .whitespaces)) else { error = String(localized: "Cổng phải là số từ 1 đến 65535."); return }
         let auth: ExternalAuthMethod = method == .key ? .key(keyID: keyID) : .password(askEveryTime: askEveryTime)
         let pw: String? = (method == .password && !askEveryTime && !password.isEmpty) ? password : nil
         do {
@@ -166,7 +166,7 @@ struct KeysView: View {
                     NavigationLink { KeyDetail(external: external, keyID: k.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(Validation.clean(k.name))
-                            Text("\(k.type.displayName)\(k.imported ? " · đã nhập" : "")").font(.caption).foregroundColor(.secondary)
+                            (k.imported ? Text("\(k.type.displayName) · đã nhập") : Text(verbatim: k.type.displayName)).font(.caption).foregroundColor(.secondary)
                             Text(k.fingerprint).font(.system(.caption2, design: .monospaced)).foregroundColor(.secondary).lineLimit(1)
                         }
                     }
@@ -258,7 +258,7 @@ struct KeyImportForm: View {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let d = try? Data(contentsOf: url), d.count <= 16 * 1024, let s = String(data: d, encoding: .utf8) else {
-                    error = "Không đọc được file (hoặc quá lớn: khóa SSH nhỏ hơn 16 KB)."; return
+                    error = String(localized: "Không đọc được file (hoặc quá lớn: khóa SSH nhỏ hơn 16 KB)."); return
                 }
                 pem = s
             case .failure(let e): error = e.localizedDescription
