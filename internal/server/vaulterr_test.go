@@ -62,7 +62,7 @@ func TestIssuerErrorsLogging(t *testing.T) {
 					t.Fatalf("code %d %s, want 500", rec.Code, rec.Body)
 				}
 				var er api.ErrorResponse
-				if err := json.Unmarshal(rec.Body.Bytes(), &er); err != nil || er.Error != "internal error" || er.Code != "" {
+				if err := json.Unmarshal(rec.Body.Bytes(), &er); err != nil || er.Error != "internal error" || er.Code != api.ErrCodeInternal {
 					t.Fatalf("body %q, want internal error", rec.Body)
 				}
 				for _, leak := range []string{"vault", "Vault", "token", "403", "503"} {

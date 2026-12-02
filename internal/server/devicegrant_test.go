@@ -171,7 +171,7 @@ func TestCreateDeviceGrantValidation(t *testing.T) {
 	}
 	f.relogin("admin")
 	f.createGrant(t, req(id))
-	if e := decode[api.ErrorResponse](t, f.mustDo(t, http.StatusConflict, "POST", "/v1/admin/grants", "admin", req(id))); e.Code != "" {
+	if e := decode[api.ErrorResponse](t, f.mustDo(t, http.StatusConflict, "POST", "/v1/admin/grants", "admin", req(id))); e.Code != api.ErrCodeConflict {
 		t.Fatalf("duplicate: %+v", e)
 	}
 

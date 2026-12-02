@@ -202,12 +202,12 @@ func TestAdminDeleteDeviceRefusals(t *testing.T) {
 		devKnown        bool
 	}{
 		{"own device", "admin", own, 403, api.ErrCodeSelfDelete, "own device", true},
-		{"unknown", "admin", strings.Repeat("ab", 16), 404, "", "device not found", false},
-		{"malformed id", "admin", "not-a-device", 404, "", "device not found", false},
-		{"owner (not admin)", "kien", victim, 403, "", "admin authorization failed", false},
-		{"other user", "lan", victim, 403, "", "admin authorization failed", false},
-		{"admin via CLI", "admin-cli", victim, 403, "", "admin authorization failed", false},
-		{"node token", "node", victim, 403, "", "admin authorization failed", false},
+		{"unknown", "admin", strings.Repeat("ab", 16), 404, api.ErrCodeNotFound, "device not found", false},
+		{"malformed id", "admin", "not-a-device", 404, api.ErrCodeNotFound, "device not found", false},
+		{"owner (not admin)", "kien", victim, 403, api.ErrCodeForbidden, "admin authorization failed", false},
+		{"other user", "lan", victim, 403, api.ErrCodeForbidden, "admin authorization failed", false},
+		{"admin via CLI", "admin-cli", victim, 403, api.ErrCodeForbidden, "admin authorization failed", false},
+		{"node token", "node", victim, 403, api.ErrCodePolicyDenied, "admin authorization failed", false},
 	}
 	for _, c := range cases {
 		n := f.countAudit(t, api.ActionDeviceDelete)
