@@ -114,6 +114,19 @@ final class MacLocalizationTests: XCTestCase {
         XCTAssertTrue(s.contains(hostile), s)
     }
 
+    func testUntrustedArgumentsUseTheSharedCleaner() {
+        // Cc (ESC, C1 CSI), Cf (bidi override and isolate, zero-width, BOM), U+2028/2029: spaces, as in Go's Clean.
+        let hostile = "a\u{1B}b\u{9B}c\u{202E}d\u{2066}e\u{200B}f\u{FEFF}g\u{2028}h\u{2029}i"
+        XCTAssertEqual(MacLocalization.clean(hostile), "a b c d e f g h i")
+        XCTAssertEqual(MacLocalization.value(hostile), "a b c d e f g h i")
+        // Printable text is untouched, including Vietnamese and a no-break space.
+        XCTAssertEqual(MacLocalization.clean("Thiết bị\u{00A0}mới"), "Thiết bị\u{00A0}mới")
+        // Length limit: 512 unicode scalars.
+        XCTAssertEqual(MacLocalization.clean(String(repeating: "x", count: 2000)).unicodeScalars.count, 512)
+        let s = withLang("en") { MacLocalization.text("mac.connect.no_rights", MacLocalization.clean("a\u{202E}b")) }
+        XCTAssertFalse(s.contains("\u{202E}"), s)
+    }
+
     func testCLIErrorsAreClassifiedInBothLanguagesAndPrefixes() {
         for stderr in ["lỗi: cần đăng nhập", "error: sign-in required", "error: not signed in — run `sshtrust login`",
                        "lỗi: chưa đăng nhập — chạy `sshtrust login`", "error: session expired, run `sshtrust login` again"] {

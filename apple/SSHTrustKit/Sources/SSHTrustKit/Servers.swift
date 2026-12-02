@@ -40,16 +40,9 @@ public enum ServerLogic {
         return clean("\(s.address):\(s.port), host \(s.hostname)")
     }
 
-    /// Thay ký tự điều khiển, ký tự định dạng Unicode (Cf: bidi, zero-width) và khoảng trắng đặc biệt bằng dấu cách,
-    /// như `Clean` của Go. Dữ liệu CA không được đổi bố cục hay che nội dung trên màn hình.
+    /// Làm sạch để hiển thị, cùng quy tắc `SafeText` (như `Clean` của Go). Dữ liệu CA không được đổi bố cục hay che nội dung.
     public static func clean(_ s: String) -> String {
-        var out = String.UnicodeScalarView()
-        for u in s.unicodeScalars {
-            let cat = u.properties.generalCategory
-            let blank = cat == .control || cat == .format || u == " " || u == "\u{2028}" || u == "\u{2029}"
-            out.append(blank ? Unicode.Scalar(UInt8(0x20)) : u)
-        }
-        return String(out)
+        SafeText.clean(s)
     }
 
     /// Bỏ account có grant đã hết hạn (cache có thể cũ vài phút), sắp xếp theo tên.

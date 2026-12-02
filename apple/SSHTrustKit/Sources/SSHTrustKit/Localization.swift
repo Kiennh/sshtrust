@@ -45,12 +45,9 @@ enum SSHTrustLocalization {
         return key
     }
 
+    /// Untrusted text as an interpolation argument: cleaned and length-limited by `SafeText`.
     static func value(_ value: String) -> String {
-        value.filter { character in
-            character.unicodeScalars.allSatisfy { scalar in
-                scalar.value >= 0x20 && scalar.value != 0x7f
-            }
-        }
+        SafeText.clean(value)
     }
 
     static func parameter(_ params: [String: String], _ key: String, default fallback: String = "") -> String {

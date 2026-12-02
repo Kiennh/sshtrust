@@ -1,4 +1,5 @@
 import Foundation
+import SSHTrustKit
 
 /// Localized strings shared by the macOS app and its helper-facing model.
 /// Dynamic values are sanitized before interpolation; catalogs are package resources.
@@ -32,13 +33,8 @@ public enum MacLocalization {
         return key
     }
 
-    public static func value(_ value: String) -> String {
-        value.filter { character in
-            character.unicodeScalars.allSatisfy { scalar in
-                scalar.value >= 0x20 && scalar.value != 0x7f
-            }
-        }
-    }
+    /// Untrusted text as an argument: the shared `SafeText` rule (Cc, Cf, U+2028/2029 to spaces, length limit).
+    public static func value(_ value: String) -> String { SafeText.clean(value) }
 
-    public static func clean(_ value: String) -> String { self.value(value) }
+    public static func clean(_ value: String) -> String { SafeText.clean(value) }
 }

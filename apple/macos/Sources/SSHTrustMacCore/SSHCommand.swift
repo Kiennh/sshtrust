@@ -18,11 +18,10 @@ public enum SSHCommand {
 
     // MARK: Kiểm tra dữ liệu không tin cậy
 
-    /// Ký tự điều khiển (kể cả ESC) và khoảng trắng đặc biệt thành dấu cách, để hiển thị an toàn.
+    /// Để hiển thị an toàn: quy tắc chung `SafeText` (Cc, Cf, U+2028/2029 thành dấu cách) cộng NBSP thành dấu cách.
     public static func clean(_ s: String) -> String {
-        String(s.unicodeScalars.map { u -> Character in
-            let ctl = u.properties.generalCategory == .control
-            return (ctl || u == "\u{00A0}" || u == "\u{2028}" || u == "\u{2029}") ? " " : Character(u)
+        String(SafeText.clean(s).unicodeScalars.map { u -> Character in
+            u == "\u{00A0}" ? " " : Character(u)
         })
     }
 

@@ -167,6 +167,8 @@ final class SSHCommandTests: XCTestCase {
 
     func testClean() {
         XCTAssertEqual(SSHCommand.clean("a\u{1B}[2Jb\nc\u{00A0}d"), "a [2Jb c d")
+        // Format characters (bidi override, zero-width) are shown as spaces too, as in the shared cleaner.
+        XCTAssertEqual(SSHCommand.clean("prod\u{202E}gnp\u{200B}x\u{2028}y"), "prod gnp x y")
     }
 
     // MARK: Địa chỉ nối tới (API 0.14.0), đối chiếu internal/agent/address_test.go
