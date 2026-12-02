@@ -48,22 +48,44 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     /// Chạy một lệnh của CA này: `sshtrust <lệnh> ... --ca <profile>`. CLI chỉ nhận `--ca` SAU lệnh con
     /// (`sshtrust --ca x status` bị từ chối với mã 2).
     private func run(_ args: [String], env: [String: String] = [:], timeout: TimeInterval = 60) async throws -> Data {
-        let r = try await runner.run(args + ["--ca", profile], env: env, timeout: timeout)
-        guard r.code == 0 else { throw Self.error(from: r.err, code: r.code) }
+        let full = args + ["--ca", profile]
+        let r = try await runner.run(full, env: env, timeout: timeout)
+        guard r.code == 0 else { throw Self.error(for: full, r) }
         return r.out
     }
 
-    /// stderr của CLI có dạng `lỗi: <thông điệp>`; chưa đăng nhập thì thành `CAError.loginRequired` để UI về màn đăng nhập.
-    static func error(from stderr: String, code: Int32) -> Error {
-        var m = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Mã thoát của CLI khi lệnh cần `sshtrust login` (Go: `exitLoginRequired` trong cmd/sshtrust/main.go).
+    static let exitLoginRequired: Int32 = 77
+    /// `error_code` của dòng JSON mà CLI in ra stdout cho lệnh `--json` khi cần đăng nhập.
+    static let errorCodeLoginRequired = "login_required"
+
+    /// Đổi kết quả lỗi của một lần chạy CLI thành lỗi của app. Chỉ `loginRequired(args:_:)` mới đưa UI về màn đăng nhập;
+    /// mọi lỗi khác (kể cả stderr có chữ "sshtrust login") là `ConnectError`, không đăng xuất.
+    static func error(for args: [String], _ r: CLIResult) -> Error {
+        var m = r.err.trimmingCharacters(in: .whitespacesAndNewlines)
         if let prefix = ["lỗi:", "error:"].first(where: { m.hasPrefix($0) }) { m = String(m.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces) }
-        if m.isEmpty { m = MacLocalization.text("mac.cli.exit_code", code) }
-        let low = m.lowercased()
-        // Both languages: the CLI prints its own catalog in the language of the environment.
-        if ["cần đăng nhập", "chưa đăng nhập", "sign-in required", "not signed in", "sshtrust login"].contains(where: { low.contains($0) }) {
-            return CAError.loginRequired(m)
-        }
+        if m.isEmpty { m = MacLocalization.text("mac.cli.exit_code", r.code) }
+        if loginRequired(args: args, r) { return CAError.loginRequired(m) }
         return ConnectError(message: m)
+    }
+
+    /// Lệnh cần đăng nhập khi CLI thoát 77 (không tìm chữ trong stderr: nội dung từ CA hoặc mạng có thể chứa bất kỳ chữ nào).
+    /// - `ssh` không bao giờ là đăng nhập: lệnh từ xa có thể thoát 77 và CLI nối thẳng mã đó ra ngoài.
+    /// - Lệnh có `--json`: CLI luôn in dòng `error_code` ra stdout cùng lúc với mã 77; thiếu dòng đó thì không tin mã.
+    /// - Lệnh khác: mã 77 của chính CLI (không có lệnh nào khác của app chạy được ra 77).
+    static func loginRequired(args: [String], _ r: CLIResult) -> Bool {
+        guard r.code == exitLoginRequired else { return false }
+        if args.first == "ssh" { return false }
+        if args.contains("--json") { return jsonSaysLoginRequired(r.out) }
+        return true
+    }
+
+    /// Có dòng JSON nào trong stdout mang `error_code` = `login_required` không.
+    static func jsonSaysLoginRequired(_ out: Data) -> Bool {
+        String(decoding: out, as: UTF8.self).split(whereSeparator: \.isNewline).contains { line in
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return false }
+            return obj["error_code"] as? String == errorCodeLoginRequired
+        }
     }
 
     private struct Status: Decodable {

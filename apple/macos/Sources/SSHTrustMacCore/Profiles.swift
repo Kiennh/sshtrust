@@ -171,7 +171,7 @@ public struct ProfileCommands: Sendable {
 
     private func run(_ args: [String]) async throws -> Data {
         let r = try await runner.run(args, env: [:], timeout: 120)
-        guard r.code == 0 else { throw CLIBackend.error(from: r.err, code: r.code) }
+        guard r.code == 0 else { throw CLIBackend.error(for: args, r) }
         return r.out
     }
 }

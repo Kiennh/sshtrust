@@ -93,10 +93,63 @@ final class CLIBackendTests: XCTestCase {
     }
 
     func testCLIErrorMapping() async {
-        cli.results["servers"] = CLIResult(code: 1, out: Data(), err: "lỗi: cần đăng nhập — chạy `sshtrust login`\n")
+        // Mã 77 kèm dòng JSON `login_required` (đúng hợp đồng của CLI với lệnh --json) là cần đăng nhập.
+        cli.results["servers"] = CLIResult(code: 77, out: Data((#"{"error_code":"login_required","error":"x"}"# + "\n").utf8), err: "lỗi: cần đăng nhập — chạy `sshtrust login`\n")
         do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTAssertTrue(e.requiresLogin) } catch { XCTFail("\(error)") }
+        // Cùng chữ nhưng mã 1: không phải đăng nhập.
+        cli.results["servers"] = CLIResult(code: 1, out: Data(), err: "lỗi: cần đăng nhập — chạy `sshtrust login`\n")
+        do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTFail("\(e)") } catch {}
         cli.results["servers"] = CLIResult(code: 1, out: Data(), err: "lỗi: CA xung đột\n")
         do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as ConnectError { XCTAssertEqual(e.message, "CA xung đột") } catch { XCTFail("\(error)") }
+    }
+
+    /// Đăng nhập chỉ do mã thoát 77 của CLI quyết định. stderr chứa cụm "sshtrust login" (từ CA hay mạng) với mã 1
+    /// KHÔNG được đăng xuất.
+    func testLoginPhraseInStderrWithExitCode1DoesNotSignOut() async {
+        for err in ["lỗi: cần đăng nhập — chạy `sshtrust login`", "lỗi: CA trả: chưa đăng nhập (CA: sshtrust login)",
+                    "error: not signed in — run `sshtrust login`", "error: sign-in required"] {
+            cli.results["servers"] = CLIResult(code: 1, out: Data(), err: err + "\n")
+            do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTFail("không được coi là đăng nhập: \(e)") } catch {}
+            cli.results["unenroll"] = CLIResult(code: 1, out: Data(), err: err)
+            do { try await backend().revokeDevice(id: "d") ; XCTFail() } catch let e as CAError { XCTFail("không được coi là đăng nhập: \(e)") } catch {}
+        }
+    }
+
+    /// Mã 77 (lệnh không có `--json`) là đăng nhập, bất kể nội dung stderr.
+    func testExitCode77IsLoginRequired() async {
+        cli.results["unenroll"] = CLIResult(code: 77, out: Data(), err: "lỗi: thông điệp không có cụm nào\n")
+        do { try await backend().revokeDevice(id: "d"); XCTFail() } catch let e as CAError { XCTAssertTrue(e.requiresLogin) } catch { XCTFail("\(error)") }
+    }
+
+    /// Lệnh `--json`: mã 77 kèm dòng `error_code: login_required` trên stdout là đăng nhập.
+    func testJSONErrorCodeWithExitCode77IsLoginRequired() async {
+        cli.results["servers"] = CLIResult(code: 77, out: Data((#"{"error_code":"login_required","error":"lỗi: cần đăng nhập"}"# + "\n").utf8), err: "lỗi: cần đăng nhập\n")
+        do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTAssertTrue(e.requiresLogin) } catch { XCTFail("\(error)") }
+    }
+
+    /// Lệnh `--json` mã 77 nhưng stdout không có error_code login_required (hoặc mã khác): không đăng xuất.
+    func testJSONCommandWithoutLoginErrorCodeIsNotLoginRequired() async {
+        cli.results["servers"] = CLIResult(code: 77, out: Data(#"{"error_code":"other","error":"x"}"#.utf8), err: "lỗi: x\n")
+        do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTFail("\(e)") } catch {}
+        cli.results["servers"] = CLIResult(code: 77, out: Data(), err: "lỗi: cần đăng nhập\n")
+        do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTFail("\(e)") } catch {}
+    }
+
+    /// Mã khác 77 mà stdout có dòng error_code login_required (CA hay lệnh cũ in như vậy): không đăng xuất.
+    func testJSONErrorCodeWithOtherExitCodeIsNotLoginRequired() async {
+        cli.results["servers"] = CLIResult(code: 1, out: Data(#"{"error_code":"login_required","error":"x"}"#.utf8), err: "lỗi: x\n")
+        do { _ = try await backend().servers(deviceID: ""); XCTFail() } catch let e as CAError { XCTFail("\(e)") } catch {}
+    }
+
+    /// `ssh` nối thẳng mã thoát của lệnh từ xa: 77 từ server không phải là CLI đòi đăng nhập.
+    func testSSHExitCode77IsNotLoginRequired() {
+        let r = CLIResult(code: 77, out: Data(), err: "lỗi: cần đăng nhập\n")
+        XCTAssertFalse(CLIBackend.loginRequired(args: ["ssh", "deploy@web1", "--ca", "trust"], r))
+        let e = CLIBackend.error(for: ["ssh", "deploy@web1", "--ca", "trust"], r)
+        XCTAssertNil(e as? CAError)
+        XCTAssertTrue(e is ConnectError)
+        // Lệnh khác cùng mã 77 và stderr thì là đăng nhập (đối chứng).
+        XCTAssertTrue(CLIBackend.loginRequired(args: ["unenroll", "--yes", "--ca", "trust"], r))
     }
 
     func testUnenrollAndLocalDelete() async throws {

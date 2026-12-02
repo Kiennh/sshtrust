@@ -127,15 +127,11 @@ final class MacLocalizationTests: XCTestCase {
         XCTAssertFalse(s.contains("\u{202E}"), s)
     }
 
-    func testCLIErrorsAreClassifiedInBothLanguagesAndPrefixes() {
-        for stderr in ["lỗi: cần đăng nhập", "error: sign-in required", "error: not signed in — run `sshtrust login`",
-                       "lỗi: chưa đăng nhập — chạy `sshtrust login`", "error: session expired, run `sshtrust login` again"] {
-            let e = CLIBackend.error(from: stderr, code: 1)
-            XCTAssertTrue((e as? CAError)?.requiresLogin == true, stderr)
-        }
-        let other = CLIBackend.error(from: "error: something else failed", code: 1) as? ConnectError
+    /// Chữ trong stderr không quyết định đăng nhập (xem CLIBackendTests): lỗi thường giữ nguyên thông điệp.
+    func testCLIErrorMessagePrefixesAreStripped() {
+        let other = CLIBackend.error(for: ["servers"], CLIResult(code: 1, out: Data(), err: "error: something else failed")) as? ConnectError
         XCTAssertEqual(other?.message, "something else failed")
-        let empty = withLang("en") { CLIBackend.error(from: "", code: 7) as? ConnectError }
+        let empty = withLang("en") { CLIBackend.error(for: ["ca", "remove"], CLIResult(code: 7, out: Data(), err: "")) as? ConnectError }
         XCTAssertEqual(withLang("en") { empty?.message }, "sshtrust exited with code 7")
     }
 
