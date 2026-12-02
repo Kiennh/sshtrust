@@ -27,7 +27,7 @@ func TestNodeTokenPredatesRotation(t *testing.T) {
 	mark := rotatedAt.Unix()
 	skew := int64(NodeTokenRotationSkew / time.Second)
 	if skew != 60 {
-		t.Fatalf("skew %ds: update docs/keys.md section 9 with it", skew)
+		t.Fatalf("skew %ds: update docs/vi/dev/keys.md section 9 with it", skew)
 	}
 	for _, tc := range []struct {
 		name string

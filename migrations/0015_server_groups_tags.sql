@@ -1,5 +1,5 @@
 -- Server groups, server tags, grants to a group/tag of servers, and grants to
--- every authenticated user (API 0.10.0, docs/access.md).
+-- every authenticated user (API 0.10.0, docs/vi/dev/access.md).
 --
 -- A grant's target is now one of:
 --   target_type = 'server'       server_id (as before; server_group_id/tag NULL)

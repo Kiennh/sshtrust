@@ -42,7 +42,7 @@ type Config struct {
 	RequireAttestation string `yaml:"require_attestation"`
 	// AdminAttestation (default false): administrators may attest devices
 	// as hardware-backed out of band (POST /v1/admin/devices/{id}/attest,
-	// docs/keys.md 3.1), i.e. trust in the administrator replaces hardware
+	// docs/vi/dev/keys.md 3.1), i.e. trust in the administrator replaces hardware
 	// evidence. It is also the kill switch: while false, existing admin
 	// attestations are ignored (the device is a software key again).
 	AdminAttestation bool `yaml:"admin_attestation"`
@@ -166,7 +166,7 @@ type Decision struct {
 	TTL        time.Duration
 	// Sensitive: at least one granted principal is sensitive (step-up MFA was
 	// required). The server then issues the certificate without
-	// permit-agent-forwarding (docs/keys.md 3.4).
+	// permit-agent-forwarding (docs/vi/dev/keys.md 3.4).
 	Sensitive bool
 	// Sources explains Principals for the audit trail, one entry per
 	// principal in the same order. Not part of the authorisation decision.
@@ -246,7 +246,7 @@ func (c *Config) DecideAccess(id *authn.Identity, d *registry.Device, requested 
 	groups := c.Roles(id)
 	for _, p := range c.principalsFor(id) {
 		// The root principal is sensitive and hardware-only whatever the
-		// patterns say (docs/keys.md 3.3), like the root account of a server.
+		// patterns say (docs/vi/dev/keys.md 3.3), like the root account of a server.
 		root := p == RootAccount
 		cands = append(cands, candidate{principal: p, sensitive: root || matches(p, c.Sensitive), hwOnly: root || matches(p, c.SoftwareKeyDenied),
 			src: legacySource(p, groups, id.SSHPrincipals)})
@@ -377,7 +377,7 @@ func PlatformAttested(d *registry.Device) bool {
 	return d.Attested && d.AttestationMethod != registry.AttestAdmin
 }
 
-// AdminAttested reports whether an administrator attested d (docs/keys.md
+// AdminAttested reports whether an administrator attested d (docs/vi/dev/keys.md
 // 3.1), whether or not this policy honours it.
 func AdminAttested(d *registry.Device) bool {
 	return d.AttestationMethod == registry.AttestAdmin

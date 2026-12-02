@@ -1,7 +1,7 @@
 import { ApiError, CODE_SELF_DELETE } from '../api/client';
 import type { Device } from '../api/types';
 
-// Logic thuần cho "Xoá hẳn thiết bị" (api/openapi.yaml 0.6.0, docs/keys.md mục 3.2). Kiểm tra ở portal chỉ để báo sớm:
+// Logic thuần cho "Xoá hẳn thiết bị" (api/openapi.yaml 0.6.0, docs/vi/dev/keys.md mục 3.2). Kiểm tra ở portal chỉ để báo sớm:
 // CA mới là nơi quyết định (so `sub`, từ chối 403 self_delete).
 
 /** Thiết bị của chính quản trị viên đang đăng nhập (so username). Trả lý do vô hiệu nút hoặc null. */

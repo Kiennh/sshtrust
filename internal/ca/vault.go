@@ -231,7 +231,7 @@ type certExpect struct {
 // when checking the validity window of a signed certificate.
 const certTimeSlack = 2 * time.Minute
 
-// verifyCert checks cert against want (docs/keys.md section 8): key, type, key
+// verifyCert checks cert against want (docs/vi/dev/keys.md section 8): key, type, key
 // ID, exact principal set, signing key and signature, validity window (never
 // longer than the requested TTL plus slack), critical options and extensions.
 func (v *VaultIssuer) verifyCert(cert *ssh.Certificate, want certExpect) error {

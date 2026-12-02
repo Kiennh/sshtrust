@@ -15,7 +15,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
-// Manual hardware attestation by an administrator (docs/keys.md 3.1):
+// Manual hardware attestation by an administrator (docs/vi/dev/keys.md 3.1):
 //
 //	POST   /v1/admin/devices/{id}/attest  {"note": "..."}  s.admin + s.fresh(opAttestDevice)
 //	DELETE /v1/admin/devices/{id}/attest                    s.admin (takes privilege away: no re-login)
@@ -167,7 +167,7 @@ func (s *Server) attestDevice(w http.ResponseWriter, r *http.Request) {
 	if !s.Policy.AdminAttestation {
 		deny(http.StatusForbidden, api.ErrCodeAdminAttestationDisabled,
 			"CA chưa bật xác nhận phần cứng thủ công (policy.admin_attestation: false): quản trị viên không xác nhận được thiết bị; "+
-				"chỉ chủ hệ thống bật được trong cấu hình CA sau khi chấp nhận rủi ro (docs/keys.md mục 3.1)", "admin attestation disabled", nil)
+				"chỉ chủ hệ thống bật được trong cấu hình CA sau khi chấp nhận rủi ro (docs/vi/dev/keys.md mục 3.1)", "admin attestation disabled", nil)
 		return
 	}
 	var req api.AttestRequest

@@ -97,7 +97,7 @@ func (s *Server) krl(w http.ResponseWriter, r *http.Request) {
 }
 
 // hostKRL is GET /v1/krl/host: the Host CA's KRL (revoked, unexpired host
-// certs; docs/keys.md section 9). 404 when the CA has no Host CA.
+// certs; docs/vi/dev/keys.md section 9). 404 when the CA has no Host CA.
 func (s *Server) hostKRL(w http.ResponseWriter, r *http.Request) {
 	if s.rateLimited(w, s.lim.krl, "krl", s.ipKey(r)) {
 		return

@@ -2,7 +2,7 @@ import XCTest
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
-// Nhiều CA trên một máy (docs/plans/multi-ca.md, mục "App iOS" và "Kiểm thử bắt buộc"): cô lập theo profile,
+// Nhiều CA trên một máy (docs/vi/dev/plans/multi-ca.md, mục "App iOS" và "Kiểm thử bắt buộc"): cô lập theo profile,
 // di trú từ cấu hình một CA, cấp sẵn qua MDM, một CA lỗi không ẩn CA khác, xóa và đổi URL không rò sang CA khác.
 
 private let urlA = "https://trust-dev.wpublishing.io"

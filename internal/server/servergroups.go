@@ -12,7 +12,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
-// Server groups and tags (API 0.10.0, docs/access.md). Grants may target a
+// Server groups and tags (API 0.10.0, docs/vi/dev/access.md). Grants may target a
 // server group or a tag; they are evaluated when a certificate is requested
 // (policy.ServerAccessOn), so adding a member or a tag gives access at once
 // (dangerous: recent login) and removing one takes it away and revokes in

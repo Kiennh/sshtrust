@@ -71,7 +71,7 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 	// taken, so any token made with it has iat <= mark. A failure is reported
 	// (log, audit, and rotated_secret_purge_failed in the response, R4-01)
 	// and never loses the new secret: the rotated secret has to be removed by
-	// hand (docs/keys.md section 9). A 404/405 (no endpoint, or a proxy
+	// hand (docs/vi/dev/keys.md section 9). A 404/405 (no endpoint, or a proxy
 	// blocking the path) is not a failure but is audited as
 	// rotated_secret_purge_skipped, so operations can see it.
 	purgeFailed := false

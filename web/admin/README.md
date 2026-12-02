@@ -2,7 +2,7 @@
 
 Giao diện quản trị (tiếng Việt) cho `sshtrust-ca`: quản lý server và account, cấp/thu hồi quyền (grant),
 người dùng, thiết bị, chứng chỉ và tra cứu log truy cập. Chỉ gọi các endpoint có trong `api/openapi.yaml`
-(`/v1/admin/*` và `/v1/devices/{id}/revoke`); không có mock. Bám API 0.10.0 (nhóm server, tag, grant theo mục tiêu, chủ thể `everyone`; xem `docs/access.md`).
+(`/v1/admin/*` và `/v1/devices/{id}/revoke`); không có mock. Bám API 0.10.0 (nhóm server, tag, grant theo mục tiêu, chủ thể `everyone`; xem `docs/vi/dev/access.md`).
 
 Stack: React 19 + Vite + TypeScript, `react-router-dom`, `oidc-client-ts`; giao diện theme admin Bootstrap 5
 [Tabler](https://tabler.io) (`@tabler/core`) + `@tabler/icons-webfont`, cài qua npm và tự host (không CDN, không nạp
@@ -138,12 +138,12 @@ Ghi chú:
   `admin` với `attested=false` hoặc `features.admin_attestation` tắt nghĩa là CA đang bỏ qua xác nhận này (cảnh báo đỏ, `adminAttestationInEffect`).
   CA cũ (< 0.5.0) không trả `attestation_method`: `attested=true` coi là `platform`. Ô còn hiện đầy đủ `device_fingerprint` (`SHA256:...`) và
   `serial` (thiết bị tự khai, CA không kiểm chứng) khi API admin trả.
-- Xoá hẳn thiết bị (0.6.0, docs/keys.md 3.2): nút "Xoá hẳn" (đỏ) trên mọi thiết bị, kể cả đã thu hồi; "Thu hồi" vẫn là nút riêng để chỉ
+- Xoá hẳn thiết bị (0.6.0, docs/vi/dev/keys.md 3.2): nút "Xoá hẳn" (đỏ) trên mọi thiết bị, kể cả đã thu hồi; "Thu hồi" vẫn là nút riêng để chỉ
   cắt quyền. Là thao tác nguy hiểm (`reauth="device-delete"`, 401 `reauth_required` xử lý như duyệt/xác nhận: token nâng quyền, thử lại một lần).
   Hộp xác nhận nêu đối tượng và hậu quả (thu hồi mọi cert còn hạn, xoá grant gắn thiết bị, không hoàn tác, khóa không đăng ký lại được -
   409 `device_deleted`, audit được giữ) và bắt gõ lại đúng tên thiết bị. Nút vô hiệu kèm lý do khi `owner_username` trùng tài khoản đang đăng
   nhập (CA so `sub`, vẫn trả 403 `self_delete`, có thông điệp riêng); 404 báo đã xoá và làm mới danh sách khi đóng hộp thoại. Logic ở `src/lib/deviceDelete.ts`.
-- Xác nhận phần cứng thủ công (docs/keys.md 3.1): nút "Xác nhận phần cứng" chỉ hiện khi `features.admin_attestation` bật, thiết bị `active`,
+- Xác nhận phần cứng thủ công (docs/vi/dev/keys.md 3.1): nút "Xác nhận phần cứng" chỉ hiện khi `features.admin_attestation` bật, thiết bị `active`,
   `key_protection` ≠ `software` và chưa `platform` (thiết bị đã `admin` hiện "Xác nhận lại phần cứng", thay xác nhận cũ); vô hiệu kèm lý
   do khi `owner_username` trùng tài khoản đang đăng nhập (portal chỉ biết username; CA so `sub` và vẫn trả 403 `self_attest`). Hộp thoại
   (`AttestDeviceDialog`) nêu hậu quả (thiết bị được coi là khóa phần cứng, có thể được cấp principal prod nếu có grant và qua MFA; hệ thống

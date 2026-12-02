@@ -203,7 +203,7 @@ type DeviceStore interface {
 	TouchDevice(ctx context.Context, id string, at time.Time) error
 
 	// AdminAttestDevice atomically marks device id as attested by
-	// administrator adminSub (AttestAdmin, docs/keys.md 3.1; Attested stays
+	// administrator adminSub (AttestAdmin, docs/vi/dev/keys.md 3.1; Attested stays
 	// false), in one
 	// conditional write: the device must be active, declare a valid
 	// hardware key protection (not software), not be AttestPlatform, and not
@@ -227,7 +227,7 @@ type DeviceStore interface {
 	RevokeCertsOfAdminAttested(ctx context.Context, now time.Time) (devices, certs int64, err error)
 
 	// DeleteDevice hard-deletes device id for administrator adminSub
-	// (device_delete.go, docs/keys.md 3.2), atomically: revokes every cert
+	// (device_delete.go, docs/vi/dev/keys.md 3.2), atomically: revokes every cert
 	// of the device still valid at now, deletes its device grants and the
 	// device row, and records a tombstone that makes CreateDevice refuse the
 	// same ID (ErrDeviceDeleted). Issued certs and audit events are kept.

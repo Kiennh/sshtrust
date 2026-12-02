@@ -14,7 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Revoked host certificates (docs/keys.md section 9). The CA revokes a host
+// Revoked host certificates (docs/vi/dev/keys.md section 9). The CA revokes a host
 // certificate when its server is deleted or renamed, its node client changes
 // or its secret is rotated, and publishes the revoked serials as the Host CA's
 // KRL at GET /v1/krl/host. A client that trusts the Host CA refuses such a

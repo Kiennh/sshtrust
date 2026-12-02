@@ -16,7 +16,7 @@ import (
 )
 
 // noHostPatternNotice is printed whenever the CA's answer has no host_pattern.
-// The client then trusts the Host CA for no host at all (docs/keys.md mục 9).
+// The client then trusts the Host CA for no host at all (docs/vi/dev/keys.md mục 9).
 const noHostPatternNotice = "CA không công bố host_pattern, không tin Host CA cho host nào (host chưa có chứng chỉ host dùng TOFU như thường)"
 
 // hostCARecheckAfter is how long a recorded "CA has no Host CA" answer is

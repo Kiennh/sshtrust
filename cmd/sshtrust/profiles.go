@@ -1,6 +1,6 @@
 package main
 
-// Profiles: the CAs this client talks to, one profile each (docs/plans/multi-ca.md).
+// Profiles: the CAs this client talks to, one profile each (docs/vi/dev/plans/multi-ca.md).
 //
 //	~/.sshtrust/profiles.json            {"version":1,"default":"trust","profiles":[{"name":"trust","ca_url":"..."}]}
 //	~/.sshtrust/profiles/<name>/...      all the state of one CA (config.json, tokens, keys, certs/, caches)
@@ -399,7 +399,7 @@ func (a *app) clashMessage(c clash) string {
 
 // hostPatternClash refuses a Host CA written for a host_pattern that overlaps
 // the pattern of another profile: then two CAs could certify the same host
-// (docs/plans/multi-ca.md, "Nguyên tắc" 3).
+// (docs/vi/dev/plans/multi-ca.md, "Nguyên tắc" 3).
 func (a *app) hostPatternClash() error {
 	if cs := a.clashes(); len(cs) > 0 {
 		return errors.New(a.clashMessage(cs[0]))

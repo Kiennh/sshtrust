@@ -45,7 +45,7 @@ signer:
   type: vault          # local | vault; giá trị khác bị từ chối lúc khởi động
   # user_mount và host_mount phải là HAI mount (hai khóa CA) khác nhau. Role Vault không được đặt
   # default_critical_options/default_extensions khác CA: CA kiểm chứng chỉ Vault trả về và từ chối cert lệch
-  # (docs/keys.md mục 8).
+  # (docs/vi/dev/keys.md mục 8).
   vault:
     # Vault trong compose (service `vault`, deploy/vault/README.md): HTTP nội bộ, cổng chỉ ra loopback của host.
     # Vault ngoài compose: dùng HTTPS với chứng chỉ CA công khai, vd "https://vault.evgcorp.net:8200".
@@ -84,7 +84,7 @@ node_dist_dir: /opt/sshtrust/dist
 # kiểm soát, vd mạng Docker của Caddy. CA chỉ đọc X-Forwarded-For khi peer TCP thuộc danh sách, và lấy phần tử phải nhất
 # KHÔNG thuộc danh sách làm client (phần bên trái do client tự ghi, bị bỏ qua); header hỏng thì dùng địa chỉ peer.
 # Không dùng /0. Caddy phải GHI ĐÈ X-Forwarded-For của client (mặc định của Caddy khi không đặt trusted_proxies cho nó)
-# và CA không được truy cập được trực tiếp từ ngoài mạng proxy (xem docs/keys.md mục 11).
+# và CA không được truy cập được trực tiếp từ ngoài mạng proxy (xem docs/vi/dev/keys.md mục 11).
 # Mẫu này bật sẵn với 198.18.250.2/32 = IP ghim của Caddy trong deploy/docker-compose.prod.yml của repo (deploy/README-prod.md
 # mục 6). ĐỔI nếu triển khai khác (proxy/mạng khác). CHỈ IP của proxy, không khai cả subnet. Để rỗng khi có proxy phía trước
 # là sai cấu hình: CA ghi WARN lúc khởi động (public_url là https mà CA không tự bật TLS).
@@ -114,10 +114,10 @@ policy:
   # Grant (qua /v1/admin/grants) có subject_type user | group | role | device.
   # group = tên nhóm ngay dưới group_prefix; role = realm role Keycloak (realm_access.roles). Client của người
   # dùng dùng MỘT client scope riêng chỉ có mapper "User Realm Role" (KHÔNG dùng client scope "roles" có sẵn,
-  # KHÔNG bật fullScopeAllowed) và khai role trong Scope mapping (docs/keys.md mục 7).
+  # KHÔNG bật fullScopeAllowed) và khai role trong Scope mapping (docs/vi/dev/keys.md mục 7).
   # Principal cũ (nhóm dưới group_prefix, claim ssh_principals) chỉ nhận tên ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$;
-  # principal "root" luôn nhạy cảm và chỉ cho khóa phần cứng (docs/keys.md mục 3.3).
-  # Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
+  # principal "root" luôn nhạy cảm và chỉ cho khóa phần cứng (docs/vi/dev/keys.md mục 3.3).
+  # Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/vi/dev/keys.md mục 7.
   group_prefix: "/ssh/"
   # default_ttl, sensitive_ttl, software_key_ttl: trong khoảng 1m..24h (ngoài khoảng đó CA không khởi động).
   default_ttl: 8h
@@ -132,7 +132,7 @@ policy:
   # khóa phần mềm: TTL tối đa software_key_ttl, không nhận software_key_denied và
   # principal của server prod. "enforce" lúc này = từ chối mọi thiết bị.
   require_attestation: record
-  # Xác nhận phần cứng thủ công bởi quản trị viên (docs/keys.md 3.1): khi true, admin dùng
+  # Xác nhận phần cứng thủ công bởi quản trị viên (docs/vi/dev/keys.md 3.1): khi true, admin dùng
   # POST /v1/admin/devices/{id}/attest (kèm ghi chú đã kiểm bằng cách nào) để CA coi một thiết bị khai
   # tpm/secure_enclave/... là khóa phần cứng, mở principal prod và software_key_denied cho chứng chỉ trên
   # đúng khóa thiết bị đó. RỦI RO: CA KHÔNG có bằng chứng khóa nằm trong chip — tin quản trị viên thay cho
@@ -143,7 +143,7 @@ policy:
   admin_attestation: false
 
   # Host certificate cho sshtrust-node (POST /v1/hosts/sign).
-  # Host certificate thu hồi được từ API 0.13.0 (docs/keys.md mục 9): xóa server, đổi hostname/node_client,
+  # Host certificate thu hồi được từ API 0.13.0 (docs/vi/dev/keys.md mục 9): xóa server, đổi hostname/node_client,
   # xoay secret client node đưa cert còn hạn vào KRL của Host CA (GET /v1/krl/host); client phải dùng KRL đó
   # (RevokedHostKeys, chưa cài ở client) thì mới có hiệu lực. Cert chưa thu hồi hợp lệ tới hết host_ttl.
   # Với client chưa dùng KRL host, cert đã cấp vẫn hợp lệ tới hết host_ttl dù server bị xóa, đổi hostname/node_client

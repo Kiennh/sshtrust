@@ -10,7 +10,7 @@ import {
 } from '../api/client';
 import type { Device, Features } from '../api/types';
 
-// Logic thuần cho xác nhận phần cứng thủ công (api/openapi.yaml 0.5.0, docs/keys.md mục 3.1). Mọi kiểm tra ở đây chỉ để
+// Logic thuần cho xác nhận phần cứng thủ công (api/openapi.yaml 0.5.0, docs/vi/dev/keys.md mục 3.1). Mọi kiểm tra ở đây chỉ để
 // báo sớm/UX: CA mới là nơi quyết định (và kiểm lại ghi chú, trạng thái, tách nhiệm vụ).
 
 /**

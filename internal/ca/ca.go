@@ -57,7 +57,7 @@ func DefaultUserExtensions() map[string]string {
 // carrying a sensitive principal (prod, root, policy.sensitive) has no
 // permit-agent-forwarding: a forwarded agent would let anyone with root on
 // that server sign as the user for as long as the session lasts
-// (docs/keys.md 3.4). permit-port-forwarding is kept.
+// (docs/vi/dev/keys.md 3.4). permit-port-forwarding is kept.
 func UserExtensions(sensitive bool) map[string]string {
 	ext := DefaultUserExtensions()
 	if sensitive {

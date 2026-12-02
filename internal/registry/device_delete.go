@@ -7,7 +7,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Hard delete of a device by an administrator (docs/keys.md 3.2):
+// Hard delete of a device by an administrator (docs/vi/dev/keys.md 3.2):
 // DeviceStore.DeleteDevice.
 //
 // In one transaction (one critical section for MemoryStore) it revokes every

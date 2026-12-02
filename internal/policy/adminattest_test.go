@@ -13,7 +13,7 @@ import (
 )
 
 // adminAttested is an active device declaring prot with a real device key,
-// attested by an administrator (docs/keys.md 3.1), as stored: Attested
+// attested by an administrator (docs/vi/dev/keys.md 3.1), as stored: Attested
 // (platform attestation) stays false.
 func adminAttested(t *testing.T, prot registry.KeyProtection) (*registry.Device, ssh.PublicKey) {
 	t.Helper()

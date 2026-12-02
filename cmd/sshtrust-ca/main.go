@@ -175,7 +175,7 @@ func main() {
 }
 
 // shutdownTimeout bounds the wait for in-flight requests after SIGTERM/SIGINT.
-// The compose service needs stop_grace_period above it (docs/keys.md section 8).
+// The compose service needs stop_grace_period above it (docs/vi/dev/keys.md section 8).
 const shutdownTimeout = 15 * time.Second
 
 // serve runs listen (a blocking ListenAndServe*) until it fails or ctx is

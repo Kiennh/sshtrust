@@ -1,5 +1,5 @@
 -- Hard delete of devices by an administrator (DELETE /v1/admin/devices/{id},
--- docs/keys.md 3.2). Supersedes the "devices are never deleted" note of 0008.
+-- docs/vi/dev/keys.md 3.2). Supersedes the "devices are never deleted" note of 0008.
 --
 -- 1. issued_certs keeps its rows when a device is deleted: they are the KRL
 --    input (GET /v1/krl serves every serial with revoked AND valid_until >

@@ -141,7 +141,7 @@ func TestServeIdleShutdownAndListenError(t *testing.T) {
 }
 
 func TestShutdownTimeoutBelowComposeGrace(t *testing.T) {
-	// docs/keys.md section 8: stop_grace_period of the ca service >= 20 s.
+	// docs/vi/dev/keys.md section 8: stop_grace_period of the ca service >= 20 s.
 	if shutdownTimeout >= 20*time.Second || shutdownTimeout < 10*time.Second {
 		t.Fatalf("shutdownTimeout = %v", shutdownTimeout)
 	}

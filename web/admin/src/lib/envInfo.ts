@@ -13,7 +13,7 @@ export interface EnvInfo {
 /**
  * Mô tả môi trường. Chỉ `prod` làm CA đổi cách cấp chứng chỉ (internal/policy/access.go:
  * ServerSensitive, ServerHardwareKeyRequired); `dev` và `staging` hiện cùng chính sách,
- * khác nhau ở nhãn để lọc/hiển thị. Giữ khớp với README mục "Quản lý server".
+ * khác nhau ở nhãn để lọc/hiển thị. Giữ khớp với docs/vi/admin/access-management.md mục "Môi trường".
  */
 export const ENV_INFO: Record<Env, EnvInfo> = {
   dev: {

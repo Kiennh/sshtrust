@@ -41,7 +41,7 @@ type CA struct {
 		// trust X-Forwarded-For: behind a proxy every request then shares
 		// the proxy's address. Must list only proxies you control, and the
 		// proxy must overwrite (not append to) X-Forwarded-For from untrusted
-		// clients or be the only way to reach the CA (see docs/keys.md).
+		// clients or be the only way to reach the CA (see docs/vi/dev/keys.md).
 		TrustedProxies []string `yaml:"trusted_proxies"`
 	} `yaml:"http"`
 
@@ -156,7 +156,7 @@ type CA struct {
 		// AuthFailedPerMinute: requests failing bearer authentication per
 		// client IP, on every endpoint behind auth (default 120). Past it a
 		// failed request gets 429 instead of 401; a valid token is never
-		// refused (docs/keys.md section 12).
+		// refused (docs/vi/dev/keys.md section 12).
 		AuthFailedPerMinute int `yaml:"auth_failed_per_minute"`
 	} `yaml:"rate_limits"`
 
@@ -379,11 +379,11 @@ func (c *CA) Warnings() []string {
 	// block) means a proxy terminates TLS in front of it. Without
 	// http.trusted_proxies every request then carries the proxy's address:
 	// the per-IP rate limits become one budget for the whole Internet and the
-	// audit/cert remote_addr records only the proxy (docs/keys.md section 10).
+	// audit/cert remote_addr records only the proxy (docs/vi/dev/keys.md section 10).
 	if len(c.HTTP.TrustedProxies) == 0 && c.TLS.Cert == "" && strings.HasPrefix(strings.ToLower(c.PublicURL), "https://") {
 		w = append(w, "http.trusted_proxies rỗng trong khi public_url là https và CA không tự bật TLS (có reverse proxy phía trước): "+
 			"CA không đọc X-Forwarded-For nên mọi request mang địa chỉ của proxy — giới hạn tần suất theo IP thành MỘT ngân sách chung cho cả Internet "+
-			"(một người ngoài làm mọi node/client nhận 429) và remote_addr trong audit/chứng chỉ chỉ ghi IP proxy; đặt http.trusted_proxies = IP của proxy (docs/keys.md mục 11)")
+			"(một người ngoài làm mọi node/client nhận 429) và remote_addr trong audit/chứng chỉ chỉ ghi IP proxy; đặt http.trusted_proxies = IP của proxy (docs/vi/dev/keys.md mục 11)")
 	}
 	if c.RateLimits.KRLPerMinute < 0 {
 		w = append(w, "rate_limits.krl_per_minute: đã tắt giới hạn tần suất của /v1/krl và /v1/krl/host (công khai, mỗi lần dựng chạy ssh-keygen; có cache 5 giây) — chỉ nên làm khi proxy/LB phía trước đã giới hạn")

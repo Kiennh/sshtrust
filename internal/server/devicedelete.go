@@ -10,7 +10,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
-// Hard delete of a device by an administrator (docs/keys.md 3.2):
+// Hard delete of a device by an administrator (docs/vi/dev/keys.md 3.2):
 //
 //	DELETE /v1/admin/devices/{id}   s.admin + s.fresh(opDeleteDevice)
 //

@@ -135,7 +135,7 @@ Managed App Config và build setting `SSHTRUST_ISSUER`, `SSHTRUST_CLIENT_ID`, `S
 
 ## Nhiều CA (profile)
 
-Xem `docs/plans/multi-ca.md`. Mỗi CA là một profile (Cài đặt > Các CA) với `AppModel` riêng, có `scopeID` (`CAScope`,
+Xem `docs/vi/dev/plans/multi-ca.md`. Mỗi CA là một profile (Cài đặt > Các CA) với `AppModel` riêng, có `scopeID` (`CAScope`,
 `CAProfile.swift`); `CAHub` (`CAHub.swift`) giữ danh sách profile và gộp danh sách server theo CA.
 
 - Token, khóa thiết bị, device ID, cache server và discovery, ghim host CA, cài đặt và lịch sử lệnh nằm dưới khóa/service

@@ -24,7 +24,7 @@ public enum FileStorageError: Error, LocalizedError, Equatable {
 ///
 /// Dùng cho blob Secure Enclave trên macOS: blob là dữ liệu mờ chỉ dùng được trên đúng chip này, nhưng vẫn
 /// giữ quyền chặt. Không dùng Keychain vì chữ ký ad-hoc đổi mỗi lần build nên Keychain hỏi lại quyền và
-/// mất blob là mất khóa (xem docs/keys.md mục 2.1).
+/// mất blob là mất khóa (xem docs/vi/dev/keys.md mục 2.1).
 public struct FileSecretStorage: SecretStorage {
     public let directory: URL
 

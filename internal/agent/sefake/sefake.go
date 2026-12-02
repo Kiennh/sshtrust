@@ -1,5 +1,5 @@
 // Package sefake is a test double for the `sshtrust-se` helper protocol (see
-// docs/keys.md, section 2.1). It keeps software ECDSA P-256 keys as 0600 files
+// docs/vi/dev/keys.md, section 2.1). It keeps software ECDSA P-256 keys as 0600 files
 // under --dir and signs for real, so tests can run the whole chain (helper
 // client, in-process ssh-agent, ssh, sshd) without a Secure Enclave.
 //

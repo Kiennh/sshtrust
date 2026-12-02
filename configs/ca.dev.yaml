@@ -64,7 +64,7 @@ policy:
   # khóa phần mềm: TTL tối đa software_key_ttl, không nhận software_key_denied và
   # principal của server prod. "enforce" lúc này = từ chối mọi thiết bị.
   require_attestation: record   # off | record | enforce
-  # Quản trị viên tự xác nhận thiết bị là khóa phần cứng (POST /v1/admin/devices/{id}/attest, docs/keys.md 3.1)
+  # Quản trị viên tự xác nhận thiết bị là khóa phần cứng (POST /v1/admin/devices/{id}/attest, docs/vi/dev/keys.md 3.1)
   # trong lúc chưa có verifier thật. Dev: bật để thử luồng prod. Không dùng được cùng require_attestation: enforce.
   admin_attestation: true
 
@@ -73,7 +73,7 @@ policy:
   # host_allow: danh sách hostname được phép, cấu hình MỘT LẦN, dùng chung cho mọi server trong registry.
   # Node của một server (node_client = client của token) xin được host certificate cho ĐÚNG hostname của server
   # đó nếu hostname khớp một mẫu dưới đây — thêm/sửa/xóa server trong admin portal có hiệu lực ngay với việc CẤP
-  # MỚI, không cần sửa file này hay khởi động lại CA. Cert host thu hồi được từ API 0.13.0 (docs/keys.md mục 9): xóa server,
+  # MỚI, không cần sửa file này hay khởi động lại CA. Cert host thu hồi được từ API 0.13.0 (docs/vi/dev/keys.md mục 9): xóa server,
   # đổi hostname/node_client hoặc xoay secret client node đưa cert còn hạn vào KRL của Host CA (GET /v1/krl/host);
   # client phải dùng KRL đó (RevokedHostKeys) thì mới có hiệu lực, nên production vẫn nên đặt host_ttl ngắn. Mẫu: tên chính xác (được phép một nhãn, vd "ads3", "localhost") hoặc glob
   # theo nhãn ('*' không vượt dấu '.', cần ít nhất 2 nhãn cố định). Rỗng = tắt cách này (chỉ còn hosts bên dưới).
@@ -117,7 +117,7 @@ seed:
       #   user  = preferred_username
       #   group = tên nhóm ngay dưới group_prefix (vd. dev-team cho /ssh/dev-team)
       #   role  = tên realm role Keycloak (claim realm_access.roles; client cần scope "roles").
-      #           Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/keys.md mục 7.
+      #           Không cấp được offline_access, uma_authorization, default-roles-*. Xem docs/vi/dev/keys.md mục 7.
       subject_type: group
       subject: dev-team
       reason: "seed dev"

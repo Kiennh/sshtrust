@@ -256,7 +256,7 @@ type HostCertRenewer struct {
 	// asked on every check. With neither, the renewer fails.
 	Resolve func(ctx context.Context) ([]string, error)
 	Pins    []string // host CA SHA256 fingerprints; empty = not pinned
-	// KRLURL is GET /v1/krl/host of the CA (the Host CA's KRL, docs/keys.md section 9). Each check asks
+	// KRLURL is GET /v1/krl/host of the CA (the Host CA's KRL, docs/vi/dev/keys.md section 9). Each check asks
 	// it whether the current certificate is revoked (see hostcert_revoke.go). Empty = not checked.
 	KRLURL string
 	// HTTP fetches KRLURL (public: no token is sent). nil = NewHTTPClient.

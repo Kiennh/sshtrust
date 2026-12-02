@@ -1,6 +1,6 @@
 import type { Server, ServerGroup, ServerRef } from '../api/types';
 
-// Nhóm server và tag (API 0.10.0, docs/access.md). Phần này chỉ để báo sớm; CA kiểm tra lại và quyết định.
+// Nhóm server và tag (API 0.10.0, docs/vi/dev/access.md). Phần này chỉ để báo sớm; CA kiểm tra lại và quyết định.
 
 export const RE_GROUP_NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
 export const RE_TAG = /^[a-z0-9][a-z0-9-]{0,31}$/;

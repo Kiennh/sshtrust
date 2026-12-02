@@ -1,4 +1,4 @@
--- Why a device counts as attested (docs/keys.md 3, 3.1):
+-- Why a device counts as attested (docs/vi/dev/keys.md 3, 3.1):
 --   platform = the CA's attestation verifier accepted platform evidence at
 --              enrollment;
 --   admin    = an administrator vouched for the hardware key out of band

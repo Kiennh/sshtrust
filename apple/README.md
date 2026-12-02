@@ -96,7 +96,7 @@ Ghi chú:
 
 Luồng: đăng nhập (ASWebAuthenticationSession, PKCE) -> đăng ký thiết bị (tên mặc định = tên máy, gửi
 phiên bản macOS + serial như CLI) -> chờ admin duyệt (tự poll 5 giây) -> chọn `account@server` trên menu.
-Duyệt thiết bị trong dev: bước 5 của mục "Client macOS" ở README gốc (dùng token của `kien`).
+Duyệt thiết bị trong dev: duyệt trong admin portal, màn hình Thiết bị (xem `docs/vi/admin/access-management.md`; token CLI không gọi được `/v1/admin/*`).
 
 **Chế độ nhẹ (mặc định của app macOS): app là giao diện của CLI `sshtrust` (Go).** App không tự giữ khóa/token nữa:
 đăng nhập, enroll, unenroll, danh sách server, nhật ký và kết nối đều gọi `sshtrust` (`login`, `enroll --json`, `unenroll --yes`,
@@ -146,7 +146,7 @@ item `vn.evgcorp.sshtrust.*`. Khóa riêng của khóa phần mềm vẫn có b�
 
 ## Khóa
 
-Thiết kế gốc: [docs/keys.md](../docs/keys.md) (mục 2.1 cho Secure Enclave trên macOS). Mặc định app macOS và iOS chọn
+Thiết kế gốc: [docs/vi/dev/keys.md](../docs/vi/dev/keys.md) (mục 2.1 cho Secure Enclave trên macOS). Mặc định app macOS và iOS chọn
 Secure Enclave nếu máy có và người dùng không tắt "Ưu tiên Secure Enclave"; không thì dùng khóa phần mềm.
 Luật chọn (`KeyStoreSelection.choose`, cùng cho iOS và macOS): thiết bị đã enroll giữ nguyên loại khóa đã ghi
 (`AppSettings.keyProtection`), không tự đổi; muốn đổi phải "Quên thiết bị" rồi đăng ký lại.
@@ -156,7 +156,7 @@ Luật chọn (`KeyStoreSelection.choose`, cùng cho iOS và macOS): thiết b�
 - **Secure Enclave** (`key_protection=secure_enclave`): `SecureEnclaveKeyStore`, không cần entitlement hay Developer
   account, không chạy trên iOS Simulator. Khóa không xuất được. `attestation(for:)` trả nil vì App Attest cần tài khoản
   trả phí, nên **CA vẫn ghi `attested=false` và đối xử như khóa phần mềm** (TTL ngắn, không vào prod); nối SE không tự mở prod.
-  CA chỉ coi là khóa phần cứng khi quản trị viên xác nhận thủ công thiết bị (docs/keys.md mục 3.1) hoặc có attestation thật, và
+  CA chỉ coi là khóa phần cứng khi quản trị viên xác nhận thủ công thiết bị (docs/vi/dev/keys.md mục 3.1) hoặc có attestation thật, và
   chỉ ưu đãi cho chứng chỉ trên CHÍNH khóa thiết bị, nên:
   - **Một khóa cho cả thiết bị và SSH:** `SecureEnclaveKeyStore.userKey()` trả khóa thiết bị (`device_se`), không còn khóa
     `id_se` riêng. Xuất PEM luôn nil. `deleteAll()` vẫn xóa `id_se` cũ nếu còn. Thiết bị enroll bằng bản cũ: chứng chỉ trên

@@ -18,7 +18,7 @@ const (
 	// Rows from before migration 0010 with attested=true are AttestPlatform.
 	AttestPlatform AttestationMethod = "platform"
 	// AttestAdmin: an administrator vouched for the hardware key out of band
-	// (docs/keys.md 3.1). Trust in the administrator replaces hardware
+	// (docs/vi/dev/keys.md 3.1). Trust in the administrator replaces hardware
 	// evidence; policy honours it only while policy.admin_attestation is on.
 	// Device.Attested stays false.
 	AttestAdmin AttestationMethod = "admin"

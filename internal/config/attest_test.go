@@ -7,7 +7,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/config"
 )
 
-// policy.admin_attestation (docs/keys.md 3.1): default off, on in the dev
+// policy.admin_attestation (docs/vi/dev/keys.md 3.1): default off, on in the dev
 // config, off in the prod example, refused together with enforce.
 func TestAdminAttestationConfig(t *testing.T) {
 	c, err := config.Load(writeConfig(t, minimalValid))
