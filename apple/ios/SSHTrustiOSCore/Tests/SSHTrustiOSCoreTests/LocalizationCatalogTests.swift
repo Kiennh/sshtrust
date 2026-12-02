@@ -85,11 +85,11 @@ final class LocalizationCatalogTests: XCTestCase {
                        "CA https://ca.example đã có trong danh sách.")
     }
 
-    func testControlCharactersInArgumentsAreRemoved() {
+    func testControlCharactersInArgumentsBecomeSpaces() {
         IOSCoreLocalization.pinnedLanguage = "en"
         defer { IOSCoreLocalization.pinnedLanguage = "vi" }
         let msg = IOSCoreLocalization.text("ios.ca.already_listed", "https://ca\u{7}.example\n\u{1b}[2J")
-        XCTAssertEqual(msg, "CA https://ca.example[2J is already in the list.")
+        XCTAssertEqual(msg, "CA https://ca .example  [2J is already in the list.")
     }
 
     func testArgumentsAreNotUsedAsFormat() {

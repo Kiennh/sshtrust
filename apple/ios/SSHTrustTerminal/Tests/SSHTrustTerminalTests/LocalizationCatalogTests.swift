@@ -59,11 +59,11 @@ final class TerminalLocalizationCatalogTests: XCTestCase {
         }
     }
 
-    func testControlCharactersInArgumentsAreRemoved() {
+    func testControlCharactersInArgumentsBecomeSpaces() {
         TerminalLocalization.pinnedLanguage = "en"
         defer { TerminalLocalization.pinnedLanguage = "vi" }
         let msg = TerminalLocalization.text("ios.session.connection_error", "bad\u{7}host\n%@")
-        XCTAssertEqual(msg, "Connection error: badhost%@")
+        XCTAssertEqual(msg, "Connection error: bad host %@")
     }
 
     func testEnglishAndVietnameseTranslations() {

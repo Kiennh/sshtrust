@@ -1,4 +1,5 @@
 import Foundation
+import SSHTrustKit
 
 /// Localized strings owned by the iOS core package. Values from the network must be
 /// sanitized before interpolation; catalog resources are embedded in the package.
@@ -27,8 +28,8 @@ public enum IOSCoreLocalization {
         return String(format: format, locale: Locale.current, arguments: safe)
     }
 
-    /// Removes control and format characters and caps the length (see `DisplaySanitizer`).
+    /// Control and format characters become spaces and the length is capped: the shared rule of SSHTrustKit (`SafeText`).
     public static func clean(_ value: String) -> String {
-        DisplaySanitizer.sanitize(value)
+        SafeText.clean(value)
     }
 }

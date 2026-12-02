@@ -13,9 +13,9 @@ public enum Validation {
     public static let minCertLife: TimeInterval = 180
 
     /// Ký tự điều khiển, ký tự định dạng (Cf) và dấu phân dòng/đoạn thành dấu cách, để hiển thị an toàn;
-    /// NBSP cũng thành dấu cách. Độ dài bị giới hạn (xem `DisplaySanitizer`).
+    /// NBSP giữ nguyên (như `SafeText` của SSHTrustKit). Độ dài bị giới hạn 512 ký tự.
     public static func clean(_ s: String) -> String {
-        DisplaySanitizer.sanitize(s, replacement: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
+        SafeText.clean(s)
     }
 
     private static func matches(_ pattern: String, _ v: String) -> Bool {
