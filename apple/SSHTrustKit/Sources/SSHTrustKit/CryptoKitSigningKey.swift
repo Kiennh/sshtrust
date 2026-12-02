@@ -62,7 +62,7 @@ public final class SigningKeyBinding: @unchecked Sendable {
             } catch { throw SecureEnclaveError.keyInvalidated }
             context = ctx
         case nil:
-            throw SecureEnclaveError.other(SSHTrustLocalization.text("se.foreign_key"))
+            throw SecureEnclaveError.foreignKey
         }
     }
 

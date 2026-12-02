@@ -36,6 +36,25 @@ final class SEMessagesTests: XCTestCase {
         }
     }
 
+    /// The copied Secure Enclave strings are the Kit catalog's (the helper cannot load that catalog itself).
+    func testCopiedKitStringsMatchTheKitCatalog() throws {
+        let catalog = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("SSHTrustKit/Sources/SSHTrustKit/Resources/Localizable.xcstrings")
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [String: Any])
+        let strings = try XCTUnwrap(root["strings"] as? [String: Any])
+        func value(_ key: String, _ lang: String) -> String? {
+            let locs = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
+            return ((locs?[lang] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+        }
+        XCTAssertGreaterThanOrEqual(SEMessages.copiedFromKit.count, 11)
+        for key in SEMessages.copiedFromKit {
+            let pair = try XCTUnwrap(SEMessages.table[key], "missing from table: \(key)")
+            XCTAssertEqual(pair.0, value(key, "vi"), "vi \(key)")
+            XCTAssertEqual(pair.1, value(key, "en"), "en \(key)")
+        }
+    }
+
     func testEveryKeyUsedBySourceIsInTable() throws {
         let src = try String(contentsOf: Self.helperSource, encoding: .utf8)
         let regex = try NSRegularExpression(pattern: "SEMessages\\.text\\(\\s*\"([^\"]+)\"")

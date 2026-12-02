@@ -6,8 +6,20 @@ import Foundation
 /// language. Language rule, the same as the CLI's (docs/i18n.md): SSHTRUST_LANG, LC_ALL, LC_MESSAGES, LANG, then
 /// the system language; `vi*` gives Vietnamese, anything else English.
 ///
-/// The table is compiled in (not a resource bundle) because build-helper.sh ships `sshtrust-se` as a single file.
+/// Every string the helper prints is compiled in. The helper ships without the Kit's resource bundle
+/// (`SSHTrustKit_SSHTrustKit.bundle`), so it must not call `SSHTrustLocalization`/`errorDescription` of Kit types:
+/// Secure Enclave and storage errors are rendered from this table (`SEHelper.message(for:)`). The entries copied
+/// from the Kit catalog (`copiedFromKit`) are checked against it by SEMessagesTests.
 enum SEMessages {
+    /// Keys whose vi/en text is copied from the Kit catalog `Localizable.xcstrings`; the same key names are used.
+    static let copiedFromKit: [String] = [
+        "error.secure_enclave.unavailable", "error.secure_enclave.user_cancelled",
+        "error.secure_enclave.authentication_failed", "error.secure_enclave.biometry_unavailable",
+        "error.secure_enclave.missing_entitlement", "error.secure_enclave.key_invalidated",
+        "error.secure_enclave.creation_failed", "error.secure_enclave.keychain",
+        "error.secure_enclave.storage", "error.secure_enclave.other", "se.foreign_key",
+    ]
+
     /// Environment used to pick the language; tests pass their own.
     /// Language to use instead of the environment's. Only tests set it (through `withValue`).
     @TaskLocal static var languageOverride: String?
@@ -57,5 +69,28 @@ enum SEMessages {
         "se.error_secure_enclave": ("Lỗi Secure Enclave.", "Secure Enclave error."),
         "se.error_storage": ("Lỗi lưu khóa.", "Key storage error."),
         "se.error_unknown": ("Lỗi không xác định khi thao tác với khóa.", "Unknown error while using the key."),
+        "se.error_storage_io": ("Lỗi ghi/đọc file (errno %d).", "File read/write error (errno %d)."),
+        "error.secure_enclave.unavailable": ("Thiết bị này không có Secure Enclave (ví dụ iOS Simulator). Tắt \"Ưu tiên Secure Enclave\" trong Cài đặt để dùng khóa phần mềm.",
+                 "This device has no Secure Enclave (for example, an iOS Simulator). Disable “Prefer Secure Enclave” in Settings to use a software key."),
+        "error.secure_enclave.user_cancelled": ("Bạn đã hủy xác thực sinh trắc học nên chưa ký được. Hãy thử lại và xác thực bằng Face ID/Touch ID.",
+                 "Biometric authentication was cancelled, so signing did not complete. Try again with Face ID/Touch ID."),
+        "error.secure_enclave.authentication_failed": ("Xác thực sinh trắc học không thành công. Hãy thử lại.",
+                 "Biometric authentication failed. Try again."),
+        "error.secure_enclave.biometry_unavailable": ("Face ID/Touch ID chưa sẵn sàng (chưa đăng ký, bị khóa do thử sai nhiều lần, hoặc chưa đặt passcode). Kiểm tra trong Cài đặt iPhone rồi thử lại.",
+                 "Face ID/Touch ID is not ready. Check device settings and try again."),
+        "error.secure_enclave.missing_entitlement": ("App chưa được ký đúng nên không dùng được Secure Enclave/Keychain. Chạy app đã ký (Xcode, Personal Team) trên máy thật.",
+                 "The app is not signed to use Secure Enclave/Keychain. Run a signed app on a real device."),
+        "error.secure_enclave.key_invalidated": ("Khóa Secure Enclave không còn dùng được (đã đổi sinh trắc học/passcode hoặc dữ liệu hỏng). Vào Cài đặt, chọn \"Quên thiết bị\" rồi đăng ký lại.",
+                 "The Secure Enclave key is no longer usable. Forget the device in Settings and enroll it again."),
+        "error.secure_enclave.creation_failed": ("Không tạo được khóa trong Secure Enclave (%@). Máy cần đặt passcode và đăng ký Face ID/Touch ID.",
+                 "Could not create a Secure Enclave key (%@). The device needs a passcode and Face ID/Touch ID."),
+        "error.secure_enclave.keychain": ("Keychain lỗi %d khi lưu khóa Secure Enclave.",
+                 "Keychain error %d while storing the Secure Enclave key."),
+        "error.secure_enclave.storage": ("Không lưu/đọc được khóa Secure Enclave: %@",
+                 "Could not save/read the Secure Enclave key: %@"),
+        "error.secure_enclave.other": ("Lỗi Secure Enclave: %@",
+                 "Secure Enclave error: %@"),
+        "se.foreign_key": ("khóa không phải khóa của Kit",
+                 "the key does not belong to SSHTrustKit"),
     ]
 }

@@ -67,13 +67,16 @@ final class SecureEnclaveTests: XCTestCase {
 
     func testStorageErrorsAreSurfacedInVietnamese() throws {
         struct Failing: SecretStorage {
-            func read(service: String, account: String) throws -> Data? { throw FileStorageError.io(op: "đọc file", errno: EACCES) }
+            func read(service: String, account: String) throws -> Data? { throw FileStorageError.io(op: "storage.op.read_file", errno: EACCES) }
             func write(_ data: Data, service: String, account: String) throws {}
             func delete(service: String, account: String) throws {}
         }
+        // A storage failure reaches the caller as FileStorageError (not wrapped, so no catalog is loaded while the
+        // error is built); its description is localized when it is shown.
         XCTAssertThrowsError(try SecureEnclaveKeyStore(storage: Failing()).deviceKey()) {
-            guard case .storage(let m)? = $0 as? SecureEnclaveError else { return XCTFail("\($0)") }
-            XCTAssertTrue(m.contains("đọc file"))
+            guard let f = $0 as? FileStorageError else { return XCTFail("\($0)") }
+            XCTAssertTrue(withLocale("vi") { f.errorDescription ?? "" }.contains("đọc file"))
+            XCTAssertTrue(withLocale("en") { f.errorDescription ?? "" }.contains("reading the file"))
         }
     }
 

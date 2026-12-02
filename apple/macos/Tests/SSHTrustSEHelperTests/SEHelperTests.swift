@@ -204,6 +204,7 @@ final class SEHelperTests: XCTestCase {
         let cases: [(SecureEnclaveError, Int32)] = [
             (.userCancelled, 2), (.unavailable, 3), (.biometryUnavailable, 3), (.creationFailed("x"), 3),
             (.authenticationFailed, 1), (.keyInvalidated, 1), (.missingEntitlement, 1), (.other("x"), 1),
+            (.foreignKey, 1), (.keychain(-25300), 1), (.storage("x"), 1),
         ]
         for (err, code) in cases {
             let st = FakeKeyStore(); st.error = err
@@ -216,7 +217,9 @@ final class SEHelperTests: XCTestCase {
         }
         let st = FakeKeyStore(); st.error = FileStorageError.io(op: "ghi file", errno: EACCES)
         let r = await run(["pubkey", "--dir", "/tmp/k", "--role", "user"], store: st)
-        XCTAssertEqual(r.exit, 1); XCTAssertTrue(r.stderr.contains("ghi file"))
+        // The errno is shown; the operation name (a catalog key) is not loaded in the helper.
+        XCTAssertEqual(r.exit, 1); XCTAssertTrue(r.stderr.contains("(errno \(EACCES))"), r.stderr)
+        XCTAssertFalse(r.stderr.contains("storage.op"), r.stderr)
         st.error = NSError(domain: "secret-domain", code: 7, userInfo: [NSLocalizedDescriptionKey: "TOKEN=abc"])
         let g = await run(["pubkey", "--dir", "/tmp/k", "--role", "user"], store: st)
         XCTAssertEqual(g.exit, 1); XCTAssertFalse(g.stderr.contains("TOKEN"))

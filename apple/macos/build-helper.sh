@@ -9,14 +9,8 @@ BIN="$(swift build -c release --show-bin-path)/sshtrust-se"
 mkdir -p build
 rm -f build/sshtrust-se
 cp "$BIN" build/sshtrust-se
-# Thư viện Kit đọc chuỗi tiếng Việt/Anh (lỗi Secure Enclave) từ bundle tài nguyên đặt CẠNH binary (Bundle.module).
-# Thiếu bundle thì helper dừng khi cần chuỗi đó, nên phải chép cùng.
-BIN_DIR="$(swift build -c release --show-bin-path)"
-for bundle in "$BIN_DIR"/SSHTrustKit_*.bundle; do
-  [ -d "$bundle" ] || continue
-  rm -rf "build/$(basename "$bundle")"
-  cp -R "$bundle" build/
-done
+# Không cần bundle tài nguyên cạnh binary: helper có sẵn mọi chuỗi nó in (SEMessages), không gọi
+# SSHTrustLocalization/errorDescription của Kit. Xem SEMessages.swift.
 # Ad-hoc (-): không cần Developer account; Secure Enclave qua CryptoKit không cần entitlement.
 codesign --force --sign - --identifier vn.evgcorp.sshtrust.se build/sshtrust-se
 codesign --verify --strict build/sshtrust-se

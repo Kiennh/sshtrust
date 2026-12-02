@@ -74,6 +74,9 @@ public enum SecureEnclaveError: Error, LocalizedError, Equatable {
     case keychain(Int32)
     case storage(String)
     case other(String)
+    /// The key is not one this package made (a `SigningKey` from another implementation). Its own case, so that
+    /// building the error does not load the localized catalog (the helper must not need the resource bundle).
+    case foreignKey
 
     public var errorDescription: String? {
         switch self {
@@ -97,6 +100,8 @@ public enum SecureEnclaveError: Error, LocalizedError, Equatable {
             return SSHTrustLocalization.text("error.secure_enclave.storage", SSHTrustLocalization.value(detail))
         case .other(let detail):
             return SSHTrustLocalization.text("error.secure_enclave.other", SSHTrustLocalization.value(detail))
+        case .foreignKey:
+            return SSHTrustLocalization.text("se.foreign_key")
         }
     }
 
@@ -228,6 +233,7 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
         }
         do { try storage.write(key.dataRepresentation, service: service, account: account) }
         catch let e as KeychainError { throw SecureEnclaveError.keychain(e.status) }
+        catch let e as FileStorageError { throw e }
         catch { throw SecureEnclaveError.storage(error.localizedDescription) }
         return SecureEnclaveSigningKey(privateKey: key)
     }
@@ -235,6 +241,7 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
     private func readBlob(_ account: String) throws -> Data? {
         do { return try storage.read(service: service, account: account) }
         catch let e as KeychainError { throw SecureEnclaveError.keychain(e.status) }
+        catch let e as FileStorageError { throw e }
         catch { throw SecureEnclaveError.storage(error.localizedDescription) }
     }
 }

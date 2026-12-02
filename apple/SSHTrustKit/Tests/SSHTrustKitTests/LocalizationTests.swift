@@ -114,9 +114,13 @@ final class LocalizationTests: XCTestCase {
     }
 
     func testFileStorageErrorsTranslate() {
-        let err = FileStorageError.io(op: withLocale("en") { SSHTrustLocalization.text("storage.op.open_file") }, errno: 13)
+        // `op` is a catalog key: it is localized when the message is shown, not when the error is built.
+        let err = FileStorageError.io(op: "storage.op.open_file", errno: 13)
         XCTAssertTrue(withLocale("en") { err.errorDescription ?? "" }.hasPrefix("File read/write error while opening the file"))
-        XCTAssertTrue(withLocale("vi") { err.errorDescription ?? "" }.hasPrefix("Lỗi ghi/đọc file khi"))
+        XCTAssertTrue(withLocale("vi") { err.errorDescription ?? "" }.hasPrefix("Lỗi ghi/đọc file khi mở file"))
+        let reason = FileStorageError.unsafeDirectory("storage.reason.other_owner")
+        XCTAssertEqual(withLocale("en") { reason.errorDescription ?? "" }, "The key storage directory is not safe: the directory belongs to another user.")
+        XCTAssertEqual(withLocale("en") { SecureEnclaveError.foreignKey.errorDescription ?? "" }, "the key does not belong to SSHTrustKit")
     }
 
     /// Default path (no override): the language comes from the process's AppleLanguages, as in the app.

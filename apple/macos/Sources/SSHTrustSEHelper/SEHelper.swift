@@ -147,7 +147,7 @@ public enum SEHelper {
         case .success(let c): cmd = c
         }
         if cmd.kind == .available {
-            return secureEnclaveAvailable ? .ok() : .fail(ExitCode.other, SecureEnclaveError.unavailable.errorDescription ?? "")
+            return secureEnclaveAvailable ? .ok() : .fail(ExitCode.other, message(for: .unavailable))
         }
         var reasons = SecureEnclaveKeyStore.AuthenticationReasons()
         var domain: Domain?
@@ -185,12 +185,39 @@ public enum SEHelper {
                 return .ok(rs.base64EncodedString() + "\n")
             }
         } catch let e as SecureEnclaveError {
-            return .fail(exitCode(for: e), e.errorDescription ?? SEMessages.text("se.error_secure_enclave"))
+            return .fail(exitCode(for: e), message(for: e))
         } catch let e as FileStorageError {
-            return .fail(ExitCode.other, e.errorDescription ?? SEMessages.text("se.error_storage"))
+            return .fail(ExitCode.other, message(for: e))
         } catch {
             // Không in `error` thô: có thể chứa đường dẫn hoặc chi tiết nội bộ.
             return .fail(ExitCode.other, SEMessages.text("se.error_unknown"))
+        }
+    }
+
+    /// Text for a Secure Enclave error, from the helper's own table (see SEMessages): no Kit catalog is loaded.
+    /// Detail text comes from the OS and is cleaned like every untrusted value.
+    static func message(for e: SecureEnclaveError) -> String {
+        switch e {
+        case .unavailable: return SEMessages.text("error.secure_enclave.unavailable")
+        case .userCancelled: return SEMessages.text("error.secure_enclave.user_cancelled")
+        case .authenticationFailed: return SEMessages.text("error.secure_enclave.authentication_failed")
+        case .biometryUnavailable: return SEMessages.text("error.secure_enclave.biometry_unavailable")
+        case .missingEntitlement: return SEMessages.text("error.secure_enclave.missing_entitlement")
+        case .keyInvalidated: return SEMessages.text("error.secure_enclave.key_invalidated")
+        case .creationFailed(let d): return SEMessages.text("error.secure_enclave.creation_failed", SafeText.clean(d))
+        case .keychain(let status): return SEMessages.text("error.secure_enclave.keychain", status)
+        case .storage(let d): return SEMessages.text("error.secure_enclave.storage", SafeText.clean(d))
+        case .other(let d): return SEMessages.text("error.secure_enclave.other", SafeText.clean(d))
+        case .foreignKey: return SEMessages.text("se.foreign_key")
+        }
+    }
+
+    /// Text for a storage error. The errno is shown, the file path and the operation name are not (they are
+    /// diagnostics of the local file layout).
+    static func message(for e: FileStorageError) -> String {
+        switch e {
+        case .io(_, let errno): return SEMessages.text("se.error_storage_io", errno)
+        case .invalidAccount, .unsafeDirectory: return SEMessages.text("se.error_storage")
         }
     }
 
