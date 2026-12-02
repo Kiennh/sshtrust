@@ -1,6 +1,8 @@
 name: SSHTrust
 options:
   bundleIdPrefix: vn.evgcorp.sshtrust
+  developmentLanguage: vi
+  knownRegions: [vi, en]
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
@@ -49,6 +51,7 @@ targets:
       path: Sources/SSHTrust/Info.plist
       properties:
         CFBundleDisplayName: SSHTrust
+        CFBundleLocalizations: [vi, en]
         # Khóa Secure Enclave dùng sinh trắc học khi ký; thiếu khóa này iOS sẽ dừng app (TCC crash).
         NSFaceIDUsageDescription: SSHTrust dùng Face ID để xác nhận mỗi lần ký chứng chỉ SSH bằng khóa trong Secure Enclave.
         # Terminal nhúng mở socket TCP tới máy chủ trong mạng nội bộ: iOS hỏi quyền Mạng cục bộ lần đầu.

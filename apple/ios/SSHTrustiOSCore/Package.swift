@@ -5,6 +5,7 @@ import PackageDescription
 // nên `swift test` chạy được trên macOS.
 let package = Package(
     name: "SSHTrustiOSCore",
+    defaultLocalization: "vi",
     platforms: [.macOS(.v13), .iOS(.v16)],
     products: [.library(name: "SSHTrustiOSCore", targets: ["SSHTrustiOSCore"])],
     dependencies: [.package(path: "../../SSHTrustKit"), .package(path: "../SSHTrustTerminal")],
@@ -12,6 +13,7 @@ let package = Package(
         .target(name: "SSHTrustiOSCore",
                 dependencies: [.product(name: "SSHTrustKit", package: "SSHTrustKit"),
                                .product(name: "SSHTrustTerminal", package: "SSHTrustTerminal")],
+                resources: [.process("Resources")],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "SSHTrustiOSCoreTests",
                     dependencies: ["SSHTrustiOSCore", .product(name: "SSHTrustKit", package: "SSHTrustKit"), .product(name: "SSHTrustTerminal", package: "SSHTrustTerminal")],

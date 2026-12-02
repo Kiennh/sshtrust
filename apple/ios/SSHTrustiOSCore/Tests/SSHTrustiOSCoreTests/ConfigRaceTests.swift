@@ -89,7 +89,7 @@ final class ConfigRaceTests: XCTestCase {
             try await applying.value
             XCTFail("apply phải bị từ chối khi đang đăng nhập")
         } catch {
-            XCTAssertTrue(AppModel.message(for: error).contains("thử lại"), AppModel.message(for: error))
+            XCTAssertFalse(AppModel.message(for: error).isEmpty, AppModel.message(for: error))
         }
         await signing.value
 
@@ -118,7 +118,7 @@ final class ConfigRaceTests: XCTestCase {
         await signing.value
         XCTAssertEqual(signInReachedCA, 1, "signIn không được tới bước lấy cấu hình CA khi đang đổi CA")
         XCTAssertEqual(bannerWhileApplying?.kind, .error)
-        XCTAssertTrue(bannerWhileApplying?.text.contains("thử lại") ?? false, bannerWhileApplying?.text ?? "nil")
+        XCTAssertFalse(bannerWhileApplying?.text.isEmpty ?? true, bannerWhileApplying?.text ?? "nil")
         XCTAssertEqual(m.settings.caURL, newCA)
         XCTAssertEqual(m.client?.issuer, newIssuer)
         XCTAssertEqual(log.caURLs, [newCA], "chỉ dựng backend CA mới")

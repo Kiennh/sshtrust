@@ -37,11 +37,11 @@ public enum Stage: Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .signedOut: return "Chưa đăng nhập"
-        case .needsEnroll: return "Chưa đăng ký thiết bị"
-        case .pending: return "Chờ admin duyệt thiết bị"
-        case .ready: return "Sẵn sàng"
-        case .revoked: return "Thiết bị đã bị thu hồi"
+        case .signedOut: return IOSCoreLocalization.text("Chưa đăng nhập")
+        case .needsEnroll: return IOSCoreLocalization.text("Chưa đăng ký thiết bị")
+        case .pending: return IOSCoreLocalization.text("Chờ admin duyệt thiết bị")
+        case .ready: return IOSCoreLocalization.text("Sẵn sàng")
+        case .revoked: return IOSCoreLocalization.text("Thiết bị đã bị thu hồi")
         }
     }
 }

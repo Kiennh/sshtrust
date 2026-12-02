@@ -75,15 +75,16 @@ final class CoreTests: XCTestCase {
         await m.start(runLoop: false)
         await m.refreshServers()
         XCTAssertEqual(Set(b.serversDeviceIDs), ["dev-1"])
-        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)
+        XCTAssertNil(m.banner)
 
         b.serversUnrecognized = true
         await m.refreshServers(quiet: true)
-        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)   // quiet: không cảnh báo
+        XCTAssertNil(m.banner) // quiet: không cảnh báo
         await m.refreshServers()
         XCTAssertEqual(m.servers.count, 1)
         XCTAssertEqual(m.banner?.kind, .info)
-        XCTAssertTrue(m.banner?.text.contains("dev-1") == true && m.banner?.text.contains("đăng ký lại") == true)
+        XCTAssertTrue(m.banner?.text.contains("dev-1") == true)
+        XCTAssertFalse(m.banner?.text.isEmpty ?? true)
     }
 
     func testRequestCertUsesServerColonAccountAndReuses() async {
@@ -193,7 +194,7 @@ final class OfflineServersTests: XCTestCase {
         XCTAssertEqual(m2.servers.count, 1)
         await m2.refreshServers()
         XCTAssertEqual(m2.banner?.kind, .info)
-        XCTAssertTrue(m2.banner?.text.contains("dùng danh sách đã lưu") == true, m2.banner?.text ?? "")
+        XCTAssertFalse(m2.banner?.text.isEmpty ?? true, m2.banner?.text ?? "")
         XCTAssertEqual(m2.servers.count, 1)
     }
 

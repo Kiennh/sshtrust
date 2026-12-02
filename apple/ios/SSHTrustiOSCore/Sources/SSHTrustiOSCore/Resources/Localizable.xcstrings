@@ -1,0 +1,32 @@
+{
+  "sourceLanguage": "vi",
+  "version": "1.0",
+  "strings": {
+    "ios.config.busy": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang đăng nhập hoặc đổi cấu hình CA; thử lại sau khi xong."}}, "en": {"stringUnit": {"state": "translated", "value": "A sign-in or CA configuration change is in progress; try again when it finishes."}}}},
+    "ios.ca.configuring": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang lấy cấu hình từ CA…"}}, "en": {"stringUnit": {"state": "translated", "value": "Loading configuration from the CA…"}}}},
+    "ios.login.starting": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang đăng nhập qua trình duyệt…"}}, "en": {"stringUnit": {"state": "translated", "value": "Signing in through the browser…"}}}},
+    "ios.login.cancelled": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đã hủy đăng nhập."}}, "en": {"stringUnit": {"state": "translated", "value": "Sign-in cancelled."}}}},
+    "ios.login.mfa_hint": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Bấm \"Đăng nhập lại để MFA\" và hoàn tất MFA trong trình duyệt."}}, "en": {"stringUnit": {"state": "translated", "value": "Tap \"Sign in again for MFA\" and complete MFA in the browser."}}}},
+    "ios.device.name_required": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Tên thiết bị không được để trống (tối đa 100 ký tự)."}}, "en": {"stringUnit": {"state": "translated", "value": "Device name is required (maximum 100 characters)."}}}},
+    "ios.device.enrolling": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang đăng ký thiết bị…"}}, "en": {"stringUnit": {"state": "translated", "value": "Enrolling device…"}}}},
+    "ios.device.pending": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi 5 giây."}}, "en": {"stringUnit": {"state": "translated", "value": "Enrolled. Waiting for admin approval; the app will check again every 5 seconds."}}}},
+    "ios.device.not_ready": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Thiết bị chưa sẵn sàng: %@."}}, "en": {"stringUnit": {"state": "translated", "value": "Device is not ready: %@."}}}},
+    "ios.device.not_enrolled": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Thiết bị chưa đăng ký."}}, "en": {"stringUnit": {"state": "translated", "value": "Device is not enrolled."}}}},
+    "ios.servers.loading": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang tải danh sách server…"}}, "en": {"stringUnit": {"state": "translated", "value": "Loading server list…"}}}},
+    "ios.ca.unavailable": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "CA không trả lời"}}, "en": {"stringUnit": {"state": "translated", "value": "CA did not respond"}}}},
+    "ios.ca.unreachable": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Không kết nối được CA"}}, "en": {"stringUnit": {"state": "translated", "value": "Could not connect to the CA"}}}},
+    "ios.ca.http_error": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "CA đang gặp lỗi (HTTP %d)"}}, "en": {"stringUnit": {"state": "translated", "value": "The CA returned an error (HTTP %d)"}}}},
+    "ios.cache.at": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "lúc %@"}}, "en": {"stringUnit": {"state": "translated", "value": "at %@"}}}},
+    "ios.cache.using": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "%@ — dùng danh sách đã lưu%@."}}, "en": {"stringUnit": {"state": "translated", "value": "%@ — using the cached list%@."}}}},
+    "ios.certificate.requesting": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang xin chứng chỉ cho %@@%@…"}}, "en": {"stringUnit": {"state": "translated", "value": "Requesting a certificate for %@@%@…"}}}},
+    "ios.certificate.principal_missing": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "CA không cấp principal %@ (chỉ cấp: %@)."}}, "en": {"stringUnit": {"state": "translated", "value": "The CA did not issue principal %@ (issued: %@)."}}}},
+    "ios.access.none": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Bạn không còn quyền nào trên %@. Hãy làm mới danh sách."}}, "en": {"stringUnit": {"state": "translated", "value": "You no longer have access to %@. Refresh the list."}}}},
+    "ios.access.account_denied": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Bạn không có quyền dùng account %@ trên %@."}}, "en": {"stringUnit": {"state": "translated", "value": "You are not allowed to use account %@ on %@."}}}},
+    "ios.compat.disabled": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chế độ tương thích đang tắt. Bật trong Cài đặt nếu muốn dùng app SSH khác."}}, "en": {"stringUnit": {"state": "translated", "value": "Compatibility mode is off. Enable it in Settings to use another SSH app."}}}},
+    "Chưa đăng nhập": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chưa đăng nhập"}}, "en": {"stringUnit": {"state": "translated", "value": "Signed out"}}}},
+    "Chưa đăng ký thiết bị": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chưa đăng ký thiết bị"}}, "en": {"stringUnit": {"state": "translated", "value": "Device not enrolled"}}}},
+    "Chờ admin duyệt thiết bị": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chờ admin duyệt thiết bị"}}, "en": {"stringUnit": {"state": "translated", "value": "Awaiting device approval"}}}},
+    "Sẵn sàng": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Sẵn sàng"}}, "en": {"stringUnit": {"state": "translated", "value": "Ready"}}}},
+    "Thiết bị đã bị thu hồi": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Thiết bị đã bị thu hồi"}}, "en": {"stringUnit": {"state": "translated", "value": "Device revoked"}}}}
+  }
+}

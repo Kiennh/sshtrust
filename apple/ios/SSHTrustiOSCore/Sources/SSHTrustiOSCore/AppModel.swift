@@ -53,7 +53,7 @@ public final class AppModel: ObservableObject {
 
     private func withConfigLock<T>(_ body: () async throws -> T) async throws -> T {
         guard !configBusy else {
-            throw AppSettings.Invalid(message: "Đang đăng nhập hoặc đổi cấu hình CA; thử lại sau khi xong.")
+            throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.config.busy"))
         }
         configBusy = true
         defer { configBusy = false }
@@ -157,18 +157,18 @@ public final class AppModel: ObservableObject {
         // Giữ khóa cấu hình suốt lúc đăng nhập: `apply` đến giữa chừng phải chờ/bị từ chối, không đổi backend bên dưới.
         do {
             try await withConfigLock {
-                busy = "Đang lấy cấu hình từ CA…"
+                busy = IOSCoreLocalization.text("ios.ca.configuring")
                 defer { busy = nil }
                 try await install(settings, force: true, known: nil)
                 guard let b = backend else { return }
-                busy = "Đang đăng nhập qua trình duyệt…"
+                busy = IOSCoreLocalization.text("ios.login.starting")
                 do {
                     try await b.login()
                     banner = nil
                     await refreshStatus()
                     if stage.isReady { await refreshServers() }
                 } catch let e as OIDCError where e == .cancelled {
-                    info("Đã hủy đăng nhập.")
+                    info(IOSCoreLocalization.text("ios.login.cancelled"))
                 } catch { fail(error) }
             }
         } catch { fail(error) }
@@ -192,8 +192,8 @@ public final class AppModel: ObservableObject {
     public func enroll(name: String) async {
         guard let b = backend else { return }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n.count <= 100 else { return fail(ConnectError(message: "Tên thiết bị không được để trống (tối đa 100 ký tự).")) }
-        busy = "Đang đăng ký thiết bị…"
+        guard !n.isEmpty, n.count <= 100 else { return fail(ConnectError(message: IOSCoreLocalization.text("ios.device.name_required"))) }
+        busy = IOSCoreLocalization.text("ios.device.enrolling")
         defer { busy = nil }
         do {
             let d = try await b.enroll(name: n)
@@ -202,7 +202,7 @@ public final class AppModel: ObservableObject {
             settings.save(defaults)
             banner = nil
             await refreshStatus()
-            if stage.isPending { info("Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi 5 giây.") }
+            if stage.isPending { info(IOSCoreLocalization.text("ios.device.pending")) }
         } catch {
             if isLoginRequired(error) { sessionExpired(error) } else { fail(error) }
         }
@@ -212,7 +212,7 @@ public final class AppModel: ObservableObject {
 
     public func refreshServers(quiet: Bool = false) async {
         guard let b = backend, stage.isReady else { return }
-        if !quiet { busy = "Đang tải danh sách server…" }
+        if !quiet { busy = IOSCoreLocalization.text("ios.servers.loading") }
         defer { if !quiet { busy = nil } }
         do {
             let r = try await b.servers(deviceID: settings.deviceID)
@@ -226,9 +226,9 @@ public final class AppModel: ObservableObject {
                 // CA sập: chứng chỉ còn hạn vẫn vào được server (sshd kiểm offline), nên giữ/dùng danh sách đã lưu.
                 if servers.isEmpty { loadCachedServers() }
                 if !quiet {
-                    let when = lastFetch.map { " lúc " + Self.cacheTime.string(from: $0) } ?? ""
-                    let why = (error as? CAError).map { Self.unavailableReason($0) } ?? "CA không trả lời"
-                    info("\(why) — dùng danh sách đã lưu\(when).")
+                    let when = lastFetch.map { " " + IOSCoreLocalization.text("ios.cache.at", Self.cacheTime.string(from: $0)) } ?? ""
+                    let why = (error as? CAError).map { Self.unavailableReason($0) } ?? IOSCoreLocalization.text("ios.ca.unavailable")
+                    info(IOSCoreLocalization.text("ios.cache.using", IOSCoreLocalization.clean(why), IOSCoreLocalization.clean(when)))
                 }
             } else if !quiet { fail(error) }
         }
@@ -240,8 +240,8 @@ public final class AppModel: ObservableObject {
 
     private static func unavailableReason(_ e: CAError) -> String {
         switch e {
-        case .http(_, _, let status, _): return "CA đang gặp lỗi (HTTP \(status))"
-        default: return "không kết nối được CA"
+        case .http(_, _, let status, _): return IOSCoreLocalization.text("ios.ca.http_error", status)
+        default: return IOSCoreLocalization.text("ios.ca.unreachable")
         }
     }
 
@@ -282,8 +282,8 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func requestCert(server: MyServer, account: String) async -> HeldCert? {
         guard let b = backend else { return nil }
-        guard stage.isReady else { fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")); return nil }
-        busy = "Đang xin chứng chỉ cho \(Validation.clean(account))@\(Validation.clean(server.name))…"
+        guard stage.isReady else { fail(ConnectError(message: IOSCoreLocalization.text("ios.device.not_ready", IOSCoreLocalization.clean(stage.title)))); return nil }
+        busy = IOSCoreLocalization.text("ios.certificate.requesting", IOSCoreLocalization.clean(account), IOSCoreLocalization.clean(server.name))
         defer { busy = nil }
         do {
             try Validation.validate(server)
@@ -294,10 +294,10 @@ public final class AppModel: ObservableObject {
                 banner = nil
                 return h
             }
-            guard !settings.deviceID.isEmpty else { throw ConnectError(message: "Thiết bị chưa đăng ký.") }
+            guard !settings.deviceID.isEmpty else { throw ConnectError(message: IOSCoreLocalization.text("ios.device.not_enrolled")) }
             let r = try await b.sign(deviceID: settings.deviceID, principal: principal)
             guard r.cert.principals.contains(principal) else {
-                throw ConnectError(message: "CA không cấp principal \(principal) (chỉ cấp: \(Validation.clean(r.cert.principals.joined(separator: ", ")))). Quyền có thể vừa thay đổi, hoặc server prod không cấp cho khóa phần mềm.")
+                throw ConnectError(message: IOSCoreLocalization.text("ios.certificate.principal_missing", IOSCoreLocalization.clean(principal), IOSCoreLocalization.clean(r.cert.principals.joined(separator: ", "))))
             }
             let h = HeldCert(server: server.name, account: acc.account, principal: principal,
                              authorizedKey: r.authorizedKey, cert: r.cert, hostCA: r.hostCA)
@@ -305,13 +305,13 @@ public final class AppModel: ObservableObject {
             banner = nil
             return h
         } catch ServerLogic.PickError.noAccess {
-            fail(ConnectError(message: "Bạn không còn quyền nào trên \(Validation.clean(server.name)). Hãy làm mới danh sách."))
+            fail(ConnectError(message: IOSCoreLocalization.text("ios.access.none", IOSCoreLocalization.clean(server.name))))
         } catch ServerLogic.PickError.noSuchAccount {
-            fail(ConnectError(message: "Bạn không có quyền dùng account \(Validation.clean(account)) trên \(Validation.clean(server.name))."))
+            fail(ConnectError(message: IOSCoreLocalization.text("ios.access.account_denied", IOSCoreLocalization.clean(account), IOSCoreLocalization.clean(server.name))))
         } catch {
             if isLoginRequired(error) { sessionExpired(error) }
             else if let e = error as? CAError, e.code == "step_up_required", server.accounts.contains(where: { $0.sensitive }) {
-                fail(error, extra: " Bấm \"Đăng nhập lại để MFA\" và hoàn tất MFA trong trình duyệt.")
+                fail(error, extra: " " + IOSCoreLocalization.text("ios.login.mfa_hint"))
                 banner?.action = .reauthenticate
             } else { fail(error) }
         }
@@ -326,7 +326,7 @@ public final class AppModel: ObservableObject {
             return nil
         }
         guard settings.compatMode else {
-            fail(ConnectError(message: "Chế độ tương thích đang tắt. Bật trong Cài đặt nếu muốn dùng app SSH khác."))
+            fail(ConnectError(message: IOSCoreLocalization.text("ios.compat.disabled")))
             return nil
         }
         guard let b = backend else { return nil }
@@ -356,9 +356,9 @@ public final class AppModel: ObservableObject {
                                 knownHosts: kh.line, knownHostsIssue: kh.refusal,
                                 stem: "sshtrust_\(server.name)_\(acc.account)")
         } catch ServerLogic.PickError.noAccess {
-            fail(ConnectError(message: "Bạn không còn quyền nào trên \(Validation.clean(server.name)). Hãy làm mới danh sách."))
+            fail(ConnectError(message: IOSCoreLocalization.text("ios.access.none", IOSCoreLocalization.clean(server.name))))
         } catch ServerLogic.PickError.noSuchAccount {
-            fail(ConnectError(message: "Bạn không có quyền dùng account \(Validation.clean(account)) trên \(Validation.clean(server.name))."))
+            fail(ConnectError(message: IOSCoreLocalization.text("ios.access.account_denied", IOSCoreLocalization.clean(account), IOSCoreLocalization.clean(server.name))))
         } catch {
             if isLoginRequired(error) { sessionExpired(error) } else { fail(error) }
         }
