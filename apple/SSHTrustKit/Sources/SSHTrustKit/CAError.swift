@@ -45,12 +45,31 @@ public enum CAError: Error, Equatable {
         }
     }
 
-    /// 401 or an expired session requires signing in again (`reauth_required` is a fresh-login request for
-    /// administrator operations and is not a reason to sign out).
+    /// The session must be replaced by a fresh sign-in: HTTP 401 (`token_missing`, `token_invalid`, `unauthorized`,
+    /// or a 401 without `code` from an older CA), or a token-error code. `reauth_required` is also a 401 but only asks
+    /// for a recent login for one administrator operation (`max_age_seconds`/`elevated`), so it never signs the user out.
+    /// Routing uses the status and the code, never the diagnostic text.
     public var requiresLogin: Bool {
-        let c = code
-        return c == "login_required" || c == "unauthorized"
+        if case .loginRequired = self { return true }
+        let status: Int
+        let serverCode: String?
+        switch self {
+        case .http(_, _, let s, _):
+            status = s
+            serverCode = nil
+        case .httpCode(_, _, let s, _, let c, _):
+            status = s
+            serverCode = c
+        default:
+            return false
+        }
+        if serverCode == "reauth_required" { return false }
+        if let serverCode, Self.loginRequiredCodes.contains(serverCode) { return true }
+        return status == 401
     }
+
+    /// Codes that mean "sign in again" (`ErrorCodes` in internal/api/types.go, HTTP 401, except `reauth_required`).
+    private static let loginRequiredCodes: Set<String> = ["login_required", "unauthorized", "token_missing", "token_invalid"]
 
     public var userMessage: String {
         switch self {

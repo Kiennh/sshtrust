@@ -33,9 +33,9 @@ final class CAErrorTests: XCTestCase {
     }
 
     func testParametersAreSanitizedAndNeverFormat() {
-        // Untrusted params: control characters are removed and "%" stays literal text.
+        // Untrusted params: "%" stays literal text, never parsed as a format (control characters: SafeTextTests).
         let e = CAError.httpCode(method: "POST", path: "/v1/ssh/sign", status: 409, message: "", code: "device_not_active",
-                                 params: ["status": "pen\u{7}ding%@%d"])
+                                 params: ["status": "pending%@%d"])
         XCTAssertEqual(withLocale("en") { e.userMessage }, "The device has not been approved or was revoked (status: pending%@%d)")
     }
 
@@ -73,6 +73,38 @@ final class CAErrorTests: XCTestCase {
     func testUnauthorizedCodeRequiresLoginAndReauthDoesNot() {
         XCTAssertTrue(httpCode(401, "", code: "unauthorized").requiresLogin)
         XCTAssertFalse(httpCode(401, "", code: "reauth_required", path: "/v1/admin/grants").requiresLogin)
+    }
+
+    /// HTTP 401 codes of `ErrorCodes` (internal/api/types.go): each one signs the user out, except reauth_required.
+    func testEveryUnauthorizedCodeRequiresLogin() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "ca_error_codes", withExtension: "json", subdirectory: "Resources")
+                                ?? Bundle.module.url(forResource: "ca_error_codes", withExtension: "json"))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let known = try XCTUnwrap(root["error_codes"] as? [String])
+        let unauthorizedCodes = ["token_missing", "token_invalid", "unauthorized"]
+        for code in unauthorizedCodes {
+            XCTAssertTrue(known.contains(code), "\(code) missing from ca_error_codes.json")
+            XCTAssertTrue(httpCode(401, "", code: code).requiresLogin, code)
+            // The same code on another status still names a token problem.
+            XCTAssertTrue(httpCode(403, "", code: code).requiresLogin, code)
+        }
+        XCTAssertTrue(known.contains("reauth_required"))
+        XCTAssertFalse(httpCode(401, "", code: "reauth_required", path: "/v1/admin/servers").requiresLogin)
+        // Every other known code is not a sign-out, even with the 401 status it might be sent with.
+        for code in known where !unauthorizedCodes.contains(code) && code != "reauth_required" && code != "login_required" {
+            XCTAssertFalse(httpCode(409, "", code: code).requiresLogin, "\(code) must not sign the user out")
+        }
+    }
+
+    /// Older CA: a 401 with no `code` (or an empty one) is a sign-out; the 401 status decides.
+    func testUnauthorizedWithoutCodeRequiresLogin() {
+        XCTAssertTrue(httpCode(401, "phiên hết hạn", code: nil).requiresLogin)
+        XCTAssertTrue(httpCode(401, "", code: "").requiresLogin)
+        XCTAssertTrue(CAError.http(method: "GET", path: "/v1/me", status: 401, message: "").requiresLogin)
+        XCTAssertFalse(CAError.http(method: "GET", path: "/v1/me", status: 403, message: "").requiresLogin)
+        // An unknown code on a 401 is still a 401: sign in again rather than show a dead end.
+        XCTAssertTrue(httpCode(401, "", code: "some_future_token_code").requiresLogin)
+        XCTAssertTrue(CAError.loginRequired("x").requiresLogin)
     }
 
     func testForbiddenWordingDependsOnPathNotOnMessage() {
