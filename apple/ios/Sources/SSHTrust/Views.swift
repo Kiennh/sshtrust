@@ -162,6 +162,7 @@ struct ServersTab: View {
     @State private var adding = false
     @State private var editing: ExternalServer?
     @State private var deleting: ExternalServer?
+    @State private var expandedTagGroups: Set<String> = []
     @AppStorage("servers.groupByTag") private var groupByTag = false
 
     var body: some View {
@@ -225,8 +226,10 @@ struct ServersTab: View {
                     .foregroundColor(.secondary)
             } else if groupByTag {
                 ForEach(tagGroups(s.rows), id: \.tag) { group in
-                    Section(group.tag) {
+                    DisclosureGroup(isExpanded: tagExpansionBinding(caID: s.id, tag: group.tag)) {
                         serverRows(group.rows, model: model)
+                    } label: {
+                        Text(group.tag)
                     }
                 }
             } else {
@@ -264,6 +267,21 @@ struct ServersTab: View {
             if rhs == "Không có thẻ" { return true }
             return lhs.localizedStandardCompare(rhs) == .orderedAscending
         }.map { TagGroup(tag: $0, rows: grouped[$0] ?? []) }
+    }
+
+    /// Tag sections start collapsed; the state is kept independently for each CA and tag.
+    private func tagExpansionBinding(caID: String, tag: String) -> Binding<Bool> {
+        let key = "\(caID)|\(tag)"
+        return Binding(
+            get: { expandedTagGroups.contains(key) },
+            set: { expanded in
+                if expanded {
+                    expandedTagGroups.insert(key)
+                } else {
+                    expandedTagGroups.remove(key)
+                }
+            }
+        )
     }
 
     @ViewBuilder
