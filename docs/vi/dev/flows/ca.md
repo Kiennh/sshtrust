@@ -333,7 +333,7 @@ Nhánh lỗi và luật an toàn:
 - 403 `attestation failed` (audit `device.enroll` denied) chỉ khi `require_attestation: enforce` và bộ xác minh trả lỗi. Hiện không có verifier thật (`NoAttestation`) nên `attested` luôn false: mọi thiết bị là khóa phần mềm.
 - 409 `device already enrolled` (cùng khóa, `ErrExists`); 409 mã `device_deleted` (khóa thuộc thiết bị đã bị admin xóa, audit denied `device key retired`); 409 `bạn đã có 5 thiết bị đang chờ duyệt` (audit denied). Giới hạn pending serialise bằng advisory lock theo owner, không áp dụng khi `auto_approve`.
 - Thiết bị mới không bao giờ là admin-attested; ID thiết bị = hex(SHA-256(khóa công khai))[:32].
-- Proof enroll không ký `sub` (rủi ro L5 đã chấp nhận, xem `docs/keys.md` mục 10).
+- Proof enroll không ký `sub` (rủi ro L5 đã chấp nhận, xem `docs/vi/dev/keys.md` mục 10).
 - Audit: `device.enroll`.
 
 ### 3.9 Liệt kê và thu hồi thiết bị của chính mình
@@ -474,7 +474,7 @@ Nhánh lỗi và luật an toàn:
 - Grant thiết bị chỉ khớp đúng thiết bị đó, và chỉ khi thiết bị thuộc chính user và đang `active`.
 - Hết hạn grant được tính tại thời điểm quyết định (`now`) và giữ nguyên khi kiểm lại; TTL không bao giờ vượt hạn grant của principal được cấp.
 - `required_acr` rỗng không tắt step-up (fail closed); chỉ giá trị tường minh `none` tắt (cấu hình dev, có cảnh báo).
-- Cert có bất kỳ principal nhạy cảm nào mất `permit-agent-forwarding` (docs/keys.md 3.4).
+- Cert có bất kỳ principal nhạy cảm nào mất `permit-agent-forwarding` (docs/vi/dev/keys.md 3.4).
 - Với `enforce`, attestation admin không thay thế attestation platform; cấu hình `enforce` cùng `admin_attestation: true` bị từ chối lúc khởi động.
 - Đổi hành vi ở bất kỳ nhánh nào phải có test trong `internal/policy`.
 
@@ -681,7 +681,7 @@ Nhánh lỗi và luật an toàn:
 
 - 404 `device not found` (kể cả lỗi đọc); 409 khi thiết bị đã `active` hoặc `revoked` (thông điệp nêu trạng thái hiện tại), nên một lệnh duyệt trễ hoặc song song không bao giờ lật được thu hồi.
 - Lỗi tra cứu grant thiết bị không biến duyệt thành lỗi, chỉ ghi `device_grants_error` vào audit.
-- Admin có thể duyệt thiết bị của chính mình (R5-02, rủi ro đã chấp nhận ghi trong `docs/keys.md` mục 10): không có tách nhiệm vụ như attest hay xóa.
+- Admin có thể duyệt thiết bị của chính mình (R5-02, rủi ro đã chấp nhận ghi trong `docs/vi/dev/keys.md` mục 10): không có tách nhiệm vụ như attest hay xóa.
 - Audit: `device.approve` (`previous_status`, `device_grants`, `device_grant_principals`, `device_grant_principals_truncated`). Không có `auditedAdmin`, nên 403 do chuỗi admin không sinh audit.
 
 ### 3.18 Admin xác nhận phần cứng và gỡ xác nhận (attest và unattest)
@@ -1480,14 +1480,14 @@ Lấy từ `internal/api/types.go` (hằng `Action*`).
 
 Mã là nguồn sự thật; các điểm dưới đây lệch với `docs/*.md` hoặc `api/openapi.yaml` hiện có.
 
-1. `PostgresStore.CheckSchema` không được gọi ở đâu ngoài test. `docs/keys.md` mục 8 (đoạn R6-01b) nói `cmd/sshtrust-ca` gọi nó sau khi kết nối DB và CA dừng khi thiếu migration; thực tế `cmd/sshtrust-ca/main.go` chỉ gọi `registry.NewPostgresStore` (chỉ `Ping`), nên CA chưa áp migration vẫn lên, `/healthz` trả 200 rồi các endpoint chạm cột mới trả 500. Danh sách `RequiredMigrations` khớp 18 tệp `migrations/0001..0018`.
-2. `rate_limits.auth_failed_per_minute` được `config` đọc và kiểm tra (`config.go:160,753`) nhưng `cmd/sshtrust-ca/main.go` không truyền vào `server.Limits.AuthFailedPerMinute`, nên giá trị cấu hình bị bỏ qua và luôn dùng mặc định 120/phút/IP (tài liệu `docs/keys.md` mục 12 và `openapi.yaml` nói cấu hình được). Ba giới hạn sign (30/phút), enroll (20/giờ), hosts/sign (10/phút) cũng không cấu hình được.
+1. `PostgresStore.CheckSchema` không được gọi ở đâu ngoài test. `docs/vi/dev/keys.md` mục 8 (đoạn R6-01b) nói `cmd/sshtrust-ca` gọi nó sau khi kết nối DB và CA dừng khi thiếu migration; thực tế `cmd/sshtrust-ca/main.go` chỉ gọi `registry.NewPostgresStore` (chỉ `Ping`), nên CA chưa áp migration vẫn lên, `/healthz` trả 200 rồi các endpoint chạm cột mới trả 500. Danh sách `RequiredMigrations` khớp 18 tệp `migrations/0001..0018`.
+2. `rate_limits.auth_failed_per_minute` được `config` đọc và kiểm tra (`config.go:160,753`) nhưng `cmd/sshtrust-ca/main.go` không truyền vào `server.Limits.AuthFailedPerMinute`, nên giá trị cấu hình bị bỏ qua và luôn dùng mặc định 120/phút/IP (tài liệu `docs/vi/dev/keys.md` mục 12 và `openapi.yaml` nói cấu hình được). Ba giới hạn sign (30/phút), enroll (20/giờ), hosts/sign (10/phút) cũng không cấu hình được.
 3. `POST /v1/hosts/sign` trả 403 (không phải 400) khi hostnames quá `MaxHostnames` (16) và khi proof sai (mã khớp thiết kế, nhưng `openapi.yaml` ở mô tả 400 chỉ nêu JSON hoặc `host_public_key` lỗi; chưa xác nhận phần 403 của openapi có nêu hai trường hợp này vì không đọc hết mô tả).
-4. `revokeDevice` (thu hồi thiết bị của mình) dùng hai bước DB riêng (`SetDeviceStatus` rồi `RevokeCertsForDevice`), không nằm trong một giao dịch; `docs/keys.md` mục 3.2 chỉ mô tả giao dịch nguyên tử cho `DELETE /v1/admin/devices/{id}`. Lỗi ở bước hai trả 500 khi thiết bị đã `revoked` (không xin cert mới được) nhưng cert còn hạn chưa vào KRL cho tới khi admin thu hồi lại (gọi lại endpoint là idempotent).
+4. `revokeDevice` (thu hồi thiết bị của mình) dùng hai bước DB riêng (`SetDeviceStatus` rồi `RevokeCertsForDevice`), không nằm trong một giao dịch; `docs/vi/dev/keys.md` mục 3.2 chỉ mô tả giao dịch nguyên tử cho `DELETE /v1/admin/devices/{id}`. Lỗi ở bước hai trả 500 khi thiết bị đã `revoked` (không xin cert mới được) nhưng cert còn hạn chưa vào KRL cho tới khi admin thu hồi lại (gọi lại endpoint là idempotent).
 5. `GET /i/{token}` với phương thức khác GET trả 405 qua route `/i/{token}` không kèm method, route này không có trong `openapi.yaml` (chỉ mô tả GET).
 
 ## Route hoặc hành vi chưa chắc
 
 - Hành vi chi tiết của `MemoryStore` (dev, không PostgreSQL) với khóa, giao dịch và bia mộ không được rà từng dòng; các sơ đồ mô tả PostgreSQL.
-- Chi tiết SQL của `SetServerTags`, `AddServerGroupMembers`, `RemoveServerGroupMember`, `DeleteServerGroup` (thứ tự khóa và thu hồi) lấy từ `docs/access.md` mục 4, không đọc từng câu lệnh.
+- Chi tiết SQL của `SetServerTags`, `AddServerGroupMembers`, `RemoveServerGroupMember`, `DeleteServerGroup` (thứ tự khóa và thu hồi) lấy từ `docs/vi/dev/access.md` mục 4, không đọc từng câu lệnh.
 - Hành vi `keycloakadmin` (`CreateNodeClient`, `RotateNodeClientSecret`, `PurgeRotatedSecret`) chỉ đọc qua giao diện `NodeClientManager`, thuộc tính `sshtrust_server_id` đánh dấu client do SSHTrust quản lý.

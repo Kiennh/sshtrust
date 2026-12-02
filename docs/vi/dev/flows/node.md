@@ -317,7 +317,7 @@ Mã nguồn: `internal/node/hostcert_revoke.go:revocationReason`, `revokedByHost
 Nhánh lỗi và luật an toàn:
 - Không kiểm được KRL là fail-open có chủ đích (khác KRL của User CA là fail-closed ở mức giữ file cũ): vẫn giữ cert và vẫn gia hạn khi gần hết hạn; log WARN mỗi vòng để người vận hành thấy.
 - Dùng `ssh-keygen -Q` thay vì tự parse KRL để dùng đúng phép thử của OpenSSH.
-- CA thu hồi host cert khi xóa hoặc đổi tên server, đổi `node_client`, xoay secret (docs/keys.md mục 9). Phía client chỉ có hiệu lực nếu dùng `RevokedHostKeys`.
+- CA thu hồi host cert khi xóa hoặc đổi tên server, đổi `node_client`, xoay secret (docs/vi/dev/keys.md mục 9). Phía client chỉ có hiệu lực nếu dùng `RevokedHostKeys`.
 - Cần gói openssh-client (`ssh-keygen`) trên node; installer cài nếu thiếu.
 
 ### 4.8 Vòng đời host certificate trên node

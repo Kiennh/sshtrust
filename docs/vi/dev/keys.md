@@ -10,7 +10,7 @@ Tài liệu gốc về khóa trong SSHTrust. Các README khác chỉ trỏ về 
   - *Khóa thiết bị* (`device_public_key`): định danh lâu dài, ký proof-of-possession (`EnrollMessage`, `SignMessage` trong `internal/api/types.go`). CA đăng ký khóa này và admin duyệt thiết bị theo nó.
   - *Khóa người dùng* (khóa được chứng nhận): CA ký thành chứng chỉ SSH ngắn hạn. Với khóa phần cứng, khóa này nằm trong chip và không đưa ra ngoài.
 - **CA không tin lời khai của client** về mức bảo vệ khóa. Chỉ thiết bị đã qua xác minh attestation mới được đối xử như khóa phần cứng (mục 3).
-- **Khóa phần cứng là bắt buộc cho `prod`** (và với mọi principal khớp `policy.software_key_denied`). Xem [README, mục Quản lý server](../README.md#quản-lý-server-tài-khoản-và-quyền-truy-cập).
+- **Khóa phần cứng là bắt buộc cho `prod`** (và với mọi principal khớp `policy.software_key_denied`). Xem [Hướng dẫn quản trị: server, quyền, môi trường](../admin/access-management.md).
 - Không đưa khóa CA vào repo (xem `CLAUDE.md`); đó là khóa của CA, không liên quan tới khóa thiết bị ở đây.
 
 ## 2. Các loại khóa (`key_protection`)
@@ -118,7 +118,7 @@ Mặc định chứng chỉ có `permit-pty`, `permit-agent-forwarding`, `permit
 
 - **dev / staging:** tiện cho phát triển; TTL ngắn, không vào prod.
 - **Chế độ tương thích Termius/JuiceSSH** (mặc định tắt): xuất khóa + chứng chỉ sang ứng dụng SSH khác. Vì khóa ra khỏi thiết bị nên luôn là khóa phần mềm, CA giới hạn TTL và loại principal `prod-*`. Bị vô hiệu khi thiết bị dùng Secure Enclave (kể cả macOS).
-- **Agent trên server** (kế hoạch, `docs/plans/agent-clients.md`, K5): mặc định không vào prod trừ khi khóa có attestation (TPM); cờ `allow_software_key` theo agent, mặc định tắt, chỉ admin đặt, có audit.
+- **Agent trên server** (kế hoạch, `docs/vi/dev/plans/agent-clients.md`, K5): mặc định không vào prod trừ khi khóa có attestation (TPM); cờ `allow_software_key` theo agent, mặc định tắt, chỉ admin đặt, có audit.
 - **App Apple khi chưa có Apple Developer account:** dùng khóa phần mềm trong Keychain (`AfterFirstUnlockThisDeviceOnly`, không đồng bộ iCloud); chỉ dùng nội bộ.
 
 ## 5. Trạng thái hiện tại và hệ quả

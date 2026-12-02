@@ -205,7 +205,7 @@ Nhánh lỗi và luật an toàn:
 - `attest` bị từ chối với `self_attest` (thiết bị của chính admin), `admin_attestation_disabled` (cờ tắt), `device_not_active`, `software_key`, `platform_attested`. Chỉ khi `features.admin_attestation` bật mới hiện nút.
 - `Device.attested` là giá trị hiệu lực của CA; xác nhận thủ công màu cam, KHÔNG phải bằng chứng phần cứng (portal hiện câu cảnh báo).
 - Xóa hẳn: 403 `self_delete`, 409 `device_deleted` khi đăng ký lại cùng khóa; audit được giữ.
-- Rủi ro đã ghi nhận: admin duyệt được thiết bị của chính mình (docs/keys.md mục 10, R5-02); thiết bị khóa phần mềm vẫn không vào prod nếu không có admin khác attest.
+- Rủi ro đã ghi nhận: admin duyệt được thiết bị của chính mình (docs/vi/dev/keys.md mục 10, R5-02); thiết bị khóa phần mềm vẫn không vào prod nếu không có admin khác attest.
 - Hộp xác nhận hiện đối tượng và hậu quả, hiển thị `revoked_certs` trả về.
 
 ---
@@ -242,13 +242,13 @@ sequenceDiagram
   end
 ```
 
-Mã nguồn: `web/admin/src/pages/UsersPage.tsx`, `internal/server/server.go` (`revokeUser`, `adminUserAccess`, `adminListUsers`), `docs/access.md` mục 6 (`via`).
+Mã nguồn: `web/admin/src/pages/UsersPage.tsx`, `internal/server/server.go` (`revokeUser`, `adminUserAccess`, `adminListUsers`), `docs/vi/dev/access.md` mục 6 (`via`).
 
 Nhánh lỗi và luật an toàn:
 
 - Thu hồi người dùng KHÔNG cần đăng nhập lại (thu hồi không bị làm chậm) nhưng bắt gõ lại tên trong hộp xác nhận.
 - Chỉ thu hồi thiết bị và cert; không vô hiệu tài khoản Keycloak. Người dùng còn đăng nhập được và có thể enroll lại (thiết bị mới ở `pending` cần admin duyệt).
-- `/access` trải grant `user` và `device` nhắm nhóm hoặc tag thành một dòng mỗi server; grant `group`, `role`, `everyone` không có ở đây (docs/access.md mục 6).
+- `/access` trải grant `user` và `device` nhắm nhóm hoặc tag thành một dòng mỗi server; grant `group`, `role`, `everyone` không có ở đây (docs/vi/dev/access.md mục 6).
 - Portal chỉ biết `sub` qua danh sách người dùng; một username có thể ứng với nhiều `sub` nên portal lặp qua từng `sub`.
 
 ---
@@ -286,7 +286,7 @@ sequenceDiagram
   CA-->>ADM: revoked_certs
 ```
 
-Mã nguồn: `web/admin/src/components/GrantForm.tsx`, `web/admin/src/pages/GrantsPage.tsx`, `web/admin/src/lib/grantTarget.ts`, `web/admin/src/lib/grantSubject.ts`, `internal/server/server.go` (`adminCreateGrant`, `adminDeleteGrant`), `internal/policy`, `docs/access.md`.
+Mã nguồn: `web/admin/src/components/GrantForm.tsx`, `web/admin/src/pages/GrantsPage.tsx`, `web/admin/src/lib/grantTarget.ts`, `web/admin/src/lib/grantSubject.ts`, `internal/server/server.go` (`adminCreateGrant`, `adminDeleteGrant`), `internal/policy`, `docs/vi/dev/access.md`.
 
 Nhánh lỗi và luật an toàn:
 
@@ -296,7 +296,7 @@ Nhánh lỗi và luật an toàn:
 - Khi `admin_api` bật, tên người dùng không có hoặc bị vô hiệu trên Keycloak bị từ chối; Keycloak lỗi thì 502 và không tạo grant.
 - Xóa grant `group`, `role`, `everyone` thu hồi cert của MỌI người mang principal (CA không biết cert đến từ grant nào); người còn quyền khác chỉ cần xin cert mới.
 - Bảng "Theo người dùng, nhóm, thiết bị" dùng `GET /v1/admin/grants` phân trang con trỏ (`limit` 1..500, header `X-Next-Cursor`, `X-Total-Count`).
-- Quyền được tính lúc xin cert, không nhân bản theo server (docs/access.md mục 1).
+- Quyền được tính lúc xin cert, không nhân bản theo server (docs/vi/dev/access.md mục 1).
 
 ---
 
@@ -416,7 +416,7 @@ sequenceDiagram
   ADM-->>U: SecretField hiện một lần, nhắc cấu hình lại node
 ```
 
-Mã nguồn: `internal/server/nodeclient_rotate.go`, `web/admin/src/pages/ServerDetailPage.tsx`, `web/admin/src/lib/nodeSecret.ts`, `web/admin/src/lib/rotatedSecret.ts`, `docs/keys.md` mục 9.
+Mã nguồn: `internal/server/nodeclient_rotate.go`, `web/admin/src/pages/ServerDetailPage.tsx`, `web/admin/src/lib/nodeSecret.ts`, `web/admin/src/lib/rotatedSecret.ts`, `docs/vi/dev/keys.md` mục 9.
 
 Nhánh lỗi và luật an toàn:
 
@@ -460,7 +460,7 @@ sequenceDiagram
   CA-->>ADM: revoked_certs
 ```
 
-Mã nguồn: `web/admin/src/pages/ServerGroupsPage.tsx`, `web/admin/src/pages/ServerGroupDetailPage.tsx`, `web/admin/src/components/ServerTagsCard.tsx`, `web/admin/src/components/AddMembersDialog.tsx`, `web/admin/src/lib/serverGroups.ts`, `docs/access.md`, `internal/server` (handler server group, tag).
+Mã nguồn: `web/admin/src/pages/ServerGroupsPage.tsx`, `web/admin/src/pages/ServerGroupDetailPage.tsx`, `web/admin/src/components/ServerTagsCard.tsx`, `web/admin/src/components/AddMembersDialog.tsx`, `web/admin/src/lib/serverGroups.ts`, `docs/vi/dev/access.md`, `internal/server` (handler server group, tag).
 
 Nhánh lỗi và luật an toàn:
 
@@ -640,7 +640,7 @@ Nhánh lỗi và luật an toàn:
 - Loại khóa đã enroll được giữ nguyên (`AppSettings.keyProtection`); muốn đổi phải Cài đặt, "Quên thiết bị", đăng ký lại.
 - Mất mạng khi poll: giữ giả định gần nhất (`Stage.resolve`), không tụt về pending.
 - 409 `device already enrolled`, quá nhiều thiết bị `pending` mỗi chủ: lỗi hiển thị trong banner.
-- Hạn chế đã biết: `EnrollMessage` chưa gắn `sub` (docs/keys.md mục 10, L5).
+- Hạn chế đã biết: `EnrollMessage` chưa gắn `sub` (docs/vi/dev/keys.md mục 10, L5).
 
 ---
 
@@ -736,7 +736,7 @@ Nhánh lỗi và luật an toàn:
 - Đổi khóa Host CA so với bản ghim thì từ chối; Cài đặt có "Xóa ghim host CA".
 - App xuống nền ĐÓNG phiên (quyết định có chủ đích); hủy Face ID thì đóng phiên không treo; hẹn giờ 30 giây cho kết nối + xác minh, 30 giây cho xác thực, thời gian chờ Face ID không tính.
 - Máy chủ không được mở kênh vào app (forwarding, agent, X11 bị từ chối); OSC 52 và 8 bị bỏ qua.
-- Hạn chế đã biết: `HostKeyVerifier` chưa tải và kiểm KRL của Host CA, nên host cert đã bị thu hồi vẫn được iOS chấp nhận tới hết `host_ttl` (docs/keys.md mục 10); xem 5.17.
+- Hạn chế đã biết: `HostKeyVerifier` chưa tải và kiểm KRL của Host CA, nên host cert đã bị thu hồi vẫn được iOS chấp nhận tới hết `host_ttl` (docs/vi/dev/keys.md mục 10); xem 5.17.
 - Chưa kiểm chứng trên iPhone thật theo checklist ở `apple/ios/README.md`; có `swift test` và test tích hợp với sshd cục bộ.
 
 ---
@@ -817,7 +817,7 @@ sequenceDiagram
   Note over APP,S: iOS chưa tải KRL Host CA, cert host đã thu hồi vẫn được chấp nhận tới hết host_ttl
 ```
 
-Mã nguồn: `internal/agent/knownhosts.go`, `internal/agent/hostca_state.go`, `internal/agent/krl_host.go`, `cmd/sshtrust/hostca.go`, `cmd/sshtrust/cmd_ssh.go` (dòng gọi `hostKRL.Refresh`), `cmd/sshtrust/cmd_syncconfig.go`, `apple/ios/SSHTrustiOSCore/Sources/SSHTrustiOSCore/Terminal.swift`, `apple/macos/Sources/SSHTrustMacCore/Connector.swift`, `apple/macos/Sources/SSHTrustMacCore/HostTrust.swift`, `docs/keys.md` mục 9 và 10.
+Mã nguồn: `internal/agent/knownhosts.go`, `internal/agent/hostca_state.go`, `internal/agent/krl_host.go`, `cmd/sshtrust/hostca.go`, `cmd/sshtrust/cmd_ssh.go` (dòng gọi `hostKRL.Refresh`), `cmd/sshtrust/cmd_syncconfig.go`, `apple/ios/SSHTrustiOSCore/Sources/SSHTrustiOSCore/Terminal.swift`, `apple/macos/Sources/SSHTrustMacCore/Connector.swift`, `apple/macos/Sources/SSHTrustMacCore/HostTrust.swift`, `docs/vi/dev/keys.md` mục 9 và 10.
 
 Nhánh lỗi và luật an toàn:
 
@@ -832,7 +832,7 @@ Nhánh lỗi và luật an toàn:
 
 ### 5.18 Nhiều CA (profile) trên một client
 
-Một máy dùng nhiều CA cùng lúc; mỗi CA là một profile với token, khóa, cert, cache, Host CA riêng. Đã cài cho CLI, app macOS, app iOS (tài liệu `docs/plans/multi-ca.md` còn ghi dạng kế hoạch).
+Một máy dùng nhiều CA cùng lúc; mỗi CA là một profile với token, khóa, cert, cache, Host CA riêng. Đã cài cho CLI, app macOS, app iOS (tài liệu `docs/vi/dev/plans/multi-ca.md` còn ghi dạng kế hoạch).
 
 Điểm vào: `sshtrust ca add <url> [--name N]`, `sshtrust ca list|default|remove`, cờ `--ca`; iOS Cài đặt > Các CA (`CAHub`); macOS Cài đặt > Thêm CA gọi CLI.
 
@@ -860,7 +860,7 @@ sequenceDiagram
   C->>CA: POST /v1/ssh/sign đúng CA của server
 ```
 
-Mã nguồn: `cmd/sshtrust/cmd_ca.go`, `cmd/sshtrust/profiles.go`, `cmd/sshtrust/migrate.go`, `apple/macos/Sources/SSHTrustMacCore/Profiles.swift`, `apple/ios/SSHTrustiOSCore/Sources/SSHTrustiOSCore/CAHub.swift`, `apple/ios/SSHTrustiOSCore/Sources/SSHTrustiOSCore/CAProfile.swift`, `docs/plans/multi-ca.md`.
+Mã nguồn: `cmd/sshtrust/cmd_ca.go`, `cmd/sshtrust/profiles.go`, `cmd/sshtrust/migrate.go`, `apple/macos/Sources/SSHTrustMacCore/Profiles.swift`, `apple/ios/SSHTrustiOSCore/Sources/SSHTrustiOSCore/CAHub.swift`, `apple/ios/SSHTrustiOSCore/Sources/SSHTrustiOSCore/CAProfile.swift`, `docs/vi/dev/plans/multi-ca.md`.
 
 Nhánh lỗi và luật an toàn:
 
@@ -912,7 +912,7 @@ Nhánh lỗi và luật an toàn (theo tài liệu, chưa kiểm bằng mã):
 
 ### 5.20 Agent client: cấp quyền vĩnh viễn và theo yêu cầu (DỰ KIẾN, CHƯA CÀI)
 
-Trạng thái: `docs/plans/agent-clients.md` là kế hoạch ("chưa triển khai", khảo sát trên commit `499d17c`). Kiểm bằng grep toàn repo: chỉ có tài liệu này, một dòng ở `docs/keys.md` (mục 3, tham chiếu kế hoạch) và commit tài liệu `7d6f995`; KHÔNG có migration `agent_clients`, `access_requests`, `internal/telegram`, route `/v1/agent/*`, `/v1/admin/agents`, `/v1/admin/access-requests`, hay lệnh `sshtrust agent`. Luồng dưới đây là DỰ KIẾN theo mục 5 và 6 của kế hoạch.
+Trạng thái: `docs/vi/dev/plans/agent-clients.md` là kế hoạch ("chưa triển khai", khảo sát trên commit `499d17c`). Kiểm bằng grep toàn repo: chỉ có tài liệu này, một dòng ở `docs/vi/dev/keys.md` (mục 3, tham chiếu kế hoạch) và commit tài liệu `7d6f995`; KHÔNG có migration `agent_clients`, `access_requests`, `internal/telegram`, route `/v1/agent/*`, `/v1/admin/agents`, `/v1/admin/access-requests`, hay lệnh `sshtrust agent`. Luồng dưới đây là DỰ KIẾN theo mục 5 và 6 của kế hoạch.
 
 Điểm vào (dự kiến): `sshtrust agent request|status|cert|ssh` (client credentials của service account), portal trang Agents và hàng đợi Access requests.
 
@@ -942,7 +942,7 @@ sequenceDiagram
   Note over CA,DB: ssh.login đã xác minh khớp serial thì request consumed và thu hồi serial
 ```
 
-Mã nguồn: `docs/plans/agent-clients.md` (chưa có mã). Bằng chứng chưa cài: `migrations/` dừng ở `0018_servers_address.sql`; `internal/` không có `telegram`.
+Mã nguồn: `docs/vi/dev/plans/agent-clients.md` (chưa có mã). Bằng chứng chưa cài: `migrations/` dừng ở `0018_servers_address.sql`; `internal/` không có `telegram`.
 
 Nhánh lỗi và luật an toàn (theo kế hoạch):
 
@@ -958,7 +958,7 @@ Nhánh lỗi và luật an toàn (theo kế hoạch):
 
 ### 5.21 Duyệt qua Telegram (DỰ KIẾN, CHƯA CÀI)
 
-Trạng thái: chưa cài, cùng kế hoạch với 5.20 (mục 7 của `docs/plans/agent-clients.md`). `TG` là participant bổ sung ngoài bảng alias chung.
+Trạng thái: chưa cài, cùng kế hoạch với 5.20 (mục 7 của `docs/vi/dev/plans/agent-clients.md`). `TG` là participant bổ sung ngoài bảng alias chung.
 
 Điểm vào (dự kiến): nút "Liên kết Telegram" trên portal, rồi DM từ bot khi có access request.
 
@@ -989,7 +989,7 @@ sequenceDiagram
   end
 ```
 
-Mã nguồn: `docs/plans/agent-clients.md` mục 3 (bảng `admin_telegram`, `telegram_link_codes`, `telegram_notifications`, `telegram_state`), mục 7 (luồng, cấu hình). Không có mã.
+Mã nguồn: `docs/vi/dev/plans/agent-clients.md` mục 3 (bảng `admin_telegram`, `telegram_link_codes`, `telegram_notifications`, `telegram_state`), mục 7 (luồng, cấu hình). Không có mã.
 
 Nhánh lỗi và luật an toàn (theo kế hoạch):
 
@@ -1007,14 +1007,14 @@ Nhánh lỗi và luật an toàn (theo kế hoạch):
 Các điểm sau đã đối chiếu mã với tài liệu trong repo (không sửa file nào):
 
 1. `README.md` (mục "Quản lý server... Tự tạo client Keycloak cho node"): ghi "Tám thao tác nguy hiểm", nhưng `internal/server/reauth.go` (`AdminReauthOps`) và `web/admin/src/lib/dangerous.ts` liệt kê 17 (thêm xác nhận phần cứng, xóa hẳn thiết bị, gắn `node_client`, đổi hostname, thêm và gỡ `host_allow`, thêm thành viên nhóm, thêm tag, thêm account). `web/admin/README.md` đã đúng 17.
-2. `README.md` (mục "Quyết định đã chốt", dòng thu hồi chứng chỉ host): ghi "Phía client chưa dùng KRL này (CLI và app chưa tải...)". Mã: CLI Go đã dùng (`cmd/sshtrust/cmd_ssh.go` gọi `a.hostKRL.Refresh`, `cmd/sshtrust/cmd_syncconfig.go` truyền `RevokedHostKeys`, `internal/agent/krl_host.go`); `docs/keys.md` mục 9 mô tả đúng ("đã cài"). Còn thiếu thật: app iOS (`HostKeyVerifier` không kiểm KRL); app macOS đường `Connector` cũ fail-closed khi không có KRL.
+2. `README.md` (mục "Quyết định đã chốt", dòng thu hồi chứng chỉ host): ghi "Phía client chưa dùng KRL này (CLI và app chưa tải...)". Mã: CLI Go đã dùng (`cmd/sshtrust/cmd_ssh.go` gọi `a.hostKRL.Refresh`, `cmd/sshtrust/cmd_syncconfig.go` truyền `RevokedHostKeys`, `internal/agent/krl_host.go`); `docs/vi/dev/keys.md` mục 9 mô tả đúng ("đã cài"). Còn thiếu thật: app iOS (`HostKeyVerifier` không kiểm KRL); app macOS đường `Connector` cũ fail-closed khi không có KRL.
 3. `web/admin/README.md`: bảng "Màn hình" không có trang `/host-allow` (menu "Host cert", `HostAllowPage.tsx`, route trong `App.tsx`, endpoint `GET/POST/DELETE /v1/admin/host-allow` có trong openapi). Cũng không có mục nào về `host-allow` ở phần mô tả.
 4. `apple/README.md` mục "Việc tiếp theo": ghi App iOS "Còn: terminal nhúng (SwiftNIO SSH + SwiftTerm)", nhưng `apple/ios/SSHTrustTerminal` (`SSHClientSession`, `HostKeyVerifier`, `KeyBridge`) và `apple/ios/README.md` đã có terminal nhúng. Mục "Cấu trúc" của `apple/README.md` cũng chưa liệt kê `BoundTokenStore.swift`, `HTTPGuard.swift`, `CryptoKitSigningKey.swift`, `EphemeralKey.swift`, `UserAuthRequest.swift`.
 5. Step-up MFA ở client Swift: commit `621f0b1` và API 0.15.0 làm CLI Go đọc `required_acr` và gửi `acr_values` (`cmd/sshtrust/main.go`, `internal/agent/login.go`). Mã Swift thì không: `ClientDiscovery` (iOS) chỉ có `issuer`, `client_id`, `host_pattern`; `LiveBackend.login()` gọi `oidc.login(browser:)` không truyền `acrValues`, dù `OIDCClient.login` có tham số. App macOS mặc định đi qua CLI nên được hưởng; app iOS và đường `LiveBackend` của macOS thì không. `apple/README.md` và `apple/ios/README.md` không nhắc việc này.
-6. `docs/plans/multi-ca.md` viết như kế hoạch, nhưng đã cài cho CLI (`cmd/sshtrust/cmd_ca.go`, `profiles.go`), macOS (`Profiles.swift`) và iOS (`CAHub.swift`, `CAProfile.swift`); xem các commit `e315866`, `391a2b2`, `e3e8871`, `f700ec5`.
-7. `docs/plans/agent-clients.md`: số migration `0006_agent_clients.sql` đã trùng (`0006_install_sessions.sql`; số trống tiếp theo `0019`); K3 mô tả CHECK `('user','group')` đã cũ (nay có `role`, `device`, `everyone`); K12 liệt kê trang portal "Servers, Grants, Users, Devices, Certs, Audit" thiếu Nhóm server và Host cert.
+6. `docs/vi/dev/plans/multi-ca.md` viết như kế hoạch, nhưng đã cài cho CLI (`cmd/sshtrust/cmd_ca.go`, `profiles.go`), macOS (`Profiles.swift`) và iOS (`CAHub.swift`, `CAProfile.swift`); xem các commit `e315866`, `391a2b2`, `e3e8871`, `f700ec5`.
+7. `docs/vi/dev/plans/agent-clients.md`: số migration `0006_agent_clients.sql` đã trùng (`0006_install_sessions.sql`; số trống tiếp theo `0019`); K3 mô tả CHECK `('user','group')` đã cũ (nay có `role`, `device`, `everyone`); K12 liệt kê trang portal "Servers, Grants, Users, Devices, Certs, Audit" thiếu Nhóm server và Host cert.
 8. `gateway/README.md` đúng với mã (chưa có mã), nhưng `internal/ca/vault.go` đã có `UserCertRequest.SourceAddress`; chỉ thiếu luật gán trong `internal/policy`. Tài liệu chưa nhắc phần plumbing này.
-9. `docs/plans/agent-clients.md` và portal: `useDangerous` dùng `features.reauth_max_age_seconds` từ `GET /v1/admin/features`; header `WWW-Authenticate` của CA (RFC 9470) có gửi nhưng portal chỉ đọc `code` trong body; tài liệu nói "WWW-Authenticate challenge" nên cần hiểu là phía CA gửi, phía portal không dùng.
+9. `docs/vi/dev/plans/agent-clients.md` và portal: `useDangerous` dùng `features.reauth_max_age_seconds` từ `GET /v1/admin/features`; header `WWW-Authenticate` của CA (RFC 9470) có gửi nhưng portal chỉ đọc `code` trong body; tài liệu nói "WWW-Authenticate challenge" nên cần hiểu là phía CA gửi, phía portal không dùng.
 
 ---
 
@@ -1067,7 +1067,7 @@ Ghi chú: portal chỉ gọi 25 đường dẫn `/v1/admin/*` (cộng `POST /v1/
 | Admin portal: đăng nhập PKCE, client riêng | Đã cài | `web/admin/src/auth/AuthProvider.tsx`, `web/admin/src/config.ts` |
 | Admin portal: token nâng quyền (popup), retry `reauth_required` | Đã cài | `web/admin/src/lib/elevated.ts`, `reauthFlow.ts`, `useDangerous.tsx`, `src/api/client.ts` |
 | Admin portal: 10 trang (Servers, Server, Nhóm server x2, Quyền, Người dùng x2, Thiết bị, Chứng chỉ, Host cert, Audit) | Đã cài | `web/admin/src/pages/*.tsx`, `web/admin/src/App.tsx` |
-| Admin portal: trang Agents, hàng đợi Access requests, liên kết Telegram | Chưa cài | không có trong `web/admin/src/pages`; kế hoạch ở `docs/plans/agent-clients.md` |
+| Admin portal: trang Agents, hàng đợi Access requests, liên kết Telegram | Chưa cài | không có trong `web/admin/src/pages`; kế hoạch ở `docs/vi/dev/plans/agent-clients.md` |
 | SSHTrustKit (Swift package): OIDC PKCE, CAClient, PoP, KeyStore (phần mềm, Secure Enclave), TokenStore, SSHCertificate | Đã cài | `apple/SSHTrustKit/Sources/SSHTrustKit/*.swift`, test `apple/SSHTrustKit/Tests` |
 | PoP khớp test vector Go | Đã cài, đã kiểm | `apple/SSHTrustKit/Tests/SSHTrustKitTests/PoPVectorTests.swift`, `Resources/pop_vectors.json` giống `internal/api/testdata/pop_vectors.json` |
 | App iOS (SwiftUI): đăng nhập, enroll, server, xin cert, nhật ký, cài đặt | Đã cài (chỉ nội bộ, chưa chạy thử trên iPhone thật) | `apple/ios/Sources/SSHTrust`, `apple/ios/SSHTrustiOSCore` |
@@ -1081,11 +1081,11 @@ Ghi chú: portal chỉ gọi 25 đường dẫn `/v1/admin/*` (cộng `POST /v1/
 | App macOS: màn Admin, notarize, chế độ tương thích | Chưa cài | `apple/README.md` mục "Việc tiếp theo" |
 | Nhiều CA (profile): CLI, macOS, iOS | Đã cài | `cmd/sshtrust/cmd_ca.go`, `apple/macos/.../Profiles.swift`, `apple/ios/.../CAHub.swift` |
 | KRL Host CA phía client: CLI | Đã cài | `internal/agent/krl_host.go`, `cmd/sshtrust/cmd_ssh.go` |
-| KRL Host CA phía client: iOS | Chưa cài | `docs/keys.md` mục 10; `HostKeyVerifier.swift` không tải KRL |
+| KRL Host CA phía client: iOS | Chưa cài | `docs/vi/dev/keys.md` mục 10; `HostKeyVerifier.swift` không tải KRL |
 | KRL Host CA phía client: macOS đường cũ | Một phần (fail-closed, từ chối khi chưa có KRL) | `apple/macos/Sources/SSHTrustMacCore/Connector.swift` |
 | `mobile/ios` | Chỉ tài liệu; app thực nằm ở `apple/ios` | `mobile/ios/README.md` (không có mã) |
 | `mobile/android` | Chưa cài (chỉ tài liệu thiết kế, không có mã) | `mobile/android/README.md` |
 | Gateway ghi phiên | Chưa cài (chỉ README) | `gateway/README.md`, `gateway/` không có file mã |
 | Luật policy `source-address` cho principal `prod-*` | Chưa cài (plumbing một phần ở `UserCertRequest.SourceAddress`) | `internal/ca/vault.go`; không có trong `internal/policy` |
-| Agent client (vĩnh viễn, theo yêu cầu) | Chưa cài | `docs/plans/agent-clients.md`; `migrations/` dừng ở `0018_servers_address.sql`; grep toàn repo không có mã `agent_clients`, `access_requests` |
+| Agent client (vĩnh viễn, theo yêu cầu) | Chưa cài | `docs/vi/dev/plans/agent-clients.md`; `migrations/` dừng ở `0018_servers_address.sql`; grep toàn repo không có mã `agent_clients`, `access_requests` |
 | Duyệt qua Telegram | Chưa cài | cùng kế hoạch; không có `internal/telegram`, không có migration |

@@ -1,6 +1,6 @@
 # Cấp quyền theo nhóm server, tag và cho mọi người dùng
 
-Tài liệu hành vi của API 0.10.0 (migration `0015_server_groups_tags.sql`). Luật về loại khóa, attestation, step-up và `prod` vẫn ở `docs/keys.md`; ở đây chỉ mô tả *ai* được principal `<server>:<account>` nào.
+Tài liệu hành vi của API 0.10.0 (migration `0015_server_groups_tags.sql`). Luật về loại khóa, attestation, step-up và `prod` vẫn ở `docs/vi/dev/keys.md`; ở đây chỉ mô tả *ai* được principal `<server>:<account>` nào.
 
 ## 1. Mô hình
 
@@ -16,7 +16,7 @@ Một grant gồm **chủ thể** (ai), **mục tiêu** (server nào) và **acco
 | --- | --- |
 | `user` | `preferred_username` |
 | `group` | tên nhóm Keycloak ngay dưới `policy.group_prefix` |
-| `role` | realm role Keycloak (`docs/keys.md` mục 7) |
+| `role` | realm role Keycloak (`docs/vi/dev/keys.md` mục 7) |
 | `device` | ID thiết bị (chỉ chính thiết bị đó) |
 | `everyone` (mới) | bỏ trống hoặc `everyone` — mọi người dùng đã xác thực |
 

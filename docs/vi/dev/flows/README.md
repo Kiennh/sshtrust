@@ -1,6 +1,6 @@
 # Sơ đồ luồng dữ liệu của SSHTrust
 
-Tài liệu tra cứu mọi luồng hiện có của hệ thống, vẽ bằng Mermaid, rà soát từ mã tại commit `619a5c8` (API 0.15.0). Đây là **tài liệu dẫn xuất**: mã là nguồn sự thật; các quyết định thiết kế nằm ở `docs/keys.md` và `docs/access.md` (đổi hành vi thì sửa ở đó trước, rồi cập nhật sơ đồ ở đây). Phần chưa có trong mã được đánh dấu **chưa cài** hoặc **DỰ KIẾN**, không vẽ như đã có.
+Tài liệu tra cứu mọi luồng hiện có của hệ thống, vẽ bằng Mermaid, rà soát từ mã tại commit `619a5c8` (API 0.15.0). Đây là **tài liệu dẫn xuất**: mã là nguồn sự thật; các quyết định thiết kế nằm ở `docs/vi/dev/keys.md` và `docs/vi/dev/access.md` (đổi hành vi thì sửa ở đó trước, rồi cập nhật sơ đồ ở đây). Phần chưa có trong mã được đánh dấu **chưa cài** hoặc **DỰ KIẾN**, không vẽ như đã có.
 
 ## 1. Cách đọc
 
@@ -42,7 +42,7 @@ Tài liệu tra cứu mọi luồng hiện có của hệ thống, vẽ bằng M
 | Đăng ký thiết bị, PoP, attestation, chờ duyệt | [client 2.14](client.md), [CA 3.8](ca.md), [CA 3.17](ca.md), [CA 3.18](ca.md), [CA 3.20](ca.md) |
 | Cấp chứng chỉ người dùng (tới Vault) | [client 2.16](client.md), [CA 3.10](ca.md), [CA 3.11](ca.md), [CA 3.34](ca.md) |
 | Kết nối ssh tới server, kiểm host cert | [client 2.20](client.md) đến [2.25](client.md), [node 4.6](node.md) |
-| Vì sao khóa phần mềm không vào được prod | [CA 3.11](ca.md), `docs/keys.md` mục 3 |
+| Vì sao khóa phần mềm không vào được prod | [CA 3.11](ca.md), `docs/vi/dev/keys.md` mục 3 |
 | Step-up MFA và đăng nhập lại cho thao tác nguy hiểm | [CA 3.3](ca.md), [portal 5.2](portal.md), [client 2.8](client.md) |
 | Thu hồi: thiết bị, người dùng, cert, host cert, KRL | [CA 3.9](ca.md), [3.19](ca.md), [3.21](ca.md), [3.5](ca.md), [node 4.4](node.md), [4.7](node.md) |
 | Node nhận User CA, KRL, principals như thế nào | [node 4.3](node.md), [4.4](node.md), [4.5](node.md), [CA 3.14](ca.md) |
@@ -79,9 +79,9 @@ Ghi nhận khi rà soát; chưa sửa tài liệu gốc hay mã. Mục đánh d�
 
 ### C.1 Mã chưa khớp thiết kế đã ghi (cân nhắc sửa mã)
 
-1. **`CheckSchema` không được gọi (đã kiểm).** `docs/keys.md` mục 8 (R6-01b) nói CA dừng khi thiếu migration, nhưng `cmd/sshtrust-ca` không gọi `PostgresStore.CheckSchema` (chỉ test gọi). CA chưa áp migration vẫn lên, `/healthz` trả 200, rồi endpoint chạm cột mới trả 500.
+1. **`CheckSchema` không được gọi (đã kiểm).** `docs/vi/dev/keys.md` mục 8 (R6-01b) nói CA dừng khi thiếu migration, nhưng `cmd/sshtrust-ca` không gọi `PostgresStore.CheckSchema` (chỉ test gọi). CA chưa áp migration vẫn lên, `/healthz` trả 200, rồi endpoint chạm cột mới trả 500.
 2. **`rate_limits.auth_failed_per_minute` bị bỏ qua (đã kiểm).** `config.go` đọc và kiểm tra nhưng `main.go` không truyền vào `server.Limits`, nên luôn dùng 120/phút/IP. Giới hạn sign (30/phút), enroll (20/giờ), hosts/sign (10/phút) cũng không cấu hình được.
-3. **`revokeDevice` không nguyên tử.** Thu hồi thiết bị của chính mình làm hai bước DB riêng (đổi trạng thái rồi đánh dấu cert). Lỗi ở bước hai trả 500 khi thiết bị đã `revoked` mà cert còn hạn chưa vào KRL; gọi lại thì idempotent. `docs/keys.md` mục 3.2 chỉ nói giao dịch nguyên tử cho xóa hẳn.
+3. **`revokeDevice` không nguyên tử.** Thu hồi thiết bị của chính mình làm hai bước DB riêng (đổi trạng thái rồi đánh dấu cert). Lỗi ở bước hai trả 500 khi thiết bị đã `revoked` mà cert còn hạn chưa vào KRL; gọi lại thì idempotent. `docs/vi/dev/keys.md` mục 3.2 chỉ nói giao dịch nguyên tử cho xóa hẳn.
 4. **Swift chưa gửi `acr_values`.** `ClientDiscovery` của iOS không có `required_acr` và `LiveBackend.login()` không truyền `acrValues` (API 0.15.0, commit `621f0b1`). CLI Go đã làm; app macOS đi qua CLI nên không bị.
 5. **iOS không kiểm KRL host.** `HostKeyVerifier` không dùng KRL Host CA, khác CLI Go.
 6. **`loadFleet` tắt đăng nhập tương tác.** Cache server cũ hơn 10 phút mà hết phiên thì `servers`, `ssh`, `connect`, `sync-config` báo lỗi thay vì hỏi đăng nhập lại; chỉ bước xin cert (`signRetry`) mới hỏi. Ngược với chú thích của `tokenInteractive`.
@@ -90,14 +90,14 @@ Ghi nhận khi rà soát; chưa sửa tài liệu gốc hay mã. Mục đánh d�
 
 ### C.2 Tài liệu lạc hậu (cân nhắc sửa tài liệu)
 
-1. `README.md`: "Phía client chưa dùng KRL host" đã sai; CLI có `internal/agent/krl_host.go` (`docs/keys.md` mục 9 đúng).
+1. `README.md`: "Phía client chưa dùng KRL host" đã sai; CLI có `internal/agent/krl_host.go` (`docs/vi/dev/keys.md` mục 9 đúng).
 2. `README.md`: "Tám thao tác nguy hiểm", nhưng `AdminReauthOps` (`internal/server/reauth.go`) và `web/admin/src/lib/dangerous.ts` liệt kê 17.
 3. `README.md`: bảng thành phần chỉ nêu `login`, `enroll`, `cert`, `status` cho `cmd/sshtrust`; thiếu `connect`, `ssh`, `servers`, `sync-config`, `log`, `unenroll`, `logout`, `completion`, `ca`.
 4. `README.md`: "CLI và app macOS dùng `platform=desktop`"; CLI không gửi `?platform=` (vắng nghĩa là desktop, kết quả như nhau).
-5. `docs/keys.md` 2.1: "CLI luôn thêm `ForwardAgent=no`" chỉ đúng với đường Secure Enclave; đường khóa phần mềm không thêm (CA đã bỏ `permit-agent-forwarding` cho principal nhạy cảm nên không phải lỗ hổng).
-6. `docs/keys.md` mục 9: nên nêu rõ KRL Host CA phía client là **fail-open có chủ đích** (không tải được và chưa có bản nào thì chạy ssh không `RevokedHostKeys`, chỉ cảnh báo), khác Host CA và known_hosts là fail-closed.
-7. `docs/plans/multi-ca.md`: viết như kế hoạch nhưng đã cài (CLI, macOS, iOS); và "`SSHTRUST_CA_URL` chưa có thì tạo profile" sai (`resolveSelector` báo lỗi kèm gợi ý `ca add`).
-8. `docs/plans/agent-clients.md`: migration `0006_agent_clients` trùng số với `0006_install_sessions` (số trống tiếp theo `0019`); K3 (CHECK `('user','group')` của grants) đã cũ vì nay có `role`, `device`, `everyone`; K12 thiếu trang Nhóm server và Host cert.
+5. `docs/vi/dev/keys.md` 2.1: "CLI luôn thêm `ForwardAgent=no`" chỉ đúng với đường Secure Enclave; đường khóa phần mềm không thêm (CA đã bỏ `permit-agent-forwarding` cho principal nhạy cảm nên không phải lỗ hổng).
+6. `docs/vi/dev/keys.md` mục 9: nên nêu rõ KRL Host CA phía client là **fail-open có chủ đích** (không tải được và chưa có bản nào thì chạy ssh không `RevokedHostKeys`, chỉ cảnh báo), khác Host CA và known_hosts là fail-closed.
+7. `docs/vi/dev/plans/multi-ca.md`: viết như kế hoạch nhưng đã cài (CLI, macOS, iOS); và "`SSHTRUST_CA_URL` chưa có thì tạo profile" sai (`resolveSelector` báo lỗi kèm gợi ý `ca add`).
+8. `docs/vi/dev/plans/agent-clients.md`: migration `0006_agent_clients` trùng số với `0006_install_sessions` (số trống tiếp theo `0019`); K3 (CHECK `('user','group')` của grants) đã cũ vì nay có `role`, `device`, `everyone`; K12 thiếu trang Nhóm server và Host cert.
 9. `web/admin/README.md` thiếu trang `/host-allow` (menu "Host cert"); `apple/README.md` "Việc tiếp theo" ghi iOS thiếu terminal nhúng nhưng `apple/ios/SSHTrustTerminal` đã có.
 10. `api/openapi.yaml`: route `/i/{token}` với method khác GET trả 405 mà không được mô tả; mô tả 400 của `POST /v1/hosts/sign` chưa nêu các trường hợp 403 (proof sai, quá 16 hostnames) (chưa xác nhận).
 11. Portal chỉ đọc `code` trong body JSON, không đọc header `WWW-Authenticate` (RFC 9470) mà CA có gửi.
@@ -114,9 +114,9 @@ Ghi nhận khi rà soát; chưa sửa tài liệu gốc hay mã. Mục đánh d�
 | Hạng mục | Ghi chú |
 | --- | --- |
 | Gateway ghi phiên prod | `gateway/` chỉ có README; chưa ép `source-address` (xem C.1.8). Điều kiện chặn trước khi mở prod |
-| Agent client JIT và Telegram | Chỉ có kế hoạch `docs/plans/agent-clients.md`; không có migration, route `/v1/agent/*`, lệnh `sshtrust agent` |
+| Agent client JIT và Telegram | Chỉ có kế hoạch `docs/vi/dev/plans/agent-clients.md`; không có migration, route `/v1/agent/*`, lệnh `sshtrust agent` |
 | Khóa TPM 2.0, Pageant, libsecret | Client chỉ có khóa phần mềm và Secure Enclave (macOS); `key_protection=tpm` rơi vào `brokenKeyStore` |
-| Attestation thật (App Attest, TPM quote) | Chỉ có xác nhận thủ công của admin (`docs/keys.md` mục 3.1) |
+| Attestation thật (App Attest, TPM quote) | Chỉ có xác nhận thủ công của admin (`docs/vi/dev/keys.md` mục 3.1) |
 | Listener Keycloak gọi `user revoke` | Thu hồi người dùng hiện chỉ do admin gọi |
 | Metrics, rate limit dùng chung giữa các replica | Giới hạn theo từng tiến trình CA |
 | Tách nhiệm vụ cho `approve` | `attest` và `delete` đã chặn tự thao tác trên thiết bị của mình, `approve` chưa |

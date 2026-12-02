@@ -1,8 +1,9 @@
 # SSHTrust — ghi chú cho agent
 
 - Go module `github.com/evgcorp/sshtrust`, Go 1.26. Kiểm tra trước khi commit: `make lint test`.
-- Ngôn ngữ thông điệp người dùng (CLI) và tài liệu: tiếng Việt. Code, tên biến, comment kỹ thuật: tiếng Anh.
-- Khóa thống nhất: ECDSA P-256 (`ecdsa-sha2-nistp256`) — Secure Enclave không hỗ trợ Ed25519. Các loại khóa, attestation, luật `prod`: `docs/keys.md` (tài liệu gốc; đổi hành vi thì sửa ở đó trước).
+- Ngôn ngữ thông điệp người dùng và tài liệu: hỗ trợ `vi` + `en` theo `docs/i18n.md`; catalog gốc là tiếng Việt, mặc định runtime là `en`. Code, tên biến, comment kỹ thuật: tiếng Anh.
+- Tài liệu: `docs/{vi,en}/{user,admin,dev}` (mục lục `docs/README.md`). Tiếng Việt là bản gốc; đổi hành vi thì sửa bản `vi` trước rồi cập nhật bản `en` cùng đường dẫn. `README.md`/`README.en.md` chỉ giới thiệu tính năng và roadmap, không chứa chi tiết kỹ thuật.
+- Khóa thống nhất: ECDSA P-256 (`ecdsa-sha2-nistp256`) — Secure Enclave không hỗ trợ Ed25519. Các loại khóa, attestation, luật `prod`: `docs/vi/dev/keys.md` (tài liệu gốc; đổi hành vi thì sửa ở đó trước).
 - `KeyID` của chứng chỉ luôn là `<preferred_username>@<device-id>`; sshd log dựa vào định dạng này.
 - Mọi thay đổi chính sách cấp quyền nằm trong `internal/policy` và phải có test.
 - Không đưa khóa CA vào repo; dev dùng `make dev-keys` (thư mục `deploy/dev-secrets/` bị ignore).

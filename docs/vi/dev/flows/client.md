@@ -334,7 +334,7 @@ Nhánh lỗi và luật an toàn:
 - Chỉ lỗi tạm thời (mạng, 5xx) mới được thay bằng cache cũ; 404, trạng thái khác, payload bị từ chối thì trả lỗi. `login` (force) chỉ dùng cache khi không kết nối được, vì đó là lúc người dùng chọn trang đăng nhập để gõ mật khẩu.
 - CLI gọi không kèm `?platform=`; CA coi vắng là client desktop (xem mục 3).
 - Token cũ chưa ghi issuer/client_id chỉ được "nhận lại" nếu cache trước lượt chạy khớp issuer và client_id hiện tại; nếu `config.json` đời cũ nêu issuer khác thì từ chối bất kể cache.
-- Tin cậy issuer = tin kênh TLS tới CA (không ghim phía client; quyết định đã ghi trong README).
+- Tin cậy issuer = tin kênh TLS tới CA (không ghim phía client; quyết định đã ghi trong docs/vi/dev/client-config.md).
 
 ### 2.8 login (trình duyệt, Authorization Code + PKCE)
 
@@ -557,7 +557,7 @@ Nhánh lỗi và luật an toàn:
 - Không bao giờ tự đổi loại khóa của thiết bị đã enroll (khóa thiết bị là định danh ở CA). Muốn đổi: `unenroll` rồi `enroll` (thiết bị mới, cần duyệt lại).
 - Khóa phần mềm: P-256 sinh bằng `crypto/rand`, ghi nguyên tử `device_ecdsa`, `id_ecdsa` (0600) và `.pub` (0644); nạp lại thì siết quyền về 0600 (`tightenFile`, bỏ qua trên Windows, nơi chỉ dựa vào ACL của hồ sơ người dùng).
 - Helper phải là file thường, có quyền thực thi, nhóm và người khác không được ghi; `SSHTRUST_SE_HELPER` phải là đường dẫn tuyệt đối; PATH không bao giờ được dò.
-- Khóa phần cứng chưa có attestation thật: CA vẫn xử lý như khóa phần mềm cho tới khi admin xác nhận (docs/keys.md mục 3.1).
+- Khóa phần cứng chưa có attestation thật: CA vẫn xử lý như khóa phần mềm cho tới khi admin xác nhận (docs/vi/dev/keys.md mục 3.1).
 - Windows, Linux chỉ có khóa phần mềm. TPM chưa cài (mục 3).
 
 ### 2.13 Khóa Secure Enclave qua sshtrust-se
@@ -599,7 +599,7 @@ Nhánh lỗi và luật an toàn:
 - Chữ ký không khớp khóa công khai thì không bao giờ được trả đi tiếp (lỗi tại client, không để CA hay sshd phát hiện).
 - Mỗi lần ký là một hộp xác thực; các lần ký được tuần tự hóa bằng `signMu`. Quá thời gian chờ: lỗi (mã -1). Exit 3: máy không có Secure Enclave hoặc chưa có Touch ID hoặc mật khẩu. Đầu ra helper tối đa 8 KiB.
 - `Forget`: nếu helper không chạy được vẫn xóa trực tiếp các file `device_se`, `device_se-cert.pub`, `id_se*` rồi trả lỗi của helper.
-- Ranh giới an toàn thật là hộp xác thực khi ký, không phải bản thân helper (chấp nhận, docs/keys.md 2.1). Việc helper chỉ ký thông điệp đúng miền của từng role nằm ở mã Swift, ngoài phạm vi rà soát này.
+- Ranh giới an toàn thật là hộp xác thực khi ký, không phải bản thân helper (chấp nhận, docs/vi/dev/keys.md 2.1). Việc helper chỉ ký thông điệp đúng miền của từng role nằm ở mã Swift, ngoài phạm vi rà soát này.
 - Chỉ macOS (`seEligibleOS`); nơi khác báo lỗi "chỉ dùng được trên macOS".
 
 ### 2.14 enroll
@@ -643,7 +643,7 @@ Mã nguồn:
 Nhánh lỗi và luật an toàn:
 - Thông điệp PoP có hậu tố `-v1`; CA kiểm tuổi timestamp (lệch quá ±2 phút: 403, `Explain` gợi ý kiểm đồng hồ).
 - Thiết bị mới ở trạng thái `pending`; chưa xin được chứng chỉ cho tới khi admin duyệt.
-- Thiết bị đã bị xóa hẳn: CA từ chối đúng khóa đó (409 `device_deleted`, docs/keys.md 3.2); phải `unenroll --local` rồi enroll lại bằng khóa mới.
+- Thiết bị đã bị xóa hẳn: CA từ chối đúng khóa đó (409 `device_deleted`, docs/vi/dev/keys.md 3.2); phải `unenroll --local` rồi enroll lại bằng khóa mới.
 - `serial` và `os_version` chỉ lấy được trên macOS (`sw_vers`, `ioreg`); nền tảng khác gửi rỗng hoặc chuỗi mặc định.
 - Khóa Secure Enclave: CA hiện chỉ ghi `attested=false`, nên vẫn xử lý như khóa phần mềm tới khi admin xác nhận (thông báo in ra sau enroll).
 - `config.json` chỉ lưu `ca_url`, `device_id`, `key_protection`; khóa `issuer`, `client_id`, `host_pattern` đời cũ bị bỏ ở lần ghi này.
@@ -1060,7 +1060,7 @@ Mã nguồn:
 
 Nhánh lỗi và luật an toàn:
 - Agent chỉ liệt kê đúng một chứng chỉ và chỉ ký yêu cầu userauth (`publickey` hoặc biến thể host-bound) cho đúng chứng chỉ đó; mọi thao tác khác (thêm, xóa, khóa, extension, cờ ký RSA) bị từ chối. Yêu cầu ký sai khối dữ liệu bị từ chối.
-- Chỉ phục vụ kết nối cùng UID (`peerIsSelf`; hệ điều hành không đọc được UID: không nhận ai). Tối đa 8 kết nối đồng thời, gói tối đa 256 KiB, không hoạt động 60 giây thì ngắt. Kiểm UID chứ không kiểm PID vì kiểm PID làm hỏng `ssh -J`, `-f`, ControlMaster (rủi ro đã chấp nhận, docs/keys.md 2.1).
+- Chỉ phục vụ kết nối cùng UID (`peerIsSelf`; hệ điều hành không đọc được UID: không nhận ai). Tối đa 8 kết nối đồng thời, gói tối đa 256 KiB, không hoạt động 60 giây thì ngắt. Kiểm UID chứ không kiểm PID vì kiểm PID làm hỏng `ssh -J`, `-f`, ControlMaster (rủi ro đã chấp nhận, docs/vi/dev/keys.md 2.1).
 - Đường dẫn socket không chứa `$` và không quá 100 byte (lỗi thì chuyển sang `/tmp`). `ForwardAgent=no` luôn được thêm ở đường này.
 - Chứng chỉ không khớp khóa Secure Enclave hiện tại (đổi khóa, thiết bị enroll lại): lỗi, nhắc chạy `sshtrust ssh` lại để xin mới.
 - SIGINT, SIGTSTP bị nuốt khi ssh chạy (để ssh tự xử lý Ctrl-C và Ctrl-Z), SIGTERM, SIGHUP chuyển cho ssh. Windows không hỗ trợ (báo lỗi).
@@ -1106,7 +1106,7 @@ Nhánh lỗi và luật an toàn:
 - Không có đúng một dòng `@cert-authority` hợp lệ trong file: cả file được đổi `known_hosts.bak`, `.bak.1`, ... (tạo bằng `O_EXCL`, không ghi đè); dòng lạ bên cạnh dòng CA được chuyển sang `.bak`. Không xóa gì của người dùng.
 - Từ chối ghi hay xóa khi thư mục chứa là `~/.ssh` thật (so bằng `os.SameFile`, nhận ra symlink và APFS không phân biệt hoa thường).
 - `host_ca.json` gắn với `ca_url`: bản ghi của CA khác bị bỏ qua. Bản ghi "CA không có Host CA" chỉ tin trong 12 giờ (`hostCARecheckAfter`) và chỉ khi `host_pattern` không đổi; thời điểm ở tương lai (đồng hồ lùi) coi như chưa biết.
-- Rủi ro đã chấp nhận (docs/keys.md mục 10): CA bị chiếm trả câu ký không có `host_ca` thì khóa Host CA bị gỡ, host được chứng nhận chưa có known_hosts rơi về TOFU.
+- Rủi ro đã chấp nhận (docs/vi/dev/keys.md mục 10): CA bị chiếm trả câu ký không có `host_ca` thì khóa Host CA bị gỡ, host được chứng nhận chưa có known_hosts rơi về TOFU.
 
 ### 2.25 KRL của Host CA phía client
 
@@ -1312,7 +1312,7 @@ Nhánh lỗi và luật an toàn:
 - Thu hồi ở CA trước, xóa khóa sau; CA lỗi thì giữ khóa để thử lại (không để thiết bị vẫn đăng ký ở CA mà mất khóa).
 - `--local` và `logout --forget-device` không thu hồi ở CA: thiết bị vẫn còn tới khi chủ hoặc admin thu hồi (lệnh in rõ id thiết bị và nhắc).
 - Xóa khóa lỗi một phần: in cảnh báo, vẫn xóa `certs/` và `device_id` (không để cấu hình trỏ tới khóa đã mất).
-- Thiết bị enroll lại là thiết bị mới (khóa mới), cần admin duyệt lại; khóa đã bị xóa hẳn ở CA bị loại vĩnh viễn (docs/keys.md 3.2).
+- Thiết bị enroll lại là thiết bị mới (khóa mới), cần admin duyệt lại; khóa đã bị xóa hẳn ở CA bị loại vĩnh viễn (docs/vi/dev/keys.md 3.2).
 - Chứng chỉ đã cấp không bị thu hồi từ phía client; thu hồi do CA.
 
 ### 2.30 completion, __complete và __refresh
@@ -1438,13 +1438,13 @@ Nhánh lỗi và luật an toàn:
 
 ### 3.2 Chỗ mã khác tài liệu hiện có (phát hiện khi rà soát)
 
-1. `README.md` (mục Thu hồi chứng chỉ host, "Phía client chưa dùng KRL này (...) đang làm, chưa xong"): đã lạc hậu. Mã có `internal/agent/krl_host.go` và `HostKRLStore.Refresh` được `cert`, `ssh`/`connect`, `sync-config`, `__refresh` gọi (2.25); `docs/keys.md` mục 9 đã mô tả đúng "đã cài".
-2. `docs/plans/multi-ca.md`, mục Desktop CLI: "`SSHTRUST_CA_URL` ... nếu chưa có thì tạo profile". Mã không tạo profile (`resolveSelector` báo lỗi kèm `ca add`; chỉ `legacyCAURL` dùng nó một lần khi di trú); README đã nói đúng.
+1. `README.md` (mục Thu hồi chứng chỉ host, "Phía client chưa dùng KRL này (...) đang làm, chưa xong"): đã lạc hậu. Mã có `internal/agent/krl_host.go` và `HostKRLStore.Refresh` được `cert`, `ssh`/`connect`, `sync-config`, `__refresh` gọi (2.25); `docs/vi/dev/keys.md` mục 9 đã mô tả đúng "đã cài".
+2. `docs/vi/dev/plans/multi-ca.md`, mục Desktop CLI: "`SSHTRUST_CA_URL` ... nếu chưa có thì tạo profile". Mã không tạo profile (`resolveSelector` báo lỗi kèm `ca add`; chỉ `legacyCAURL` dùng nó một lần khi di trú); README đã nói đúng.
 3. `README.md` mục "Chỉ có một thứ để nhập": "CLI và app macOS dùng `platform=desktop`". `FetchClientConfig` của CLI không gửi `?platform=` (vắng nghĩa là desktop ở CA, kết quả như nhau). Cần sửa câu cho CLI hoặc thêm tham số.
 4. `README.md` bảng thành phần: `cmd/sshtrust` chỉ liệt kê `login`, `enroll`, `cert`, `status`; thực tế còn `connect`, `ssh`, `servers`, `sync-config`, `log`, `unenroll`, `logout`, `completion`, `ca ...`.
-5. `docs/keys.md` mục 2.1 ("CLI luôn thêm `ForwardAgent=no`") đúng chỉ cho đường Secure Enclave (`SSHParams.AgentSock`). `SSHArgs` cho khóa phần mềm không thêm `ForwardAgent`; chứng chỉ có principal nhạy cảm đã không có `permit-agent-forwarding` ở phía CA (mục 3.4) nên không có lỗ hổng, nhưng câu "luôn" nên ghi rõ phạm vi.
+5. `docs/vi/dev/keys.md` mục 2.1 ("CLI luôn thêm `ForwardAgent=no`") đúng chỉ cho đường Secure Enclave (`SSHParams.AgentSock`). `SSHArgs` cho khóa phần mềm không thêm `ForwardAgent`; chứng chỉ có principal nhạy cảm đã không có `permit-agent-forwarding` ở phía CA (mục 3.4) nên không có lỗ hổng, nhưng câu "luôn" nên ghi rõ phạm vi.
 6. Hành vi chưa được tài liệu nêu: `loadFleet` tắt `interactive` cho mọi thành viên kể cả khi chỉ có một CA, nên `servers`, `ssh`, `connect`, `sync-config` hết phiên ở bước tải danh sách (cache cũ hơn 10 phút) sẽ báo lỗi thay vì hỏi đăng nhập lại; hỏi lại chỉ xảy ra ở bước xin chứng chỉ (`signRetry`). Nên ghi vào README hoặc sửa mã cho nhất quán với chú thích của `tokenInteractive`.
-7. `KRL`: README nói client không từ chối kết nối khi thiếu KRL, và mã đúng như vậy (chạy ssh không `RevokedHostKeys` kèm cảnh báo). Điều này là fail-open có chủ đích cho KRL (khác với Host CA là fail-closed); nên nêu rõ trong docs/keys.md mục 9 để người đọc không hiểu nhầm.
+7. `KRL`: README nói client không từ chối kết nối khi thiếu KRL, và mã đúng như vậy (chạy ssh không `RevokedHostKeys` kèm cảnh báo). Điều này là fail-open có chủ đích cho KRL (khác với Host CA là fail-closed); nên nêu rõ trong docs/vi/dev/keys.md mục 9 để người đọc không hiểu nhầm.
 
 ## Bảng tra cứu client
 
