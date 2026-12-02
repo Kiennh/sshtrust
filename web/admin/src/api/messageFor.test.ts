@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import i18n from '../i18n';
-import { messageFor } from './client';
+import i18n, { changeLanguage } from '../i18n';
+import { messageFor, paramsForCode } from './client';
 
 // Thứ tự ưu tiên của messageFor: reauth/keycloak đặc biệt => errors.<code> (mã đã biết) => error (mã lạ) => theo status.
 describe('messageFor (client.ts)', () => {
@@ -42,5 +42,45 @@ describe('messageFor (client.ts)', () => {
     const msg = messageFor(409, { code: 'server_exists', params: { name: 'web-1', count: '999', lng: 'en' } });
     expect(msg).toContain('web-1');
     expect(msg).not.toContain('999');
+  });
+});
+
+// everyone_sensitive: CA gửi account (luôn) và server (khi là lỗi prod/policy.sensitive); principal ghép đúng server:account.
+describe('everyone_sensitive: principal trong thông điệp', () => {
+  it('có server: ghép server:account như CA', () => {
+    const msg = messageFor(400, { code: 'everyone_sensitive', params: { server: 'web-prod', account: 'deploy' } });
+    expect(msg).toContain('web-prod:deploy');
+    expect(msg).not.toContain('{{');
+  });
+
+  it('chỉ có account (root): hiện account, không bỏ trống', () => {
+    const msg = messageFor(400, { code: 'everyone_sensitive', params: { account: 'root' } });
+    expect(msg).toContain('root');
+    expect(msg).not.toContain('{{');
+    expect(msg).not.toContain('principal :');
+  });
+
+  it('CA cũ không gửi params: vẫn có câu hợp lệ', () => {
+    const msg = messageFor(400, { code: 'everyone_sensitive' });
+    expect(msg).toContain(i18n.t('common.unknownPrincipal'));
+    expect(msg).not.toContain('{{');
+  });
+
+  it('paramsForCode chỉ đổi everyone_sensitive', () => {
+    expect(paramsForCode('everyone_sensitive', { account: 'root' }).principal).toBe('root');
+    expect(paramsForCode('policy_denied', { account: 'root' })).toEqual({ account: 'root' });
+  });
+
+  it('tiếng Anh cũng ghép principal và nêu đủ các loại nhạy cảm', async () => {
+    await changeLanguage('en');
+    try {
+      const msg = messageFor(400, { code: 'everyone_sensitive', params: { server: 'web-prod', account: 'deploy' } });
+      expect(msg).toContain('web-prod:deploy');
+      expect(msg).toContain('prod servers');
+      expect(msg).toContain('root');
+      expect(msg).toContain('policy.sensitive');
+    } finally {
+      await changeLanguage('vi');
+    }
   });
 });

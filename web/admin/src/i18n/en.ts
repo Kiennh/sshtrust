@@ -41,6 +41,7 @@ export const en = {
     audit: 'Access log',
   },
   common: {
+    unknownPrincipal: 'unknown',
     close: 'Close',
     retry: 'Retry',
     loading: 'Loading…',
@@ -142,7 +143,7 @@ export const en = {
     hostname_in_use: 'Hostname {{hostname}} is already used by server {{server}}.',
     too_many_accounts: 'At most {{max}} accounts per server.',
     account_not_on_server: 'Account {{account}} is not on server {{server}}.',
-    everyone_sensitive: 'Access cannot be granted to everyone for a sensitive account such as root: that account is always sensitive.',
+    everyone_sensitive: 'Access cannot be granted to everyone on principal {{principal}}: it is sensitive, so everyone grants do not apply. Sensitive principals are the root account, prod servers and principals matching policy.sensitive.',
     grant_exists: 'This grant already exists.',
     grant_not_found: 'Grant not found.',
     grant_target_gone: 'The server, account or server group of this grant was just deleted.',
@@ -502,7 +503,7 @@ export const en = {
     removeResult: 'Removed {{server}} from the group.',
     notInGroup: 'The server is no longer in the group (it may already have been removed or the group deleted).',
     removePrompt: 'Remove server {{server}} ({{environment}}) from group {{group}}.',
-    revokeRule: 'The server loses all grants through this group ({{count}} grants): active certificates carrying principal {{principal}} from these grants are REVOKED (added to the KRL); subject-scoped grants revoke certificates for all affected users.',
+    revokeRule: 'The server loses all grants through this group ({{count}} grants): active certificates carrying principal {{principal}} from these grants are REVOKED (added to the KRL). Scope follows the subject: user and device grants revoke only that user’s or device’s certificates; group, role and everyone grants revoke the certificates of every user carrying this principal.',
     directRule: 'Direct grants to the server and grants through other groups/tags are unaffected.',
   },
   install: {
@@ -1150,6 +1151,12 @@ export const en = {
     saved: 'Tags saved. Added: {{added}}; removed: {{removed}}.',
     noneWord: 'none',
   },
+  // Guidance appended to the message when the CA reports a failed node client create/rotate (params orphaned, rollback_failed; see lib/nodeClientHints.ts).
+  nodeClientHints: {
+    orphanedClient: 'The client {{node_client}} may still exist in Keycloak: check it and delete it manually.',
+    rollbackFailed: 'The server {{server}} that was just created could not be rolled back: delete this server, then try again.',
+    serverNotCreated: 'The server was not created.',
+  },
   copy: {
     copy: 'Copy',
     done: 'Copied',
@@ -1266,7 +1273,7 @@ export const en = {
     approveIntro: 'Approve device <strong>{{label}}</strong>. After approval, this device can request SSH certificates under the rights of its owner.',
     revokeIntro: 'Revoke device <strong>{{label}}</strong> (ID <code>{{id}}</code>).',
     revokeRuleCerts: 'Every active certificate this device has requested is added to the KRL and stops working on the nodes.',
-    revokeRuleNew: 'The device cannot request new certificates; to use it again, it must be restored.',
+    revokeRuleNew: 'The device cannot request new certificates. To use it again, enroll with a new key and wait for an administrator to approve it again; a revoked device cannot be restored.',
   },
   grantsPageDelete: {
     intro: 'Delete grant: <strong>{{subject}}</strong> on <code>{{scope}}</code>{{target}}.',

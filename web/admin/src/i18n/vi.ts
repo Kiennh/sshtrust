@@ -39,6 +39,7 @@ export const vi = {
     audit: 'Log truy cập',
   },
   common: {
+    unknownPrincipal: 'không rõ',
     close: 'Đóng',
     retry: 'Thử lại',
     loading: 'Đang tải…',
@@ -141,7 +142,7 @@ export const vi = {
     hostname_in_use: 'Hostname {{hostname}} đã được dùng cho server {{server}}.',
     too_many_accounts: 'Tối đa {{max}} account cho mỗi server.',
     account_not_on_server: 'Account {{account}} không có trên server {{server}}.',
-    everyone_sensitive: 'Không cấp quyền cho mọi người dùng (everyone) với account nhạy cảm như root: account này luôn nhạy cảm.',
+    everyone_sensitive: 'Không cấp quyền cho mọi người dùng (everyone) trên principal {{principal}}: principal nhạy cảm nên quyền everyone không áp dụng. Nhạy cảm gồm account root, server prod và principal khớp policy.sensitive.',
     grant_exists: 'Grant này đã tồn tại.',
     grant_not_found: 'Không tìm thấy grant.',
     grant_target_gone: 'Server, account hoặc nhóm server của grant vừa bị xóa.',
@@ -503,7 +504,7 @@ export const vi = {
     removeResult: 'Đã bớt {{server}} khỏi nhóm.',
     notInGroup: 'Server không còn trong nhóm (có thể đã bị bớt hoặc nhóm đã xóa).',
     removePrompt: 'Bớt server {{server}} ({{environment}}) khỏi nhóm {{group}}.',
-    revokeRule: 'Server mất mọi quyền cấp qua nhóm này ({{count}} quyền): cert còn hạn mang principal {{principal}} theo các quyền đó bị THU HỒI (đưa vào KRL); phạm vi theo chủ thể (quyền nhóm/role/mọi người thu hồi cert của mọi người dùng).',
+    revokeRule: 'Server mất mọi quyền cấp qua nhóm này ({{count}} quyền): cert còn hạn mang principal {{principal}} theo các quyền đó bị THU HỒI (đưa vào KRL). Phạm vi theo chủ thể: quyền theo người dùng hoặc thiết bị chỉ thu hồi cert của người/thiết bị đó; quyền theo nhóm, role hoặc mọi người thu hồi cert của MỌI người dùng mang principal này.',
     directRule: 'Quyền cấp trực tiếp cho server hoặc qua nhóm/tag khác không bị ảnh hưởng.',
   },
   install: {
@@ -1152,6 +1153,12 @@ export const vi = {
     saved: 'Đã lưu tag. Thêm: {{added}}; gỡ: {{removed}}.',
     noneWord: 'không',
   },
+  // Câu hướng dẫn nối vào thông điệp khi CA báo tạo/xoay node client lỗi (params orphaned, rollback_failed; xem lib/nodeClientHints.ts).
+  nodeClientHints: {
+    orphanedClient: 'Client {{node_client}} có thể còn sót lại trên Keycloak: hãy kiểm tra và xóa thủ công.',
+    rollbackFailed: 'Không hoàn tác được server {{server}} vừa tạo: hãy xóa server này rồi thử lại.',
+    serverNotCreated: 'Server chưa được tạo.',
+  },
   copy: {
     copy: 'Sao chép',
     done: 'Đã chép',
@@ -1268,7 +1275,7 @@ export const vi = {
     approveIntro: 'Duyệt thiết bị <strong>{{label}}</strong>. Sau khi duyệt, thiết bị này có thể xin chứng chỉ SSH theo quyền của chủ sở hữu.',
     revokeIntro: 'Thu hồi thiết bị <strong>{{label}}</strong> (ID <code>{{id}}</code>).',
     revokeRuleCerts: 'Mọi cert còn hạn do thiết bị này xin bị đưa vào KRL và hết hiệu lực trên các node.',
-    revokeRuleNew: 'Thiết bị không xin được cert mới; muốn dùng lại.',
+    revokeRuleNew: 'Thiết bị không xin được cert mới. Muốn dùng lại: enroll bằng khóa mới rồi chờ quản trị viên duyệt lại; không khôi phục được thiết bị đã thu hồi.',
   },
   grantsPageDelete: {
     intro: 'Xóa quyền: <strong>{{subject}}</strong> vào <code>{{scope}}</code>{{target}}.',

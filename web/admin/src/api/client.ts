@@ -2,6 +2,7 @@ import i18n from '../i18n';
 import { buildQuery } from '../lib/query';
 import { sanitizeParams, sanitizeText } from '../lib/sanitize';
 import { isKnownErrorCode } from './errorCodes';
+import { nodeClientHints } from '../lib/nodeClientHints';
 import { needsElevatedToken } from '../lib/dangerous';
 import { describeElevatedRejection } from '../lib/elevated';
 import { chooseToken, routeKey, shouldRetryWithElevated } from '../lib/tokenChoice';
@@ -163,6 +164,20 @@ export function readPageHeaders(h: Pick<Headers, 'get'>): { nextCursor?: string;
  * (2) mã đã biết (openapi Error.code) => `errors.<code>` với params đã sanitize; (3) mã lạ kèm `error` => `error` đã sanitize;
  * (4) không mã: 401/403 theo status, `error` (CA cũ), 404/409/khác theo status.
  */
+/** Ngăn cách server:account trong principal (api.PrincipalSeparator của CA). */
+const PRINCIPAL_SEPARATOR = ':';
+
+/**
+ * Tham số nội suy riêng cho một mã CA. `everyone_sensitive`: CA gửi `account` (luôn) và `server` (khi biết); ghép thành
+ * principal `server:account` như CA ghi trong thông điệp, hoặc chỉ account khi thiếu server.
+ */
+export function paramsForCode(code: string, params: Record<string, string>): Record<string, string> {
+  if (code !== 'everyone_sensitive') return params;
+  const account = params.account ?? '';
+  const principal = params.server && account ? `${params.server}${PRINCIPAL_SEPARATOR}${account}` : account || i18n.t('common.unknownPrincipal');
+  return { ...params, principal };
+}
+
 export function messageFor(status: number, body: ApiErrorBody | null): string {
   const code = typeof body?.code === 'string' ? body.code : undefined;
   const detail = sanitizeText(body?.error);
@@ -170,7 +185,10 @@ export function messageFor(status: number, body: ApiErrorBody | null): string {
   // reauth_required trên 403 không đổi nghĩa: vẫn là 403 thường (không gợi ý đăng nhập lại).
   if (status === 403 && code === CODE_REAUTH_REQUIRED) return i18n.t('errors.forbidden');
   if (status === 403 && isKeycloakAccessCode(code)) return detail || i18n.t('errors.forbidden');
-  if (isKnownErrorCode(code)) return i18n.t(`errors.${code}` as never, sanitizeParams(body?.params));
+  if (isKnownErrorCode(code)) {
+    const params = paramsForCode(code, sanitizeParams(body?.params));
+    return [i18n.t(`errors.${code}` as never, params), ...nodeClientHints(code, params)].join(' ');
+  }
   if (code && detail) return detail;
   if (status === 401) return i18n.t('errors.unauthorized');
   if (status === 403) return i18n.t('errors.forbidden');
