@@ -39,6 +39,21 @@ final class KeyBridgeTests: XCTestCase {
         }
     }
 
+    /// `.foreignKey` (khóa không phải của Kit) phải ra cùng thông điệp "khóa thiết bị không dùng được" như trước
+    /// (`.config`), không phải lỗi sinh trắc học (`.biometry`) như khi rơi vào nhánh mặc định.
+    func testBindRejectsForeignKeyAsDeviceKeyUnusable() {
+        XCTAssertThrowsError(try KeyBridge.bind(ForeignKey(), reason: nil)) { e in
+            guard case SessionFailure.config(let msg) = e else { return XCTFail("\(e)") }
+            XCTAssertEqual(msg, TerminalLocalization.text("ios.bridge.device_key_unusable"))
+        }
+    }
+
+    func testBindAcceptsSoftwareKey() throws {
+        let signing = SoftwareSigningKey(privateKey: P256.Signing.PrivateKey())
+        let (_, binding) = try KeyBridge.bind(signing, reason: "test")
+        XCTAssertEqual(binding.publicKey, signing.publicKey)
+    }
+
     func testCertificateForMatchingKeyAccepted() throws {
         let k = SoftwareSigningKey(privateKey: P256.Signing.PrivateKey())
         let c = try KeyBridge.certifiedKey(line: userCert(for: k.privateKeyPublic), for: k.publicKey, principal: principal)

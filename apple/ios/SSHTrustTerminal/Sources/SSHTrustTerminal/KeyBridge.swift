@@ -22,8 +22,14 @@ public enum KeyBridge {
         let binding: SigningKeyBinding
         do { binding = try SigningKeyBinding(key, reason: reason) }
         catch let e as SecureEnclaveError {
-            if case .other = e { throw SessionFailure.config(TerminalLocalization.text("ios.bridge.device_key_unusable")) }
-            throw SessionFailure.biometry(e.errorDescription ?? TerminalLocalization.text("ios.bridge.se_key_unusable"))
+            // Khóa không phải của Kit (.foreignKey) hoặc lỗi không phân loại được (.other): cùng thông điệp "khóa thiết bị
+            // không dùng được", không phải lỗi sinh trắc học.
+            switch e {
+            case .foreignKey, .other:
+                throw SessionFailure.config(TerminalLocalization.text("ios.bridge.device_key_unusable"))
+            default:
+                throw SessionFailure.biometry(e.errorDescription ?? TerminalLocalization.text("ios.bridge.se_key_unusable"))
+            }
         }
         switch binding.key {
         case .software(let k): return (NIOSSHPrivateKey(p256Key: k), binding)
