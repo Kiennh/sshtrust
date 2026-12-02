@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // Client config discovery: the CA publishes the public parts of the client
@@ -48,11 +50,11 @@ var clientIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 // ErrDiscoveryUnsupported means the CA has no /v1/client-config (older CA): the
 // caller must ask for a CA that provides it.
-var ErrDiscoveryUnsupported = errors.New("CA không hỗ trợ /v1/client-config (CA cũ)")
+var ErrDiscoveryUnsupported error = localizedSentinel{key: "discovery.unsupported"}
 
 // errRedirectRefused marks a redirect the discovery client refused: an attacker
 // may be behind it, so it is never a reason to fall back to the cache.
-var errRedirectRefused = errors.New("chuyển hướng bị từ chối")
+var errRedirectRefused error = localizedSentinel{key: "discovery.redirect_refused"}
 
 // DiscoveryStatusError is an unexpected HTTP status from /v1/client-config
 // (404 is ErrDiscoveryUnsupported instead).
@@ -86,7 +88,7 @@ func (d *ClientDiscovery) Validate() error {
 		return err
 	}
 	if IssuerIsInsecure(d.Issuer) {
-		return fmt.Errorf("issuer %q không dùng https (http chỉ cho localhost)", clip(d.Issuer))
+		return errors.New(i18n.T("discovery.issuer_insecure", clip(d.Issuer)))
 	}
 	if err := ValidateClientID(d.ClientID); err != nil {
 		return err
@@ -110,7 +112,7 @@ func ValidateRequiredACR(s string) error {
 	if s == "" || acrRe.MatchString(s) {
 		return nil
 	}
-	return fmt.Errorf("required_acr không hợp lệ (chỉ gồm chữ, số, '.', '_', '-', tối đa 64 ký tự): %q", clip(s))
+	return errors.New(i18n.T("discovery.required_acr_invalid", clip(s)))
 }
 
 // ValidateIssuer checks the shape of an OIDC issuer URL: http(s), a host, no
@@ -118,17 +120,17 @@ func ValidateRequiredACR(s string) error {
 // judge the transport (see IssuerIsInsecure).
 func ValidateIssuer(s string) error {
 	if s == "" || len(s) > maxDiscoveryIssuer {
-		return fmt.Errorf("issuer không hợp lệ: %q", clip(s))
+		return errors.New(i18n.T("discovery.issuer_invalid", clip(s)))
 	}
 	for _, r := range s {
 		if r <= ' ' || r == 0x7f {
-			return fmt.Errorf("issuer không hợp lệ (chứa khoảng trắng hoặc ký tự điều khiển): %q", clip(s))
+			return errors.New(i18n.T("discovery.issuer_control_invalid", clip(s)))
 		}
 	}
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return fmt.Errorf("issuer không hợp lệ: %q", clip(s))
+		return errors.New(i18n.T("discovery.issuer_invalid", clip(s)))
 	}
 	return nil
 }
@@ -144,7 +146,7 @@ func IssuerIsInsecure(s string) bool {
 // ValidateClientID checks a Keycloak client_id: the pattern the CA uses.
 func ValidateClientID(s string) error {
 	if !clientIDRe.MatchString(s) {
-		return fmt.Errorf("client_id không hợp lệ (chỉ gồm chữ, số, '.', '_', '-', tối đa 128 ký tự): %q", clip(s))
+		return errors.New(i18n.T("discovery.client_id_invalid", clip(s)))
 	}
 	return nil
 }
@@ -155,14 +157,14 @@ func ValidateClientID(s string) error {
 // known_hosts lines.
 func ValidateHostPattern(s string) error {
 	if s == "" || len(s) > maxHostPatternLen {
-		return fmt.Errorf("host_pattern không hợp lệ (độ dài %d)", len(s))
+		return errors.New(i18n.T("discovery.host_pattern_length", len(s)))
 	}
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
 		case c == '\n' || c == '\r' || c < ' ' || c == 0x7f:
-			return fmt.Errorf("host_pattern không hợp lệ: chứa xuống dòng hoặc ký tự điều khiển (%q)", clip(s))
+			return errors.New(i18n.T("discovery.host_pattern_control", clip(s)))
 		case c == ' ' || c >= 0x80:
-			return fmt.Errorf("host_pattern không hợp lệ: chứa khoảng trắng hoặc ký tự ngoài ASCII (%q)", clip(s))
+			return errors.New(i18n.T("discovery.host_pattern_chars", clip(s)))
 		}
 	}
 	return nil
@@ -186,13 +188,13 @@ func CheckCAURL(caURL string) error {
 func checkDiscoveryURL(caURL string) (*url.URL, error) {
 	u, err := url.Parse(caURL)
 	if err != nil || u.Host == "" || u.User != nil {
-		return nil, fmt.Errorf("ca_url không hợp lệ: %q", clip(caURL))
+		return nil, errors.New(i18n.T("discovery.ca_url_invalid", clip(caURL)))
 	}
 	switch {
 	case u.Scheme == "https":
 	case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
 	default:
-		return nil, errors.New("ca_url không dùng https nên không tự lấy cấu hình từ CA (kẻ tấn công trên đường truyền có thể đổi issuer)")
+		return nil, localizedSentinel{key: "discovery.ca_url_insecure"}
 	}
 	return u, nil
 }
@@ -214,11 +216,11 @@ func discoveryHTTPClient(base *http.Client) *http.Client {
 	}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
-			return fmt.Errorf("quá nhiều chuyển hướng: %w", errRedirectRefused)
+			return fmt.Errorf("%s: %w", i18n.T("discovery.too_many_redirects"), errRedirectRefused)
 		}
 		first := via[0].URL
 		if req.URL.Host != first.Host || (first.Scheme == "https" && req.URL.Scheme != "https") {
-			return fmt.Errorf("CA chuyển hướng sang %s, bị từ chối: %w", req.URL.Host, errRedirectRefused)
+			return fmt.Errorf("%s: %w", i18n.T("discovery.redirect_host", req.URL.Host), errRedirectRefused)
 		}
 		return nil
 	}
@@ -257,11 +259,11 @@ func FetchClientConfig(ctx context.Context, caURL string, hc *http.Client) (*Cli
 		return nil, &bodyReadError{err}
 	}
 	if len(b) > discoveryMaxBody {
-		return nil, errors.New("phản hồi quá lớn")
+		return nil, localizedSentinel{key: "discovery.response_too_large"}
 	}
 	var d ClientDiscovery
 	if err := json.Unmarshal(b, &d); err != nil {
-		return nil, fmt.Errorf("phản hồi không phải JSON hợp lệ: %w", err)
+		return nil, fmt.Errorf("%s: %w", i18n.T("discovery.invalid_json"), err)
 	}
 	if err := d.Validate(); err != nil {
 		return nil, err
@@ -400,18 +402,17 @@ func (d *Discoverer) Get(ctx context.Context, force bool) (*ClientDiscovery, err
 		case kind == notTransient:
 			return nil, err
 		case age < -time.Minute || age > DiscoveryMaxStale:
-			return nil, fmt.Errorf("%w; bản cấu hình đã lưu quá cũ (tối đa %d ngày) nên không dùng", err, int(DiscoveryMaxStale/(24*time.Hour)))
+			return nil, fmt.Errorf("%w; %s", err, i18n.T("discovery.cache_too_old", int(DiscoveryMaxStale/(24*time.Hour))))
 		case force && kind != networkError:
-			return nil, fmt.Errorf("%w; `login` không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được)", err)
+			return nil, fmt.Errorf("%w; %s", err, i18n.T("discovery.force_no_cache"))
 		}
 		if d.Warn != nil {
-			d.Warn(CleanLines(fmt.Sprintf("cảnh báo: không làm mới được cấu hình từ CA %s (%v); dùng bản đã lưu cách đây %s (tối đa %d ngày)",
-				d.CAURL, err, age.Round(time.Minute), int(DiscoveryMaxStale/(24*time.Hour)))))
+			d.Warn(CleanLines(i18n.T("discovery.cache_warning", Clean(d.CAURL), Clean(errorText(err)), age.Round(time.Minute), int(DiscoveryMaxStale/(24*time.Hour)))))
 		}
 		return &cache.ClientDiscovery, nil
 	}
 	if cache != nil && cache.Issuer != got.Issuer && d.Warn != nil {
-		d.Warn(fmt.Sprintf("cảnh báo: CA %s đổi issuer từ %s sang %s", d.CAURL, clip(cache.Issuer), clip(got.Issuer)))
+		d.Warn(i18n.T("discovery.issuer_changed", Clean(d.CAURL), clip(cache.Issuer), clip(got.Issuer)))
 	}
 	// Best effort: a read-only state dir must not break a working command.
 	_ = SaveDiscoveryCache(d.Dir, &DiscoveryCache{CAURL: d.CAURL, FetchedAt: now, ClientDiscovery: *got})

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/evgcorp/sshtrust/internal/agent"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // cmdUnenroll is the inverse of enroll: revoke this device at the CA, then
@@ -20,16 +21,16 @@ func (a *app) cmdUnenroll(ctx context.Context, p *agent.Parsed) error {
 // unenroll is cmdUnenroll with its flags as arguments (`ca remove` uses it too).
 func (a *app) unenroll(ctx context.Context, local, yes bool) error {
 	if a.cfg.DeviceID == "" && a.cfg.KeyProtection == "" {
-		fmt.Fprintln(a.out, "Máy này chưa đăng ký thiết bị, không có gì để hủy.")
+		fmt.Fprintln(a.out, i18n.T("unenroll.nothing"))
 		return nil
 	}
 	if !yes {
 		if !a.interactive() {
-			return errUsage{"không có terminal tương tác để xác nhận; thêm --yes để hủy đăng ký thiết bị không cần hỏi"}
+			return errUsage{i18n.T("unenroll.no_terminal")}
 		}
-		what := "Thu hồi thiết bị " + orNone(a.cfg.DeviceID) + " ở CA và xóa khóa trên máy này?"
+		what := i18n.T("unenroll.remote_confirm", agent.Clean(orNone(a.cfg.DeviceID)))
 		if local {
-			what = "Xóa khóa và thông tin thiết bị trên máy này (KHÔNG thu hồi ở CA)?"
+			what = i18n.T("unenroll.local_confirm")
 		}
 		if !a.confirm(what, false) {
 			return agent.ErrCancelled
@@ -41,16 +42,16 @@ func (a *app) unenroll(ctx context.Context, local, yes bool) error {
 	tok, err := a.token(ctx)
 	if err != nil {
 		if errors.Is(err, agent.ErrLoginRequired) {
-			return fmt.Errorf("chưa đăng nhập, không thu hồi được thiết bị ở CA (khóa trên máy được giữ nguyên): chạy `sshtrust login` rồi `sshtrust unenroll` lại (hoặc `--local` để chỉ xóa cục bộ)")
+			return errors.New(i18n.T("unenroll.login_required"))
 		}
 		return err
 	}
 	if err := a.ca.RevokeDevice(ctx, tok, a.cfg.DeviceID); err != nil {
 		var he *agent.HTTPError
 		if !(errors.As(err, &he) && he.Status == http.StatusNotFound) {
-			return fmt.Errorf("không thu hồi được thiết bị ở CA, khóa trên máy được giữ nguyên: %s\n  hoặc dùng `sshtrust unenroll --local` để chỉ xóa cục bộ", agent.Explain(err))
+			return errors.New(i18n.T("unenroll.revoke_failed", agent.Clean(agent.Explain(err))))
 		}
-		fmt.Fprintln(a.errw, "Thiết bị không còn trên CA, coi như đã thu hồi.")
+		fmt.Fprintln(a.errw, i18n.T("unenroll.already_revoked"))
 	}
 	agent.RemoveCaches(a.dir)
 	return a.forgetDevice(ctx, true)

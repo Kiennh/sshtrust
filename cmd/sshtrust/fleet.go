@@ -16,6 +16,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // members is the list of CAs a command works on: the fleet when one is set,
@@ -201,7 +202,7 @@ func (a *app) chooseFleetTarget(sets []fleetSet, target string) (owned, string, 
 	switch {
 	case target == "":
 		all := flatten(sets)
-		i, err := a.pick("Chọn server", fleetItems(all, now, multi), "")
+		i, err := a.pick(i18n.T("fleet.choose_server"), fleetItems(all, now, multi), "")
 		if err != nil {
 			return o, "", err
 		}
@@ -210,19 +211,19 @@ func (a *app) chooseFleetTarget(sets []fleetSet, target string) (owned, string, 
 		m := matchTypedFleet(sets, t.Server)
 		switch len(m) {
 		case 0:
-			return o, "", fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(t.Server))
+			return o, "", errors.New(i18n.T("fleet.server_missing", agent.Clean(t.Server)))
 		case 1:
 			o = m[0]
 		default:
 			if !a.interactive() {
 				hint := ""
 				if multi {
-					hint = " — chọn CA bằng --ca <tên>"
+					hint = i18n.T("fleet.ca_hint")
 				}
-				return o, "", fmt.Errorf("%q khớp nhiều server: %s%s", agent.Clean(t.Server), ownedNames(m, multi), hint)
+				return o, "", errors.New(i18n.T("fleet.multiple_servers", agent.Clean(t.Server), ownedNames(m, multi), hint))
 			}
 			fmt.Fprintf(a.errw, "%q khớp %d server, hãy chọn:\n", agent.Clean(t.Server), len(m))
-			i, err := a.pick("Chọn server", fleetItems(m, now, multi), "")
+			i, err := a.pick(i18n.T("fleet.choose_server"), fleetItems(m, now, multi), "")
 			if err != nil {
 				return o, "", err
 			}
@@ -232,11 +233,10 @@ func (a *app) chooseFleetTarget(sets []fleetSet, target string) (owned, string, 
 	acc, err := agent.PickAccount(o.srv, t.Account, now)
 	if errors.Is(err, agent.ErrNeedAccountChoice) {
 		if !a.interactive() {
-			return o, "", fmt.Errorf("server %s có nhiều account (%s) — chỉ rõ bằng `sshtrust ssh <account>@%s`",
-				agent.Clean(o.srv.Name), accountNames(o.srv, now), agent.Clean(o.srv.Name))
+			return o, "", errors.New(i18n.T("fleet.multiple_accounts", agent.Clean(o.srv.Name), accountNames(o.srv, now), agent.Clean(o.srv.Name)))
 		}
 		accs := agent.UsableAccounts(o.srv, now)
-		i, perr := a.pick("Chọn account trên "+agent.Clean(o.srv.Name), accountItems(o.srv, accs, now), "")
+		i, perr := a.pick(i18n.T("fleet.choose_account", agent.Clean(o.srv.Name)), accountItems(o.srv, accs, now), "")
 		if perr != nil {
 			return o, "", perr
 		}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // tokenInteractive is a.token, but when the session is gone and we are on a
@@ -35,7 +36,7 @@ func (a *app) tokenInteractive(ctx context.Context) (string, error) {
 // relogin asks whether to log in now (default yes) and does it.
 func (a *app) relogin(ctx context.Context, cause error) error {
 	fmt.Fprintf(a.errw, "%s\n", agent.Explain(cause))
-	if !a.confirm("Đăng nhập lại ngay bây giờ?", true) {
+	if !a.confirm(i18n.T("servers.login_now"), true) {
 		return cause
 	}
 	return a.cmdLogin(ctx, false)
@@ -92,7 +93,7 @@ func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, er
 			} else {
 				reason = "CA đang gặp lỗi (" + he.StatusText + ")"
 			}
-			fmt.Fprintf(a.errw, "cảnh báo: %s — dùng danh sách đã lưu lúc %s\n", agent.Clean(reason), cache.FetchedAt.Local().Format(time.DateTime))
+			fmt.Fprintf(a.errw, i18n.T("servers.cache_warning"), agent.Clean(reason), cache.FetchedAt.Local().Format(time.DateTime))
 			return cache.Servers, nil
 		}
 		return nil, err
@@ -112,7 +113,7 @@ func (a *app) fetchServers(ctx context.Context, tok string, warn bool) ([]api.My
 		return servers, err
 	}
 	if warn {
-		fmt.Fprintf(a.errw, "cảnh báo: CA không nhận thiết bị %s (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; chạy `sshtrust enroll` để đăng ký lại\n", a.cfg.DeviceID)
+		fmt.Fprintf(a.errw, i18n.T("servers.device_unknown"), agent.Clean(a.cfg.DeviceID))
 	}
 	return a.ca.Servers(ctx, tok, "", "")
 }
@@ -120,7 +121,7 @@ func (a *app) fetchServers(ctx context.Context, tok string, warn bool) ([]api.My
 func (a *app) saveServers(servers []api.MyServer) {
 	err := agent.SaveServerCache(a.dir, &agent.ServerCache{CAURL: a.cfg.CAURL, FetchedAt: a.now(), Servers: servers})
 	if err != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không ghi được cache server: %s\n", agent.Clean(err.Error()))
+		fmt.Fprintf(a.errw, i18n.T("servers.cache_write_warning"), agent.Clean(err.Error()))
 	}
 }
 
@@ -177,7 +178,7 @@ func principalsFor(servers []api.MyServer, specs []string, now time.Time) ([]str
 			accounts = []api.MyAccount{acc}
 		}
 		if len(accounts) == 0 {
-			return nil, fmt.Errorf("bạn không còn quyền nào trên server %s", agent.Clean(srv.Name))
+			return nil, errors.New(i18n.T("servers.no_grants", agent.Clean(srv.Name)))
 		}
 		for _, ac := range accounts {
 			pr := api.ServerPrincipal(srv.Name, ac.Account)
@@ -208,7 +209,7 @@ func uniqueServer(servers []api.MyServer, q string) (*api.MyServer, error) {
 	m := matchTyped(servers, q)
 	switch len(m) {
 	case 0:
-		return nil, fmt.Errorf("không tìm thấy server %q trong danh sách của bạn (xem `sshtrust servers`)", agent.Clean(q))
+		return nil, errors.New(i18n.T("servers.not_found", agent.Clean(q)))
 	case 1:
 		return &m[0], nil
 	}
@@ -264,9 +265,9 @@ func (a *app) cmdServers(ctx context.Context, p *agent.Parsed) error {
 	}
 	if len(rows) == 0 {
 		if q != "" {
-			fmt.Fprintln(a.out, "Không có server nào khớp.")
+			fmt.Fprintln(a.out, i18n.T("servers.no_match"))
 		} else {
-			fmt.Fprintln(a.out, "Bạn chưa được cấp quyền vào server nào. Nhờ quản trị viên cấp quyền (grant).")
+			fmt.Fprintln(a.out, i18n.T("servers.no_access"))
 		}
 		return nil
 	}
@@ -313,7 +314,7 @@ func renderRows(w io.Writer, rows []owned, now time.Time, withCA bool) {
 		}
 		expiry := "-"
 		if t := agent.EarliestExpiry(s, now); t != nil {
-			expiry = "còn " + agent.HumanDuration(t.Sub(now))
+			expiry = i18n.T("servers.remaining", agent.HumanDuration(t.Sub(now)))
 		}
 		if withCA {
 			fmt.Fprintf(tw, "%s\t", agent.Clean(r.app.name))

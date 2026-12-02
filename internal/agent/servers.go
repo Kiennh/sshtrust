@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // MatchTier says how a query matched server names.
@@ -96,22 +97,22 @@ type Target struct {
 // forms are unambiguous; anything else is an error.
 func ParseTarget(s string) (Target, error) {
 	if s == "" {
-		return Target{}, errors.New("thiếu tên server")
+		return Target{}, errors.New(i18n.T("server.missing_name"))
 	}
 	at, colon := strings.Count(s, "@"), strings.Count(s, api.PrincipalSeparator)
 	switch {
 	case at > 1 || colon > 1 || (at == 1 && colon == 1):
-		return Target{}, fmt.Errorf("%q không đúng dạng [account@]server hoặc server:account", s)
+		return Target{}, errors.New(fmt.Sprintf(i18n.T("server.invalid_target"), Clean(s)))
 	case at == 1:
 		a, srv, _ := strings.Cut(s, "@")
 		if a == "" || srv == "" {
-			return Target{}, fmt.Errorf("%q không đúng dạng account@server", s)
+			return Target{}, errors.New(fmt.Sprintf(i18n.T("server.invalid_account_target"), Clean(s)))
 		}
 		return Target{Account: a, Server: srv}, nil
 	case colon == 1:
 		srv, a, _ := strings.Cut(s, api.PrincipalSeparator)
 		if a == "" || srv == "" {
-			return Target{}, fmt.Errorf("%q không đúng dạng server:account", s)
+			return Target{}, errors.New(fmt.Sprintf(i18n.T("server.invalid_server_target"), Clean(s)))
 		}
 		return Target{Account: a, Server: srv}, nil
 	}
@@ -141,7 +142,7 @@ func UsableAccounts(s api.MyServer, now time.Time) []api.MyAccount {
 func PickAccount(s api.MyServer, want string, now time.Time) (api.MyAccount, error) {
 	acc := UsableAccounts(s, now)
 	if len(acc) == 0 {
-		return api.MyAccount{}, fmt.Errorf("bạn không còn quyền nào trên server %s (grant đã hết hạn?) — chạy `sshtrust servers --refresh`", Clean(s.Name))
+		return api.MyAccount{}, errors.New(fmt.Sprintf(i18n.T("server.no_grant"), Clean(s.Name)))
 	}
 	if want != "" {
 		for _, a := range acc {
@@ -257,17 +258,17 @@ func Endpoint(s api.MyServer) string {
 func ValidServer(s api.MyServer) error {
 	switch {
 	case !api.ServerNameRe.MatchString(s.Name):
-		return fmt.Errorf("tên server không hợp lệ: %q", Clean(s.Name))
+		return errors.New(fmt.Sprintf(i18n.T("server.invalid_name"), Clean(s.Name)))
 	case !SafeHostname(s.Hostname):
-		return fmt.Errorf("hostname của %s không hợp lệ: %q", Clean(s.Name), Clean(s.Hostname))
+		return errors.New(fmt.Sprintf(i18n.T("server.invalid_hostname"), Clean(s.Name), Clean(s.Hostname)))
 	case s.Address != "" && !SafeAddress(s.Address):
-		return fmt.Errorf("address của %s không hợp lệ (IP hoặc tên miền, không kèm port): %q", Clean(s.Name), Clean(s.Address))
+		return errors.New(fmt.Sprintf(i18n.T("server.invalid_address"), Clean(s.Name), Clean(s.Address)))
 	case s.Port < 1 || s.Port > 65535:
-		return fmt.Errorf("port của %s không hợp lệ: %d", Clean(s.Name), s.Port)
+		return errors.New(fmt.Sprintf(i18n.T("server.invalid_port"), Clean(s.Name), s.Port))
 	}
 	for _, a := range s.Accounts {
 		if !api.AccountRe.MatchString(a.Account) {
-			return fmt.Errorf("account của %s không hợp lệ: %q", Clean(s.Name), Clean(a.Account))
+			return errors.New(fmt.Sprintf(i18n.T("server.invalid_account"), Clean(s.Name), Clean(a.Account)))
 		}
 	}
 	return nil
@@ -295,13 +296,13 @@ func EnvTag(env string, color bool) string {
 // HumanDuration formats d for people: "5 phút", "7 giờ 12 phút", "3 ngày".
 func HumanDuration(d time.Duration) string {
 	if d <= 0 {
-		return "đã hết"
+		return i18n.T("duration.expired")
 	}
 	switch {
 	case d < time.Minute:
-		return "dưới 1 phút"
+		return i18n.T("duration.less_minute")
 	case d < time.Hour:
-		return fmt.Sprintf("%d phút", int(d.Minutes()))
+		return i18n.T("duration.minutes", int(d.Minutes()))
 	case d < 48*time.Hour:
 		h, m := int(d.Hours()), int(d.Minutes())%60
 		if m == 0 {
@@ -318,7 +319,7 @@ func HumanDuration(d time.Duration) string {
 func ParseSpan(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return 0, errors.New("thời lượng rỗng")
+		return 0, errors.New(i18n.T("duration.empty"))
 	}
 	mult := time.Duration(0)
 	switch s[len(s)-1] {

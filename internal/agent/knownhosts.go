@@ -79,7 +79,7 @@ func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 
 // SyncKnownHosts brings <dir>/known_hosts in line with the host_pattern the CA
 // published. The client never substitutes a pattern of its own: "*" would make
-// the Host CA trusted for every host (docs/keys.md mục 9).
+// the Host CA trusted for every host (docs/vi/dev/keys.md mục 9).
 //
 //   - hostPattern "" (the CA publishes none): sshtrust's own line is removed, so
 //     no Host CA is trusted. A file left by an older version, which fell back to

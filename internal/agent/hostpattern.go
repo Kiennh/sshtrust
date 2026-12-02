@@ -6,7 +6,7 @@ import "strings"
 // globs, `!` for negation, see HostCertified) may both match the same host. The
 // answer is conservative: when the patterns cannot be proven disjoint it is
 // true, because two CAs that can both certify one host must not both be
-// trusted for it (multi-CA rule, docs/plans/multi-ca.md, "Nguyên tắc" 3).
+// trusted for it (multi-CA rule, docs/vi/dev/plans/multi-ca.md, "Nguyên tắc" 3).
 //
 // Negated tokens are ignored: they only narrow a pattern, so ignoring them can
 // report an overlap that does not really exist, never miss one. The returned

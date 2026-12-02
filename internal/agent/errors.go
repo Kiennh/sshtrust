@@ -5,11 +5,19 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
+
+// localizedSentinel preserves errors.Is identity while resolving its display text
+// using the active client language at the time Error is called.
+type localizedSentinel struct{ key string }
+
+func (e localizedSentinel) Error() string { return i18n.T(e.key) }
 
 // ErrLoginRequired means the user must run `sshtrust login` (no token, session
 // expired, or the CA rejected the token with 401).
-var ErrLoginRequired = errors.New("cần đăng nhập")
+var ErrLoginRequired error = localizedSentinel{key: "error.login_required"}
 
 // loginRequiredError keeps the user-facing message while matching
 // errors.Is(err, ErrLoginRequired).
@@ -52,16 +60,24 @@ type NetworkError struct {
 // the certificate's DNS names, which may hold ESC; R6-01), so every caller that
 // prints it is covered, not only those that remember to call Clean.
 func (e *NetworkError) Error() string {
-	return "không kết nối được CA " + Clean(e.URL) + ": " + Clean(e.Err.Error())
+	if e == nil {
+		return ""
+	}
+	return CleanLines(i18n.T("error.network", Clean(e.URL), Clean(errorText(e.Err))))
 }
 func (e *NetworkError) Unwrap() error { return e.Err }
 
-// Explain turns an error into a Vietnamese message with a suggested next step.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// Explain turns an error into a localized message with a suggested next step.
 // Errors it does not recognise are returned unchanged. The CA's own message is
-// always kept in parentheses so nothing is hidden from the user.
-//
-// The whole text is cleaned (CleanLines), whatever its source: an error from
-// Keycloak or from the network may carry server text (R5-03).
+// always kept in parentheses so nothing is hidden from the user. Translation
+// and parameter insertion happen before the final CleanLines pass.
 func Explain(err error) string {
 	return CleanLines(explain(err))
 }
@@ -74,7 +90,7 @@ func explain(err error) string {
 	if !errors.As(err, &he) {
 		var ne *NetworkError
 		if errors.As(err, &ne) {
-			return ne.Error() + "\n  gợi ý: kiểm tra mạng/VPN và ca_url của CA này (`sshtrust ca list`)"
+			return ne.Error() + "\n  " + i18n.T("error.network_hint")
 		}
 		return err.Error()
 	}
@@ -84,21 +100,21 @@ func explain(err error) string {
 	}
 	switch he.Status {
 	case http.StatusUnauthorized:
-		return "CA không chấp nhận phiên đăng nhập (hết hạn hoặc không hợp lệ)" + detail + "\n  bước tiếp: chạy `sshtrust login` rồi thử lại"
+		return i18n.T("error.unauthorized") + detail + "\n  " + i18n.T("error.unauthorized_next")
 	case http.StatusForbidden:
 		return explainForbidden(he, detail)
 	case http.StatusConflict:
 		if strings.HasPrefix(he.Path, "/v1/ssh/sign") {
-			return "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ" + detail + "\n  bước tiếp: thử lại; nếu vẫn lỗi, xem `sshtrust servers` để biết quyền hiện có"
+			return i18n.T("error.conflict.sign") + detail + "\n  " + i18n.T("error.conflict.sign_next")
 		}
-		return "xung đột dữ liệu" + detail
+		return i18n.T("error.conflict.generic") + detail
 	case http.StatusNotFound:
-		return "không tìm thấy" + detail
+		return i18n.T("error.not_found") + detail
 	case http.StatusBadRequest:
-		return "yêu cầu không hợp lệ" + detail
+		return i18n.T("error.bad_request") + detail
 	}
 	if he.Status >= 500 {
-		return "CA đang gặp lỗi (" + he.StatusText + ")" + detail + "\n  bước tiếp: thử lại sau, báo quản trị viên nếu lỗi kéo dài"
+		return i18n.T("error.server", Clean(he.StatusText)) + detail + "\n  " + i18n.T("error.server_next")
 	}
 	return he.Error()
 }
@@ -107,27 +123,27 @@ func explainForbidden(he *HTTPError, detail string) string {
 	m := strings.ToLower(he.Message)
 	switch {
 	case strings.Contains(m, "device is not active"):
-		return "thiết bị chưa được duyệt hoặc đã bị thu hồi" + detail + "\n  bước tiếp: chờ quản trị viên duyệt (xem `sshtrust status`), hoặc `sshtrust enroll` nếu đã bị thu hồi"
+		return i18n.T("error.forbidden.device_inactive") + detail + "\n  " + i18n.T("error.forbidden.device_inactive_next")
 	case strings.Contains(m, "unknown device"):
-		return "CA không biết thiết bị này" + detail + "\n  bước tiếp: chạy `sshtrust enroll`"
+		return i18n.T("error.forbidden.unknown_device") + detail + "\n  " + i18n.T("error.forbidden.unknown_device_next")
 	case strings.Contains(m, "step-up"):
-		return "server này cần xác thực nhiều lớp (MFA)" + detail + "\n  bước tiếp: chạy `sshtrust login` và hoàn tất bước MFA, rồi thử lại"
+		return i18n.T("error.forbidden.step_up") + detail + "\n  " + i18n.T("error.forbidden.step_up_next")
 	case strings.Contains(m, "attestation"):
-		return "CA yêu cầu thiết bị có chứng thực phần cứng" + detail
+		return i18n.T("error.forbidden.attestation") + detail
 	case strings.Contains(m, "another user"):
-		return "thiết bị thuộc người dùng khác" + detail
+		return i18n.T("error.forbidden.another_user") + detail
 	case strings.Contains(m, "no ssh principals"), strings.Contains(m, "no principals"):
-		return "không có quyền phù hợp để cấp chứng chỉ" + detail + "\n  nguyên nhân thường gặp: chưa được cấp quyền (grant) hoặc hết hạn; server prod không cấp cho thiết bị khóa phần mềm hoặc khóa phần cứng chưa được quản trị viên xác nhận\n  bước tiếp: xem `sshtrust servers`, hoặc nhờ quản trị viên cấp quyền"
+		return i18n.T("error.forbidden.no_principals") + detail + "\n  " + i18n.T("error.forbidden.no_principals_reason") + "\n  " + i18n.T("error.forbidden.no_principals_next")
 	case strings.Contains(m, "proof"):
-		return "CA từ chối bằng chứng sở hữu khóa của thiết bị" + detail + "\n  gợi ý: kiểm tra đồng hồ máy (lệch tối đa ±2 phút)"
+		return i18n.T("error.forbidden.proof") + detail + "\n  " + i18n.T("error.forbidden.proof_hint")
 	}
-	return "CA từ chối yêu cầu" + detail + "\n  bước tiếp: xem `sshtrust servers` để biết quyền của bạn, hoặc liên hệ quản trị viên"
+	return i18n.T("error.forbidden.generic") + detail + "\n  " + i18n.T("error.forbidden.generic_next")
 }
 
-// ErrLoginRequiredForTest builds a login-required error; tests in other
-// packages use it to simulate an expired session.
+// ErrLoginRequiredForTest builds a localized login-required error; tests in
+// other packages use it to simulate an expired session.
 func ErrLoginRequiredForTest() error {
-	return &loginRequiredError{msg: "phiên hết hạn, chạy lại `sshtrust login`", err: ErrLoginRequired}
+	return &loginRequiredError{msg: i18n.T("error.login_expired"), err: ErrLoginRequired}
 }
 
 // IsNotFound reports whether err is a 404 answer from the CA.

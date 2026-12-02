@@ -16,12 +16,15 @@ import (
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/agent/sefake"
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
 // TestMain lets this test binary double as the `sshtrust-se` helper (see
 // package sefake) when SSHTRUST_FAKE_SE=1.
 func TestMain(m *testing.M) {
+	i18n.SetLanguage("vi")
+	_ = os.Setenv("SSHTRUST_LANG", "vi")
 	if os.Getenv("SSHTRUST_FAKE_SE") == "1" {
 		os.Exit(sefake.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}

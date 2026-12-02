@@ -11,6 +11,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // cmdSSH implements `ssh` and `connect`: choose server and account, make sure
@@ -62,7 +63,7 @@ func serverItems(servers []api.MyServer, now time.Time) []agent.PickItem {
 		}
 		warn := ""
 		if agent.NeedsMFA(s, now) {
-			warn = "cần MFA"
+			warn = i18n.T("ssh.mfa")
 		}
 		items[i] = agent.PickItem{Label: s.Name, Env: s.Env, Detail: detail, Warn: warn,
 			Search: strings.Join([]string{s.Name, s.Hostname, s.Address, s.Description, s.Env, strings.Join(names, " ")}, " ")}
@@ -79,7 +80,7 @@ func accountItems(s api.MyServer, accs []api.MyAccount, now time.Time) []agent.P
 		}
 		warn := ""
 		if ac.Sensitive {
-			warn = "cần MFA"
+			warn = i18n.T("ssh.mfa")
 		}
 		items[i] = agent.PickItem{Label: ac.Account, Env: s.Env, Detail: detail, Warn: warn, Search: ac.Account}
 	}

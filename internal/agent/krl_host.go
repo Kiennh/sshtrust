@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
-// Host CA KRL for the client (docs/keys.md mục 9). The CA revokes host
+// Host CA KRL for the client (docs/vi/dev/keys.md mục 9). The CA revokes host
 // certificates (deleted or renamed server, rotated node-client secret) by
 // publishing a KRL at GET /v1/krl/host. ssh reads it through RevokedHostKeys;
 // without it a revoked host certificate is still accepted until it expires.
@@ -48,10 +50,10 @@ const (
 var krlMagic = []byte("SSHKRL\n\x00")
 
 // ErrHostKRLUnsupported means the CA has no Host CA (404 on /v1/krl/host).
-var ErrHostKRLUnsupported = errors.New("CA không có Host CA (/v1/krl/host trả 404)")
+var ErrHostKRLUnsupported error = localizedSentinel{key: "krl.unsupported"}
 
 // ErrKRLRollback means the CA served a KRL older than the anchor already kept.
-var ErrKRLRollback = errors.New("KRL cũ hơn bản đã lưu (krl_version lùi)")
+var ErrKRLRollback error = localizedSentinel{key: "krl.rollback"}
 
 // hostKRLMeta describes the cached KRL file: the CA it came from, the
 // anti-rollback anchor, the hash of the file (load requires it to match) and
@@ -76,14 +78,14 @@ func ParseKRL(b []byte) (uint64, error) {
 	r := krlReader{b: b[len(krlMagic):]}
 	ver, ok := r.u32()
 	if !ok || ver != krlFormatVersion {
-		return 0, fmt.Errorf("KRL: phiên bản định dạng %d không được hỗ trợ", ver)
+		return 0, errors.New(i18n.T("krl.version_unsupported", ver))
 	}
 	var version uint64
 	// krl_version, generated_date, flags
 	for i := 0; i < 3; i++ {
 		v, ok := r.u64()
 		if !ok {
-			return 0, errors.New("KRL: header bị cắt")
+			return 0, localizedSentinel{key: "krl.header_truncated"}
 		}
 		if i == 0 {
 			version = v
@@ -92,15 +94,15 @@ func ParseKRL(b []byte) (uint64, error) {
 	// reserved, comment
 	for i := 0; i < 2; i++ {
 		if _, ok := r.str(); !ok {
-			return 0, errors.New("KRL: header bị cắt")
+			return 0, localizedSentinel{key: "krl.header_truncated"}
 		}
 	}
 	for len(r.b) > 0 {
 		if _, ok := r.u8(); !ok {
-			return 0, errors.New("KRL: section bị cắt")
+			return 0, localizedSentinel{key: "krl.section_truncated"}
 		}
 		if _, ok := r.str(); !ok {
-			return 0, errors.New("KRL: section bị cắt")
+			return 0, localizedSentinel{key: "krl.section_truncated"}
 		}
 	}
 	return version, nil
@@ -181,10 +183,10 @@ func FetchHostKRL(ctx context.Context, caURL string, hc *http.Client) ([]byte, u
 		return nil, 0, &bodyReadError{err}
 	}
 	if len(b) > hostKRLMaxBody {
-		return nil, 0, fmt.Errorf("KRL của Host CA lớn hơn %d byte", hostKRLMaxBody)
+		return nil, 0, errors.New(i18n.T("krl.too_large", hostKRLMaxBody))
 	}
 	if len(b) == 0 {
-		return nil, 0, errors.New("KRL của Host CA rỗng")
+		return nil, 0, localizedSentinel{key: "krl.empty"}
 	}
 	version, err := ParseKRL(b)
 	if err != nil {
@@ -318,27 +320,27 @@ func (s *HostKRLStore) Refresh(ctx context.Context) string {
 	}
 	b, version, err := FetchHostKRL(ctx, s.CAURL, s.HTTP)
 	if err == nil && version < c.anchor() {
-		err = fmt.Errorf("%w: krl_version %d < %d đã lưu", ErrKRLRollback, version, c.anchor())
+		err = fmt.Errorf("%w: %s", ErrKRLRollback, i18n.T("krl.rollback_detail", version, c.anchor()))
 	}
 	if err == nil {
 		return s.adopt(b, version, now)
 	}
 	if c.b == nil {
-		s.warn("cảnh báo: không tải được KRL của Host CA từ %s (%v) và chưa có bản đã lưu: ssh sẽ KHÔNG kiểm host cert đã thu hồi", s.CAURL, err)
+		s.warn("%s", i18n.T("krl.warn_no_cache", Clean(s.CAURL), Clean(errorText(err))))
 		return ""
 	}
 	if c.meta == nil {
-		s.warn("cảnh báo: không tải được KRL của Host CA từ %s (%v); dùng bản đã lưu, nhưng %s thiếu hoặc hỏng nên không rõ tuổi của nó", s.CAURL, err, s.metaPath())
+		s.warn("%s", i18n.T("krl.warn_bad_meta", Clean(s.CAURL), Clean(errorText(err)), Clean(s.metaPath())))
 		return s.Path()
 	}
 	age := now.Sub(c.meta.FetchedAt).Round(time.Minute)
-	msg := fmt.Sprintf("cảnh báo: không làm mới được KRL của Host CA (%v); dùng bản đã lưu cách đây %s", err, age)
+	msg := i18n.T("krl.warn_stale", Clean(errorText(err)), age)
 	if errors.Is(err, ErrKRLRollback) {
-		msg += fmt.Sprintf(". Nếu CA vừa được dựng lại hoặc khôi phục từ bản sao lưu, xóa %s để chấp nhận bản hiện tại (mất mốc chống lùi)", s.metaPath())
+		msg += " " + i18n.T("krl.rollback_hint", Clean(s.metaPath()))
 	}
 	s.warn("%s", msg)
 	if now.Sub(c.meta.FetchedAt) > HostKRLStaleAfter {
-		s.warn("cảnh báo: bản KRL của Host CA đã cũ hơn %d giờ; host cert vừa bị thu hồi có thể vẫn được chấp nhận", int(HostKRLStaleAfter/time.Hour))
+		s.warn("%s", i18n.T("krl.warn_too_old", int(HostKRLStaleAfter/time.Hour)))
 	}
 	return s.Path()
 }
@@ -365,14 +367,14 @@ func (s *HostKRLStore) adopt(b []byte, version uint64, now time.Time) string {
 	anchor := version
 	if limit := now.Add(hostKRLMaxFutureSkew).Unix(); limit > 0 && version > uint64(limit) {
 		anchor = uint64(limit)
-		s.warn("cảnh báo: krl_version %d của Host CA nằm quá 5 phút sau giờ máy (đồng hồ CA hoặc máy lệch?); mốc chống lùi chỉ đặt tới %d", version, anchor)
+		s.warn("%s", i18n.T("krl.warn_future", version, anchor))
 	}
 	unlock := func() {}
 	// Without a state dir there is nothing to lock: the save below reports it.
 	if EnsurePrivateDir(s.Dir) == nil {
 		u, err := s.lock()
 		if err != nil {
-			s.warn("cảnh báo: không khóa được %s (%v); ghi KRL không có khóa", s.lockPath(), err)
+			s.warn("%s", i18n.T("krl.warn_lock", Clean(s.lockPath()), Clean(errorText(err))))
 		} else {
 			unlock = u
 		}
@@ -381,7 +383,7 @@ func (s *HostKRLStore) adopt(b []byte, version uint64, now time.Time) string {
 
 	cur := s.load()
 	if version < cur.anchor() {
-		s.warn("cảnh báo: KRL của Host CA krl_version %d cũ hơn bản đã lưu (%d) do tiến trình khác vừa ghi; giữ bản đã lưu", version, cur.anchor())
+		s.warn("%s", i18n.T("krl.warn_concurrent_rollback", version, cur.anchor()))
 		if cur.b == nil {
 			return ""
 		}
@@ -391,7 +393,7 @@ func (s *HostKRLStore) adopt(b []byte, version uint64, now time.Time) string {
 	sum := sha256.Sum256(b)
 	next := hostKRLMeta{CAURL: s.CAURL, KRLVersion: anchor, SHA256: hex.EncodeToString(sum[:]), FetchedAt: now}
 	if err := s.save(b, next); err != nil {
-		s.warn("cảnh báo: không lưu được KRL của Host CA: %v", err)
+		s.warn("%s", i18n.T("krl.warn_save", Clean(errorText(err))))
 		// An older file that is still there is a valid (monotonic) KRL; with
 		// none, there is nothing to pass to ssh.
 		if _, statErr := os.Stat(s.Path()); statErr != nil {

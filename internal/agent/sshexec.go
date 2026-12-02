@@ -105,7 +105,7 @@ type SSHParams struct {
 	// matches are certified by the host CA, so with KnownHosts they get
 	// StrictHostKeyChecking=yes; other hosts keep the normal known_hosts flow.
 	CAHostPattern string
-	// RevokedHostKeys is a KRL file of the Host CA (docs/keys.md mục 9), passed
+	// RevokedHostKeys is a KRL file of the Host CA (docs/vi/dev/keys.md mục 9), passed
 	// as -o RevokedHostKeys=; empty = none is available.
 	RevokedHostKeys string
 	Extra           []string

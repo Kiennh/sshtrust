@@ -3,6 +3,8 @@ package agent
 import (
 	"fmt"
 	"strings"
+
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // CompletionShells lists the shells CompletionScript supports.
@@ -38,7 +40,7 @@ func CompletionScript(shell string, root *CmdSpec, prog string) (string, error) 
 	case "powershell", "pwsh":
 		return powershellScript(prog, cmds), nil
 	}
-	return "", fmt.Errorf("shell %q chưa được hỗ trợ (chọn: %s)", shell, strings.Join(CompletionShells, ", "))
+	return "", fmt.Errorf("%s", fmt.Sprintf(i18n.T("completion.unsupported_shell"), shell, strings.Join(CompletionShells, ", ")))
 }
 
 // posixQuote single-quotes s for POSIX shells and fish.

@@ -63,6 +63,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/agent"
 	"github.com/evgcorp/sshtrust/internal/api"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // clientConfig is config.json. The user sets only ca_url; device_id and
@@ -302,7 +303,36 @@ func (a *app) discoveryError() error {
 	return fmt.Errorf("không lấy được cấu hình từ CA %s: %s", agent.Clean(a.cfg.CAURL), agent.Clean(a.discErr.Error()))
 }
 
+// extractLanguageFlag removes the client-wide --lang option before command
+// resolution. It is accepted before or after a command, but not after the
+// literal -- delimiter passed through to ssh.
+func extractLanguageFlag(args []string) ([]string, string) {
+	out := make([]string, 0, len(args))
+	lang := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		if args[i] == "--lang" {
+			if i+1 < len(args) {
+				lang = args[i+1]
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(args[i], "--lang=") {
+			lang = strings.TrimPrefix(args[i], "--lang=")
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out, lang
+}
+
 func run(ctx context.Context, args []string, out, errw io.Writer) int {
+	args, explicitLang := extractLanguageFlag(args)
+	i18n.SetLanguageResolved(explicitLang, os.Getenv, os.Getenv("LANG"))
 	root := commandTree()
 	if len(args) == 0 {
 		fmt.Fprint(errw, topHelp(root))

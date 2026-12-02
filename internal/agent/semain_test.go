@@ -6,12 +6,15 @@ import (
 	"testing"
 
 	"github.com/evgcorp/sshtrust/internal/agent/sefake"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 )
 
 // TestMain lets this test binary double as the `sshtrust-se` helper: when
 // SSHTRUST_FAKE_SE=1 it speaks the helper protocol (see package sefake)
 // instead of running tests. fakeSE points SSHTRUST_SE_HELPER at the binary.
 func TestMain(m *testing.M) {
+	// Existing tests assert the Vietnamese compatibility catalog explicitly.
+	i18n.SetLanguage("vi")
 	if os.Getenv("SSHTRUST_FAKE_SE") == "1" {
 		os.Exit(sefake.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}

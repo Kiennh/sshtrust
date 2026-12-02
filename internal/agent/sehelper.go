@@ -18,12 +18,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"golang.org/x/crypto/ssh"
 )
 
 // Secure Enclave on macOS is reached through the helper binary `sshtrust-se`
 // (Swift, built from apple/macos) because Go cannot call CryptoKit without cgo.
-// The protocol is fixed (docs/keys.md, section 2.1); every call is one process
+// The protocol is fixed (docs/vi/dev/keys.md, section 2.1); every call is one process
 // with separate argv entries (never a shell), data over stdin/stdout:
 //
 //	sshtrust-se available                            exit 0 = usable, 1 = not
@@ -62,11 +63,11 @@ var (
 // ErrSECancelled is returned (wrapped) when the user dismissed the Secure
 // Enclave authentication box. It also matches ErrCancelled so the CLI exits
 // with the usual "cancelled" status.
-var ErrSECancelled = errors.New("đã hủy xác thực Secure Enclave")
+var ErrSECancelled error = localizedSentinel{key: "se.cancelled"}
 
 // ErrSEUnsupported is returned (wrapped) when this Mac cannot use the Secure
 // Enclave (no chip, or neither Touch ID nor a login password to protect keys).
-var ErrSEUnsupported = errors.New("máy này không dùng được Secure Enclave")
+var ErrSEUnsupported error = localizedSentinel{key: "se.unsupported"}
 
 // SEError is a failed helper invocation.
 type SEError struct {
@@ -80,15 +81,15 @@ func (e *SEError) Error() string {
 	case 2:
 		return ErrSECancelled.Error()
 	case 3:
-		s := ErrSEUnsupported.Error() + " (cần chip Secure Enclave và Touch ID hoặc mật khẩu đăng nhập)"
+		s := ErrSEUnsupported.Error() + " " + i18n.T("se.requirement")
 		if e.Msg != "" {
 			s += ": " + e.Msg
 		}
 		return s
 	}
-	s := fmt.Sprintf("%s %s lỗi", seHelperName, e.Op)
+	s := i18n.T("se.operation_error", seHelperName, e.Op)
 	if e.Code > 0 {
-		s += fmt.Sprintf(" (mã %d)", e.Code)
+		s += " " + i18n.T("se.error_code", e.Code)
 	}
 	if e.Msg != "" {
 		s += ": " + e.Msg
@@ -113,13 +114,13 @@ func (e *SEError) Is(t error) bool {
 func FindSEHelper() (string, error) {
 	if p := os.Getenv(SEHelperEnv); p != "" {
 		if !filepath.IsAbs(p) {
-			return "", fmt.Errorf("%s phải là đường dẫn tuyệt đối: %q", SEHelperEnv, Clean(p))
+			return "", errors.New(i18n.T("se.helper_path_absolute", SEHelperEnv, Clean(p)))
 		}
 		return checkSEHelper(p)
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("không xác định được vị trí sshtrust để tìm %s: %w", seHelperName, err)
+		return "", fmt.Errorf("%s: %w", i18n.T("se.find_executable", seHelperName), err)
 	}
 	if r, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = r
@@ -135,18 +136,18 @@ func checkSEHelper(p string) (string, error) {
 	st, err := os.Stat(p)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("không tìm thấy %s (cần nằm cạnh sshtrust): %s", seHelperName, Clean(p))
+		return "", errors.New(i18n.T("se.not_found", seHelperName, Clean(p)))
 	case err != nil:
-		return "", fmt.Errorf("không đọc được %s: %w", Clean(p), err)
+		return "", fmt.Errorf("%s: %w", i18n.T("se.read_failed", Clean(p)), err)
 	case !st.Mode().IsRegular():
-		return "", fmt.Errorf("%s không phải tệp thường", Clean(p))
+		return "", errors.New(i18n.T("se.not_regular", Clean(p)))
 	}
 	if runtime.GOOS != "windows" {
 		if st.Mode().Perm()&0o111 == 0 {
-			return "", fmt.Errorf("%s không có quyền thực thi", Clean(p))
+			return "", errors.New(i18n.T("se.not_executable", Clean(p)))
 		}
 		if st.Mode().Perm()&0o022 != 0 {
-			return "", fmt.Errorf("%s cho phép nhóm/người khác ghi (chmod go-w), từ chối chạy", Clean(p))
+			return "", errors.New(i18n.T("se.writable_rejected", Clean(p)))
 		}
 	}
 	return p, nil
@@ -185,7 +186,7 @@ func (h seHelper) run(ctx context.Context, timeout time.Duration, stdin []byte, 
 		var ee *exec.ExitError
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			return nil, &SEError{Op: op, Code: -1, Msg: "quá thời gian chờ"}
+			return nil, &SEError{Op: op, Code: -1, Msg: i18n.T("se.timed_out")}
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		case errors.As(err, &ee):
@@ -194,7 +195,7 @@ func (h seHelper) run(ctx context.Context, timeout time.Duration, stdin []byte, 
 		return nil, &SEError{Op: op, Code: -1, Msg: err.Error()}
 	}
 	if out.overflow {
-		return nil, &SEError{Op: op, Code: -1, Msg: "đầu ra quá dài"}
+		return nil, &SEError{Op: op, Code: -1, Msg: i18n.T("se.output_too_long")}
 	}
 	return out.buf.Bytes(), nil
 }
@@ -212,13 +213,13 @@ func (h seHelper) pubkey(ctx context.Context, dir, role string) (ssh.PublicKey, 
 	}
 	pk, _, _, rest, err := ssh.ParseAuthorizedKey(out)
 	if err != nil {
-		return nil, fmt.Errorf("%s pubkey trả khóa công khai không đọc được: %w", seHelperName, err)
+		return nil, fmt.Errorf("%s: %w", i18n.T("se.pubkey_parse", seHelperName), err)
 	}
 	if len(bytes.TrimSpace(rest)) != 0 {
-		return nil, fmt.Errorf("%s pubkey trả nhiều hơn một khóa", seHelperName)
+		return nil, errors.New(i18n.T("se.pubkey_multiple", seHelperName))
 	}
 	if pk.Type() != ssh.KeyAlgoECDSA256 {
-		return nil, fmt.Errorf("%s pubkey trả khóa loại %q, cần %s", seHelperName, Clean(pk.Type()), ssh.KeyAlgoECDSA256)
+		return nil, errors.New(i18n.T("se.pubkey_wrong_type", seHelperName, Clean(pk.Type()), ssh.KeyAlgoECDSA256))
 	}
 	return pk, nil
 }
@@ -243,11 +244,11 @@ type seSigner struct {
 func newSESigner(h seHelper, dir, role string, pub ssh.PublicKey, mu *sync.Mutex) (*seSigner, error) {
 	cp, ok := pub.(ssh.CryptoPublicKey)
 	if !ok {
-		return nil, errors.New("khóa công khai không phải khóa mật mã")
+		return nil, localizedSentinel{key: "se.public_key_not_crypto"}
 	}
 	ec, ok := cp.CryptoPublicKey().(*ecdsa.PublicKey)
 	if !ok {
-		return nil, errors.New("khóa công khai không phải ECDSA")
+		return nil, localizedSentinel{key: "se.public_key_not_ecdsa"}
 	}
 	return &seSigner{h: h, dir: dir, role: role, pub: pub, ec: ec, mu: mu}, nil
 }
@@ -261,7 +262,7 @@ func (s *seSigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
 // SignWithAlgorithm implements ssh.AlgorithmSigner; ECDSA has one algorithm.
 func (s *seSigner) SignWithAlgorithm(_ io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
 	if algorithm != "" && algorithm != ssh.KeyAlgoECDSA256 {
-		return nil, fmt.Errorf("thuật toán ký %q không được hỗ trợ cho khóa Secure Enclave", Clean(algorithm))
+		return nil, errors.New(i18n.T("se.algorithm_unsupported", Clean(algorithm)))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -273,24 +274,24 @@ func (s *seSigner) SignWithAlgorithm(_ io.Reader, data []byte, algorithm string)
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(out)))
 	if err != nil {
-		return nil, fmt.Errorf("%s sign trả dữ liệu không phải base64", seHelperName)
+		return nil, errors.New(i18n.T("se.sign_not_base64", seHelperName))
 	}
 	if len(raw) != 64 {
-		return nil, fmt.Errorf("%s sign trả chữ ký %d byte, cần 64 (r||s)", seHelperName, len(raw))
+		return nil, errors.New(i18n.T("se.sign_wrong_length", seHelperName, len(raw)))
 	}
 	r, sv := new(big.Int).SetBytes(raw[:32]), new(big.Int).SetBytes(raw[32:])
 	h := sha256.Sum256(data)
 	// Never hand out a signature the public key does not accept: a wrong key
 	// blob or a broken helper must fail here, not at the CA or in sshd.
 	if !ecdsa.Verify(s.ec, h[:], r, sv) {
-		return nil, fmt.Errorf("chữ ký từ %s không khớp khóa công khai (%s)", seHelperName, s.role)
+		return nil, errors.New(i18n.T("se.signature_mismatch", seHelperName, Clean(s.role)))
 	}
 	sig := &ssh.Signature{
 		Format: ssh.KeyAlgoECDSA256,
 		Blob:   ssh.Marshal(struct{ R, S *big.Int }{r, sv}),
 	}
 	if err := s.pub.Verify(data, sig); err != nil {
-		return nil, fmt.Errorf("chữ ký từ %s không qua kiểm tra SSH: %w", seHelperName, err)
+		return nil, fmt.Errorf("%s: %w", i18n.T("se.signature_invalid", seHelperName), err)
 	}
 	return sig, nil
 }
