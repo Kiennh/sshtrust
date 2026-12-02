@@ -17,14 +17,14 @@ public enum KeyStoreSelection {
     public static func choose(prefer: Bool, secureEnclaveAvailable: Bool, deviceID: String, enrolledProtection: String) -> Choice {
         if !deviceID.isEmpty {
             if enrolledProtection == KeyProtection.secureEnclave.rawValue {
-                return Choice(protection: .secureEnclave, reason: "Thiết bị đã đăng ký bằng khóa Secure Enclave.")
+                return Choice(protection: .secureEnclave, reason: IOSCoreLocalization.text("ios.keystore.enrolled_se"))
             }
             return Choice(protection: .software,
-                          reason: "Thiết bị đã đăng ký bằng khóa phần mềm; muốn đổi sang Secure Enclave phải \"Quên thiết bị\" rồi đăng ký lại.")
+                          reason: IOSCoreLocalization.text("ios.keystore.enrolled_software"))
         }
-        if prefer && secureEnclaveAvailable { return Choice(protection: .secureEnclave, reason: "Sẽ dùng Secure Enclave khi đăng ký.") }
-        if prefer { return Choice(protection: .software, reason: "Máy này không có Secure Enclave (ví dụ Simulator) nên dùng khóa phần mềm.") }
-        return Choice(protection: .software, reason: "Đang tắt ưu tiên Secure Enclave nên dùng khóa phần mềm.")
+        if prefer && secureEnclaveAvailable { return Choice(protection: .secureEnclave, reason: IOSCoreLocalization.text("ios.keystore.will_se")) }
+        if prefer { return Choice(protection: .software, reason: IOSCoreLocalization.text("ios.keystore.no_se")) }
+        return Choice(protection: .software, reason: IOSCoreLocalization.text("ios.keystore.pref_off"))
     }
 
     /// `SecureEnclave.isAvailable` trả true trên iOS Simulator (Apple Silicon) nhưng ở đó không tạo được khóa
@@ -50,8 +50,8 @@ public enum KeyStoreSelection {
             return SecureEnclaveKeyStore(
                 service: CAScope.service(SecureEnclaveKeyStore.defaultService, scope: s.scopeID),
                 authenticationReasons: .init(
-                    device: "Xác nhận khóa thiết bị SSHTrust để xin chứng chỉ SSH",
-                    user: "Xác nhận đăng nhập SSH bằng khóa trong Secure Enclave"))
+                    device: IOSCoreLocalization.text("ios.keystore.prompt_device"),
+                    user: IOSCoreLocalization.text("ios.keystore.prompt_user")))
         case .software:
             return SoftwareKeychainKeyStore(service: CAScope.service(SoftwareKeychainKeyStore.defaultService, scope: s.scopeID))
         }

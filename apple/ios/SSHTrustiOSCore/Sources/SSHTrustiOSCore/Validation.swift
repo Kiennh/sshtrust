@@ -29,15 +29,15 @@ public enum Validation {
     public static func isSafeHostname(_ s: String) -> Bool { matches("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}\\z", s) }
 
     public static func validate(_ s: MyServer) throws {
-        if !isValidServerName(s.name) { throw ValidationError(message: "tên server không hợp lệ: \"\(clean(s.name))\"") }
-        if !isSafeHostname(s.hostname) { throw ValidationError(message: "hostname của \(clean(s.name)) không hợp lệ: \"\(clean(s.hostname))\"") }
+        if !isValidServerName(s.name) { throw ValidationError(message: IOSCoreLocalization.text("ios.validation.server_name", String(describing: clean(s.name)))) }
+        if !isSafeHostname(s.hostname) { throw ValidationError(message: IOSCoreLocalization.text("ios.validation.hostname", String(describing: clean(s.name)), String(describing: clean(s.hostname)))) }
         // address (API 0.14.0): nơi nối TCP. "" = nối tới hostname. Không hợp lệ thì ẩn server, không nối tới đâu cả.
         if !s.address.isEmpty && !ServerLogic.isSafeAddress(s.address) {
-            throw ValidationError(message: "địa chỉ kết nối của \(clean(s.name)) không hợp lệ: \"\(clean(s.address))\"")
+            throw ValidationError(message: IOSCoreLocalization.text("ios.validation.address", String(describing: clean(s.name)), String(describing: clean(s.address))))
         }
-        if !(1...65535).contains(s.port) { throw ValidationError(message: "port của \(clean(s.name)) không hợp lệ: \(s.port)") }
+        if !(1...65535).contains(s.port) { throw ValidationError(message: IOSCoreLocalization.text("ios.validation.port", String(describing: clean(s.name)), String(describing: s.port))) }
         for a in s.accounts where !isValidAccount(a.account) {
-            throw ValidationError(message: "account của \(clean(s.name)) không hợp lệ: \"\(clean(a.account))\"")
+            throw ValidationError(message: IOSCoreLocalization.text("ios.validation.account", String(describing: clean(s.name)), String(describing: clean(a.account))))
         }
     }
 

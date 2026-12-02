@@ -45,7 +45,7 @@ public protocol Backend: Sendable {
 public extension Backend {
     var keyProtection: KeyProtection { .software }
     func userSigningKey() throws -> any SigningKey {
-        throw ConnectError(message: "Thiết bị này chưa hỗ trợ terminal nhúng.")
+        throw ConnectError(message: IOSCoreLocalization.text("ios.backend.terminal_unsupported"))
     }
 }
 

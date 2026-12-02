@@ -1,4 +1,5 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
@@ -42,6 +43,12 @@ private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "t-" + UU
 
 @MainActor
 final class ConfigRaceTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let profile = DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17.4")
 
     private func gatedModel(gate: ResolverGate, log: BuildLog, oldBackend: FakeBackend, newBackend: FakeBackend) -> AppModel {

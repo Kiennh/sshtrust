@@ -330,8 +330,8 @@ public final class AppModel: ObservableObject {
             return nil
         }
         guard let b = backend else { return nil }
-        guard stage.isReady, !settings.deviceID.isEmpty else { fail(ConnectError(message: "Thiết bị chưa sẵn sàng: \(stage.title).")); return nil }
-        busy = "Đang tạo khóa tạm và xin chứng chỉ…"
+        guard stage.isReady, !settings.deviceID.isEmpty else { fail(ConnectError(message: IOSCoreLocalization.text("ios.app.device_not_ready", String(describing: stage.title)))); return nil }
+        busy = IOSCoreLocalization.text("ios.app.temp_key_requesting")
         defer { busy = nil }
         do {
             try Validation.validate(server)
@@ -339,17 +339,17 @@ public final class AppModel: ObservableObject {
             let principal = Validation.principal(server: server.name, account: acc.account)
             let x = try await b.issueExportKey(deviceID: settings.deviceID, principal: principal)
             guard x.issued.cert.principals.contains(principal) else {
-                throw ConnectError(message: "CA không cấp principal \(principal) cho khóa tạm (chỉ cấp: \(Validation.clean(x.issued.cert.principals.joined(separator: ", ")))).")
+                throw ConnectError(message: IOSCoreLocalization.text("ios.app.principal_not_issued", String(describing: principal), String(describing: Validation.clean(x.issued.cert.principals.joined(separator: ", ")))))
             }
             guard x.issued.cert.covers(key: x.publicKey, principal: principal, now: now(), minLeft: 1) else {
-                throw ConnectError(message: "Chứng chỉ CA trả về không khớp khóa tạm hoặc đã hết hạn; không xuất.")
+                throw ConnectError(message: IOSCoreLocalization.text("ios.app.cert_mismatch"))
             }
             let kh = KnownHostsDecision.evaluate(hostCA: x.issued.hostCA, pattern: hostPattern, caURL: settings.caURL,
                                                  managedFingerprint: settings.managed.hostCAFingerprint, pins: pinStore)
             switch kh {
             case .refuse(let m): fail(ConnectError(message: m))
             case .allow(_, let fp, let first):
-                if first { info("Đã ghim host CA lần đầu: \(fp). Lần sau host CA khác sẽ bị từ chối.") } else { banner = nil }
+                if first { info(IOSCoreLocalization.text("ios.host_ca.pinned_first_use", String(describing: fp))) } else { banner = nil }
             }
             return CompatBundle(privateKeyPEM: x.privateKeyPEM,
                                 certificate: x.issued.authorizedKey.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -376,7 +376,7 @@ public final class AppModel: ObservableObject {
         guard HostPattern.isAcceptable(hostPattern) else { fail(ConnectError(message: HostPattern.rejectionMessage)); return nil }
         // address không hợp lệ (dữ liệu CA chưa kiểm, hoặc gọi trực tiếp không qua danh sách): không nối tới đâu cả.
         guard server.address.isEmpty || ServerLogic.isSafeAddress(server.address) else {
-            fail(ConnectError(message: "Địa chỉ kết nối của \(Validation.clean(server.name)) không hợp lệ; không kết nối."))
+            fail(ConnectError(message: IOSCoreLocalization.text("ios.app.address_invalid", String(describing: Validation.clean(server.name)))))
             return nil
         }
         guard let h = await requestCert(server: server, account: account) else { return nil }
@@ -390,9 +390,9 @@ public final class AppModel: ObservableObject {
                 let key = try b.userSigningKey()
                 // Khớp khóa/principal đã kiểm ở requestCert và được kiểm lại ở tầng terminal (KeyBridge) trước khi hỏi Face ID.
                 guard h.cert.isValid(now: now()) else {
-                    throw ConnectError(message: "Chứng chỉ đã hết hạn hoặc chưa có hiệu lực. Hãy thử lại để xin chứng chỉ mới.")
+                    throw ConnectError(message: IOSCoreLocalization.text("ios.app.cert_expired_retry"))
                 }
-                let note = trusted.firstUse ? "Đã ghim host CA lần đầu: \(trusted.key.fingerprint). Lần sau host CA khác sẽ bị từ chối." : nil
+                let note = trusted.firstUse ? IOSCoreLocalization.text("ios.host_ca.pinned_first_use", String(describing: trusted.key.fingerprint)) : nil
                 if let note { info(note) } else { banner = nil }
                 // Nối TCP tới address (nếu có); hostname vẫn là định danh kiểm host certificate.
                 return TerminalTarget(serverName: server.name, host: server.hostname, address: server.address, port: server.port,
@@ -406,7 +406,7 @@ public final class AppModel: ObservableObject {
     /// Xóa ghim host CA của CA hiện tại (chỉ khi quản trị viên xác nhận đã đổi CA).
     public func resetHostCAPin() {
         pinStore.clear(forCA: settings.caURL)
-        info("Đã xóa ghim host CA; lần xuất kế tiếp sẽ ghim lại.")
+        info(IOSCoreLocalization.text("ios.host_ca.pin_cleared"))
     }
     public var hostCAPin: String? { pinStore.pin(forCA: settings.caURL) }
 
@@ -416,7 +416,7 @@ public final class AppModel: ObservableObject {
         guard let b = backend, stage != .signedOut else { return }
         var q = AuditQuery(); q.limit = 50
         if more { guard let c = auditNextCursor else { return }; q.cursor = c }
-        busy = "Đang tải nhật ký…"
+        busy = IOSCoreLocalization.text("ios.app.audit_loading")
         defer { busy = nil }
         do {
             let p = try await b.audit(q)
@@ -466,7 +466,7 @@ public final class AppModel: ObservableObject {
                 settings.save(defaults)
                 // chọn lại loại khóa theo cài đặt hiện tại
                 backend = client.flatMap { try? makeBackend(settings, $0) }
-                info("Đã xóa khóa và thông tin thiết bị trên máy này.")
+                info(IOSCoreLocalization.text("ios.app.device_wiped"))
             }
         } catch { fail(error) }
     }
@@ -494,7 +494,7 @@ public final class AppModel: ObservableObject {
         try new.validate()
         let changedCA = !new.sameEndpoints(as: settings)
         if changedCA && !confirmedEndpoints {
-            throw AppSettings.Invalid(message: "Đổi CA cần xác nhận: CA = \(new.caHost).")
+            throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.app.ca_change_confirm", String(describing: new.caHost)))
         }
         if changedCA { try validateCAURLChange?(new.caURL) }
         var s = new

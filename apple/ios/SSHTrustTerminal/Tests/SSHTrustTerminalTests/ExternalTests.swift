@@ -7,6 +7,11 @@ import XCTest
 
 /// Máy chủ ngoài: đọc khóa riêng OpenSSH, xác minh host key bằng dấu vân tay đã ghim, đăng nhập bằng khóa với sshd thật.
 final class ExternalTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     var dir: URL!
     var sshd: Process?
 

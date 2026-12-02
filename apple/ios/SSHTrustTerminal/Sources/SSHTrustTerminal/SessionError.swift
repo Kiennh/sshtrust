@@ -19,27 +19,27 @@ public enum HostKeyError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notCertified:
-            return "Máy chủ chỉ trình khóa trần, không có chứng chỉ host do CA của SSHTrust ký. Đã từ chối kết nối để tránh máy giả mạo."
+            return TerminalLocalization.text("ios.host.bare_key")
         case .patternNotSet:
-            return "CA không cấp mẫu host CA hợp lệ (không chấp nhận mẫu trống hoặc chỉ gồm ký tự đại diện) nên chưa thể xác minh máy chủ. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.no_pattern")
         case .hostNotCovered(let h, let p):
-            return "Máy chủ \(h) không thuộc mẫu host CA \"\(p)\" do CA cấp nên không được tin bằng host CA này. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.pattern_mismatch", String(describing: h), String(describing: p))
         case .untrustedCA:
-            return "Chứng chỉ host của máy chủ do một CA lạ ký (không phải host CA đã ghim của SSHTrust). Có thể đây là máy giả mạo. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.unknown_ca")
         case .wrongKind:
-            return "Chứng chỉ máy chủ trình ra không phải chứng chỉ loại host. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.not_host_cert")
         case .principalMismatch(let h):
-            return "Chứng chỉ host không được cấp cho tên máy \(h) (principal không khớp). Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.principal_mismatch", String(describing: h))
         case .expired:
-            return "Chứng chỉ host của máy chủ đã hết hạn. Báo quản trị viên gia hạn chứng chỉ host. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.expired")
         case .notYetValid:
-            return "Chứng chỉ host của máy chủ chưa có hiệu lực (kiểm tra đồng hồ của iPhone và của máy chủ). Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.not_yet_valid")
         case .noExpiry:
-            return "Chứng chỉ host không có thời hạn nên không được chấp nhận. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.no_validity")
         case .criticalOptions:
-            return "Chứng chỉ host chứa tùy chọn critical mà app không hỗ trợ. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.critical_option")
         case .badSignature:
-            return "Chữ ký CA trên chứng chỉ host không hợp lệ. Đã từ chối kết nối."
+            return TerminalLocalization.text("ios.host.bad_signature")
         }
     }
 }
@@ -71,25 +71,25 @@ public enum SessionFailure: Error, Equatable, LocalizedError {
         case .config(let m): return m
         case .hostKey(let e): return e.errorDescription
         case .noHostCertificate:
-            return "Máy chủ không có chứng chỉ host P-256 (không thương lượng được thuật toán host key kiểu chứng chỉ). SSHTrust chỉ kết nối tới máy có chứng chỉ host do host CA ký. Đã từ chối kết nối."
-        case .connectFailed(let m): return "Không kết nối được tới máy chủ: \(m)"
-        case .timeout: return "Hết thời gian chờ máy chủ phản hồi (kết nối, bắt tay SSH, xác minh host hoặc xác thực). Kiểm tra mạng rồi thử lại."
+            return TerminalLocalization.text("ios.host.no_p256")
+        case .connectFailed(let m): return TerminalLocalization.text("ios.session.connect_failed", String(describing: m))
+        case .timeout: return TerminalLocalization.text("ios.session.timeout")
         case .authenticationRejected:
-            return "Máy chủ từ chối chứng chỉ của bạn. Chứng chỉ có thể đã hết hạn, quyền vừa bị thu hồi, hoặc máy chủ chưa tin user CA của SSHTrust. Hãy quay lại, xin chứng chỉ mới rồi thử lại."
+            return TerminalLocalization.text("ios.session.cert_rejected")
         case .noPublicKeyAuth:
-            return "Máy chủ không cho phép đăng nhập bằng khóa công khai (publickey) nên không thể xác thực bằng chứng chỉ."
+            return TerminalLocalization.text("ios.session.no_publickey")
         case .userCancelled:
-            return "Bạn đã hủy xác thực sinh trắc học nên chưa đăng nhập được. Bấm Kết nối lại và xác thực bằng Face ID/Touch ID."
+            return TerminalLocalization.text("ios.session.biometric_cancelled")
         case .biometry(let m): return m
-        case .shellRefused: return "Máy chủ không mở được shell tương tác (từ chối pty hoặc shell)."
+        case .shellRefused: return TerminalLocalization.text("ios.session.no_shell")
         case .hostKeyUnknown(let i):
-            return "Chưa tin máy chủ này: host key \(i.algorithm) \(i.fingerprint) chưa được ghim. Đối chiếu dấu vân tay rồi xác nhận để kết nối."
+            return TerminalLocalization.text("ios.host.untrusted_key", String(describing: i.algorithm), String(describing: i.fingerprint))
         case .hostKeyChanged(let pinned, let i):
-            return "CẢNH BÁO: host key của máy chủ đã ĐỔI (đã ghim \(pinned), nay là \(i.fingerprint)). Có thể máy bị giả mạo hoặc vừa cài lại. Đã từ chối kết nối. Chỉ xóa ghim khi quản trị viên máy chủ xác nhận."
+            return TerminalLocalization.text("ios.host.key_changed", String(describing: pinned), String(describing: i.fingerprint))
         case .noPasswordAuth:
-            return "Máy chủ không cho phép đăng nhập bằng mật khẩu (có thể chỉ nhận khóa hoặc keyboard-interactive). Đổi sang đăng nhập bằng khóa SSH."
+            return TerminalLocalization.text("ios.session.password_not_allowed")
         case .remote(let m): return m
-        case .unexpected(let m): return "Lỗi kết nối: \(m)"
+        case .unexpected(let m): return TerminalLocalization.text("ios.session.connection_error", String(describing: m))
         }
     }
 }
@@ -103,11 +103,11 @@ public enum SessionClose: Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .userRequested: return "Đã ngắt kết nối."
+        case .userRequested: return TerminalLocalization.text("ios.session.disconnected")
         case .remoteClosed(let s):
-            if let s, s != 0 { return "Phiên đã kết thúc (mã thoát \(s))." }
-            return "Phiên đã kết thúc."
-        case .failed(let f): return f.errorDescription ?? "Lỗi kết nối."
+            if let s, s != 0 { return TerminalLocalization.text("ios.session.ended_status", String(describing: s)) }
+            return TerminalLocalization.text("ios.session.ended")
+        case .failed(let f): return f.errorDescription ?? TerminalLocalization.text("ios.session.error_generic")
         }
     }
 }

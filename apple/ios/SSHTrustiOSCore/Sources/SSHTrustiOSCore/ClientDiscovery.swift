@@ -44,7 +44,7 @@ public struct ClientDiscovery: Codable, Equatable, Sendable {
     public func validated(policy: TransportPolicy = .current) throws -> ClientDiscovery {
         try Self.checkIssuer(issuer, policy: policy)
         guard Self.isClientID(clientID) else {
-            throw ClientDiscoveryError.badPayload("client_id không hợp lệ (chỉ chữ/số ASCII, '.', '_', '-'; tối đa 128 ký tự)")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.client_id_invalid"))
         }
         if !hostPattern.isEmpty { try Self.checkHostPattern(hostPattern) }
         return self
@@ -53,29 +53,29 @@ public struct ClientDiscovery: Codable, Equatable, Sendable {
     /// URL issuer đã kiểm tra, dùng cho OIDC.
     public func issuerURL(policy: TransportPolicy = .current) throws -> URL {
         _ = try validated(policy: policy)
-        guard let u = URL(string: issuer) else { throw ClientDiscoveryError.badPayload("issuer không phải URL") }
+        guard let u = URL(string: issuer) else { throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_not_url")) }
         return u
     }
 
     static func checkIssuer(_ s: String, policy: TransportPolicy) throws {
-        guard !s.isEmpty, s.utf8.count <= 2048 else { throw ClientDiscoveryError.badPayload("issuer rỗng hoặc quá dài") }
+        guard !s.isEmpty, s.utf8.count <= 2048 else { throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_empty_or_long")) }
         for u in s.unicodeScalars where u.value <= 0x20 || u.value == 0x7f {
-            throw ClientDiscoveryError.badPayload("issuer chứa khoảng trắng hoặc ký tự điều khiển")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_whitespace"))
         }
         guard !s.contains("?"), !s.contains("#") else {
-            throw ClientDiscoveryError.badPayload("issuer không được có query hoặc fragment")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_query"))
         }
         guard let c = URLComponents(string: s), let scheme = c.scheme?.lowercased(), let host = c.host, !host.isEmpty else {
-            throw ClientDiscoveryError.badPayload("issuer không phải URL hợp lệ")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_invalid_url"))
         }
-        guard c.user == nil, c.password == nil else { throw ClientDiscoveryError.badPayload("issuer không được chứa user:pass") }
+        guard c.user == nil, c.password == nil else { throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_userinfo")) }
         switch scheme {
         case "https": break
         case "http":
             guard policy.permitsHTTP(host: host) else {
-                throw ClientDiscoveryError.badPayload("issuer dùng http không mã hóa (chỉ cho máy dev trong bản Debug)")
+                throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_http_dev"))
             }
-        default: throw ClientDiscoveryError.badPayload("issuer phải dùng https")
+        default: throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.issuer_https_required"))
         }
     }
 
@@ -93,10 +93,10 @@ public struct ClientDiscovery: Codable, Equatable, Sendable {
     /// Phần "đủ cụ thể" (`HostPatternMatcher.isAcceptable`) áp ở nơi kết nối và ghi known_hosts, từ chối có thông điệp.
     static func checkHostPattern(_ s: String) throws {
         guard s.utf8.count <= HostPatternMatcher.maxPatternBytes else {
-            throw ClientDiscoveryError.badPayload("host_pattern dài quá \(HostPatternMatcher.maxPatternBytes) ký tự")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.host_pattern_long", String(describing: HostPatternMatcher.maxPatternBytes)))
         }
         for u in s.unicodeScalars where u.value < 0x21 || u.value > 0x7e {
-            throw ClientDiscoveryError.badPayload("host_pattern phải là ASCII in được, không có khoảng trắng hay ký tự điều khiển")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.host_pattern_chars"))
         }
     }
 }
@@ -118,17 +118,17 @@ public enum ClientDiscoveryError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unsupported:
-            return "CA không cung cấp /v1/client-config: cần CA mới (API ≥ 0.12.0 cho iOS)."
+            return IOSCoreLocalization.text("ios.discovery.no_client_config")
         case .httpStatus(let c):
-            return "CA trả HTTP \(c) khi lấy cấu hình; thử lại sau."
+            return IOSCoreLocalization.text("ios.discovery.http_status", String(describing: c))
         case .redirectRefused(let h):
-            return "CA chuyển hướng tới \(h) nên bị từ chối (chỉ chấp nhận cùng máy chủ và không hạ từ https)."
+            return IOSCoreLocalization.text("ios.discovery.redirect_refused", String(describing: h))
         case .network(let m):
-            return "không kết nối được CA để lấy cấu hình (\(m))."
+            return IOSCoreLocalization.text("ios.discovery.unreachable", String(describing: m))
         case .badPayload(let m):
-            return "cấu hình từ CA không hợp lệ: \(m)."
+            return IOSCoreLocalization.text("ios.discovery.invalid_config", String(describing: m))
         case .tooLarge:
-            return "cấu hình từ CA quá lớn (tối đa 64 KB)."
+            return IOSCoreLocalization.text("ios.discovery.config_too_large")
         case .noFallback(let m):
             return m
         }
@@ -190,7 +190,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
     public func resolve(caURL: String, force: Bool) async throws -> DiscoveryResult {
         let ca = caURL.trimmingCharacters(in: .whitespacesAndNewlines)
         // ca_url không an toàn (http ngoài Debug, sai định dạng): không tự lấy cấu hình, và không dùng cache cho nó.
-        let base = try AppSettings.parseURL(ca, what: "Địa chỉ CA", policy: policy)
+        let base = try AppSettings.parseURL(ca, what: IOSCoreLocalization.text("ios.ca.address_label"), policy: policy)
         let endpoint = try Self.endpoint(base: base)
         let t = now()
         let cache = loadCache(caURL: ca)
@@ -201,7 +201,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
             let got = try await Self.fetch(endpoint: endpoint, session: session, policy: policy)
             var notice: String?
             if let c = cache, c.config.issuer != got.issuer {
-                notice = "CA đổi issuer từ \(c.config.issuer) sang \(got.issuer); bạn cần đăng nhập lại."
+                notice = IOSCoreLocalization.text("ios.discovery.issuer_changed", String(describing: c.config.issuer), String(describing: got.issuer))
             }
             saveCache(DiscoveryCacheEntry(caURL: ca, fetchedAt: t, config: got))
             return DiscoveryResult(config: got, notice: notice, fromCache: false)
@@ -214,20 +214,20 @@ public final class ClientDiscoverer: @unchecked Sendable {
             if force {
                 // Đăng nhập (đổi issuer/client_id có thể xảy ra): chỉ dùng bản còn trong TTL, không dùng bản quá 12 giờ.
                 if kind == .server {
-                    throw ClientDiscoveryError.noFallback("\(error.localizedDescription); đăng nhập không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được hoặc CA đang giới hạn tần suất/quá tải).")
+                    throw ClientDiscoveryError.noFallback(IOSCoreLocalization.text("ios.discovery.error_no_cache_login", String(describing: error.localizedDescription)))
                 }
                 guard Self.isFresh(c.fetchedAt, now: t) else {
                     if kind == .throttled {
-                        throw ClientDiscoveryError.noFallback("CA đang giới hạn/quá tải, thử lại sau. Không dùng bản cấu hình đã lưu khi đăng nhập (chỉ dùng trong \(ttlHours) giờ).")
+                        throw ClientDiscoveryError.noFallback(IOSCoreLocalization.text("ios.discovery.rate_limited", String(describing: ttlHours)))
                     }
-                    throw ClientDiscoveryError.noFallback("\(error.localizedDescription); bản cấu hình đã lưu không còn trong \(ttlHours) giờ nên không dùng khi đăng nhập.")
+                    throw ClientDiscoveryError.noFallback(IOSCoreLocalization.text("ios.discovery.saved_expired_ttl", String(describing: error.localizedDescription), String(describing: ttlHours)))
                 }
                 return Self.fallback(c, error: error, age: age, force: true)
             }
             // Làm mới nền / không đăng nhập: bản đã lưu được dùng tới 7 ngày khi CA không trả lời được.
             guard age >= -60, age <= Self.maxStale else {
                 let maxDays = Int(Self.maxStale / 86_400)
-                throw ClientDiscoveryError.noFallback("\(error.localizedDescription); bản cấu hình đã lưu quá cũ (tối đa \(maxDays) ngày) nên không dùng.")
+                throw ClientDiscoveryError.noFallback(IOSCoreLocalization.text("ios.discovery.saved_too_old", String(describing: error.localizedDescription), String(describing: maxDays)))
             }
             return Self.fallback(c, error: error, age: age, force: false)
         }
@@ -235,9 +235,9 @@ public final class ClientDiscoverer: @unchecked Sendable {
 
     static func fallback(_ c: DiscoveryCacheEntry, error: Error, age: TimeInterval, force: Bool) -> DiscoveryResult {
         let mins = max(0, Int(age / 60))
-        let limit = force ? "\(Int(ttl / 3600)) giờ" : "\(Int(maxStale / 86_400)) ngày"
+        let limit = force ? IOSCoreLocalization.text("ios.discovery.hours", String(describing: Int(ttl / 3600))) : IOSCoreLocalization.text("ios.discovery.days", String(describing: Int(maxStale / 86_400)))
         return DiscoveryResult(config: c.config,
-                               notice: "không làm mới được cấu hình từ CA (\(error.localizedDescription)); dùng bản đã lưu cách đây \(mins) phút (tối đa \(limit)).",
+                               notice: IOSCoreLocalization.text("ios.discovery.refresh_failed_using_saved", String(describing: error.localizedDescription), String(describing: mins), String(describing: limit)),
                                fromCache: true)
     }
 
@@ -258,7 +258,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
 
     static func endpoint(base: URL) throws -> URL {
         guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-            throw ClientDiscoveryError.noFallback("ca_url không hợp lệ")
+            throw ClientDiscoveryError.noFallback(IOSCoreLocalization.text("ios.discovery.ca_url_invalid"))
         }
         c.query = nil
         c.fragment = nil
@@ -266,7 +266,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
         while p.hasSuffix("/") { p.removeLast() }
         c.path = p + "/v1/client-config"
         c.queryItems = [URLQueryItem(name: "platform", value: "ios")]
-        guard let u = c.url else { throw ClientDiscoveryError.noFallback("ca_url không hợp lệ") }
+        guard let u = c.url else { throw ClientDiscoveryError.noFallback(IOSCoreLocalization.text("ios.discovery.ca_url_invalid")) }
         return u
     }
 
@@ -284,9 +284,9 @@ public final class ClientDiscoverer: @unchecked Sendable {
             if error is CancellationError { throw error }
             throw ClientDiscoveryError.network(error.localizedDescription)
         }
-        guard let http = resp as? HTTPURLResponse else { throw ClientDiscoveryError.network("phản hồi không phải HTTP") }
+        guard let http = resp as? HTTPURLResponse else { throw ClientDiscoveryError.network(IOSCoreLocalization.text("ios.discovery.not_http")) }
         if (300..<400).contains(http.statusCode) {
-            throw ClientDiscoveryError.redirectRefused(guardian.refusedHost ?? "không rõ")
+            throw ClientDiscoveryError.redirectRefused(guardian.refusedHost ?? IOSCoreLocalization.text("ios.common.unknown"))
         }
         if http.statusCode == 404 { throw ClientDiscoveryError.unsupported }
         guard http.statusCode == 200 else { throw ClientDiscoveryError.httpStatus(http.statusCode) }
@@ -305,7 +305,7 @@ public final class ClientDiscoverer: @unchecked Sendable {
         do {
             cfg = try JSONDecoder().decode(ClientDiscovery.self, from: body)
         } catch {
-            throw ClientDiscoveryError.badPayload("không phải JSON đúng dạng (cần issuer và client_id)")
+            throw ClientDiscoveryError.badPayload(IOSCoreLocalization.text("ios.discovery.not_json"))
         }
         return try cfg.validated(policy: policy)
     }
@@ -360,7 +360,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable
             && Self.port(target) == Self.port(origin)
         let downgrade = origin.scheme?.lowercased() == "https" && target?.scheme?.lowercased() != "https"
         let allowed = target != nil && hops <= 3 && sameHost && !downgrade
-        if !allowed { refused = target?.host ?? "không rõ" }
+        if !allowed { refused = target?.host ?? IOSCoreLocalization.text("ios.common.unknown") }
         lock.unlock()
         completionHandler(allowed ? request : nil)
     }

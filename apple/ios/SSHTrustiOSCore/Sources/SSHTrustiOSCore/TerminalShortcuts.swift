@@ -100,14 +100,14 @@ public enum ShortcutAction: Codable, Equatable, Sendable {
 
     public var summary: String {
         switch self {
-        case .key(let k): return "Phím \(k.title)"
+        case .key(let k): return IOSCoreLocalization.text("ios.shortcuts.key_title", String(describing: k.title))
         case .ctrl(let c): return "Ctrl+\(c.uppercased())"
         case .alt(let c): return "Alt+\(c)"
-        case .text(let t): return "Chèn: \(t)"
-        case .textLine(let t): return "Chạy: \(t)"
-        case .toggleCtrl: return "Ctrl (giữ cho phím kế tiếp)"
-        case .toggleAlt: return "Alt (giữ cho phím kế tiếp)"
-        case .history: return "Mở lịch sử lệnh"
+        case .text(let t): return IOSCoreLocalization.text("ios.shortcuts.insert", String(describing: t))
+        case .textLine(let t): return IOSCoreLocalization.text("ios.shortcuts.run_text", String(describing: t))
+        case .toggleCtrl: return IOSCoreLocalization.text("ios.shortcuts.ctrl_toggle")
+        case .toggleAlt: return IOSCoreLocalization.text("ios.shortcuts.alt_toggle")
+        case .history: return IOSCoreLocalization.text("ios.shortcuts.open_history")
         }
     }
 }
@@ -148,7 +148,7 @@ public final class ShortcutStore: ObservableObject {
             k("pgup", "PgUp", .key(.pageUp)), k("pgdn", "PgDn", .key(.pageDown)),
             k("c", "^C", .ctrl("c")), k("d", "^D", .ctrl("d")), k("z", "^Z", .ctrl("z")), k("l", "^L", .ctrl("l")),
             k("pipe", "|", .text("|")), k("tilde", "~", .text("~")), k("slash", "/", .text("/")), k("dash", "-", .text("-")),
-            k("history", "Lịch sử", .history),
+            k("history", IOSCoreLocalization.text("ios.shortcuts.history_title"), .history),
         ]
     }
 
@@ -166,7 +166,7 @@ public final class ShortcutStore: ObservableObject {
     }
 
     public func add(_ s: KeyShortcut) throws {
-        guard shortcuts.count < Self.maxCount else { throw ExternalError("Tối đa \(Self.maxCount) nút phím tắt.") }
+        guard shortcuts.count < Self.maxCount else { throw ExternalError(IOSCoreLocalization.text("ios.shortcuts.max_count", String(describing: Self.maxCount))) }
         try check(s)
         shortcuts.append(s)
         save()
@@ -181,7 +181,7 @@ public final class ShortcutStore: ObservableObject {
 
     private func check(_ s: KeyShortcut) throws {
         guard s.isValid else {
-            throw ExternalError("Nút phím tắt không hợp lệ: nhãn 1-\(KeyShortcut.maxLabelLength) ký tự; Ctrl/Alt cần đúng một ký tự; văn bản tối đa \(ShortcutAction.maxTextLength) ký tự, không ký tự điều khiển.")
+            throw ExternalError(IOSCoreLocalization.text("ios.shortcuts.invalid", String(describing: KeyShortcut.maxLabelLength), String(describing: ShortcutAction.maxTextLength)))
         }
     }
 

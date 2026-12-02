@@ -2,31 +2,2309 @@
   "sourceLanguage": "vi",
   "version": "1.0",
   "strings": {
-    "ios.config.busy": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang đăng nhập hoặc đổi cấu hình CA; thử lại sau khi xong."}}, "en": {"stringUnit": {"state": "translated", "value": "A sign-in or CA configuration change is in progress; try again when it finishes."}}}},
-    "ios.ca.configuring": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang lấy cấu hình từ CA…"}}, "en": {"stringUnit": {"state": "translated", "value": "Loading configuration from the CA…"}}}},
-    "ios.login.starting": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang đăng nhập qua trình duyệt…"}}, "en": {"stringUnit": {"state": "translated", "value": "Signing in through the browser…"}}}},
-    "ios.login.cancelled": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đã hủy đăng nhập."}}, "en": {"stringUnit": {"state": "translated", "value": "Sign-in cancelled."}}}},
-    "ios.login.mfa_hint": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Bấm \"Đăng nhập lại để MFA\" và hoàn tất MFA trong trình duyệt."}}, "en": {"stringUnit": {"state": "translated", "value": "Tap \"Sign in again for MFA\" and complete MFA in the browser."}}}},
-    "ios.device.name_required": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Tên thiết bị không được để trống (tối đa 100 ký tự)."}}, "en": {"stringUnit": {"state": "translated", "value": "Device name is required (maximum 100 characters)."}}}},
-    "ios.device.enrolling": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang đăng ký thiết bị…"}}, "en": {"stringUnit": {"state": "translated", "value": "Enrolling device…"}}}},
-    "ios.device.pending": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi 5 giây."}}, "en": {"stringUnit": {"state": "translated", "value": "Enrolled. Waiting for admin approval; the app will check again every 5 seconds."}}}},
-    "ios.device.not_ready": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Thiết bị chưa sẵn sàng: %@."}}, "en": {"stringUnit": {"state": "translated", "value": "Device is not ready: %@."}}}},
-    "ios.device.not_enrolled": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Thiết bị chưa đăng ký."}}, "en": {"stringUnit": {"state": "translated", "value": "Device is not enrolled."}}}},
-    "ios.servers.loading": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang tải danh sách server…"}}, "en": {"stringUnit": {"state": "translated", "value": "Loading server list…"}}}},
-    "ios.ca.unavailable": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "CA không trả lời"}}, "en": {"stringUnit": {"state": "translated", "value": "CA did not respond"}}}},
-    "ios.ca.unreachable": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Không kết nối được CA"}}, "en": {"stringUnit": {"state": "translated", "value": "Could not connect to the CA"}}}},
-    "ios.ca.http_error": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "CA đang gặp lỗi (HTTP %d)"}}, "en": {"stringUnit": {"state": "translated", "value": "The CA returned an error (HTTP %d)"}}}},
-    "ios.cache.at": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "lúc %@"}}, "en": {"stringUnit": {"state": "translated", "value": "at %@"}}}},
-    "ios.cache.using": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "%@ — dùng danh sách đã lưu%@."}}, "en": {"stringUnit": {"state": "translated", "value": "%@ — using the cached list%@."}}}},
-    "ios.certificate.requesting": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Đang xin chứng chỉ cho %@@%@…"}}, "en": {"stringUnit": {"state": "translated", "value": "Requesting a certificate for %@@%@…"}}}},
-    "ios.certificate.principal_missing": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "CA không cấp principal %@ (chỉ cấp: %@)."}}, "en": {"stringUnit": {"state": "translated", "value": "The CA did not issue principal %@ (issued: %@)."}}}},
-    "ios.access.none": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Bạn không còn quyền nào trên %@. Hãy làm mới danh sách."}}, "en": {"stringUnit": {"state": "translated", "value": "You no longer have access to %@. Refresh the list."}}}},
-    "ios.access.account_denied": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Bạn không có quyền dùng account %@ trên %@."}}, "en": {"stringUnit": {"state": "translated", "value": "You are not allowed to use account %@ on %@."}}}},
-    "ios.compat.disabled": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chế độ tương thích đang tắt. Bật trong Cài đặt nếu muốn dùng app SSH khác."}}, "en": {"stringUnit": {"state": "translated", "value": "Compatibility mode is off. Enable it in Settings to use another SSH app."}}}},
-    "Chưa đăng nhập": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chưa đăng nhập"}}, "en": {"stringUnit": {"state": "translated", "value": "Signed out"}}}},
-    "Chưa đăng ký thiết bị": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chưa đăng ký thiết bị"}}, "en": {"stringUnit": {"state": "translated", "value": "Device not enrolled"}}}},
-    "Chờ admin duyệt thiết bị": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Chờ admin duyệt thiết bị"}}, "en": {"stringUnit": {"state": "translated", "value": "Awaiting device approval"}}}},
-    "Sẵn sàng": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Sẵn sàng"}}, "en": {"stringUnit": {"state": "translated", "value": "Ready"}}}},
-    "Thiết bị đã bị thu hồi": {"localizations": {"vi": {"stringUnit": {"state": "translated", "value": "Thiết bị đã bị thu hồi"}}, "en": {"stringUnit": {"state": "translated", "value": "Device revoked"}}}}
+    "ios.config.busy": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang đăng nhập hoặc đổi cấu hình CA; thử lại sau khi xong."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A sign-in or CA configuration change is in progress; try again when it finishes."
+          }
+        }
+      }
+    },
+    "ios.ca.configuring": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang lấy cấu hình từ CA…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading configuration from the CA…"
+          }
+        }
+      }
+    },
+    "ios.login.starting": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang đăng nhập qua trình duyệt…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signing in through the browser…"
+          }
+        }
+      }
+    },
+    "ios.login.cancelled": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã hủy đăng nhập."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in cancelled."
+          }
+        }
+      }
+    },
+    "ios.login.mfa_hint": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bấm \"Đăng nhập lại để MFA\" và hoàn tất MFA trong trình duyệt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap \"Sign in again for MFA\" and complete MFA in the browser."
+          }
+        }
+      }
+    },
+    "ios.device.name_required": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên thiết bị không được để trống (tối đa 100 ký tự)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device name is required (maximum 100 characters)."
+          }
+        }
+      }
+    },
+    "ios.device.enrolling": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang đăng ký thiết bị…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enrolling device…"
+          }
+        }
+      }
+    },
+    "ios.device.pending": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi 5 giây."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enrolled. Waiting for admin approval; the app will check again every 5 seconds."
+          }
+        }
+      }
+    },
+    "ios.device.not_ready": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị chưa sẵn sàng: %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device is not ready: %@."
+          }
+        }
+      }
+    },
+    "ios.device.not_enrolled": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị chưa đăng ký."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device is not enrolled."
+          }
+        }
+      }
+    },
+    "ios.servers.loading": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang tải danh sách server…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading server list…"
+          }
+        }
+      }
+    },
+    "ios.ca.unavailable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không trả lời"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA did not respond"
+          }
+        }
+      }
+    },
+    "ios.ca.unreachable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không kết nối được CA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not connect to the CA"
+          }
+        }
+      }
+    },
+    "ios.ca.http_error": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA đang gặp lỗi (HTTP %d)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA returned an error (HTTP %d)"
+          }
+        }
+      }
+    },
+    "ios.cache.at": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "lúc %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "at %@"
+          }
+        }
+      }
+    },
+    "ios.cache.using": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ — dùng danh sách đã lưu%@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ — using the cached list%@."
+          }
+        }
+      }
+    },
+    "ios.certificate.requesting": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang xin chứng chỉ cho %@@%@…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requesting a certificate for %@@%@…"
+          }
+        }
+      }
+    },
+    "ios.certificate.principal_missing": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cấp principal %@ (chỉ cấp: %@)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not issue principal %@ (issued: %@)."
+          }
+        }
+      }
+    },
+    "ios.access.none": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn không còn quyền nào trên %@. Hãy làm mới danh sách."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You no longer have access to %@. Refresh the list."
+          }
+        }
+      }
+    },
+    "ios.access.account_denied": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn không có quyền dùng account %@ trên %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are not allowed to use account %@ on %@."
+          }
+        }
+      }
+    },
+    "ios.compat.disabled": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ tương thích đang tắt. Bật trong Cài đặt nếu muốn dùng app SSH khác."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility mode is off. Enable it in Settings to use another SSH app."
+          }
+        }
+      }
+    },
+    "Chưa đăng nhập": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa đăng nhập"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed out"
+          }
+        }
+      }
+    },
+    "Chưa đăng ký thiết bị": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa đăng ký thiết bị"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device not enrolled"
+          }
+        }
+      }
+    },
+    "Chờ admin duyệt thiết bị": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chờ admin duyệt thiết bị"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Awaiting device approval"
+          }
+        }
+      }
+    },
+    "Sẵn sàng": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẵn sàng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready"
+          }
+        }
+      }
+    },
+    "Thiết bị đã bị thu hồi": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị đã bị thu hồi"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device revoked"
+          }
+        }
+      }
+    },
+    "ios.app.device_not_ready": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị chưa sẵn sàng: %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device is not ready: %@."
+          }
+        }
+      }
+    },
+    "ios.app.temp_key_requesting": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang tạo khóa tạm và xin chứng chỉ…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating a temporary key and requesting a certificate…"
+          }
+        }
+      }
+    },
+    "ios.app.principal_not_issued": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cấp principal %@ cho khóa tạm (chỉ cấp: %@)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not issue principal %@ for the temporary key (issued only: %@).\""
+          }
+        }
+      }
+    },
+    "ios.app.cert_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ CA trả về không khớp khóa tạm hoặc đã hết hạn; không xuất."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA returned a certificate that does not match the temporary key or has expired; nothing was exported."
+          }
+        }
+      }
+    },
+    "ios.host_ca.pinned_first_use": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ghim host CA lần đầu: %@. Lần sau host CA khác sẽ bị từ chối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA pinned on first use: %@. A different host CA will be refused from now on."
+          }
+        }
+      }
+    },
+    "ios.app.address_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ kết nối của %@ không hợp lệ; không kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection address of %@ is invalid; not connecting."
+          }
+        }
+      }
+    },
+    "ios.app.cert_expired_retry": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ đã hết hạn hoặc chưa có hiệu lực. Hãy thử lại để xin chứng chỉ mới."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate has expired or is not yet valid. Try again to get a new certificate."
+          }
+        }
+      }
+    },
+    "ios.host_ca.pin_cleared": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã xóa ghim host CA; lần xuất kế tiếp sẽ ghim lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA pin removed; the next export will pin it again."
+          }
+        }
+      }
+    },
+    "ios.app.audit_loading": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang tải nhật ký…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading audit log…"
+          }
+        }
+      }
+    },
+    "ios.app.device_wiped": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã xóa khóa và thông tin thiết bị trên máy này."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key and device information on this device have been deleted."
+          }
+        }
+      }
+    },
+    "ios.app.ca_change_confirm": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đổi CA cần xác nhận: CA = %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changing the CA requires confirmation: CA = %@."
+          }
+        }
+      }
+    },
+    "ios.backend.terminal_unsupported": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị này chưa hỗ trợ terminal nhúng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device does not support the embedded terminal yet."
+          }
+        }
+      }
+    },
+    "ios.ca.address_label": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ CA"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA address"
+          }
+        }
+      }
+    },
+    "ios.ca.already_listed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA %@ đã có trong danh sách."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA %@ is already in the list."
+          }
+        }
+      }
+    },
+    "ios.ca.managed_no_rename": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA này do tổ chức cấp sẵn, không đổi tên được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This CA is provided by your organization and cannot be renamed."
+          }
+        }
+      }
+    },
+    "ios.ca.managed_no_delete": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA này do tổ chức cấp sẵn, không xóa được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This CA is provided by your organization and cannot be deleted."
+          }
+        }
+      }
+    },
+    "ios.ca.managed_no_address_change": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA này do tổ chức cấp sẵn, không đổi địa chỉ được."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This CA is provided by your organization; its address cannot be changed."
+          }
+        }
+      }
+    },
+    "ios.ca.address_in_use": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ %@ đã dùng cho CA \"%@\". Mỗi CA chỉ có một profile."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address %@ is already used by CA \"%@\". Each CA has only one profile."
+          }
+        }
+      }
+    },
+    "ios.ca.name_in_use": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã có CA tên \"%@\". Chọn tên khác."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A CA named \"%@\" already exists. Choose a different name."
+          }
+        }
+      }
+    },
+    "ios.ca.name_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên CA không được để trống (tối đa %@ ký tự, không ký tự điều khiển)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA name cannot be empty (up to %@ characters, no control characters)."
+          }
+        }
+      }
+    },
+    "ios.export.temp_key_failed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không tạo được khóa tạm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create the temporary key."
+          }
+        }
+      }
+    },
+    "ios.export.no_host_ca": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa xuất known_hosts: CA không trả host CA."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "known_hosts not exported: the CA did not return a host CA."
+          }
+        }
+      }
+    },
+    "ios.export.invalid_host_ca": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa xuất known_hosts: host CA do CA trả về không phải một khóa công khai ssh hợp lệ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "known_hosts not exported: the host CA returned by the CA is not a valid SSH public key."
+          }
+        }
+      }
+    },
+    "ios.export.host_ca_mismatch_managed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA (%@) KHÁC fingerprint cấp sẵn của tổ chức (%@). Không xuất known_hosts; báo quản trị viên."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA (%@) DIFFERS from the fingerprint provided by your organization (%@). known_hosts not exported; notify your administrator."
+          }
+        }
+      }
+    },
+    "ios.export.host_ca_changed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CẢNH BÁO: host CA của %@ đã ĐỔI (đã ghim %@, nay là %@). Không xuất known_hosts. Chỉ dùng \"Xóa ghim host CA\" trong Cài đặt nếu quản trị viên xác nhận đã đổi CA."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WARNING: the host CA of %@ has CHANGED (pinned %@, now %@). known_hosts not exported. Use \"Remove host CA pin\" in Settings only if your administrator confirms the CA was changed."
+          }
+        }
+      }
+    },
+    "ios.compat.unavailable_with_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ tương thích không dùng được với Secure Enclave (dùng terminal nhúng)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility mode is not available with Secure Enclave (use the embedded terminal)"
+          }
+        }
+      }
+    },
+    "ios.compat.se_key_not_exportable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Hãy dùng terminal nhúng của SSHTrust (nút \"Kết nối\" ở màn chứng chỉ). Muốn dùng chế độ tương thích: chọn \"Quên thiết bị\", tắt \"Ưu tiên Secure Enclave\" rồi đăng ký lại bằng khóa phần mềm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key is in the Secure Enclave, so it cannot be exported to another SSH app (Termius...). Use SSHTrust's embedded terminal (the \"Connect\" button on the certificate screen). To use compatibility mode, choose \"Forget device\", turn off \"Prefer Secure Enclave\", then enroll again with a software key."
+          }
+        }
+      }
+    },
+    "ios.compat.temp_key_risk_title": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rủi ro khi xuất khóa tạm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Risk when exporting a temporary key"
+          }
+        }
+      }
+    },
+    "ios.discovery.client_id_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "client_id không hợp lệ (chỉ chữ/số ASCII, '.', '_', '-'; tối đa 128 ký tự)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "client_id is invalid (only ASCII letters, digits, '.', '_', '-'; up to 128 characters)"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_not_url": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer không phải URL"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer is not a URL"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_empty_or_long": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer rỗng hoặc quá dài"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer is empty or too long"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_whitespace": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer chứa khoảng trắng hoặc ký tự điều khiển"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer contains whitespace or control characters"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_query": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer không được có query hoặc fragment"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer must not contain a query or fragment"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_invalid_url": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer không phải URL hợp lệ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer is not a valid URL"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_userinfo": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer không được chứa user:pass"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer must not contain user:pass"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_http_dev": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer dùng http không mã hóa (chỉ cho máy dev trong bản Debug)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer uses unencrypted http (only for dev machines in Debug builds)"
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_https_required": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer phải dùng https"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "issuer must use https"
+          }
+        }
+      }
+    },
+    "ios.discovery.host_pattern_long": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "host_pattern dài quá %@ ký tự"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "host_pattern is longer than %@ characters"
+          }
+        }
+      }
+    },
+    "ios.discovery.host_pattern_chars": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "host_pattern phải là ASCII in được, không có khoảng trắng hay ký tự điều khiển"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "host_pattern must be printable ASCII with no spaces or control characters"
+          }
+        }
+      }
+    },
+    "ios.discovery.no_client_config": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cung cấp /v1/client-config: cần CA mới (API ≥ 0.12.0 cho iOS)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA does not provide /v1/client-config: a newer CA is required (API ≥ 0.12.0 for iOS)."
+          }
+        }
+      }
+    },
+    "ios.discovery.http_status": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA trả HTTP %@ khi lấy cấu hình; thử lại sau."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA returned HTTP %@ while fetching the configuration; try again later."
+          }
+        }
+      }
+    },
+    "ios.discovery.redirect_refused": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA chuyển hướng tới %@ nên bị từ chối (chỉ chấp nhận cùng máy chủ và không hạ từ https)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA redirected to %@, which was refused (only the same host is accepted and https cannot be downgraded)."
+          }
+        }
+      }
+    },
+    "ios.discovery.unreachable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không kết nối được CA để lấy cấu hình (%@)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "could not reach the CA to fetch the configuration (%@)."
+          }
+        }
+      }
+    },
+    "ios.discovery.invalid_config": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cấu hình từ CA không hợp lệ: %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the configuration from the CA is invalid: %@."
+          }
+        }
+      }
+    },
+    "ios.discovery.config_too_large": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cấu hình từ CA quá lớn (tối đa 64 KB)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the configuration from the CA is too large (up to 64 KB)."
+          }
+        }
+      }
+    },
+    "ios.discovery.issuer_changed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA đổi issuer từ %@ sang %@; bạn cần đăng nhập lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA changed its issuer from %@ to %@; you need to sign in again."
+          }
+        }
+      }
+    },
+    "ios.discovery.error_no_cache_login": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@; đăng nhập không dùng bản đã lưu khi CA trả lỗi (chỉ khi không kết nối được hoặc CA đang giới hạn tần suất/quá tải)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@; sign-in does not use the saved copy when the CA returns an error (only when it cannot be reached or is rate-limiting or overloaded)."
+          }
+        }
+      }
+    },
+    "ios.discovery.rate_limited": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA đang giới hạn/quá tải, thử lại sau. Không dùng bản cấu hình đã lưu khi đăng nhập (chỉ dùng trong %@ giờ)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA is rate-limiting or overloaded; try again later. The saved configuration is not used for sign-in (it is only used within %@ hours)."
+          }
+        }
+      }
+    },
+    "ios.discovery.saved_expired_ttl": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@; bản cấu hình đã lưu không còn trong %@ giờ nên không dùng khi đăng nhập."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@; the saved configuration is older than %@ hours, so it is not used for sign-in."
+          }
+        }
+      }
+    },
+    "ios.discovery.saved_too_old": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@; bản cấu hình đã lưu quá cũ (tối đa %@ ngày) nên không dùng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@; the saved configuration is too old (up to %@ days), so it is not used."
+          }
+        }
+      }
+    },
+    "ios.discovery.refresh_failed_using_saved": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không làm mới được cấu hình từ CA (%@); dùng bản đã lưu cách đây %@ phút (tối đa %@)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "could not refresh the configuration from the CA (%@); using the saved copy from %@ minutes ago (up to %@)."
+          }
+        }
+      }
+    },
+    "ios.discovery.hours": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ giờ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hours"
+          }
+        }
+      }
+    },
+    "ios.discovery.days": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ngày"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ days"
+          }
+        }
+      }
+    },
+    "ios.discovery.ca_url_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ca_url không hợp lệ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ca_url is invalid"
+          }
+        }
+      }
+    },
+    "ios.discovery.not_http": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "phản hồi không phải HTTP"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the response is not HTTP"
+          }
+        }
+      }
+    },
+    "ios.common.unknown": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không rõ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown"
+          }
+        }
+      }
+    },
+    "ios.discovery.not_json": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không phải JSON đúng dạng (cần issuer và client_id)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not valid JSON (issuer and client_id are required)"
+          }
+        }
+      }
+    },
+    "ios.external.name_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên máy chủ không được để trống (tối đa 100 ký tự)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server name cannot be empty (up to 100 characters)."
+          }
+        }
+      }
+    },
+    "ios.external.address_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ máy chủ không hợp lệ. Nhập tên miền hoặc IP, không kèm cổng/đường dẫn/khoảng trắng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server address is invalid. Enter a domain name or IP address, without a port, path, or spaces."
+          }
+        }
+      }
+    },
+    "ios.external.port_range": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cổng phải từ 1 đến 65535."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The port must be from 1 to 65535."
+          }
+        }
+      }
+    },
+    "ios.external.username_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên đăng nhập không hợp lệ (không rỗng, không khoảng trắng, tối đa 128 byte)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The username is invalid (not empty, no spaces, up to 128 bytes)."
+          }
+        }
+      }
+    },
+    "ios.external.server_not_found": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không tìm thấy máy chủ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server not found."
+          }
+        }
+      }
+    },
+    "ios.external.no_key": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa chọn khóa SSH (hoặc khóa đã bị xóa)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No SSH key selected (or the key was deleted)."
+          }
+        }
+      }
+    },
+    "ios.external.password_or_prompt": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập mật khẩu, hoặc chọn \"Hỏi mật khẩu mỗi lần\"."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a password, or choose \"Ask for password every time\"."
+          }
+        }
+      }
+    },
+    "ios.external.key_name_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên khóa không được để trống (tối đa 100 ký tự)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key name cannot be empty (up to 100 characters)."
+          }
+        }
+      }
+    },
+    "ios.external.key_duplicate": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa này đã có trong thư viện với tên \"%@\"."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This key is already in the library as \"%@\"."
+          }
+        }
+      }
+    },
+    "ios.external.key_in_use": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa đang được dùng bởi: %@. Đổi cách đăng nhập của các máy đó trước."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key is in use by: %@. Change the sign-in method of those servers first."
+          }
+        }
+      }
+    },
+    "ios.external.key_name_bad": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên khóa không hợp lệ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key name is invalid."
+          }
+        }
+      }
+    },
+    "ios.external.keychain_read_failed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không đọc được khóa riêng trong Keychain (khóa đã bị xóa?)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The private key could not be read from the Keychain (was it deleted?)."
+          }
+        }
+      }
+    },
+    "ios.external.password_needed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cần nhập mật khẩu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A password is required."
+          }
+        }
+      }
+    },
+    "ios.external.no_saved_password": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có mật khẩu đã lưu cho máy này. Mở Sửa và nhập lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No password is saved for this server. Open Edit and enter it again."
+          }
+        }
+      }
+    },
+    "ios.key.software": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa phần mềm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software key"
+          }
+        }
+      }
+    },
+    "ios.key.will_use_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẽ dùng Secure Enclave"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will use Secure Enclave"
+          }
+        }
+      }
+    },
+    "ios.key.software_pref_off": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẽ dùng khóa phần mềm — bạn tắt ưu tiên Secure Enclave"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will use a software key — Secure Enclave preference is turned off"
+          }
+        }
+      }
+    },
+    "ios.key.software_no_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẽ dùng khóa phần mềm — máy này không có Secure Enclave"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will use a software key — this device has no Secure Enclave"
+          }
+        }
+      }
+    },
+    "ios.key.device_key_se_no_export": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa của thiết bị nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Muốn dùng chế độ tương thích: chọn \"Quên thiết bị\", tắt \"Ưu tiên Secure Enclave\" rồi đăng ký lại bằng khóa phần mềm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device key is in the Secure Enclave, so it cannot be exported to another SSH app (Termius...). To use compatibility mode, choose \"Forget device\", turn off \"Prefer Secure Enclave\", then enroll again with a software key."
+          }
+        }
+      }
+    },
+    "ios.key.will_se_no_export": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị sẽ dùng khóa Secure Enclave khi đăng ký, khóa này không xuất được sang app SSH khác (Termius...). Muốn dùng chế độ tương thích: tắt \"Ưu tiên Secure Enclave\" trước khi đăng ký."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device will use a Secure Enclave key when enrolling; this key cannot be exported to another SSH app (Termius...). To use compatibility mode, turn off \"Prefer Secure Enclave\" before enrolling."
+          }
+        }
+      }
+    },
+    "ios.key.off_never_leaves": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt: khóa riêng không bao giờ rời Keychain của app."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off: the private key never leaves the app's Keychain."
+          }
+        }
+      }
+    },
+    "ios.key.create_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa sẽ được tạo trong Secure Enclave (không xuất được, cần Face ID/Touch ID khi ký)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key will be created in the Secure Enclave (cannot be exported; Face ID/Touch ID is needed to sign)"
+          }
+        }
+      }
+    },
+    "ios.key.create_keychain": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa sẽ được tạo trong Keychain (khóa phần mềm)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key will be created in the Keychain (software key)"
+          }
+        }
+      }
+    },
+    "ios.keystore.enrolled_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị đã đăng ký bằng khóa Secure Enclave."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device is enrolled with a Secure Enclave key."
+          }
+        }
+      }
+    },
+    "ios.keystore.enrolled_software": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiết bị đã đăng ký bằng khóa phần mềm; muốn đổi sang Secure Enclave phải \"Quên thiết bị\" rồi đăng ký lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device is enrolled with a software key; to switch to Secure Enclave, choose \"Forget device\" and enroll again."
+          }
+        }
+      }
+    },
+    "ios.keystore.will_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẽ dùng Secure Enclave khi đăng ký."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will use Secure Enclave when enrolling."
+          }
+        }
+      }
+    },
+    "ios.keystore.no_se": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy này không có Secure Enclave (ví dụ Simulator) nên dùng khóa phần mềm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has no Secure Enclave (for example, Simulator), so a software key is used."
+          }
+        }
+      }
+    },
+    "ios.keystore.pref_off": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang tắt ưu tiên Secure Enclave nên dùng khóa phần mềm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secure Enclave preference is off, so a software key is used."
+          }
+        }
+      }
+    },
+    "ios.keystore.prompt_device": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận khóa thiết bị SSHTrust để xin chứng chỉ SSH"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm the SSHTrust device key to request an SSH certificate"
+          }
+        }
+      }
+    },
+    "ios.keystore.prompt_user": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận đăng nhập SSH bằng khóa trong Secure Enclave"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm SSH sign-in with the Secure Enclave key"
+          }
+        }
+      }
+    },
+    "ios.settings.not_configured": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ chưa được cấu hình. Nhập địa chỉ https trong Cài đặt (hoặc dùng cấu hình cấp sẵn của tổ chức)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not configured. Enter an https address in Settings (or use the configuration provided by your organization)."
+          }
+        }
+      }
+    },
+    "ios.settings.https_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ phải là địa chỉ https hợp lệ (không chứa user:pass)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ must be a valid https address (without user:pass)."
+          }
+        }
+      }
+    },
+    "ios.settings.http_not_allowed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ dùng http không mã hóa tới %@. Chỉ cho phép http tới máy dev (%@); dùng https."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ uses unencrypted http to %@. Only http to dev machines is allowed (%@); use https."
+          }
+        }
+      }
+    },
+    "ios.settings.https_required": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ phải dùng https: bản phát hành không chấp nhận http không mã hóa."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ must use https: release builds do not accept unencrypted http."
+          }
+        }
+      }
+    },
+    "ios.settings.empty": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(trống)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(empty)"
+          }
+        }
+      }
+    },
+    "ios.settings.host_pattern_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mẫu host CA phải cụ thể (ví dụ *.corp.example), không chứa khoảng trắng/ký tự điều khiển, và không chỉ gồm ký tự đại diện như \"*\"."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The host CA pattern must be specific (for example *.corp.example), must not contain spaces or control characters, and must not be only a wildcard such as \"*\"."
+          }
+        }
+      }
+    },
+    "ios.terminal.no_host_pattern": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cung cấp mẫu host (host_pattern) nên chưa xác minh được máy chủ; không kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not provide a host pattern (host_pattern), so the server cannot be verified; not connecting."
+          }
+        }
+      }
+    },
+    "ios.terminal.no_host_ca": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không trả host CA nên không xác minh được máy chủ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not return a host CA, so the server cannot be verified."
+          }
+        }
+      }
+    },
+    "ios.terminal.invalid_host_ca": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA do CA trả về không phải một khóa công khai ssh hợp lệ; không kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The host CA returned by the CA is not a valid SSH public key; not connecting."
+          }
+        }
+      }
+    },
+    "ios.terminal.host_ca_mismatch_managed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA (%@) KHÁC fingerprint cấp sẵn của tổ chức (%@). Không kết nối; báo quản trị viên."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA (%@) DIFFERS from the fingerprint provided by your organization (%@). Not connecting; notify your administrator."
+          }
+        }
+      }
+    },
+    "ios.terminal.host_ca_changed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CẢNH BÁO: host CA của %@ đã ĐỔI (đã ghim %@, nay là %@). Không kết nối. Chỉ dùng \"Xóa ghim host CA\" trong Cài đặt nếu quản trị viên xác nhận đã đổi CA."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WARNING: the host CA of %@ has CHANGED (pinned %@, now %@). Not connecting. Use \"Remove host CA pin\" in Settings only if your administrator confirms the CA was changed."
+          }
+        }
+      }
+    },
+    "ios.terminal.se_title": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng SSH với khóa Secure Enclave"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use SSH with the Secure Enclave key"
+          }
+        }
+      }
+    },
+    "ios.terminal.se_body": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Hãy dùng terminal nhúng của SSHTrust: bấm \"Kết nối\", xác thực Face ID/Touch ID, app ký trực tiếp bằng khóa trong chip và mở phiên SSH ngay trong app."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key is in the Secure Enclave, so it cannot be exported to another SSH app (Termius...). Use SSHTrust's embedded terminal: tap \"Connect\", authenticate with Face ID/Touch ID, and the app signs with the key in the chip and opens the SSH session inside the app."
+          }
+        }
+      }
+    },
+    "ios.terminal.no_host_pattern_admin": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cung cấp mẫu host (host_pattern), nên app không xác minh được chứng chỉ host của máy chủ và không kết nối. Nhờ quản trị viên bật host_allow trên CA, rồi đăng nhập lại để lấy cấu hình mới."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not provide a host pattern (host_pattern), so the app cannot verify the server's host certificate and is not connecting. Ask your administrator to enable host_allow on the CA, then sign in again to get the new configuration."
+          }
+        }
+      }
+    },
+    "ios.shortcuts.key_title": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key %@"
+          }
+        }
+      }
+    },
+    "ios.shortcuts.insert": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chèn: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert: %@"
+          }
+        }
+      }
+    },
+    "ios.shortcuts.run_text": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run: %@"
+          }
+        }
+      }
+    },
+    "ios.shortcuts.ctrl_toggle": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ctrl (giữ cho phím kế tiếp)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ctrl (applies to the next key)"
+          }
+        }
+      }
+    },
+    "ios.shortcuts.alt_toggle": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt (giữ cho phím kế tiếp)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt (applies to the next key)"
+          }
+        }
+      }
+    },
+    "ios.shortcuts.open_history": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở lịch sử lệnh"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open command history"
+          }
+        }
+      }
+    },
+    "ios.validation.server_name": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tên server không hợp lệ: \"%@\""
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "server name is invalid: \"%@\""
+          }
+        }
+      }
+    },
+    "ios.validation.hostname": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hostname của %@ không hợp lệ: \"%@\""
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hostname of %@ is invalid: \"%@\""
+          }
+        }
+      }
+    },
+    "ios.validation.address": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "địa chỉ kết nối của %@ không hợp lệ: \"%@\""
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "connection address of %@ is invalid: \"%@\""
+          }
+        }
+      }
+    },
+    "ios.validation.port": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "port của %@ không hợp lệ: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "port of %@ is invalid: %@"
+          }
+        }
+      }
+    },
+    "ios.validation.account": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "account của %@ không hợp lệ: \"%@\""
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "account of %@ is invalid: \"%@\""
+          }
+        }
+      }
+    },
+    "ios.shortcuts.history_title": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lịch sử"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        }
+      }
+    },
+    "ios.shortcuts.max_count": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tối đa %@ nút phím tắt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to %@ shortcut buttons."
+          }
+        }
+      }
+    },
+    "ios.shortcuts.invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nút phím tắt không hợp lệ: nhãn 1-%@ ký tự; Ctrl/Alt cần đúng một ký tự; văn bản tối đa %@ ký tự, không ký tự điều khiển."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid shortcut button: the label must be 1-%@ characters; Ctrl/Alt need exactly one character; text is up to %@ characters, with no control characters."
+          }
+        }
+      }
+    },
+    "ios.export.not_exported_because": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa xuất known_hosts: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "known_hosts not exported: %@"
+          }
+        }
+      }
+    },
+    "ios.export.no_host_pattern": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cung cấp mẫu host (host_pattern)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not provide a host pattern (host_pattern)."
+          }
+        }
+      }
+    },
+    "ios.compat.temp_key_risk_body": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mỗi lần xuất, app sinh một khóa TẠM riêng (không phải khóa của thiết bị này), xin CA chứng nhận khóa đó và chỉ giữ nó trong bộ nhớ của màn hình này, không lưu vào Keychain. Khóa tạm chỉ hợp lệ tới khi chứng chỉ đi kèm hết hạn (CA giới hạn tối đa 1 giờ).\n\nNhưng trong thời hạn đó, bất kỳ ai/ứng dụng nào có cả khóa riêng lẫn chứng chỉ (bảng nhớ tạm, ứng dụng nhận) đều SSH được tới đúng server:account này, vì không còn lớp bảo vệ phần cứng.\n\n- Chỉ dán vào ứng dụng SSH bạn tin cậy, rồi xóa bản sao sau khi dùng.\n- Khóa riêng chỉ có nút Sao chép (chỉ trên máy này, tự xóa sau 60 giây); không có chia sẻ.\n- CA không cấp server prod cho khóa phần mềm."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each export generates a TEMPORARY key of its own (not this device's key), asks the CA to certify that key, and keeps it only in memory on this screen; it is never saved to the Keychain. The temporary key is valid only until the accompanying certificate expires (the CA allows at most 1 hour).\n\nBut during that time, anyone or any app that holds both the private key and the certificate (clipboard, receiving app) can SSH to exactly this server:account, because no hardware protection remains.\n\n- Paste only into SSH apps you trust, and delete the copy after use.\n- The private key has only a Copy button (on this device only, cleared automatically after 60 seconds); there is no sharing.\n- The CA does not issue prod servers for software keys."
+          }
+        }
+      }
+    }
   }
 }

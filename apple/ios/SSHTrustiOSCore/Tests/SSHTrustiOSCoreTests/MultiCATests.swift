@@ -1,4 +1,5 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
@@ -61,6 +62,11 @@ private func tokenStore(_ url: String, scope: String, _ mem: InMemoryStorage) ->
 
 @MainActor
 final class MultiCATests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
 
     // MARK: Tương thích khóa cũ và di trú
 

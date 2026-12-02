@@ -32,7 +32,7 @@ public enum EphemeralExport {
         }
         let eph = SoftwareSigningKey.ephemeral()
         guard let pem = try eph.exportOpenSSHPrivateKey(comment: "sshtrust-export") else {
-            throw ConnectError(message: "Không tạo được khóa tạm.")
+            throw ConnectError(message: IOSCoreLocalization.text("ios.export.temp_key_failed"))
         }
         let r = try await ca.sign(token: token, keyStore: keyStore, deviceID: deviceID, userKey: eph, principals: [principal])
         return ExportedKey(privateKeyPEM: pem, publicKey: eph.publicKey,
@@ -84,24 +84,24 @@ public enum KnownHostsDecision: Equatable, Sendable {
     public static func evaluate(hostCA: String?, pattern: String, caURL: String, managedFingerprint: String?,
                                 pins: HostCAPinStore) -> KnownHostsDecision {
         guard HostPattern.isAcceptable(pattern) else {
-            return .refuse("Chưa xuất known_hosts: \(pattern.isEmpty ? "CA không cung cấp mẫu host (host_pattern)." : HostPattern.rejectionMessage)")
+            return .refuse(IOSCoreLocalization.text("ios.export.not_exported_because", String(describing: pattern.isEmpty ? IOSCoreLocalization.text("ios.export.no_host_pattern") : HostPattern.rejectionMessage)))
         }
         guard let ca = hostCA?.trimmingCharacters(in: .whitespacesAndNewlines), !ca.isEmpty else {
-            return .refuse("Chưa xuất known_hosts: CA không trả host CA.")
+            return .refuse(IOSCoreLocalization.text("ios.export.no_host_ca"))
         }
         guard let key = HostCA.parse(ca) else {
-            return .refuse("Chưa xuất known_hosts: host CA do CA trả về không phải một khóa công khai ssh hợp lệ.")
+            return .refuse(IOSCoreLocalization.text("ios.export.invalid_host_ca"))
         }
         let fp = key.fingerprint
         if let want = managedFingerprint {
             guard want == fp else {
-                return .refuse("Host CA (\(fp)) KHÁC fingerprint cấp sẵn của tổ chức (\(want)). Không xuất known_hosts; báo quản trị viên.")
+                return .refuse(IOSCoreLocalization.text("ios.export.host_ca_mismatch_managed", String(describing: fp), String(describing: want)))
             }
             return .allow(line: "@cert-authority \(pattern) \(HostCA.canonicalLine(key))", fingerprint: fp, firstUse: false)
         }
         if let pinned = pins.pin(forCA: caURL) {
             guard pinned == fp else {
-                return .refuse("CẢNH BÁO: host CA của \(caURL) đã ĐỔI (đã ghim \(pinned), nay là \(fp)). Không xuất known_hosts. Chỉ dùng \"Xóa ghim host CA\" trong Cài đặt nếu quản trị viên xác nhận đã đổi CA.")
+                return .refuse(IOSCoreLocalization.text("ios.export.host_ca_changed", String(describing: caURL), String(describing: pinned), String(describing: fp)))
             }
             return .allow(line: "@cert-authority \(pattern) \(HostCA.canonicalLine(key))", fingerprint: fp, firstUse: false)
         }
@@ -128,20 +128,9 @@ public struct CompatBundle: Equatable, Sendable {
 }
 
 public enum CompatWarning {
-    public static let secureEnclaveTitle = "Chế độ tương thích không dùng được với Secure Enclave (dùng terminal nhúng)"
-    public static let secureEnclaveBody = "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Hãy dùng terminal nhúng của SSHTrust (nút \"Kết nối\" ở màn chứng chỉ). Muốn dùng chế độ tương thích: chọn \"Quên thiết bị\", tắt \"Ưu tiên Secure Enclave\" rồi đăng ký lại bằng khóa phần mềm."
+    public static let secureEnclaveTitle = IOSCoreLocalization.text("ios.compat.unavailable_with_se")
+    public static let secureEnclaveBody = IOSCoreLocalization.text("ios.compat.se_key_not_exportable")
 
-    public static let title = "Rủi ro khi xuất khóa tạm"
-    public static let body = """
-    Mỗi lần xuất, app sinh một khóa TẠM riêng (không phải khóa của thiết bị này), xin CA chứng nhận khóa đó và \
-    chỉ giữ nó trong bộ nhớ của màn hình này, không lưu vào Keychain. Khóa tạm chỉ hợp lệ tới khi chứng chỉ \
-    đi kèm hết hạn (CA giới hạn tối đa 1 giờ).
-
-    Nhưng trong thời hạn đó, bất kỳ ai/ứng dụng nào có cả khóa riêng lẫn chứng chỉ (bảng nhớ tạm, ứng dụng nhận) \
-    đều SSH được tới đúng server:account này, vì không còn lớp bảo vệ phần cứng.
-
-    - Chỉ dán vào ứng dụng SSH bạn tin cậy, rồi xóa bản sao sau khi dùng.
-    - Khóa riêng chỉ có nút Sao chép (chỉ trên máy này, tự xóa sau 60 giây); không có chia sẻ.
-    - CA không cấp server prod cho khóa phần mềm.
-    """
+    public static let title = IOSCoreLocalization.text("ios.compat.temp_key_risk_title")
+    public static let body = IOSCoreLocalization.text("ios.compat.temp_key_risk_body")
 }

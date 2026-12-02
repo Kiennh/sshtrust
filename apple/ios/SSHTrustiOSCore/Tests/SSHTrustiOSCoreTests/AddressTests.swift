@@ -1,4 +1,5 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
@@ -6,6 +7,12 @@ import SSHTrustKit
 // vẫn là thứ được kiểm host certificate / host_pattern; address không hợp lệ thì không nối tới đâu cả.
 @MainActor
 final class AddressTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let profile = DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17.4")
 
     func makeModel(_ b: FakeBackend, defaults: UserDefaults? = nil) -> AppModel {

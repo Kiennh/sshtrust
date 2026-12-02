@@ -5,6 +5,12 @@ import XCTest
 
 @MainActor
 final class ExternalStoreTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     var defaults: UserDefaults!
     var secrets: InMemoryStorage!
     let suite = "ext-store-tests"

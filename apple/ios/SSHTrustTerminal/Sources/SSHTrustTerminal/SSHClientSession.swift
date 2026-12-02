@@ -234,7 +234,7 @@ public final class SSHClientSession: @unchecked Sendable {
         case .trusted(let c):
             // address chỉ là đích TCP: phải là IP/tên miền an toàn, nếu không từ chối trước khi chạm mạng.
             guard c.address.isEmpty || ServerLogic.isSafeAddress(c.address) else {
-                throw SessionFailure.config("Địa chỉ kết nối không hợp lệ. Đã từ chối kết nối.")
+                throw SessionFailure.config(TerminalLocalization.text("ios.session.address_invalid"))
             }
             let verifier = try HostKeyVerifier(hostname: c.host, hostPattern: c.hostPattern, hostCA: c.hostCA)
             guard HostPatternMatcher.isAcceptable(c.hostPattern) else { throw SessionFailure.hostKey(.patternNotSet) }
@@ -246,8 +246,8 @@ public final class SSHClientSession: @unchecked Sendable {
             return Early(binding: binding, hostKeyAlgorithms: SSHClientConfiguration.certificateOnlyHostKeyAlgorithms,
                          trusted: (verifier, pk, cert, c.username), external: nil)
         case .external(let c):
-            guard !c.host.isEmpty, !c.username.isEmpty else { throw SessionFailure.config("Thiếu địa chỉ máy chủ hoặc tên đăng nhập.") }
-            if case .password(let p) = c.credential, p.isEmpty { throw SessionFailure.config("Mật khẩu trống.") }
+            guard !c.host.isEmpty, !c.username.isEmpty else { throw SessionFailure.config(TerminalLocalization.text("ios.session.missing_target")) }
+            if case .password(let p) = c.credential, p.isEmpty { throw SessionFailure.config(TerminalLocalization.text("ios.session.password_empty")) }
             return Early(binding: nil, hostKeyAlgorithms: SSHClientConfiguration.bareHostKeyAlgorithms,
                          trusted: nil, external: (c.pinnedHostKey, c.username, c.credential))
         }
@@ -335,7 +335,7 @@ public final class SSHClientSession: @unchecked Sendable {
 
     /// Máy chủ KHÔNG được mở kênh vào client (không có forwarding/agent/X11): từ chối mọi kênh do server khởi tạo.
     static func rejectInboundChannel(_ channel: Channel, _ type: SSHChannelType) -> EventLoopFuture<Void> {
-        channel.eventLoop.makeFailedFuture(SessionFailure.unexpected("máy chủ không được mở kênh vào ứng dụng"))
+        channel.eventLoop.makeFailedFuture(SessionFailure.unexpected(TerminalLocalization.text("ios.session.channel_from_server")))
     }
 
     private func cancelTimer() {
@@ -421,18 +421,18 @@ public final class SSHClientSession: @unchecked Sendable {
             if e.type == .keyExchangeNegotiationFailure { return .noHostCertificate }
             if e.type == .invalidHostKeyForKeyExchange { return .hostKey(.notCertified) }
             if e.type == .invalidExchangeHashSignature { return .hostKey(.badSignature) }
-            return .unexpected("giao thức SSH (\(e.type))")
+            return .unexpected(TerminalLocalization.text("ios.session.protocol_error", String(describing: e.type)))
         }
-        if error is NIOConnectionError { return .connectFailed("không phân giải được hoặc không tới được máy chủ") }
+        if error is NIOConnectionError { return .connectFailed(TerminalLocalization.text("ios.session.unreachable")) }
         if let c = error as? ChannelError, case .connectTimeout = c { return .timeout }
-        if error is IOError || error is ChannelError { return .connectFailed("mất kết nối") }
+        if error is IOError || error is ChannelError { return .connectFailed(TerminalLocalization.text("ios.session.connection_lost")) }
         // Lỗi còn lại phát sinh sau khi đã offer khóa và trước khi xác thực xong: lỗi ký (Face ID bị hủy, ...).
         let signing = shared.withLockedValue { $0.offeredKey && !$0.authenticated }
         if signing {
             let m = SecureEnclaveError.fromSigningError(error)
             switch m {
             case .userCancelled: return .userCancelled
-            default: return .biometry(m.errorDescription ?? "Không ký được bằng khóa của thiết bị.")
+            default: return .biometry(m.errorDescription ?? TerminalLocalization.text("ios.session.sign_failed"))
             }
         }
         return .unexpected("\(type(of: error))")
@@ -449,7 +449,7 @@ public final class SSHClientSession: @unchecked Sendable {
         if let host { finish(.failed(.hostKey(host))); return }
         if let extHost { finish(.failed(extHost)); return }
         if auth { let st = shared.withLockedValue { $0.exitStatus }; finish(.remoteClosed(exitStatus: st)) }
-        else { finish(.failed(.connectFailed("máy chủ đóng kết nối trước khi xác thực xong"))) }
+        else { finish(.failed(.connectFailed(TerminalLocalization.text("ios.session.closed_before_auth")))) }
     }
 
     fileprivate func userAuthSucceeded(context: ChannelHandlerContext) {
@@ -468,7 +468,7 @@ public final class SSHClientSession: @unchecked Sendable {
             }
             promise.futureResult.whenFailure { [weak self] e in self?.finish(.failed(self?.classify(e) ?? .shellRefused)) }
         } catch {
-            finish(.failed(.unexpected("không mở được kênh")))
+            finish(.failed(.unexpected(TerminalLocalization.text("ios.session.channel_open_failed"))))
         }
     }
 

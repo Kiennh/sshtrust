@@ -6,6 +6,11 @@ import XCTest
 @testable import SSHTrustTerminal
 
 final class HostKeyVerifierTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let ca = P256.Signing.PrivateKey()
     let hostKey = P256.Signing.PrivateKey()
     let host = "web1.corp.example"
@@ -186,6 +191,11 @@ final class HostKeyVerifierTests: XCTestCase {
 }
 
 final class HostPatternMatcherTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     func testMatching() {
         XCTAssertTrue(HostPatternMatcher.matches(hostname: "web1.corp.example", pattern: "*.corp.example"))
         XCTAssertTrue(HostPatternMatcher.matches(hostname: "WEB1.Corp.Example", pattern: "*.corp.example"))

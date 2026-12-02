@@ -20,7 +20,7 @@ public struct HostKeyVerifier: Sendable {
     public init(hostname: String, hostPattern: String, hostCA: SSHPublicKey) throws {
         let line = hostCA.authorizedKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let key = try? NIOSSHPublicKey(openSSHPublicKey: line) else {
-            throw SessionFailure.config("Host CA không phải khóa SSH hợp lệ.")
+            throw SessionFailure.config(TerminalLocalization.text("ios.verifier.host_ca_invalid"))
         }
         self.hostname = hostname
         self.hostPattern = hostPattern

@@ -32,13 +32,13 @@ public enum ExternalKeyError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notOpenSSHFormat:
-            return "Không phải khóa riêng định dạng OpenSSH (-----BEGIN OPENSSH PRIVATE KEY-----). Khóa PEM kiểu cũ (RSA/EC PRIVATE KEY) chưa hỗ trợ; chuyển bằng: ssh-keygen -p -m RFC4716 -f <khóa> hoặc tạo khóa Ed25519 mới trong app."
+            return TerminalLocalization.text("ios.key.not_openssh")
         case .encrypted:
-            return "Khóa có passphrase (mã hóa) chưa được hỗ trợ. Tạo khóa mới trong app, hoặc bỏ passphrase bằng: ssh-keygen -p -N \"\" -f <khóa> (trên bản sao của khóa)."
+            return TerminalLocalization.text("ios.key.passphrase")
         case .unsupportedType(let t):
-            return "Loại khóa \(t) chưa được hỗ trợ. Dùng Ed25519 hoặc ECDSA (P-256/P-384/P-521); khóa RSA chưa hỗ trợ."
+            return TerminalLocalization.text("ios.key.type_unsupported", String(describing: t))
         case .malformed(let m):
-            return "Khóa riêng không hợp lệ: \(m)."
+            return TerminalLocalization.text("ios.key.invalid_private", String(describing: m))
         }
     }
 }
@@ -103,7 +103,7 @@ public enum ExternalPrivateKey: @unchecked Sendable {
             case .p384: self = .p384(try P384.Signing.PrivateKey(rawRepresentation: raw))
             case .p521: self = .p521(try P521.Signing.PrivateKey(rawRepresentation: raw))
             }
-        } catch { throw ExternalKeyError.malformed("dữ liệu khóa hỏng") }
+        } catch { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.corrupt_data")) }
     }
 
     /// Đọc khóa riêng OpenSSH không mã hóa (`openssh-key-v1`).
@@ -139,7 +139,7 @@ enum OpenSSHKeyParser {
         guard t.hasPrefix(begin), t.hasSuffix(end) else { throw ExternalKeyError.notOpenSSHFormat }
         let b64 = t.dropFirst(begin.count).dropLast(end.count).filter { !$0.isWhitespace }
         guard b64.count <= maxSize * 2, let blob = Data(base64Encoded: String(b64)), blob.count <= maxSize else {
-            throw ExternalKeyError.malformed("base64 sai hoặc quá lớn")
+            throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.base64_bad"))
         }
         var r = SSHReader(blob)
         do {
@@ -150,29 +150,29 @@ enum OpenSSHKeyParser {
             _ = try r.string() // kdf options
             guard cipher == "none", kdf == "none" else { throw ExternalKeyError.encrypted }
             let count = try r.uint32()
-            guard count == 1 else { throw ExternalKeyError.malformed("chứa \(count) khóa; chỉ nhận đúng một khóa") }
+            guard count == 1 else { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.count", String(describing: count))) }
             let pubBlob = try r.string()
             let privSection = try r.string()
-            guard r.isAtEnd else { throw ExternalKeyError.malformed("dữ liệu thừa") }
+            guard r.isAtEnd else { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.trailing_data")) }
 
             var p = SSHReader(privSection)
             let c1 = try p.uint32(), c2 = try p.uint32()
-            guard c1 == c2 else { throw ExternalKeyError.malformed("số kiểm tra không khớp (khóa hỏng hoặc có passphrase)") }
+            guard c1 == c2 else { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.check_mismatch")) }
             let type = try p.utf8String()
             let key: ExternalPrivateKey
             switch type {
             case "ssh-ed25519":
                 let pub = try p.string()
                 let priv = try p.string() // seed(32) || pub(32)
-                guard priv.count == 64, priv.suffix(32) == pub else { throw ExternalKeyError.malformed("Ed25519 không khớp") }
+                guard priv.count == 64, priv.suffix(32) == pub else { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.ed25519_mismatch")) }
                 key = try ExternalPrivateKey(type: .ed25519, raw: Data(priv.prefix(32)))
             case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
                 let curve = try p.utf8String()
                 let q = try p.string()
                 let d = try p.mpintBytes()
                 let (kt, size): (ExternalKeyType, Int) = type.hasSuffix("256") ? (.p256, 32) : type.hasSuffix("384") ? (.p384, 48) : (.p521, 66)
-                guard curve == "nistp\(size == 32 ? 256 : size == 48 ? 384 : 521)" else { throw ExternalKeyError.malformed("đường cong không khớp") }
-                guard d.count <= size else { throw ExternalKeyError.malformed("scalar quá dài") }
+                guard curve == "nistp\(size == 32 ? 256 : size == 48 ? 384 : 521)" else { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.curve_mismatch")) }
+                guard d.count <= size else { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.scalar_too_long")) }
                 let padded = Data(repeating: 0, count: size - d.count) + d
                 key = try ExternalPrivateKey(type: kt, raw: padded)
                 _ = q
@@ -181,11 +181,11 @@ enum OpenSSHKeyParser {
             }
             // Khóa công khai khai báo phải đúng là khóa suy ra từ khóa riêng.
             guard SSHFingerprint.sha256(ofPublicKeyLine: key.publicKeyLine) == SSHFingerprint.sha256(ofBlob: pubBlob) else {
-                throw ExternalKeyError.malformed("khóa công khai không khớp khóa riêng")
+                throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.public_mismatch"))
             }
             return key
         } catch let e as ExternalKeyError { throw e }
-        catch { throw ExternalKeyError.malformed("cấu trúc sai") }
+        catch { throw ExternalKeyError.malformed(TerminalLocalization.text("ios.key.bad_structure")) }
     }
 }
 

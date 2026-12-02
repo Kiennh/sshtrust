@@ -1,9 +1,16 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
 @MainActor
 final class TerminalPrepTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let profile = DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17.4")
 
     func makeModel(_ b: FakeBackend, pattern: String = "*.corp.example", defaults: UserDefaults? = nil, managed: ManagedConfig? = nil) -> AppModel {

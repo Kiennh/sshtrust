@@ -6,6 +6,7 @@ import PackageDescription
 // xem ../Vendor/swift-nio-ssh/SSHTRUST-PATCH.md). SwiftTerm (UI) nằm ở target app, không ở đây.
 let package = Package(
     name: "SSHTrustTerminal",
+    defaultLocalization: "vi",
     platforms: [.macOS(.v13), .iOS(.v16)],
     products: [.library(name: "SSHTrustTerminal", targets: ["SSHTrustTerminal"])],
     dependencies: [
@@ -23,6 +24,7 @@ let package = Package(
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
             ],
+            resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(
             name: "SSHTrustTerminalTests",

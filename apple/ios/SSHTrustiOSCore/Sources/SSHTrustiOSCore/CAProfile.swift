@@ -75,7 +75,7 @@ public enum CAScope {
     public static func cleanName(_ raw: String) throws -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, t.count <= maxNameLength, !t.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            throw AppSettings.Invalid(message: "Tên CA không được để trống (tối đa \(maxNameLength) ký tự, không ký tự điều khiển).")
+            throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.name_invalid", String(describing: maxNameLength)))
         }
         return t
     }

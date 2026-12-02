@@ -27,12 +27,12 @@ public struct KeyStatus: Equatable, Sendable {
     public var label: String {
         switch (enrolled, protection) {
         case (true, .secureEnclave): return "Secure Enclave"
-        case (true, .software): return "Khóa phần mềm"
-        case (false, .secureEnclave): return "Sẽ dùng Secure Enclave"
+        case (true, .software): return IOSCoreLocalization.text("ios.key.software")
+        case (false, .secureEnclave): return IOSCoreLocalization.text("ios.key.will_use_se")
         case (false, .software):
             return why == .preferenceOff
-                ? "Sẽ dùng khóa phần mềm — bạn tắt ưu tiên Secure Enclave"
-                : "Sẽ dùng khóa phần mềm — máy này không có Secure Enclave"
+                ? IOSCoreLocalization.text("ios.key.software_pref_off")
+                : IOSCoreLocalization.text("ios.key.software_no_se")
         }
     }
 
@@ -40,19 +40,19 @@ public struct KeyStatus: Equatable, Sendable {
     public func compatExplanation(compatOn: Bool) -> String {
         switch (enrolled, protection) {
         case (true, .secureEnclave):
-            return "Khóa của thiết bị nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Muốn dùng chế độ tương thích: chọn \"Quên thiết bị\", tắt \"Ưu tiên Secure Enclave\" rồi đăng ký lại bằng khóa phần mềm."
+            return IOSCoreLocalization.text("ios.key.device_key_se_no_export")
         case (false, .secureEnclave):
-            return "Thiết bị sẽ dùng khóa Secure Enclave khi đăng ký, khóa này không xuất được sang app SSH khác (Termius...). Muốn dùng chế độ tương thích: tắt \"Ưu tiên Secure Enclave\" trước khi đăng ký."
+            return IOSCoreLocalization.text("ios.key.will_se_no_export")
         case (_, .software):
-            return compatOn ? CompatWarning.body : "Tắt: khóa riêng không bao giờ rời Keychain của app."
+            return compatOn ? CompatWarning.body : IOSCoreLocalization.text("ios.key.off_never_leaves")
         }
     }
 
     /// Mô tả cho màn đăng ký (onboarding) và màn xin chứng chỉ.
     public var enrollDescription: String {
         protection == .secureEnclave
-            ? "Khóa sẽ được tạo trong Secure Enclave (không xuất được, cần Face ID/Touch ID khi ký)"
-            : "Khóa sẽ được tạo trong Keychain (khóa phần mềm)"
+            ? IOSCoreLocalization.text("ios.key.create_se")
+            : IOSCoreLocalization.text("ios.key.create_keychain")
     }
 
 

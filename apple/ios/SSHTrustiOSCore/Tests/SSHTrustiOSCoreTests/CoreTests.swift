@@ -1,9 +1,16 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
 @MainActor
 final class CoreTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let profile = DeviceProfile(defaultName: "iPhone của Kien", osVersion: "iOS 17.4")
 
     func makeModel(_ b: FakeBackend, compat: Bool = false, pattern: String = "*.corp.example") -> AppModel {
@@ -171,6 +178,12 @@ final class CoreTests: XCTestCase {
 // CA sập (5xx hoặc mất mạng): giữ/dùng danh sách đã lưu, kể cả khởi động nguội; 4xx không bị che.
 @MainActor
 final class OfflineServersTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let profile = DeviceProfile(defaultName: "iPhone", osVersion: "iOS 17.4")
 
     func model(_ b: FakeBackend, _ d: UserDefaults) -> AppModel {

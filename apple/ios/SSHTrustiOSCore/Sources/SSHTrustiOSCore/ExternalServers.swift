@@ -66,10 +66,10 @@ public enum ExternalValidation {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n.count <= 100 else { throw ExternalError("Tên máy chủ không được để trống (tối đa 100 ký tự).") }
-        guard isValidHost(h) else { throw ExternalError("Địa chỉ máy chủ không hợp lệ. Nhập tên miền hoặc IP, không kèm cổng/đường dẫn/khoảng trắng.") }
-        guard (1...65535).contains(port) else { throw ExternalError("Cổng phải từ 1 đến 65535.") }
-        guard isValidUsername(u) else { throw ExternalError("Tên đăng nhập không hợp lệ (không rỗng, không khoảng trắng, tối đa 128 byte).") }
+        guard !n.isEmpty, n.count <= 100 else { throw ExternalError(IOSCoreLocalization.text("ios.external.name_invalid")) }
+        guard isValidHost(h) else { throw ExternalError(IOSCoreLocalization.text("ios.external.address_invalid")) }
+        guard (1...65535).contains(port) else { throw ExternalError(IOSCoreLocalization.text("ios.external.port_range")) }
+        guard isValidUsername(u) else { throw ExternalError(IOSCoreLocalization.text("ios.external.username_invalid")) }
         return (n, h, port, u)
     }
 
@@ -142,7 +142,7 @@ public final class ExternalStore: ObservableObject {
 
     /// Sửa máy chủ. `password == nil` giữ mật khẩu đã lưu (nếu vẫn dùng mật khẩu lưu). Đổi host/cổng KHÔNG xóa ghim cũ của host cũ nhưng host mới chưa có ghim.
     public func updateServer(_ id: String, name: String, host: String, port: Int, username: String, auth: ExternalAuthMethod, password: String? = nil) throws {
-        guard let i = servers.firstIndex(where: { $0.id == id }) else { throw ExternalError("Không tìm thấy máy chủ.") }
+        guard let i = servers.firstIndex(where: { $0.id == id }) else { throw ExternalError(IOSCoreLocalization.text("ios.external.server_not_found")) }
         let v = try ExternalValidation.normalized(name: name, host: host, port: port, username: username)
         try checkAuth(auth, password: password, existing: servers[i])
         var s = servers[i]
@@ -155,11 +155,11 @@ public final class ExternalStore: ObservableObject {
     private func checkAuth(_ auth: ExternalAuthMethod, password: String?, existing: ExternalServer?) throws {
         switch auth {
         case .key(let id):
-            guard keys.contains(where: { $0.id == id }) else { throw ExternalError("Chưa chọn khóa SSH (hoặc khóa đã bị xóa).") }
+            guard keys.contains(where: { $0.id == id }) else { throw ExternalError(IOSCoreLocalization.text("ios.external.no_key")) }
         case .password(let ask):
             if !ask {
                 let hasStored = existing.flatMap { try? secrets.read(service: Self.service, account: secretAccount(password: $0.id)) } != nil
-                if (password ?? "").isEmpty && !hasStored { throw ExternalError("Nhập mật khẩu, hoặc chọn \"Hỏi mật khẩu mỗi lần\".") }
+                if (password ?? "").isEmpty && !hasStored { throw ExternalError(IOSCoreLocalization.text("ios.external.password_or_prompt")) }
             }
         }
     }
@@ -200,8 +200,8 @@ public final class ExternalStore: ObservableObject {
 
     private func add(key: ExternalPrivateKey, name: String, imported: Bool) throws -> ExternalKeyInfo {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n.count <= 100 else { throw ExternalError("Tên khóa không được để trống (tối đa 100 ký tự).") }
-        if let dup = keys.first(where: { $0.fingerprint == key.fingerprint }) { throw ExternalError("Khóa này đã có trong thư viện với tên \"\(Validation.clean(dup.name))\".") }
+        guard !n.isEmpty, n.count <= 100 else { throw ExternalError(IOSCoreLocalization.text("ios.external.key_name_invalid")) }
+        if let dup = keys.first(where: { $0.fingerprint == key.fingerprint }) { throw ExternalError(IOSCoreLocalization.text("ios.external.key_duplicate", String(describing: Validation.clean(dup.name)))) }
         let info = ExternalKeyInfo(id: UUID().uuidString, name: n, type: key.type, fingerprint: key.fingerprint,
                                    publicKey: key.publicKeyLine, imported: imported, createdAt: now())
         let blob = try JSONEncoder().encode(StoredKey(type: key.type, raw: key.rawRepresentation))
@@ -215,7 +215,7 @@ public final class ExternalStore: ObservableObject {
     public func deleteKey(_ id: String) throws {
         let users = servers.filter { $0.auth == .key(keyID: id) }
         guard users.isEmpty else {
-            throw ExternalError("Khóa đang được dùng bởi: \(users.map { Validation.clean($0.name) }.joined(separator: ", ")). Đổi cách đăng nhập của các máy đó trước.")
+            throw ExternalError(IOSCoreLocalization.text("ios.external.key_in_use", String(describing: users.map { Validation.clean($0.name) }.joined(separator: ", "))))
         }
         try secrets.delete(service: Self.service, account: secretAccount(key: id))
         keys.removeAll { $0.id == id }
@@ -224,7 +224,7 @@ public final class ExternalStore: ObservableObject {
 
     public func renameKey(_ id: String, to name: String) throws {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n.count <= 100, let i = keys.firstIndex(where: { $0.id == id }) else { throw ExternalError("Tên khóa không hợp lệ.") }
+        guard !n.isEmpty, n.count <= 100, let i = keys.firstIndex(where: { $0.id == id }) else { throw ExternalError(IOSCoreLocalization.text("ios.external.key_name_bad")) }
         keys[i].name = n
         persist()
     }
@@ -234,7 +234,7 @@ public final class ExternalStore: ObservableObject {
     func privateKey(_ id: String) throws -> ExternalPrivateKey {
         guard let data = try secrets.read(service: Self.service, account: secretAccount(key: id)),
               let s = try? JSONDecoder().decode(StoredKey.self, from: data) else {
-            throw ExternalError("Không đọc được khóa riêng trong Keychain (khóa đã bị xóa?).")
+            throw ExternalError(IOSCoreLocalization.text("ios.external.keychain_read_failed"))
         }
         return try ExternalPrivateKey(type: s.type, raw: s.raw)
     }
@@ -262,15 +262,15 @@ public final class ExternalStore: ObservableObject {
 
     /// Dựng thông tin kết nối. `passwordOverride`: mật khẩu người dùng vừa nhập (cho `askEveryTime`). nil nếu thiếu thông tin cần thiết.
     public func target(for id: String, passwordOverride: String? = nil) throws -> ExternalTarget {
-        guard let s = server(id) else { throw ExternalError("Không tìm thấy máy chủ.") }
+        guard let s = server(id) else { throw ExternalError(IOSCoreLocalization.text("ios.external.server_not_found")) }
         let cred: ExternalCredential
         switch s.auth {
         case .key(let kid): cred = .privateKey(try privateKey(kid))
         case .password(let ask):
             if let o = passwordOverride, !o.isEmpty { cred = .password(o) }
-            else if ask { throw ExternalError("Cần nhập mật khẩu.") }
+            else if ask { throw ExternalError(IOSCoreLocalization.text("ios.external.password_needed")) }
             else if let d = try secrets.read(service: Self.service, account: secretAccount(password: s.id)), let p = String(data: d, encoding: .utf8), !p.isEmpty { cred = .password(p) }
-            else { throw ExternalError("Chưa có mật khẩu đã lưu cho máy này. Mở Sửa và nhập lại.") }
+            else { throw ExternalError(IOSCoreLocalization.text("ios.external.no_saved_password")) }
         }
         return ExternalTarget(serverID: s.id, serverName: s.name, host: s.host, port: s.port, username: s.username,
                               credential: cred, pinnedHostKey: hostPin(host: s.host, port: s.port))

@@ -46,25 +46,25 @@ public enum TerminalHostTrust {
                                 pins: HostCAPinStore) -> Result<Trusted, ConnectError> {
         guard HostPattern.isAcceptable(pattern) else {
             return .failure(ConnectError(message: pattern.isEmpty
-                ? "CA không cung cấp mẫu host (host_pattern) nên chưa xác minh được máy chủ; không kết nối."
+                ? IOSCoreLocalization.text("ios.terminal.no_host_pattern")
                 : HostPattern.rejectionMessage))
         }
         guard let raw = hostCA?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return .failure(ConnectError(message: "CA không trả host CA nên không xác minh được máy chủ."))
+            return .failure(ConnectError(message: IOSCoreLocalization.text("ios.terminal.no_host_ca")))
         }
         guard let key = HostCA.parse(raw) else {
-            return .failure(ConnectError(message: "Host CA do CA trả về không phải một khóa công khai ssh hợp lệ; không kết nối."))
+            return .failure(ConnectError(message: IOSCoreLocalization.text("ios.terminal.invalid_host_ca")))
         }
         let fp = key.fingerprint
         if let want = managedFingerprint {
             guard want == fp else {
-                return .failure(ConnectError(message: "Host CA (\(fp)) KHÁC fingerprint cấp sẵn của tổ chức (\(want)). Không kết nối; báo quản trị viên."))
+                return .failure(ConnectError(message: IOSCoreLocalization.text("ios.terminal.host_ca_mismatch_managed", String(describing: fp), String(describing: want))))
             }
             return .success(Trusted(key: key, firstUse: false))
         }
         if let pinned = pins.pin(forCA: caURL) {
             guard pinned == fp else {
-                return .failure(ConnectError(message: "CẢNH BÁO: host CA của \(caURL) đã ĐỔI (đã ghim \(pinned), nay là \(fp)). Không kết nối. Chỉ dùng \"Xóa ghim host CA\" trong Cài đặt nếu quản trị viên xác nhận đã đổi CA."))
+                return .failure(ConnectError(message: IOSCoreLocalization.text("ios.terminal.host_ca_changed", String(describing: caURL), String(describing: pinned), String(describing: fp))))
             }
             return .success(Trusted(key: key, firstUse: false))
         }
@@ -74,7 +74,7 @@ public enum TerminalHostTrust {
 }
 
 public enum TerminalText {
-    public static let secureEnclaveTitle = "Dùng SSH với khóa Secure Enclave"
-    public static let secureEnclaveBody = "Khóa nằm trong Secure Enclave nên không xuất được sang app SSH khác (Termius...). Hãy dùng terminal nhúng của SSHTrust: bấm \"Kết nối\", xác thực Face ID/Touch ID, app ký trực tiếp bằng khóa trong chip và mở phiên SSH ngay trong app."
-    public static let needsHostPattern = "CA không cung cấp mẫu host (host_pattern), nên app không xác minh được chứng chỉ host của máy chủ và không kết nối. Nhờ quản trị viên bật host_allow trên CA, rồi đăng nhập lại để lấy cấu hình mới."
+    public static let secureEnclaveTitle = IOSCoreLocalization.text("ios.terminal.se_title")
+    public static let secureEnclaveBody = IOSCoreLocalization.text("ios.terminal.se_body")
+    public static let needsHostPattern = IOSCoreLocalization.text("ios.terminal.no_host_pattern_admin")
 }

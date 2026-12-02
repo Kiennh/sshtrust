@@ -1,5 +1,6 @@
 import CryptoKit
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
@@ -33,6 +34,12 @@ final class StubSession: URLProtocol, @unchecked Sendable {
 
 @MainActor
 final class EphemeralExportTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     func testEachExportUsesFreshKeyDifferentFromDeviceUserKeyAndStoresNothing() async throws {
         let storage = InMemoryStorage()
         let ks = SoftwareKeychainKeyStore(storage: storage, service: "t")
@@ -107,6 +114,12 @@ final class EphemeralExportTests: XCTestCase {
 // MARK: M2 - HTTP
 
 final class TransportPolicyTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     func testReleaseRejectsAllHTTPAndEmptyDefaults() {
         var s = AppSettings(); s.caURL = "http://localhost:8443"
         XCTAssertThrowsError(try s.validate(policy: .release)) { XCTAssertTrue(($0 as! AppSettings.Invalid).message.contains("https")) }
@@ -161,6 +174,12 @@ final class TransportPolicyTests: XCTestCase {
 
 @MainActor
 final class EndpointTrustTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let profile = DeviceProfile(defaultName: "i", osVersion: "iOS 17")
 
     func testManagedConfigLocksCAAndOverridesEdits() async throws {

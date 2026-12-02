@@ -1,8 +1,15 @@
 import XCTest
+import SSHTrustTerminal
 @testable import SSHTrustiOSCore
 
 @MainActor
 final class CommandHistoryTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     var defaults: UserDefaults!
     let suite = "hist-tests"
     override func setUp() { defaults = UserDefaults(suiteName: suite); defaults.removePersistentDomain(forName: suite) }
@@ -52,6 +59,12 @@ final class CommandHistoryTests: XCTestCase {
 }
 
 final class CommandRecorderTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     /// Màn hình giả: một dòng, người dùng/shell cập nhật được.
     final class Screen {
         var line = "user@host:~$ "
@@ -169,6 +182,12 @@ final class CommandRecorderTests: XCTestCase {
 
 @MainActor
 final class ShortcutTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     var defaults: UserDefaults!
     let suite = "shortcut-tests"
     override func setUp() { defaults = UserDefaults(suiteName: suite); defaults.removePersistentDomain(forName: suite) }

@@ -1,9 +1,16 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
 @MainActor
 final class SecureEnclaveSelectionTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     func C(_ p: Bool, _ a: Bool, _ d: String, _ e: String) -> KeyStoreSelection.Choice {
         KeyStoreSelection.choose(prefer: p, secureEnclaveAvailable: a, deviceID: d, enrolledProtection: e)
     }

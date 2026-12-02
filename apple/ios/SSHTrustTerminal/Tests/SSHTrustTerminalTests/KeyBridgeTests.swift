@@ -10,6 +10,11 @@ private struct ForeignKey: SigningKey {
 }
 
 final class KeyBridgeTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let ca = P256.Signing.PrivateKey()
     let principal = "srv1:ubuntu"
 

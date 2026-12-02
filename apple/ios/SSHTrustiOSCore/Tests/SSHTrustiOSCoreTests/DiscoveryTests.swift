@@ -1,4 +1,5 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
@@ -73,6 +74,12 @@ private func reply(_ json: String, status: Int = 200) -> DiscoveryStub.Reply {
 }
 
 final class DiscoveryTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     let caURL = "https://ca.example.com"
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 

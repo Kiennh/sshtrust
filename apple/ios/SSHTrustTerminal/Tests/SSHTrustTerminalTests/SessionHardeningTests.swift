@@ -9,6 +9,11 @@ import XCTest
 @testable import SSHTrustTerminal
 
 final class SessionHardeningTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     /// L1: kênh do máy chủ mở vào client luôn bị từ chối (mọi loại kênh).
     func testServerInitiatedChannelsAreAlwaysRejected() throws {
         let channel = EmbeddedChannel()

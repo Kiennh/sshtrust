@@ -88,9 +88,9 @@ public final class CAHub: ObservableObject {
     @discardableResult
     public func addProfile(name: String, caURL: String) async throws -> CAProfile {
         let url = TokenBinding.normalizeCAURL(caURL)
-        _ = try AppSettings.parseURL(url, what: "Địa chỉ CA", policy: .current)
+        _ = try AppSettings.parseURL(url, what: IOSCoreLocalization.text("ios.ca.address_label"), policy: .current)
         if profiles.contains(where: { CAProfileStore.same($0.caURL, url) }) {
-            throw AppSettings.Invalid(message: "CA \(url) đã có trong danh sách.")
+            throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.already_listed", String(describing: url)))
         }
         let display = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? CAScope.uniqueName(CAScope.defaultName(for: url), among: profiles.map(\.name))
@@ -106,7 +106,7 @@ public final class CAHub: ObservableObject {
     /// Đổi tên hiển thị. CA do MDM cấp không đổi được tên.
     public func renameProfile(_ id: String, to name: String) throws {
         guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
-        guard !profiles[i].managed else { throw AppSettings.Invalid(message: "CA này do tổ chức cấp sẵn, không đổi tên được.") }
+        guard !profiles[i].managed else { throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.managed_no_rename")) }
         profiles[i].name = try checkedName(name, excluding: id)
         CAProfileStore.save(profiles, defaults)
     }
@@ -115,7 +115,7 @@ public final class CAHub: ObservableObject {
     /// Lỗi Keychain thì ném lỗi và giữ nguyên profile để thử lại. CA do MDM cấp không xóa được.
     public func removeProfile(_ id: String) async throws {
         guard let p = profile(id) else { return }
-        guard !p.managed else { throw AppSettings.Invalid(message: "CA này do tổ chức cấp sẵn, không xóa được.") }
+        guard !p.managed else { throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.managed_no_delete")) }
         if let m = models[id] { try await m.discardProfileData() }
         history?.removeKeys(withPrefix: CAScope.historyPrefix(scope: id))
         forwarders[id] = nil
@@ -139,9 +139,9 @@ public final class CAHub: ObservableObject {
     /// Đổi URL của profile: URL mới không được trùng profile khác (một `host_pattern` chỉ thuộc một CA).
     private func checkURLChange(_ url: String, for id: String) throws {
         guard let p = profile(id) else { return }
-        if p.managed { throw AppSettings.Invalid(message: "CA này do tổ chức cấp sẵn, không đổi địa chỉ được.") }
+        if p.managed { throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.managed_no_address_change")) }
         if let other = profiles.first(where: { $0.id != id && CAProfileStore.same($0.caURL, url) }) {
-            throw AppSettings.Invalid(message: "Địa chỉ \(url) đã dùng cho CA \"\(other.name)\". Mỗi CA chỉ có một profile.")
+            throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.address_in_use", String(describing: url), String(describing: other.name)))
         }
     }
 
@@ -154,7 +154,7 @@ public final class CAHub: ObservableObject {
     private func checkedName(_ raw: String, excluding id: String?) throws -> String {
         let n = try CAScope.cleanName(raw)
         if profiles.contains(where: { $0.id != id && $0.name.caseInsensitiveCompare(n) == .orderedSame }) {
-            throw AppSettings.Invalid(message: "Đã có CA tên \"\(n)\". Chọn tên khác.")
+            throw AppSettings.Invalid(message: IOSCoreLocalization.text("ios.ca.name_in_use", String(describing: n)))
         }
         return n
     }

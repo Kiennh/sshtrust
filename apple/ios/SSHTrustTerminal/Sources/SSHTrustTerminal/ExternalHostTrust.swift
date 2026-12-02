@@ -22,7 +22,7 @@ public struct HostKeyInfo: Equatable, Sendable {
 public enum ExternalHostKeyVerifier {
     public static func evaluate(_ key: NIOSSHPublicKey, pinned: String?) -> Result<HostKeyInfo, SessionFailure> {
         guard NIOSSHCertifiedPublicKey(key) == nil, let info = HostKeyInfo.from(key) else {
-            return .failure(.hostKeyUnknown(HostKeyInfo(algorithm: "không rõ", fingerprint: "không đọc được")))
+            return .failure(.hostKeyUnknown(HostKeyInfo(algorithm: TerminalLocalization.text("ios.common.unknown"), fingerprint: TerminalLocalization.text("ios.common.unreadable"))))
         }
         guard let pinned, !pinned.isEmpty else { return .failure(.hostKeyUnknown(info)) }
         guard pinned == info.fingerprint else { return .failure(.hostKeyChanged(pinned: pinned, presented: info)) }

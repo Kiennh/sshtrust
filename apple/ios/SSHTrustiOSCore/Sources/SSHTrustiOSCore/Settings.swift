@@ -164,21 +164,21 @@ public struct AppSettings: Equatable, Sendable {
     static func parseURL(_ raw: String, what: String, policy: TransportPolicy) throws -> URL {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty {
-            throw Invalid(message: "\(what) chưa được cấu hình. Nhập địa chỉ https trong Cài đặt (hoặc dùng cấu hình cấp sẵn của tổ chức).")
+            throw Invalid(message: IOSCoreLocalization.text("ios.settings.not_configured", String(describing: what)))
         }
         guard let u = URL(string: t), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = u.host, !host.isEmpty, u.user == nil, u.password == nil else {
-            throw Invalid(message: "\(what) phải là địa chỉ https hợp lệ (không chứa user:pass).")
+            throw Invalid(message: IOSCoreLocalization.text("ios.settings.https_invalid", String(describing: what)))
         }
         if scheme == "http" && !policy.permitsHTTP(host: host) {
             throw Invalid(message: policy.allowInsecureHTTP
-                ? "\(what) dùng http không mã hóa tới \(host). Chỉ cho phép http tới máy dev (\(policy.insecureHosts.sorted().joined(separator: ", "))); dùng https."
-                : "\(what) phải dùng https: bản phát hành không chấp nhận http không mã hóa.")
+                ? IOSCoreLocalization.text("ios.settings.http_not_allowed", String(describing: what), String(describing: host), String(describing: policy.insecureHosts.sorted().joined(separator: ", ")))
+                : IOSCoreLocalization.text("ios.settings.https_required", String(describing: what)))
         }
         return u
     }
 
-    public func caBaseURL(policy: TransportPolicy = .current) throws -> URL { try Self.parseURL(caURL, what: "Địa chỉ CA", policy: policy) }
+    public func caBaseURL(policy: TransportPolicy = .current) throws -> URL { try Self.parseURL(caURL, what: IOSCoreLocalization.text("ios.ca.address_label"), policy: policy) }
 
     public func validate(policy: TransportPolicy = .current) throws {
         _ = try caBaseURL(policy: policy)
@@ -198,7 +198,7 @@ public struct AppSettings: Equatable, Sendable {
     /// Host của CA, để hiện trong hộp xác nhận khi đổi CA.
     public var caHost: String {
         let t = caURL.trimmingCharacters(in: .whitespaces)
-        guard let u = URL(string: t), let h = u.host else { return t.isEmpty ? "(trống)" : t }
+        guard let u = URL(string: t), let h = u.host else { return t.isEmpty ? IOSCoreLocalization.text("ios.settings.empty") : t }
         return u.port.map { "\(h):\($0)" } ?? h
     }
 
@@ -209,7 +209,7 @@ public struct AppSettings: Equatable, Sendable {
 
 /// Mẫu host của dòng `@cert-authority`. Phải đủ cụ thể: không chấp nhận `*` trần.
 public enum HostPattern {
-    public static let rejectionMessage = "Mẫu host CA phải cụ thể (ví dụ *.corp.example), không chứa khoảng trắng/ký tự điều khiển, và không chỉ gồm ký tự đại diện như \"*\"."
+    public static let rejectionMessage = IOSCoreLocalization.text("ios.settings.host_pattern_invalid")
 
     /// Đủ cụ thể để xác minh host: cùng quy tắc với `HostPatternMatcher` (SSHTrustTerminal, một nguồn duy nhất).
     /// Chỉ gọi ở nơi KẾT NỐI / ghi known_hosts, không ở discovery (discovery chỉ kiểm cú pháp).

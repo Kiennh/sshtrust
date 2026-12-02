@@ -9,6 +9,11 @@ import XCTest
 /// client đăng nhập bằng chứng chỉ người dùng + khóa P-256 phần mềm, host phải trình chứng chỉ host do host CA ký.
 /// Bỏ qua (skip) nếu máy không có /usr/sbin/sshd hoặc ssh-keygen, hoặc đặt SSHTRUST_SKIP_SSHD=1.
 final class IntegrationTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     // MARK: Fixture
 
     final class Events: @unchecked Sendable {

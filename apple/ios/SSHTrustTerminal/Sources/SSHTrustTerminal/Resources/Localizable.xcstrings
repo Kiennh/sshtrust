@@ -1,0 +1,1014 @@
+{
+  "sourceLanguage": "vi",
+  "version": "1.0",
+  "strings": {
+    "ios.common.unknown": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không rõ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown"
+          }
+        }
+      }
+    },
+    "ios.common.unreadable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không đọc được"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unreadable"
+          }
+        }
+      }
+    },
+    "ios.key.not_openssh": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không phải khóa riêng định dạng OpenSSH (-----BEGIN OPENSSH PRIVATE KEY-----). Khóa PEM kiểu cũ (RSA/EC PRIVATE KEY) chưa hỗ trợ; chuyển bằng: ssh-keygen -p -m RFC4716 -f <khóa> hoặc tạo khóa Ed25519 mới trong app."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not an OpenSSH-format private key (-----BEGIN OPENSSH PRIVATE KEY-----). Legacy PEM keys (RSA/EC PRIVATE KEY) are not supported; convert with: ssh-keygen -p -m RFC4716 -f <key>, or create a new Ed25519 key in the app."
+          }
+        }
+      }
+    },
+    "ios.key.passphrase": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa có passphrase (mã hóa) chưa được hỗ trợ. Tạo khóa mới trong app, hoặc bỏ passphrase bằng: ssh-keygen -p -N \"\" -f <khóa> (trên bản sao của khóa)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keys with a passphrase (encrypted) are not supported. Create a new key in the app, or remove the passphrase with: ssh-keygen -p -N \"\" -f <key> (on a copy of the key)."
+          }
+        }
+      }
+    },
+    "ios.key.type_unsupported": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loại khóa %@ chưa được hỗ trợ. Dùng Ed25519 hoặc ECDSA (P-256/P-384/P-521); khóa RSA chưa hỗ trợ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key type %@ is not supported. Use Ed25519 or ECDSA (P-256/P-384/P-521); RSA keys are not supported yet."
+          }
+        }
+      }
+    },
+    "ios.key.invalid_private": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa riêng không hợp lệ: %@."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The private key is invalid: %@."
+          }
+        }
+      }
+    },
+    "ios.key.corrupt_data": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dữ liệu khóa hỏng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the key data is corrupt"
+          }
+        }
+      }
+    },
+    "ios.key.base64_bad": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "base64 sai hoặc quá lớn"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "invalid base64 or too large"
+          }
+        }
+      }
+    },
+    "ios.key.count": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "chứa %@ khóa; chỉ nhận đúng một khóa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "contains %@ keys; exactly one key is accepted"
+          }
+        }
+      }
+    },
+    "ios.key.trailing_data": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dữ liệu thừa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unexpected trailing data"
+          }
+        }
+      }
+    },
+    "ios.key.check_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "số kiểm tra không khớp (khóa hỏng hoặc có passphrase)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "check number mismatch (the key is corrupt or has a passphrase)"
+          }
+        }
+      }
+    },
+    "ios.key.ed25519_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ed25519 không khớp"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ed25519 mismatch"
+          }
+        }
+      }
+    },
+    "ios.key.curve_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "đường cong không khớp"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "curve mismatch"
+          }
+        }
+      }
+    },
+    "ios.key.scalar_too_long": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "scalar quá dài"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "scalar is too long"
+          }
+        }
+      }
+    },
+    "ios.key.public_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "khóa công khai không khớp khóa riêng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the public key does not match the private key"
+          }
+        }
+      }
+    },
+    "ios.key.bad_structure": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cấu trúc sai"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "invalid structure"
+          }
+        }
+      }
+    },
+    "ios.verifier.host_ca_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host CA không phải khóa SSH hợp lệ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The host CA is not a valid SSH key."
+          }
+        }
+      }
+    },
+    "ios.bridge.device_key_unusable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khóa của thiết bị không dùng được cho terminal nhúng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device key cannot be used for the embedded terminal."
+          }
+        }
+      }
+    },
+    "ios.bridge.se_key_unusable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không dùng được khóa Secure Enclave."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Secure Enclave key cannot be used."
+          }
+        }
+      }
+    },
+    "ios.cert.not_p256": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ không phải ecdsa-sha2-nistp256-cert-v01@openssh.com."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate is not ecdsa-sha2-nistp256-cert-v01@openssh.com."
+          }
+        }
+      }
+    },
+    "ios.cert.unreadable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không đọc được chứng chỉ người dùng."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The user certificate could not be read."
+          }
+        }
+      }
+    },
+    "ios.cert.not_user": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ không phải loại user."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate is not a user certificate."
+          }
+        }
+      }
+    },
+    "ios.cert.other_key": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ được cấp cho khóa khác, không phải khóa của thiết bị này. Hãy xin chứng chỉ mới."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate was issued for a different key, not this device's key. Request a new certificate."
+          }
+        }
+      }
+    },
+    "ios.cert.principal_missing": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ không có principal %@. Hãy xin chứng chỉ mới."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate does not have principal %@. Request a new certificate."
+          }
+        }
+      }
+    },
+    "ios.cert.validity_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ có thời hạn không hợp lệ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate has an invalid validity period."
+          }
+        }
+      }
+    },
+    "ios.cert.not_yet_valid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ chưa có hiệu lực (kiểm tra đồng hồ của iPhone)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate is not valid yet (check the iPhone's clock)."
+          }
+        }
+      }
+    },
+    "ios.cert.expired": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ đã hết hạn hoặc sắp hết hạn. Hãy xin chứng chỉ mới rồi kết nối lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate has expired or is about to expire. Request a new certificate and connect again."
+          }
+        }
+      }
+    },
+    "ios.session.address_invalid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Địa chỉ kết nối không hợp lệ. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection address is invalid. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.session.missing_target": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thiếu địa chỉ máy chủ hoặc tên đăng nhập."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server address or username is missing."
+          }
+        }
+      }
+    },
+    "ios.session.password_empty": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mật khẩu trống."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The password is empty."
+          }
+        }
+      }
+    },
+    "ios.session.channel_from_server": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "máy chủ không được mở kênh vào ứng dụng"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the server must not open a channel into the app"
+          }
+        }
+      }
+    },
+    "ios.session.protocol_error": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "giao thức SSH (%@)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSH protocol (%@)"
+          }
+        }
+      }
+    },
+    "ios.session.unreachable": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không phân giải được hoặc không tới được máy chủ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "could not resolve or reach the server"
+          }
+        }
+      }
+    },
+    "ios.session.connection_lost": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mất kết nối"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "connection lost"
+          }
+        }
+      }
+    },
+    "ios.session.sign_failed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không ký được bằng khóa của thiết bị."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not sign with the device key."
+          }
+        }
+      }
+    },
+    "ios.session.closed_before_auth": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "máy chủ đóng kết nối trước khi xác thực xong"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the server closed the connection before authentication finished"
+          }
+        }
+      }
+    },
+    "ios.session.channel_open_failed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "không mở được kênh"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "could not open a channel"
+          }
+        }
+      }
+    },
+    "ios.host.bare_key": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ chỉ trình khóa trần, không có chứng chỉ host do CA của SSHTrust ký. Đã từ chối kết nối để tránh máy giả mạo."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server presented only a bare key, without a host certificate signed by the SSHTrust CA. Connection refused to avoid an impostor."
+          }
+        }
+      }
+    },
+    "ios.host.no_pattern": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CA không cấp mẫu host CA hợp lệ (không chấp nhận mẫu trống hoặc chỉ gồm ký tự đại diện) nên chưa thể xác minh máy chủ. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA did not issue a valid host CA pattern (an empty pattern or one with only wildcards is not accepted), so the server cannot be verified. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.pattern_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ %@ không thuộc mẫu host CA \"%@\" do CA cấp nên không được tin bằng host CA này. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server %@ does not match the host CA pattern \"%@\" issued by the CA, so this host CA cannot be trusted for it. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.unknown_ca": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ host của máy chủ do một CA lạ ký (không phải host CA đã ghim của SSHTrust). Có thể đây là máy giả mạo. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server's host certificate was signed by an unknown CA (not the pinned SSHTrust host CA). It may be an impostor. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.not_host_cert": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ máy chủ trình ra không phải chứng chỉ loại host. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The certificate the server presented is not a host certificate. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.principal_mismatch": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ host không được cấp cho tên máy %@ (principal không khớp). Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The host certificate was not issued for the host name %@ (principal mismatch). Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.expired": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ host của máy chủ đã hết hạn. Báo quản trị viên gia hạn chứng chỉ host. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server's host certificate has expired. Ask your administrator to renew it. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.not_yet_valid": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ host của máy chủ chưa có hiệu lực (kiểm tra đồng hồ của iPhone và của máy chủ). Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server's host certificate is not valid yet (check the clocks on the iPhone and the server). Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.no_validity": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ host không có thời hạn nên không được chấp nhận. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The host certificate has no validity period and is not accepted. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.critical_option": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chứng chỉ host chứa tùy chọn critical mà app không hỗ trợ. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The host certificate contains a critical option that the app does not support. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.bad_signature": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chữ ký CA trên chứng chỉ host không hợp lệ. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The CA signature on the host certificate is invalid. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.host.no_p256": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ không có chứng chỉ host P-256 (không thương lượng được thuật toán host key kiểu chứng chỉ). SSHTrust chỉ kết nối tới máy có chứng chỉ host do host CA ký. Đã từ chối kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server has no P-256 host certificate (the certificate host key algorithm could not be negotiated). SSHTrust only connects to servers with a host certificate signed by the host CA. Connection refused."
+          }
+        }
+      }
+    },
+    "ios.session.connect_failed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không kết nối được tới máy chủ: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not connect to the server: %@"
+          }
+        }
+      }
+    },
+    "ios.session.timeout": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hết thời gian chờ máy chủ phản hồi (kết nối, bắt tay SSH, xác minh host hoặc xác thực). Kiểm tra mạng rồi thử lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server did not respond in time (connection, SSH handshake, host verification, or authentication). Check the network and try again."
+          }
+        }
+      }
+    },
+    "ios.session.cert_rejected": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ từ chối chứng chỉ của bạn. Chứng chỉ có thể đã hết hạn, quyền vừa bị thu hồi, hoặc máy chủ chưa tin user CA của SSHTrust. Hãy quay lại, xin chứng chỉ mới rồi thử lại."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server rejected your certificate. It may have expired, the access may have just been revoked, or the server does not trust the SSHTrust user CA yet. Go back, request a new certificate, and try again."
+          }
+        }
+      }
+    },
+    "ios.session.no_publickey": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ không cho phép đăng nhập bằng khóa công khai (publickey) nên không thể xác thực bằng chứng chỉ."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not allow public-key (publickey) sign-in, so certificate authentication is not possible."
+          }
+        }
+      }
+    },
+    "ios.session.biometric_cancelled": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bạn đã hủy xác thực sinh trắc học nên chưa đăng nhập được. Bấm Kết nối lại và xác thực bằng Face ID/Touch ID."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Biometric authentication was cancelled, so sign-in did not complete. Tap Reconnect and authenticate with Face ID/Touch ID."
+          }
+        }
+      }
+    },
+    "ios.session.no_shell": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ không mở được shell tương tác (từ chối pty hoặc shell)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server could not open an interactive shell (pty or shell request refused)."
+          }
+        }
+      }
+    },
+    "ios.host.untrusted_key": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa tin máy chủ này: host key %@ %@ chưa được ghim. Đối chiếu dấu vân tay rồi xác nhận để kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server is not trusted yet: host key %@ %@ is not pinned. Compare the fingerprint, then confirm to connect."
+          }
+        }
+      }
+    },
+    "ios.host.key_changed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CẢNH BÁO: host key của máy chủ đã ĐỔI (đã ghim %@, nay là %@). Có thể máy bị giả mạo hoặc vừa cài lại. Đã từ chối kết nối. Chỉ xóa ghim khi quản trị viên máy chủ xác nhận."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WARNING: the server's host key has CHANGED (pinned %@, now %@). The machine may be impersonated or may have been reinstalled. Connection refused. Remove the pin only if the server administrator confirms."
+          }
+        }
+      }
+    },
+    "ios.session.password_not_allowed": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ không cho phép đăng nhập bằng mật khẩu (có thể chỉ nhận khóa hoặc keyboard-interactive). Đổi sang đăng nhập bằng khóa SSH."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not allow password sign-in (it may accept only keys or keyboard-interactive). Switch to SSH key sign-in."
+          }
+        }
+      }
+    },
+    "ios.session.connection_error": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lỗi kết nối: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection error: %@"
+          }
+        }
+      }
+    },
+    "ios.session.disconnected": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ngắt kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected."
+          }
+        }
+      }
+    },
+    "ios.session.ended_status": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên đã kết thúc (mã thoát %@)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The session ended (exit status %@)."
+          }
+        }
+      }
+    },
+    "ios.session.ended": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên đã kết thúc."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The session has ended."
+          }
+        }
+      }
+    },
+    "ios.session.error_generic": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lỗi kết nối."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection error."
+          }
+        }
+      }
+    }
+  }
+}

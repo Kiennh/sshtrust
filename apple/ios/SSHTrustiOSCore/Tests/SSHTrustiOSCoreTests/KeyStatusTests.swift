@@ -1,8 +1,15 @@
 import XCTest
+import SSHTrustTerminal
 import SSHTrustKit
 @testable import SSHTrustiOSCore
 
 final class KeyStatusTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        IOSCoreLocalization.pinnedLanguage = "vi"
+        TerminalLocalization.pinnedLanguage = "vi"
+    }
+
     func S(prefer: Bool, avail: Bool, device: String, prot: String) -> KeyStatus {
         var s = AppSettings()
         s.preferSecureEnclave = prefer; s.deviceID = device; s.keyProtection = prot
