@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/ca"
 )
 
@@ -104,7 +105,7 @@ func (s *Server) hostKRL(w http.ResponseWriter, r *http.Request) {
 	}
 	hostCA := s.Issuer.HostCAPublicKey()
 	if hostCA == nil {
-		writeErr(w, http.StatusNotFound, "CA không có Host CA nên không có KRL của host certificate")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeHostCAMissing, "CA không có Host CA nên không có KRL của host certificate")
 		return
 	}
 	b, err := s.hostKRLCache.get(r.Context(), s.Now, func() ([]byte, error) {

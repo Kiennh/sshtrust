@@ -32,15 +32,11 @@ func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		e := deviceDeleteEvent(devID, d, map[string]any{"reason": reason})
 		e.Result = registry.ResultDenied
 		s.auditDenial(r, id.Subject, e)
-		if errCode != "" {
-			writeErrCode(w, code, errCode, msg)
-		} else {
-			writeErr(w, code, msg)
-		}
+		writeErrParams(w, code, errCode, msg, nil)
 	}
 	d, err := s.getDeviceForAdmin(r, devID)
 	if errors.Is(err, registry.ErrNotFound) {
-		deny(nil, http.StatusNotFound, "", "device not found", "device not found")
+		deny(nil, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found", "device not found")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -70,7 +66,7 @@ func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, registry.ErrNotFound):
 		// Deleted concurrently by another administrator.
-		deny(nil, http.StatusNotFound, "", "device not found", "device not found")
+		deny(nil, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found", "device not found")
 		return
 	case err != nil:
 		// Rolled back (audit write included): nothing changed.

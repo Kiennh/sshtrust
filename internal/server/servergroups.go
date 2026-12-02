@@ -164,10 +164,10 @@ func (s *Server) adminCreateServerGroup(w http.ResponseWriter, r *http.Request) 
 		CreatedBy: actor.PreferredUsername, CreatedAt: now, UpdatedAt: now}
 	switch err := s.Store.CreateServerGroup(r.Context(), g); {
 	case errors.Is(err, registry.ErrExists):
-		writeErr(w, http.StatusConflict, "đã có nhóm server tên "+g.Name)
+		writeErrParams(w, http.StatusConflict, api.ErrCodeServerGroupExists, "đã có nhóm server tên "+g.Name, map[string]string{"name": g.Name})
 		return
 	case errors.Is(err, registry.ErrNotFound):
-		writeErr(w, http.StatusBadRequest, "server_ids có server không tồn tại")
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeServerNotFound, "server_ids có server không tồn tại")
 		return
 	case err != nil:
 		s.internal(w, err)
@@ -207,7 +207,7 @@ func (s *Server) adminGetServerGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.Store.GetServerGroup(r.Context(), id); errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -236,7 +236,7 @@ func (s *Server) adminUpdateServerGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	cur, err := s.Store.GetServerGroup(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -247,10 +247,10 @@ func (s *Server) adminUpdateServerGroup(w http.ResponseWriter, r *http.Request) 
 	upd := &registry.ServerGroup{ID: id, Name: req.Name, Description: req.Description, UpdatedAt: s.Now()}
 	switch err := s.Store.UpdateServerGroup(r.Context(), upd); {
 	case errors.Is(err, registry.ErrNotFound):
-		writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 		return
 	case errors.Is(err, registry.ErrExists):
-		writeErr(w, http.StatusConflict, "đã có nhóm server tên "+upd.Name)
+		writeErrParams(w, http.StatusConflict, api.ErrCodeServerGroupExists, "đã có nhóm server tên "+upd.Name, map[string]string{"name": upd.Name})
 		return
 	case err != nil:
 		s.internal(w, err)
@@ -276,7 +276,7 @@ func (s *Server) adminDeleteServerGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	g, res, err := s.Store.DeleteServerGroup(ctx, id, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 		return
 	} else if err != nil {
 		s.auditMutationError(r, ev, err)
@@ -315,7 +315,7 @@ func (s *Server) adminAddServerGroupMembers(w http.ResponseWriter, r *http.Reque
 	// after the commit.
 	cur, err := s.Store.GetServerGroup(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -335,10 +335,10 @@ func (s *Server) adminAddServerGroupMembers(w http.ResponseWriter, r *http.Reque
 	if errors.Is(err, registry.ErrNotFound) {
 		// Group or one of the servers: tell which.
 		if _, gerr := s.Store.GetServerGroup(r.Context(), id); errors.Is(gerr, registry.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 			return
 		}
-		writeErr(w, http.StatusBadRequest, "server_ids có server không tồn tại; chưa thêm server nào")
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeServerNotFound, "server_ids có server không tồn tại; chưa thêm server nào")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -377,7 +377,7 @@ func (s *Server) adminRemoveServerGroupMember(w http.ResponseWriter, r *http.Req
 	}
 	sid := r.PathValue("server_id")
 	if !idRe.MatchString(sid) {
-		writeErr(w, http.StatusNotFound, "server không thuộc nhóm")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupMemberNotFound, "server không thuộc nhóm")
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
@@ -388,7 +388,7 @@ func (s *Server) adminRemoveServerGroupMember(w http.ResponseWriter, r *http.Req
 	}
 	res, err := s.Store.RemoveServerGroupMember(ctx, id, sid, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server, hoặc server không thuộc nhóm")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupMemberNotFound, "không tìm thấy nhóm server, hoặc server không thuộc nhóm")
 		return
 	} else if err != nil {
 		s.auditMutationError(r, ev, err)
@@ -443,7 +443,7 @@ func (s *Server) adminSetServerTags(w http.ResponseWriter, r *http.Request) {
 	}
 	cur, err := s.Store.GetServer(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -475,7 +475,7 @@ func (s *Server) adminSetServerTags(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	case errors.Is(err, registry.ErrInvalidTag):
 		writeErr(w, http.StatusBadRequest, "tags không hợp lệ")

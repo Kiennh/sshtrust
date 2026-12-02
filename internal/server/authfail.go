@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/evgcorp/sshtrust/internal/api"
 )
 
 // Authentication failures (R6-01a). Anyone can send requests with a wrong
@@ -115,9 +117,9 @@ func (s *Server) logAuthFailure(ctx context.Context, level slog.Level, msg, key 
 
 // authFailed answers a request that failed authentication: 401, or 429 once
 // the client IP exhausted Limits.AuthFailedPerMinute failures this window.
-// errMsg is the (already redacted) server-side reason, clientMsg what the
-// client sees on 401.
-func (s *Server) authFailed(w http.ResponseWriter, r *http.Request, level slog.Level, logMsg, errMsg, clientMsg string) {
+// errMsg is the (already redacted) server-side reason; errCode and clientMsg
+// are what the client sees on 401.
+func (s *Server) authFailed(w http.ResponseWriter, r *http.Request, level slog.Level, logMsg, errMsg, errCode, clientMsg string) {
 	key := s.ipKey(r)
 	now := s.Now()
 	within, _ := s.lim.authFailed.allow(key, now)
@@ -131,9 +133,11 @@ func (s *Server) authFailed(w http.ResponseWriter, r *http.Request, level slog.L
 	}
 	s.logAuthFailure(r.Context(), level, logMsg, key, now, attrs...)
 	if within {
-		writeErr(w, http.StatusUnauthorized, clientMsg)
+		writeErrCode(w, http.StatusUnauthorized, errCode, clientMsg)
 		return
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(int(s.lim.authFailed.window/time.Second)))
-	writeErr(w, http.StatusTooManyRequests, "quá nhiều lần xác thực thất bại từ địa chỉ này, hãy thử lại sau ít phút")
+	retry := strconv.Itoa(int(s.lim.authFailed.window / time.Second))
+	w.Header().Set("Retry-After", retry)
+	writeErrParams(w, http.StatusTooManyRequests, api.ErrCodeAuthRateLimited,
+		"quá nhiều lần xác thực thất bại từ địa chỉ này, hãy thử lại sau ít phút", map[string]string{"retry_after_seconds": retry})
 }

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.16.0
+  version: 0.17.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -166,6 +166,10 @@ info:
     (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal / client nâng quyền cấp (luôn kiểm tra). Token service account (client_credentials, `preferred_username =
     service-account-<azp>`) chỉ dùng được ở `/v1/node/*` và `/v1/hosts/sign`; ở `/v1/admin/*`, `/v1/devices*`,
     `/v1/ssh/sign`, `/v1/servers`, `/v1/audit/me` ⇒ 403.
+
+    **Mã lỗi (0.17.0).** Mọi phản hồi lỗi JSON có `code` ổn định và, khi cần, `params` (xem schema `Error`): client
+    dịch theo `code` + `params`, còn `error` (tiếng Việt) chỉ là chẩn đoán dự phòng — không rẽ nhánh theo nội dung `error`.
+    0.17.0 thay `policy_denied` (0.16.0) bằng mã riêng cho từng lý do từ chối; HTTP status và nội dung `error` không đổi.
 servers:
   - url: https://sshtrust.evgcorp.net
 components:
@@ -188,36 +192,103 @@ components:
       type: object
       required: [error]
       properties:
-        error: { type: string, description: Chẩn đoán tiếng Việt để hiển thị dự phòng; không dùng để rẽ nhánh }
+        error: { type: string, description: "Chẩn đoán tiếng Việt để hiển thị dự phòng; KHÔNG dùng để rẽ nhánh hay phân tích chuỗi (dùng code và params)" }
         code:
           type: string
-          enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found, device_revoked,
-                 admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested, not_admin_attested,
-                 self_delete, device_deleted, host_allow_exists, host_allow_limit, config_managed, bad_request, unauthorized,
-                 forbidden, not_found, conflict, too_many_requests, bad_gateway, internal, method_not_allowed, policy_denied]
-          description: >
-            Lý do máy đọc được. Client dịch theo code và params; nếu CA cũ không gửi code thì dùng error.
-            Các mã theo HTTP (bad_request, unauthorized, forbidden, not_found, conflict, too_many_requests,
-            bad_gateway, internal, method_not_allowed) là dự phòng cho lỗi chưa có mã chi tiết.
-            reauth_required (401): cần đăng nhập lại, xem max_age_seconds.
-            auth_time_missing (403): token admin không có claim auth_time — sửa cấu hình Keycloak (client scope "basic").
-            keycloak_forbidden (403): Keycloak từ chối Admin API vì tài khoản admin thiếu role realm-management
-            (manage-clients hoặc view-users). portal_token_overprivileged (403): token thường của admin portal
-            (azp = admin_portal_client) mang realm-management/manage-clients — Keycloak cấu hình sai, mọi request admin
-            bằng token đó bị từ chối tới khi sửa. device_not_found (400) / device_revoked (409): POST /v1/admin/grants
-            với subject_type=device chỉ tới thiết bị không có / đã bị thu hồi. Xác nhận phần cứng thủ công (0.5.0,
+          enum: [reauth_required, auth_time_missing, keycloak_forbidden, portal_token_overprivileged, device_not_found,
+                 device_revoked, admin_attestation_disabled, self_attest, device_not_active, software_key, platform_attested,
+                 not_admin_attested, self_delete, device_deleted, host_allow_exists, host_allow_limit, config_managed,
+                 bad_request, unauthorized, forbidden, not_found, conflict, too_many_requests, bad_gateway, internal,
+                 method_not_allowed, policy_denied, token_missing, token_invalid, auth_rate_limited, origin_not_allowed,
+                 admin_only, admin_portal_not_configured, admin_portal_only, service_account_token, no_principals,
+                 device_not_owned, attestation_required, step_up_required, key_type_not_allowed, unknown_device,
+                 proof_invalid, proof_clock_skew, access_changed, too_many_principals, principal_invalid, invalid_public_key,
+                 unknown_platform, invalid_key_protection, attestation_failed, device_exists, too_many_pending_devices,
+                 device_not_pending, not_node_identity, node_subject_mismatch, node_unknown, no_hostnames,
+                 too_many_hostnames, hostname_invalid, hostname_not_allowed, node_token_rotated, host_allow_off,
+                 server_hostname_invalid, server_hostname_not_allowed, server_hostname_shared, node_client_host_rule,
+                 server_changed, node_not_assigned, too_many_events, host_ca_missing, server_not_found, server_exists,
+                 node_client_in_use, server_rename_forbidden, provision_on_create_only, node_client_required,
+                 hostname_in_use, too_many_accounts, account_not_on_server, everyone_sensitive, grant_exists,
+                 grant_not_found, grant_target_gone, server_group_not_found, server_group_exists,
+                 server_group_member_not_found, host_allow_not_found, audit_action_not_allowed, unsupported_parameter,
+                 keycloak_admin_api_disabled, keycloak_user_not_found, keycloak_user_disabled, keycloak_unavailable,
+                 keycloak_token_rejected, keycloak_client_exists, node_client_create_failed, node_client_rotate_failed,
+                 node_client_not_managed, node_client_missing, public_url_missing, install_not_script_safe,
+                 install_secret_unsafe, install_template_invalid]
+          description: |
+            Lý do máy đọc được, ổn định (snake_case). Client dịch theo code và chèn params; CA cũ (< 0.16) không gửi
+            code thì dùng error; client gặp code lạ thì hiện error. HTTP status không đổi theo code. Từ 0.17.0 mọi
+            phản hồi lỗi đều có code. Các mã theo HTTP (bad_request, unauthorized, forbidden, not_found, conflict,
+            too_many_requests, bad_gateway, internal, method_not_allowed) dành cho lỗi chưa có mã chi tiết: body
+            hỏng/thiếu trường, kiểm tra định dạng đầu vào, lỗi nội bộ. policy_denied (0.16.0) không còn được gửi:
+            mỗi lý do từ chối của policy có mã riêng bên dưới.
+
+            Giá trị trong params là DỮ LIỆU KHÔNG TIN CẬY (có thể do người dùng/node đặt, tối đa 256 byte, tối đa 8 khóa):
+            client phải sanitize trước khi hiển thị. params không bao giờ chứa secret hay token. Khóa params ổn định;
+            client bỏ qua khóa lạ.
+
+            Xin chứng chỉ người dùng (POST /v1/ssh/sign, 403 trừ khi ghi khác) — policy: no_principals (không principal
+            nào được cấp: người dùng không có, principal xin vượt quyền, hoặc khóa phần mềm xin principal chỉ-phần-cứng;
+            params hardware_backed=true|false), device_not_active (thiết bị pending/revoked; params status),
+            device_not_owned (thiết bị của người khác; cũng 403 khi thu hồi thiết bị không phải của mình),
+            attestation_required (policy.require_attestation=enforce), step_up_required (principal nhạy cảm cần MFA),
+            key_type_not_allowed (khóa không phải ecdsa-sha2-nistp256 trơn). unknown_device (device_id chưa enroll),
+            proof_invalid (proof sai/không giải mã được; 400 ở enroll, 403 ở sign và hosts/sign), proof_clock_skew
+            (timestamp lệch quá ±2 phút so với đồng hồ CA; params max_skew_seconds), access_changed (409, quyền đổi
+            trong lúc cấp; xin lại), too_many_principals (400; params max), principal_invalid (400; params max_len).
+
+            Enroll và thiết bị: invalid_public_key (400; params field = device_public_key | ssh_public_key |
+            host_public_key), unknown_platform (400), invalid_key_protection (400), attestation_failed (403, enforce),
+            device_exists (409), device_deleted (409), too_many_pending_devices (409; params max), device_not_pending
+            (409, duyệt thiết bị không pending; params status). device_not_found: 400 khi tạo grant device, 404 ở các
+            endpoint thiết bị (params device_id khi 400). Xác nhận phần cứng thủ công (0.5.0,
             /v1/admin/devices/{id}/attest): admin_attestation_disabled (403, policy.admin_attestation tắt; chỉ POST),
-            self_attest (403, thiết bị của chính admin), device_not_active (409, thiết bị pending/revoked),
+            self_attest (403, thiết bị của chính admin), device_not_active (409, thiết bị pending/revoked; params status),
             software_key (409, thiết bị khai key_protection software), platform_attested (409, đã có attestation thật),
-            not_admin_attested (409, DELETE khi không có xác nhận thủ công). Xoá thiết bị (0.6.0): self_delete (403,
-            DELETE /v1/admin/devices/{id} trên thiết bị của chính admin), device_deleted (409, POST /v1/devices bằng khóa
-            của thiết bị đã bị admin xoá — khóa bị loại vĩnh viễn, phải tạo khóa mới). host_allow (0.8.0):
-            host_allow_exists (409, POST /v1/admin/host-allow với mẫu đã có — do admin thêm hoặc trong cấu hình CA),
-            host_allow_limit (409, đã đủ 200 mẫu admin), config_managed (409, DELETE mẫu thuộc cấu hình CA).
+            not_admin_attested (409, DELETE khi không có xác nhận thủ công). Xoá thiết bị (0.6.0): self_delete (403).
+            device_revoked (409, grant device cho thiết bị đã thu hồi; params device_id).
+
+            Xác thực và quyền admin: token_missing, token_invalid (401), auth_rate_limited (429; params
+            retry_after_seconds), too_many_requests (429, giới hạn tần suất; params retry_after_seconds, cùng giá trị
+            header Retry-After), origin_not_allowed (403, CORS preflight), admin_only (403, không thuộc nhóm admin),
+            admin_portal_not_configured (403, CA thiếu keycloak.admin_portal_client), admin_portal_only (403, token không
+            cấp cho client của admin portal; params client), service_account_token (403, token service account của node
+            dùng ở endpoint người dùng/admin), reauth_required (401, xem max_age_seconds và elevated), auth_time_missing
+            (403), portal_token_overprivileged (403; params portal_client, elevated_client), keycloak_forbidden (403;
+            params role = manage-clients | view-users).
+
+            Host certificate và node (POST /v1/hosts/sign, /v1/node/*; 403 trừ khi ghi khác): not_node_identity,
+            node_subject_mismatch, node_unknown, no_hostnames, too_many_hostnames (params max), hostname_invalid,
+            hostname_not_allowed, node_token_rotated, host_allow_off, server_hostname_invalid,
+            server_hostname_not_allowed, server_hostname_shared (đều có thể kèm params server = server gắn với node),
+            server_changed (409, server đổi trong lúc cấp/tạo client), node_not_assigned (node chưa gắn server),
+            too_many_events (400; params max), host_ca_missing (404, GET /v1/krl/host khi CA không có Host CA).
+
+            Server, nhóm, grant (admin): server_not_found (404; 400 khi server_ids của nhóm trỏ server không có),
+            server_exists (409; params name), node_client_in_use (409; params node_client), server_rename_forbidden (400),
+            provision_on_create_only (400), node_client_required (400), hostname_in_use (409; params hostname, server),
+            too_many_accounts (400; params max), account_not_on_server (400; params server, account), everyone_sensitive
+            (400; params account, server khi biết), grant_exists (409), grant_not_found (404), grant_target_gone (404),
+            server_group_not_found (404), server_group_exists (409; params name), server_group_member_not_found (404),
+            node_client_host_rule (400 hoặc 409, node_client trùng client của mục policy.hosts không ghim subject; params
+            node_client), server_hostname_invalid / server_hostname_not_allowed (400 khi tạo/sửa server; params hostname).
+            host_allow (0.8.0): host_allow_exists (409; params pattern), host_allow_limit (409; params max),
+            config_managed (409; params pattern), host_allow_not_found (404; params pattern). Nhật ký:
+            audit_action_not_allowed (400; params action), unsupported_parameter (400; params parameter).
+
+            Keycloak, node client và phiên cài (admin): keycloak_admin_api_disabled (409; 400 khi provision_node_client),
+            keycloak_user_not_found, keycloak_user_disabled (400; params username), keycloak_unavailable (502, tra cứu
+            Keycloak thất bại, thao tác chưa xảy ra), keycloak_token_rejected (502), keycloak_client_exists (409; params
+            node_client, server, orphaned, rollback_failed), node_client_create_failed (502; cùng params, orphaned và
+            rollback_failed là "true"|"false"), node_client_rotate_failed (502; params node_client),
+            node_client_not_managed (409; params node_client), node_client_missing (409; params server),
+            public_url_missing (409), install_not_script_safe (409), install_secret_unsafe (409),
+            install_template_invalid (500, CA cấu hình sai).
         params:
           type: object
           additionalProperties: { type: string }
-          description: "Tham số chuỗi để chèn vào bản dịch của client; không dùng error để phân tích chuỗi"
+          description: "Tham số chuỗi để chèn vào bản dịch của client (khóa ổn định theo từng code, xem mô tả code). Dữ liệu không tin cậy, không chứa secret; không dùng error để phân tích chuỗi"
         max_age_seconds: { type: integer, description: "Chỉ với code=reauth_required: tuổi tối đa của lần đăng nhập (admin_reauth_max_age)" }
         elevated: { type: boolean, description: "Chỉ với code=reauth_required: true ⇒ phải đăng nhập lại bằng client nâng quyền (keycloak.admin_elevated_client); token portal thường không dùng được" }
     EnrollRequest:

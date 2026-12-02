@@ -191,16 +191,12 @@ func auditServerNames(svs []api.HostAllowServer) []string {
 }
 
 // hostAllowDeny audits a refused host_allow write and writes the error.
-func (s *Server) hostAllowDeny(w http.ResponseWriter, r *http.Request, action, pattern string, code int, errCode, msg, reason string) {
+func (s *Server) hostAllowDeny(w http.ResponseWriter, r *http.Request, action, pattern string, code int, errCode, msg, reason string, params map[string]string) {
 	id, _ := authn.FromContext(r.Context())
 	e := hostAllowEvent(action, pattern, map[string]any{"reason": reason})
 	e.Result = registry.ResultDenied
 	s.auditDenial(r, id.Subject, e)
-	if errCode != "" {
-		writeErrCode(w, code, errCode, msg)
-	} else {
-		writeErr(w, code, msg)
-	}
+	writeErrParams(w, code, errCode, msg, params)
 }
 
 func (s *Server) adminAddHostAllow(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +207,7 @@ func (s *Server) adminAddHostAllow(w http.ResponseWriter, r *http.Request) {
 	}
 	var req api.HostAllowRequest
 	if err := decodeStrict(w, r, &req); err != nil {
-		s.hostAllowDeny(w, r, act, "", http.StatusBadRequest, "", err.Error(), "invalid body")
+		s.hostAllowDeny(w, r, act, "", http.StatusBadRequest, "", err.Error(), "invalid body", nil)
 		return
 	}
 	pattern, err := policy.NormalizeHostAllowPattern(req.Pattern)
@@ -224,7 +220,8 @@ func (s *Server) adminAddHostAllow(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.isStaticHostAllow(pattern) {
 		s.hostAllowDeny(w, r, act, pattern, http.StatusConflict, api.ErrCodeHostAllowExists,
-			"mẫu "+pattern+" đã có trong policy.host_allow của cấu hình CA (cố định, không cần thêm)", "pattern in config")
+			"mẫu "+pattern+" đã có trong policy.host_allow của cấu hình CA (cố định, không cần thêm)", "pattern in config",
+			map[string]string{"pattern": pattern})
 		return
 	}
 	ctx := r.Context()
@@ -253,11 +250,12 @@ func (s *Server) adminAddHostAllow(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, registry.ErrExists):
 		s.hostAllowDeny(w, r, act, pattern, http.StatusConflict, api.ErrCodeHostAllowExists,
-			"mẫu "+pattern+" đã có trong danh sách host_allow", "pattern exists")
+			"mẫu "+pattern+" đã có trong danh sách host_allow", "pattern exists", map[string]string{"pattern": pattern})
 		return
 	case errors.Is(err, registry.ErrHostAllowLimit):
 		s.hostAllowDeny(w, r, act, pattern, http.StatusConflict, api.ErrCodeHostAllowLimit,
-			"đã có "+strconv.Itoa(api.HostAllowMaxAdminPatterns)+" mẫu host_allow do admin thêm (tối đa); gỡ bớt mẫu không dùng hoặc gộp bằng mẫu rộng hơn", "limit reached")
+			"đã có "+strconv.Itoa(api.HostAllowMaxAdminPatterns)+" mẫu host_allow do admin thêm (tối đa); gỡ bớt mẫu không dùng hoặc gộp bằng mẫu rộng hơn", "limit reached",
+			map[string]string{"max": strconv.Itoa(api.HostAllowMaxAdminPatterns)})
 		return
 	case errors.Is(err, registry.ErrInvalidHostAllow):
 		writeErr(w, http.StatusBadRequest, "mẫu host_allow không hợp lệ")
@@ -298,12 +296,12 @@ func (s *Server) adminRemoveHostAllow(w http.ResponseWriter, r *http.Request) {
 	if len(q) != 1 || len(q["pattern"]) != 1 || strings.TrimSpace(q.Get("pattern")) == "" ||
 		len(q.Get("pattern")) > 2*policy.MaxHostAllowPatternLen {
 		s.hostAllowDeny(w, r, act, "", http.StatusBadRequest, "",
-			"cần đúng một tham số query pattern (mẫu cần gỡ, đã URL-encode), không tham số nào khác", "invalid query")
+			"cần đúng một tham số query pattern (mẫu cần gỡ, đã URL-encode), không tham số nào khác", "invalid query", nil)
 		return
 	}
 	pattern := removalPattern(q.Get("pattern"))
 	if !validText(pattern, 2*policy.MaxHostAllowPatternLen) {
-		s.hostAllowDeny(w, r, act, "", http.StatusBadRequest, "", "pattern chứa ký tự không hợp lệ", "invalid query")
+		s.hostAllowDeny(w, r, act, "", http.StatusBadRequest, "", "pattern chứa ký tự không hợp lệ", "invalid query", nil)
 		return
 	}
 	ctx := r.Context()
@@ -317,10 +315,11 @@ func (s *Server) adminRemoveHostAllow(w http.ResponseWriter, r *http.Request) {
 		if s.isStaticHostAllow(pattern) {
 			s.hostAllowDeny(w, r, act, pattern, http.StatusConflict, api.ErrCodeConfigManaged,
 				"mẫu "+pattern+" nằm trong policy.host_allow của cấu hình CA; chỉ gỡ được bằng cách sửa file cấu hình rồi khởi động lại CA",
-				"pattern in config")
+				"pattern in config", map[string]string{"pattern": pattern})
 			return
 		}
-		s.hostAllowDeny(w, r, act, pattern, http.StatusNotFound, "", "không tìm thấy mẫu host_allow "+pattern, "pattern not found")
+		s.hostAllowDeny(w, r, act, pattern, http.StatusNotFound, api.ErrCodeHostAllowNotFound, "không tìm thấy mẫu host_allow "+pattern, "pattern not found",
+			map[string]string{"pattern": pattern})
 		return
 	}
 	svs, err := s.Store.ListServers(ctx)
@@ -350,7 +349,8 @@ func (s *Server) adminRemoveHostAllow(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		// Removed concurrently by another administrator.
-		s.hostAllowDeny(w, r, act, pattern, http.StatusNotFound, "", "không tìm thấy mẫu host_allow "+pattern, "pattern not found")
+		s.hostAllowDeny(w, r, act, pattern, http.StatusNotFound, api.ErrCodeHostAllowNotFound, "không tìm thấy mẫu host_allow "+pattern, "pattern not found",
+			map[string]string{"pattern": pattern})
 		return
 	case err != nil:
 		s.auditMutationError(r, hostAllowEvent(act, pattern, map[string]any{"source": api.HostAllowSourceAdmin}), err)

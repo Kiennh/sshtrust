@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -73,13 +76,14 @@ func (s *Server) checkProvisionRequest(req *api.ServerRequest) error {
 		return nil
 	}
 	if s.NodeClients == nil {
-		return bad("CA chưa bật tính năng tự tạo Keycloak client cho node (keycloak.admin_api); bỏ provision_node_client và tạo client thủ công")
+		return badCode(api.ErrCodeKeycloakAdminAPIDisabled, nil, "CA chưa bật tính năng tự tạo Keycloak client cho node (keycloak.admin_api); bỏ provision_node_client và tạo client thủ công")
 	}
 	if req.NodeClient == "" {
-		return bad("provision_node_client cần node_client: client ID sẽ được tạo trên Keycloak")
+		return badCode(api.ErrCodeNodeClientRequired, nil, "provision_node_client cần node_client: client ID sẽ được tạo trên Keycloak")
 	}
 	if err := s.Policy.CheckProvisionableNodeClient(req.NodeClient); err != nil {
-		return bad("không tự tạo được client %s: policy.hosts tin client này để cấp host certificate mà không ghim subject; chọn tên khác, hoặc tạo client thủ công rồi ghim subject trong policy.hosts", req.NodeClient)
+		code, _ := policy.ErrorCode(err)
+		return badCode(code, map[string]string{"node_client": req.NodeClient}, "không tự tạo được client %s: policy.hosts tin client này để cấp host certificate mà không ghim subject; chọn tên khác, hoặc tạo client thủ công rồi ghim subject trong policy.hosts", req.NodeClient)
 	}
 	return nil
 }
@@ -152,19 +156,21 @@ func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv 
 		ev.Detail["rollback_failed"] = true
 	}
 	s.auditMutationError(r, ev, err)
-	var msg, errCode string
-	code := http.StatusBadGateway
-	if c, ec, m, ok := keycloakAuthResponse(err, roleManageClients); ok && !orphaned {
+	var msg string
+	code, errCode := http.StatusBadGateway, api.ErrCodeNodeClientCreateFailed
+	params := map[string]string{}
+	if c, ec, m, p, ok := keycloakAuthResponse(err, roleManageClients); ok && !orphaned {
 		s.Log.Warn("keycloak: create node client refused for this admin", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
 		code, errCode, msg = c, ec, m
+		maps.Copy(params, p)
 	}
 	switch {
 	case msg != "":
 	case exists:
-		code = http.StatusConflict
+		code, errCode = http.StatusConflict, api.ErrCodeKeycloakClientExists
 		msg = "Keycloak đã có client " + sv.NodeClient + "; SSHTrust không dùng lại client có sẵn — chọn node_client khác, hoặc bỏ provision_node_client để gắn client đã có"
 	case errors.Is(err, errServerChanged):
-		code = http.StatusConflict
+		code, errCode = http.StatusConflict, api.ErrCodeServerChanged
 		msg = "server vừa bị xóa hoặc sửa node_client trong lúc tạo Keycloak client; hãy thử lại"
 	case errors.Is(err, errNoServiceAccount):
 		msg = "đã tạo Keycloak client nhưng không đọc được service account của nó để ghim danh tính node (xem log CA)"
@@ -179,7 +185,10 @@ func (s *Server) provisionNodeClient(w http.ResponseWriter, r *http.Request, sv 
 	} else {
 		msg += "; server chưa được tạo"
 	}
-	writeErrCode(w, code, errCode, msg)
+	// Names only: never the secret, the Keycloak response or the cause.
+	params["node_client"], params["server"] = sv.NodeClient, sv.Name
+	params["orphaned"], params["rollback_failed"] = strconv.FormatBool(orphaned), strconv.FormatBool(rbErr != nil)
+	writeErrParams(w, code, errCode, msg, params)
 	return "", false
 }
 

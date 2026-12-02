@@ -125,8 +125,8 @@ func TestDirectoryUsersAccess(t *testing.T) {
 	}
 	off := newAccessFixture(t)
 	e := decode[api.ErrorResponse](t, off.mustDo(t, http.StatusConflict, "GET", "/v1/admin/directory/users?q=kien", "admin", nil))
-	if !strings.Contains(e.Error, "keycloak.admin_api") {
-		t.Errorf("409 message %q", e.Error)
+	if !strings.Contains(e.Error, "keycloak.admin_api") || e.Code != api.ErrCodeKeycloakAdminAPIDisabled {
+		t.Errorf("409 %+v", e)
 	}
 	off.mustDo(t, http.StatusForbidden, "GET", "/v1/admin/directory/users?q=kien", "kien", nil)
 }
@@ -183,12 +183,12 @@ func TestGrantUserMustExistInDirectory(t *testing.T) {
 		t.Errorf("lookup query = %s", q)
 	}
 	e := decode[api.ErrorResponse](t, f.mustDo(t, http.StatusBadRequest, "POST", "/v1/admin/grants", "admin", user("kien2")))
-	if !strings.Contains(e.Error, "không có trên Keycloak") {
-		t.Errorf("unknown user message %q", e.Error)
+	if !strings.Contains(e.Error, "không có trên Keycloak") || e.Code != api.ErrCodeKeycloakUserNotFound || e.Params["username"] != "kien2" {
+		t.Errorf("unknown user %+v", e)
 	}
 	e = decode[api.ErrorResponse](t, f.mustDo(t, http.StatusBadRequest, "POST", "/v1/admin/grants", "admin", user("ghost")))
-	if !strings.Contains(e.Error, "vô hiệu hóa") {
-		t.Errorf("disabled user message %q", e.Error)
+	if !strings.Contains(e.Error, "vô hiệu hóa") || e.Code != api.ErrCodeKeycloakUserDisabled || e.Params["username"] != "ghost" {
+		t.Errorf("disabled user %+v", e)
 	}
 	// A prefix of an existing user is not that user.
 	f.mustDo(t, http.StatusBadRequest, "POST", "/v1/admin/grants", "admin", user("kie"))
@@ -204,6 +204,9 @@ func TestGrantUserMustExistInDirectory(t *testing.T) {
 	rec := f.mustDo(t, http.StatusBadGateway, "POST", "/v1/admin/grants", "admin", user("lan"))
 	if strings.Contains(rec.Body.String(), "leaky-detail") || strings.Contains(f.log.String(), "leaky-detail") {
 		t.Errorf("Keycloak body leaked: %s", rec.Body)
+	}
+	if e := decode[api.ErrorResponse](t, rec); e.Code != api.ErrCodeKeycloakUnavailable {
+		t.Errorf("code %q", e.Code)
 	}
 	if n := f.grantCount(t); n != 1 {
 		t.Fatalf("grant created while Keycloak failed: %d", n)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -25,25 +26,27 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if s.NodeClients == nil {
-		writeErr(w, http.StatusConflict, "CA chưa bật keycloak.admin_api nên không xoay được client secret của node; hãy làm trên Keycloak")
+		writeErrCode(w, http.StatusConflict, api.ErrCodeKeycloakAdminAPIDisabled, "CA chưa bật keycloak.admin_api nên không xoay được client secret của node; hãy làm trên Keycloak")
 		return
 	}
 	sv, err := s.Store.GetServer(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
 		return
 	}
 	if sv.NodeClient == "" {
-		writeErr(w, http.StatusConflict, "server "+sv.Name+" chưa có node_client")
+		writeErrParams(w, http.StatusConflict, api.ErrCodeNodeClientMissing, "server "+sv.Name+" chưa có node_client", map[string]string{"server": sv.Name})
 		return
 	}
 	// Same rule as provisioning: never hand out a secret of a client an
 	// unpinned policy.hosts rule trusts.
 	if err := s.Policy.CheckProvisionableNodeClient(sv.NodeClient); err != nil {
-		writeErr(w, http.StatusConflict, "không xoay secret của client "+sv.NodeClient+": policy.hosts tin client này để cấp host certificate mà không ghim subject; ghim subject trong policy.hosts trước")
+		code, _ := policy.ErrorCode(err)
+		writeErrParams(w, http.StatusConflict, code, "không xoay secret của client "+sv.NodeClient+": policy.hosts tin client này để cấp host certificate mà không ghim subject; ghim subject trong policy.hosts trước",
+			map[string]string{"node_client": sv.NodeClient})
 		return
 	}
 	ev := registry.AuditEvent{Action: api.ActionNodeClientRotateSecret, TargetType: "server", TargetID: sv.ID,
@@ -56,14 +59,16 @@ func (s *Server) adminRotateNodeClientSecret(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		s.Log.Warn("keycloak: rotate node client secret failed", "node_client", sv.NodeClient, "server", sv.Name, "err", err)
 		if errors.Is(err, keycloakadmin.ErrNotManaged) {
-			writeErr(w, http.StatusConflict, "Keycloak client "+sv.NodeClient+" không tồn tại hoặc không do SSHTrust tạo cho server này; CA chỉ xoay secret của client do CA tạo — hãy làm trên Keycloak")
+			writeErrParams(w, http.StatusConflict, api.ErrCodeNodeClientNotManaged, "Keycloak client "+sv.NodeClient+" không tồn tại hoặc không do SSHTrust tạo cho server này; CA chỉ xoay secret của client do CA tạo — hãy làm trên Keycloak",
+				map[string]string{"node_client": sv.NodeClient})
 			return
 		}
 		s.auditMutationError(r, ev, err) // keycloakadmin errors never carry secrets or tokens
 		if s.writeKeycloakAuthErr(w, err, roleManageClients, "; secret chưa bị đổi") {
 			return
 		}
-		writeErr(w, http.StatusBadGateway, "không xoay được client secret trên Keycloak (xem log CA); secret có thể đã bị đổi hoặc chưa — hãy thử lại")
+		writeErrParams(w, http.StatusBadGateway, api.ErrCodeNodeClientRotateFailed, "không xoay được client secret trên Keycloak (xem log CA); secret có thể đã bị đổi hoặc chưa — hãy thử lại",
+			map[string]string{"node_client": sv.NodeClient})
 		return
 	}
 	// A realm with the secret-rotation client policy keeps the old secret

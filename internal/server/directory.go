@@ -39,7 +39,7 @@ const directoryOffMsg = "CA chưa bật thư mục người dùng (keycloak.admi
 func (s *Server) adminDirectoryUsers(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store") // personal data
 	if s.Directory == nil {
-		writeErr(w, http.StatusConflict, directoryOffMsg)
+		writeErrCode(w, http.StatusConflict, api.ErrCodeKeycloakAdminAPIDisabled, directoryOffMsg)
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -71,7 +71,7 @@ func (s *Server) adminDirectoryUsers(w http.ResponseWriter, r *http.Request) {
 		if s.writeKeycloakAuthErr(w, err, roleViewUsers, "") {
 			return
 		}
-		writeErr(w, http.StatusBadGateway, "không tra cứu được người dùng trên Keycloak (xem log CA)")
+		writeErrCode(w, http.StatusBadGateway, api.ErrCodeKeycloakUnavailable, "không tra cứu được người dùng trên Keycloak (xem log CA)")
 		return
 	}
 	out := make([]api.DirectoryUser, 0, limit)
@@ -106,13 +106,15 @@ func (s *Server) checkGrantUser(w http.ResponseWriter, r *http.Request, username
 		if s.writeKeycloakAuthErr(w, err, roleViewUsers, "; grant chưa được tạo") {
 			return false
 		}
-		writeErr(w, http.StatusBadGateway, "không kiểm tra được người dùng trên Keycloak (xem log CA); grant chưa được tạo")
+		writeErrCode(w, http.StatusBadGateway, api.ErrCodeKeycloakUnavailable, "không kiểm tra được người dùng trên Keycloak (xem log CA); grant chưa được tạo")
 		return false
 	case !found:
-		writeErr(w, http.StatusBadRequest, "người dùng "+username+" không có trên Keycloak; chỉ cấp quyền cho người dùng có thật (chọn từ thư mục người dùng)")
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeKeycloakUserNotFound, "người dùng "+username+" không có trên Keycloak; chỉ cấp quyền cho người dùng có thật (chọn từ thư mục người dùng)",
+			map[string]string{"username": username})
 		return false
 	case !u.Enabled:
-		writeErr(w, http.StatusBadRequest, "người dùng "+username+" đang bị vô hiệu hóa trên Keycloak; không cấp quyền cho tài khoản bị khóa")
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeKeycloakUserDisabled, "người dùng "+username+" đang bị vô hiệu hóa trên Keycloak; không cấp quyền cho tài khoản bị khóa",
+			map[string]string{"username": username})
 		return false
 	}
 	return true

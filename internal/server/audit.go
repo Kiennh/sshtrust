@@ -429,7 +429,8 @@ func (s *Server) myAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range f.Actions {
 		if !userMayQueryAction(a) {
-			writeErr(w, http.StatusBadRequest, "action "+a+" không có trong nhật ký cá nhân")
+			writeErrParams(w, http.StatusBadRequest, api.ErrCodeAuditActionNotAllowed, "action "+a+" không có trong nhật ký cá nhân",
+				map[string]string{"action": a})
 			return
 		}
 	}
@@ -476,7 +477,8 @@ func (s *Server) adminCerts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for k := range q {
 		if !slices.Contains([]string{"user", "server", "active", "limit", "cursor"}, k) {
-			writeErr(w, http.StatusBadRequest, "tham số "+k+" không được hỗ trợ")
+			writeErrParams(w, http.StatusBadRequest, api.ErrCodeUnsupportedParameter, "tham số "+k+" không được hỗ trợ",
+				map[string]string{"parameter": k})
 			return
 		}
 	}
@@ -580,7 +582,7 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(mine) == 0 {
-		writeErr(w, http.StatusForbidden, "node chưa được gán cho server nào (node_client)")
+		writeErrCode(w, http.StatusForbidden, api.ErrCodeNodeNotAssigned, "node chưa được gán cho server nào (node_client)")
 		return
 	}
 	if len(mine) > 1 {
@@ -594,7 +596,8 @@ func (s *Server) nodeEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Events) > api.NodeEventsMaxBatch {
-		writeErr(w, http.StatusBadRequest, "tối đa "+strconv.Itoa(api.NodeEventsMaxBatch)+" sự kiện mỗi lần")
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeTooManyEvents, "tối đa "+strconv.Itoa(api.NodeEventsMaxBatch)+" sự kiện mỗi lần",
+			map[string]string{"max": strconv.Itoa(api.NodeEventsMaxBatch)})
 		return
 	}
 	now := s.Now()

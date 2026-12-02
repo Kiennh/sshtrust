@@ -150,6 +150,8 @@ func (s *Server) attestDevice(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
 	devID := r.PathValue("id")
 	var dev *registry.Device
+	// params of the refusal being written (device_not_active: status).
+	var params map[string]string
 	deny := func(code int, errCode, msg, reason string, detail map[string]any) {
 		if detail == nil {
 			detail = map[string]any{}
@@ -158,11 +160,7 @@ func (s *Server) attestDevice(w http.ResponseWriter, r *http.Request) {
 		e := attestEvent(api.ActionDeviceAttest, devID, dev, detail)
 		e.Result = registry.ResultDenied
 		s.auditDenial(r, id.Subject, e)
-		if errCode != "" {
-			writeErrCode(w, code, errCode, msg)
-		} else {
-			writeErr(w, code, msg)
-		}
+		writeErrParams(w, code, errCode, msg, params)
 	}
 	if !s.Policy.AdminAttestation {
 		deny(http.StatusForbidden, api.ErrCodeAdminAttestationDisabled,
@@ -184,7 +182,7 @@ func (s *Server) attestDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.getDeviceForAdmin(r, devID)
 	if errors.Is(err, registry.ErrNotFound) {
-		deny(http.StatusNotFound, "", "device not found", "device not found", map[string]any{"note": note})
+		deny(http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found", "device not found", map[string]any{"note": note})
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -205,6 +203,7 @@ func (s *Server) attestDevice(w http.ResponseWriter, r *http.Request) {
 		if now, gerr := s.Store.GetDevice(r.Context(), d.ID); gerr == nil {
 			cur = now.Status
 		}
+		params = map[string]string{"status": string(cur)}
 		refused(http.StatusConflict, api.ErrCodeDeviceNotActive,
 			"chỉ xác nhận được thiết bị đang hoạt động (active); thiết bị này đang ở trạng thái "+string(cur), "device not active")
 		return
@@ -218,7 +217,7 @@ func (s *Server) attestDevice(w http.ResponseWriter, r *http.Request) {
 			"thiết bị đã được xác minh attestation thật của nền tảng; xác nhận thủ công không ghi đè bằng chứng thật", "platform attested")
 		return
 	case errors.Is(err, registry.ErrNotFound):
-		refused(http.StatusNotFound, "", "device not found", "device not found")
+		refused(http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found", "device not found")
 		return
 	case err != nil:
 		s.internal(w, err)
@@ -240,15 +239,11 @@ func (s *Server) unattestDevice(w http.ResponseWriter, r *http.Request) {
 		e := attestEvent(api.ActionDeviceUnattest, devID, d, map[string]any{"reason": reason})
 		e.Result = registry.ResultDenied
 		s.auditDenial(r, id.Subject, e)
-		if errCode != "" {
-			writeErrCode(w, code, errCode, msg)
-		} else {
-			writeErr(w, code, msg)
-		}
+		writeErrParams(w, code, errCode, msg, nil)
 	}
 	d, err := s.getDeviceForAdmin(r, devID)
 	if errors.Is(err, registry.ErrNotFound) {
-		deny(nil, http.StatusNotFound, "", "device not found", "device not found")
+		deny(nil, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found", "device not found")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -265,7 +260,7 @@ func (s *Server) unattestDevice(w http.ResponseWriter, r *http.Request) {
 			"thiết bị không có xác nhận phần cứng thủ công nào để gỡ (attestation_method hiện là "+attestationMethod(cur)+")", "not admin attested")
 		return
 	case errors.Is(err, registry.ErrNotFound):
-		deny(nil, http.StatusNotFound, "", "device not found", "device not found")
+		deny(nil, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found", "device not found")
 		return
 	case err != nil:
 		s.internal(w, err)

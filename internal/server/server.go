@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 
@@ -137,8 +138,10 @@ func (s *Server) rateLimited(w http.ResponseWriter, l *windowLimiter, what, key 
 	if first {
 		s.Log.Warn("rate limited", "what", what, "key", key)
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(int(l.window/time.Second)))
-	writeErr(w, http.StatusTooManyRequests, "quá nhiều yêu cầu, hãy thử lại sau ít phút")
+	retry := strconv.Itoa(int(l.window / time.Second))
+	w.Header().Set("Retry-After", retry)
+	writeErrParams(w, http.StatusTooManyRequests, api.ErrCodeTooManyRequests, "quá nhiều yêu cầu, hãy thử lại sau ít phút",
+		map[string]string{"retry_after_seconds": retry})
 	return true
 }
 
@@ -266,7 +269,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		preflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
 		if !allowed[origin] {
 			if preflight {
-				writeErr(w, http.StatusForbidden, "origin không được phép")
+				writeErrCode(w, http.StatusForbidden, api.ErrCodeOriginNotAllowed, "origin không được phép")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -297,14 +300,14 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := authn.BearerToken(r)
 		if !ok {
-			s.authFailed(w, r, slog.LevelDebug, "missing bearer token", "", "thiếu bearer token")
+			s.authFailed(w, r, slog.LevelDebug, "missing bearer token", "", api.ErrCodeTokenMissing, "thiếu bearer token")
 			return
 		}
 		id, err := s.Tokens.Verify(r.Context(), raw)
 		if err != nil {
 			// Server-side only: the client gets a generic message. Logged
 			// through the per-IP gate (R6-01a), 429 once the IP keeps failing.
-			s.authFailed(w, r, slog.LevelWarn, "token rejected", tokenErrString(err, raw), "token không hợp lệ")
+			s.authFailed(w, r, slog.LevelWarn, "token rejected", tokenErrString(err, raw), api.ErrCodeTokenInvalid, "token không hợp lệ")
 			return
 		}
 		// The raw token rides along only inside this request (s.admin hands
@@ -361,7 +364,7 @@ func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *auth
 		return false
 	}
 	if !s.inAdminGroup(id) {
-		writeErr(w, http.StatusForbidden, "chỉ dành cho admin")
+		writeErrCode(w, http.StatusForbidden, api.ErrCodeAdminOnly, "chỉ dành cho admin")
 		return false
 	}
 	// Fail closed: without a configured portal client no token can be
@@ -370,7 +373,7 @@ func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *auth
 	// Checked after the group so non-admins learn nothing of the config.
 	if s.AdminPortalClient == "" {
 		s.Log.Error("admin request refused: keycloak.admin_portal_client is not configured", "path", r.URL.Path)
-		writeErr(w, http.StatusForbidden, "CA cấu hình sai: chưa đặt keycloak.admin_portal_client nên mọi chức năng admin bị từ chối; "+
+		writeErrCode(w, http.StatusForbidden, api.ErrCodeAdminPortalNotConfigured, "CA cấu hình sai: chưa đặt keycloak.admin_portal_client nên mọi chức năng admin bị từ chối; "+
 			"chức năng admin chỉ dùng được qua admin portal — nhờ quản trị đặt client của admin portal trong cấu hình CA")
 		return false
 	}
@@ -380,8 +383,9 @@ func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *auth
 		(s.AdminElevatedClient == "" || id.AuthorizedParty != s.AdminElevatedClient)) {
 		s.Log.Warn("admin request refused: token not issued to the admin portal", "admin", id.PreferredUsername,
 			"azp", id.AuthorizedParty, "path", r.URL.Path)
-		writeErr(w, http.StatusForbidden, "chức năng admin chỉ dùng được qua admin portal: token này được cấp cho client "+
-			strconv.Quote(id.AuthorizedParty)+", không phải client của admin portal; hãy đăng nhập admin portal")
+		writeErrParams(w, http.StatusForbidden, api.ErrCodeAdminPortalOnly, "chức năng admin chỉ dùng được qua admin portal: token này được cấp cho client "+
+			strconv.Quote(id.AuthorizedParty)+", không phải client của admin portal; hãy đăng nhập admin portal",
+			map[string]string{"client": id.AuthorizedParty})
 		return false
 	}
 	// H1 guard: the regular portal token must never carry manage-clients
@@ -391,10 +395,11 @@ func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request, id *auth
 		id.HasClientRole(realmManagementClient, roleManageClients) {
 		s.Log.Error("keycloak misconfiguration: admin portal token carries realm-management/manage-clients; admin request refused",
 			"admin", id.PreferredUsername, "azp", id.AuthorizedParty, "path", r.URL.Path)
-		writeErrCode(w, http.StatusForbidden, api.ErrCodePortalTokenOverprivileged,
+		writeErrParams(w, http.StatusForbidden, api.ErrCodePortalTokenOverprivileged,
 			"Keycloak cấu hình sai: token thường của admin portal (client "+s.AdminPortalClient+") đang mang role realm-management/manage-clients; "+
 				"role này chỉ được nằm trong token của client nâng quyền ("+s.AdminElevatedClient+"). "+
-				"Nhờ quản trị Keycloak bỏ manage-clients khỏi scope của client portal rồi đăng nhập lại")
+				"Nhờ quản trị Keycloak bỏ manage-clients khỏi scope của client portal rồi đăng nhập lại",
+			map[string]string{"portal_client": s.AdminPortalClient, "elevated_client": s.AdminElevatedClient})
 		return false
 	}
 	return true
@@ -424,22 +429,23 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	pub, err := parseP256Key(req.DevicePublicKey)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "device_public_key không hợp lệ: cần đúng một khóa "+ssh.KeyAlgoECDSA256+
-			" dạng authorized_keys (không nhận certificate hay loại khóa khác)")
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeInvalidPublicKey, "device_public_key không hợp lệ: cần đúng một khóa "+ssh.KeyAlgoECDSA256+
+			" dạng authorized_keys (không nhận certificate hay loại khóa khác)", map[string]string{"field": "device_public_key"})
 		return
 	}
 	if err := api.VerifyProof(pub, api.EnrollMessage(req.Timestamp, pub), req.Timestamp, req.Proof, s.Now()); err != nil {
-		writeErr(w, http.StatusBadRequest, "proof: "+err.Error())
+		pc, pp := proofErrCode(err)
+		writeErrParams(w, http.StatusBadRequest, pc, "proof: "+err.Error(), pp)
 		return
 	}
 	platform := registry.Platform(req.Platform)
 	if !validPlatform(platform) {
-		writeErr(w, http.StatusBadRequest, "unknown platform")
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeUnknownPlatform, "unknown platform")
 		return
 	}
 	keyProt := registry.KeyProtection(req.KeyProtection)
 	if !registry.ValidKeyProtection(keyProt) {
-		writeErr(w, http.StatusBadRequest, "key_protection không hợp lệ: cần là software | tpm | secure_enclave | android_keystore | fido2")
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeInvalidKeyProtection, "key_protection không hợp lệ: cần là software | tpm | secure_enclave | android_keystore | fido2")
 		return
 	}
 	// The declared key_protection is only a claim. Policy grants hardware
@@ -452,7 +458,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 			s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
 				TargetType: "device", TargetID: registry.DeviceID(pub), DeviceID: registry.DeviceID(pub),
 				User: id.PreferredUsername, UserSub: id.Subject, Detail: map[string]any{"reason": "attestation failed", "platform": platform}})
-			writeErr(w, http.StatusForbidden, "attestation failed")
+			writeErrCode(w, http.StatusForbidden, api.ErrCodeAttestationFailed, "attestation failed")
 			return
 		}
 	}
@@ -477,7 +483,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.CreateDeviceLimited(r.Context(), d, maxPendingDevicesPerOwner); err != nil {
 		if errors.Is(err, registry.ErrExists) {
-			writeErr(w, http.StatusConflict, "device already enrolled")
+			writeErrCode(w, http.StatusConflict, api.ErrCodeDeviceExists, "device already enrolled")
 			return
 		}
 		if errors.Is(err, registry.ErrDeviceDeleted) {
@@ -493,8 +499,9 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 			s.auditDenial(r, id.Subject, registry.AuditEvent{Action: api.ActionDeviceEnroll, Result: registry.ResultDenied,
 				TargetType: "device", TargetID: d.ID, DeviceID: d.ID, User: id.PreferredUsername, UserSub: id.Subject,
 				Detail: map[string]any{"reason": "too many pending devices", "max_pending": maxPendingDevicesPerOwner}})
-			writeErr(w, http.StatusConflict, "bạn đã có "+strconv.Itoa(maxPendingDevicesPerOwner)+
-				" thiết bị đang chờ duyệt; hãy chờ admin duyệt hoặc tự thu hồi bớt thiết bị đang chờ rồi đăng ký lại")
+			writeErrParams(w, http.StatusConflict, api.ErrCodeTooManyPendingDevices, "bạn đã có "+strconv.Itoa(maxPendingDevicesPerOwner)+
+				" thiết bị đang chờ duyệt; hãy chờ admin duyệt hoặc tự thu hồi bớt thiết bị đang chờ rồi đăng ký lại",
+				map[string]string{"max": strconv.Itoa(maxPendingDevicesPerOwner)})
 			return
 		}
 		if errors.Is(err, registry.ErrInvalidDevice) {
@@ -528,7 +535,7 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 	id, _ := authn.FromContext(r.Context())
 	d, err := s.Store.GetDevice(r.Context(), r.PathValue("id"))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, "device not found")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found")
 		return
 	}
 	// The owner may revoke their own device with any client (e.g. the CLI).
@@ -536,7 +543,7 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 	// (admin group AND a token of the admin portal's clients).
 	if d.OwnerSub != id.Subject {
 		if !s.inAdminGroup(id) {
-			writeErr(w, http.StatusForbidden, "not your device")
+			writeErrCode(w, http.StatusForbidden, api.ErrCodeDeviceNotOwned, "not your device")
 			return
 		}
 		if !s.authorizeAdmin(w, r, id) {
@@ -562,7 +569,7 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request) {
 func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.GetDevice(r.Context(), r.PathValue("id"))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, "device not found")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found")
 		return
 	}
 	switch err := s.Store.TransitionDeviceStatus(r.Context(), d.ID, registry.StatusPending, registry.StatusActive); {
@@ -571,10 +578,11 @@ func (s *Server) approveDevice(w http.ResponseWriter, r *http.Request) {
 		if now, gerr := s.Store.GetDevice(r.Context(), d.ID); gerr == nil {
 			cur = now.Status
 		}
-		writeErr(w, http.StatusConflict, "chỉ duyệt được thiết bị đang chờ (pending); thiết bị này đang ở trạng thái "+string(cur))
+		writeErrParams(w, http.StatusConflict, api.ErrCodeDeviceNotPending,
+			"chỉ duyệt được thiết bị đang chờ (pending); thiết bị này đang ở trạng thái "+string(cur), map[string]string{"status": string(cur)})
 		return
 	case errors.Is(err, registry.ErrNotFound):
-		writeErr(w, http.StatusNotFound, "device not found")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeDeviceNotFound, "device not found")
 		return
 	case err != nil:
 		s.internal(w, err)
@@ -706,8 +714,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	}
 	sshPub, err := parseP256Key(req.SSHPublicKey)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "ssh_public_key không hợp lệ: cần đúng một khóa "+ssh.KeyAlgoECDSA256+
-			" dạng authorized_keys (không nhận certificate hay loại khóa khác)")
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeInvalidPublicKey, "ssh_public_key không hợp lệ: cần đúng một khóa "+ssh.KeyAlgoECDSA256+
+			" dạng authorized_keys (không nhận certificate hay loại khóa khác)", map[string]string{"field": "ssh_public_key"})
 		return
 	}
 	deny := func(deviceID, reason string, detail map[string]any) {
@@ -728,7 +736,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.GetDevice(r.Context(), req.DeviceID)
 	if err != nil {
 		deny("", "unknown device", map[string]any{"device_id": req.DeviceID})
-		writeErr(w, http.StatusForbidden, "unknown device")
+		writeErrCode(w, http.StatusForbidden, api.ErrCodeUnknownDevice, "unknown device")
 		return
 	}
 	devPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(d.PublicKey))
@@ -738,7 +746,8 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := api.VerifyProof(devPub, api.SignMessage(req.Timestamp, d.ID, sshPub), req.Timestamp, req.Proof, s.Now()); err != nil {
 		deny(d.ID, "proof: "+err.Error(), nil)
-		writeErr(w, http.StatusForbidden, "proof: "+err.Error())
+		pc, pp := proofErrCode(err)
+		writeErrParams(w, http.StatusForbidden, pc, "proof: "+err.Error(), pp)
 		return
 	}
 	now := s.Now()
@@ -755,7 +764,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		deny(d.ID, err.Error(), map[string]any{"device_status": d.Status, "key_protection": d.KeyProtection, "attested": s.Policy.EffectiveAttested(d),
 			"attestation_method": attestationMethod(d), "key_is_device_key": keyIsDevice, "acr": id.ACR})
-		writeErrCause(w, http.StatusForbidden, err)
+		writeErrCauseParams(w, http.StatusForbidden, err, signDenialParams(err, d, s.Policy.HardwareBackedCert(d, sshPub)))
 		return
 	}
 	keyID := id.PreferredUsername + "@" + d.ID
@@ -797,7 +806,7 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		deny(d.ID, "access changed during issuance: "+why, map[string]any{"serial": strconv.FormatUint(cert.Serial, 10)})
-		writeErr(w, http.StatusConflict, "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ; hãy xin lại")
+		writeErrCode(w, http.StatusConflict, api.ErrCodeAccessChanged, "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ; hãy xin lại")
 		return
 	}
 	// Fail-closed: the certificate is returned only once its audit event is
@@ -873,12 +882,13 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	}
 	hostPub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(req.HostPublicKey))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "host_public_key không hợp lệ")
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeInvalidPublicKey, "host_public_key không hợp lệ", map[string]string{"field": "host_public_key"})
 		return
 	}
 	// Uniform key type; also rejects certificates (their Type() differs).
 	if hostPub.Type() != ssh.KeyAlgoECDSA256 {
-		writeErr(w, http.StatusBadRequest, "host_public_key phải là "+ssh.KeyAlgoECDSA256)
+		writeErrParams(w, http.StatusBadRequest, api.ErrCodeKeyTypeNotAllowed, "host_public_key phải là "+ssh.KeyAlgoECDSA256,
+			map[string]string{"field": "host_public_key"})
 		return
 	}
 	if len(req.Hostnames) > policy.MaxHostnames {
@@ -888,7 +898,8 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := api.VerifyProof(hostPub, api.HostSignMessage(req.Timestamp, req.Hostnames, hostPub), req.Timestamp, req.Proof, s.Now()); err != nil {
 		hostDeny("proof: "+err.Error(), map[string]any{"hostnames": req.Hostnames, "host_key": ssh.FingerprintSHA256(hostPub)})
-		writeErr(w, http.StatusForbidden, "proof không hợp lệ: "+err.Error())
+		pc, pp := proofErrCode(err)
+		writeErrParams(w, http.StatusForbidden, pc, "proof không hợp lệ: "+err.Error(), pp)
 		return
 	}
 	svs, err := s.Store.ListServers(r.Context())
@@ -954,7 +965,7 @@ func (s *Server) hostSign(w http.ResponseWriter, r *http.Request) {
 		}
 		hostDeny("server changed during issuance: "+why, map[string]any{"serial": strconv.FormatUint(cert.Serial, 10),
 			"server": dec.Server, "hostnames": dec.Hostnames, "host_key": fp})
-		writeErr(w, http.StatusConflict, "cấu hình server vừa thay đổi trong lúc cấp chứng chỉ host; hãy xin lại")
+		writeErrCode(w, http.StatusConflict, api.ErrCodeServerChanged, "cấu hình server vừa thay đổi trong lúc cấp chứng chỉ host; hãy xin lại")
 		return
 	}
 	// Fail-closed: no host certificate leaves the CA without its audit event.
@@ -1121,27 +1132,108 @@ func (s *Server) internal(w http.ResponseWriter, err error) {
 	writeErr(w, http.StatusInternalServerError, "internal error")
 }
 
-func writeErr(w http.ResponseWriter, code int, msg string) {
-	writeErrParams(w, code, statusErrorCode(code), msg, nil)
+// signDenialParams are the values a client needs to explain a refusal of
+// POST /v1/ssh/sign: the device's status for device_not_active, and whether
+// the CA treated the key as hardware-backed for no_principals (a software
+// key is refused hardware-only principals, which is the usual reason).
+func signDenialParams(err error, d *registry.Device, hardwareBacked bool) map[string]string {
+	switch {
+	case errors.Is(err, policy.ErrDeviceInactive):
+		return map[string]string{"status": string(d.Status)}
+	case errors.Is(err, policy.ErrNoPrincipals):
+		return map[string]string{"hardware_backed": strconv.FormatBool(hardwareBacked)}
+	}
+	return nil
 }
 
-// writeErrParams writes a stable code and optional values used by clients to
-// render a translated message. Values are kept separate from Error so clients
-// never need to parse the Vietnamese compatibility diagnostic.
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeErrParams(w, code, "", msg, nil)
+}
+
+// Bounds of ErrorResponse.Params values: they are data, not text to trust, so
+// the CA keeps them short and free of control characters; clients sanitize
+// again before display.
+const (
+	maxErrParamLen = 256
+	maxErrParams   = 8
+)
+
+// cleanParams copies params for the wire: at most maxErrParams entries,
+// values cut at maxErrParamLen bytes (on a rune boundary) with control
+// characters removed. It returns nil for an empty set so "params" is omitted.
+// Callers must never pass secrets or tokens here; the response is stored by
+// proxies and shown to users.
+func cleanParams(params map[string]string) map[string]string {
+	if len(params) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(params))
+	for k, v := range params {
+		if len(out) == maxErrParams {
+			break
+		}
+		v = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, strings.ToValidUTF8(v, ""))
+		if len(v) > maxErrParamLen {
+			v = strings.ToValidUTF8(v[:maxErrParamLen], "")
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// writeErrParams writes the stable code and the optional values a client
+// puts into its translated message. Values are kept apart from msg so
+// clients never parse the Vietnamese compatibility diagnostic. An empty
+// errCode falls back to the generic code of the HTTP status.
 func writeErrParams(w http.ResponseWriter, code int, errCode, msg string, params map[string]string) {
-	writeJSON(w, code, api.ErrorResponse{Error: msg, Code: errCode, Params: params})
+	if errCode == "" {
+		errCode = statusErrorCode(code)
+	}
+	writeJSON(w, code, api.ErrorResponse{Error: msg, Code: errCode, Params: cleanParams(params)})
 }
 
 func writeErrCode(w http.ResponseWriter, code int, errCode, msg string) {
 	writeErrParams(w, code, errCode, msg, nil)
 }
 
+// writeErrCause writes err (a refusal of internal/policy or a chain wrapping
+// one) with the code policy.ErrorCode gives it: the mapping is explicit,
+// never read from the message. Errors it does not know get the generic code
+// of the status.
 func writeErrCause(w http.ResponseWriter, code int, err error) {
-	errCode := statusErrorCode(code)
-	if strings.HasPrefix(err.Error(), "policy:") {
-		errCode = api.ErrCodePolicyDenied
+	writeErrCauseParams(w, code, err, nil)
+}
+
+// writeErrCauseParams is writeErrCause plus params the caller knows
+// (device status...). It adds those every refusal of that code shares: max for
+// too_many_hostnames and, for a host refusal attributed to a registry server,
+// that server's name (the node's own).
+func writeErrCauseParams(w http.ResponseWriter, code int, err error, params map[string]string) {
+	errCode, _ := policy.ErrorCode(err)
+	merged := map[string]string{}
+	maps.Copy(merged, params)
+	if errors.Is(err, policy.ErrTooManyHostnames) {
+		merged["max"] = strconv.Itoa(policy.MaxHostnames)
 	}
-	writeErrParams(w, code, errCode, err.Error(), nil)
+	var he *policy.HostError
+	if errors.As(err, &he) && he.Server != "" {
+		merged["server"] = he.Server
+	}
+	writeErrParams(w, code, errCode, err.Error(), merged)
+}
+
+// proofErrCode classifies a VerifyProof failure: a timestamp outside the
+// allowed skew (a clock problem the user can fix) or any other bad proof.
+func proofErrCode(err error) (string, map[string]string) {
+	if errors.Is(err, api.ErrProofClockSkew) {
+		return api.ErrCodeProofClockSkew, map[string]string{"max_skew_seconds": strconv.Itoa(int(api.MaxClockSkew / time.Second))}
+	}
+	return api.ErrCodeProofInvalid, nil
 }
 
 func statusErrorCode(status int) string {

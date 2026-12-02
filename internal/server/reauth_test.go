@@ -330,11 +330,11 @@ func TestKeycloakRefusalMapping(t *testing.T) {
 			rec := do(t, f.h, c.method, c.path, tok, c.body)
 			e := decode[api.ErrorResponse](t, rec)
 			if tok == "admin-unknown" {
-				if rec.Code != http.StatusBadGateway || e.Code != "" || !strings.Contains(e.Error, "đăng nhập lại") {
+				if rec.Code != http.StatusBadGateway || e.Code != api.ErrCodeKeycloakTokenRejected || !strings.Contains(e.Error, "đăng nhập lại") {
 					t.Errorf("%s %s as %s: %d %+v", c.method, c.path, tok, rec.Code, e)
 				}
 			} else if rec.Code != http.StatusForbidden || e.Code != api.ErrCodeKeycloakForbidden ||
-				!strings.Contains(e.Error, "realm-management/"+c.role) {
+				!strings.Contains(e.Error, "realm-management/"+c.role) || e.Params["role"] != c.role {
 				t.Errorf("%s %s as %s: %d %+v", c.method, c.path, tok, rec.Code, e)
 			}
 			if strings.Contains(rec.Body.String(), "leaky-detail") || strings.Contains(rec.Body.String(), "Bearer") {

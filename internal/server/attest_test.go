@@ -204,8 +204,8 @@ func TestAdminAttestRefusals(t *testing.T) {
 		{"revoked", "admin", revoked, api.AttestRequest{Note: goodNote}, want{409, api.ErrCodeDeviceNotActive, "device not active"}, true},
 		{"software", "admin", soft, api.AttestRequest{Note: goodNote}, want{409, api.ErrCodeSoftwareKey, "software key"}, true},
 		{"platform", "admin", platform, api.AttestRequest{Note: goodNote}, want{409, api.ErrCodePlatformAttested, "platform attested"}, true},
-		{"unknown", "admin", strings.Repeat("ab", 16), api.AttestRequest{Note: goodNote}, want{404, api.ErrCodeNotFound, "device not found"}, false},
-		{"malformed id", "admin", "not-a-device", api.AttestRequest{Note: goodNote}, want{404, api.ErrCodeNotFound, "device not found"}, false},
+		{"unknown", "admin", strings.Repeat("ab", 16), api.AttestRequest{Note: goodNote}, want{404, api.ErrCodeDeviceNotFound, "device not found"}, false},
+		{"malformed id", "admin", "not-a-device", api.AttestRequest{Note: goodNote}, want{404, api.ErrCodeDeviceNotFound, "device not found"}, false},
 		{"empty note", "admin", active, api.AttestRequest{Note: ""}, want{400, api.ErrCodeBadRequest, "invalid note"}, false},
 		{"short note", "admin", active, api.AttestRequest{Note: "  ngắn quá  "}, want{400, api.ErrCodeBadRequest, "invalid note"}, false},
 		{"9 chars", "admin", active, api.AttestRequest{Note: "123456789"}, want{400, api.ErrCodeBadRequest, "invalid note"}, false},
@@ -222,9 +222,9 @@ func TestAdminAttestRefusals(t *testing.T) {
 		{"punctuation", "admin", active, api.AttestRequest{Note: "ok - - - - - - - - ."}, want{400, api.ErrCodeBadRequest, "invalid note"}, false},
 		{"9 letters + fillers", "admin", active, api.AttestRequest{Note: "abcdefghi" + strings.Repeat("\u3164", 5)}, want{400, api.ErrCodeBadRequest, "invalid note"}, false},
 		{"unknown field", "admin", active, map[string]string{"note": goodNote, "method": "platform"}, want{400, api.ErrCodeBadRequest, "invalid body"}, false},
-		{"not admin", "kien", active, api.AttestRequest{Note: goodNote}, want{403, api.ErrCodeForbidden, "admin authorization failed"}, false},
-		{"admin via CLI", "admin-cli", active, api.AttestRequest{Note: goodNote}, want{403, api.ErrCodeForbidden, "admin authorization failed"}, false},
-		{"node token", "node", active, api.AttestRequest{Note: goodNote}, want{403, api.ErrCodePolicyDenied, "admin authorization failed"}, false},
+		{"not admin", "kien", active, api.AttestRequest{Note: goodNote}, want{403, api.ErrCodeAdminOnly, "admin authorization failed"}, false},
+		{"admin via CLI", "admin-cli", active, api.AttestRequest{Note: goodNote}, want{403, api.ErrCodeAdminPortalOnly, "admin authorization failed"}, false},
+		{"node token", "node", active, api.AttestRequest{Note: goodNote}, want{403, api.ErrCodeServiceAccountToken, "admin authorization failed"}, false},
 	}
 	for _, c := range cases {
 		n := f.countAudit(t, api.ActionDeviceAttest)
@@ -326,9 +326,9 @@ func TestAdminUnattestRefusals(t *testing.T) {
 	}{
 		{"plain", "admin", plain, 409, api.ErrCodeNotAdminAttested, "not admin attested"},
 		{"platform", "admin", platform, 409, api.ErrCodeNotAdminAttested, "not admin attested"},
-		{"unknown", "admin", strings.Repeat("cd", 16), 404, api.ErrCodeNotFound, "device not found"},
-		{"not admin", "kien", plain, 403, api.ErrCodeForbidden, "admin authorization failed"},
-		{"admin via CLI", "admin-cli", plain, 403, api.ErrCodeForbidden, "admin authorization failed"},
+		{"unknown", "admin", strings.Repeat("cd", 16), 404, api.ErrCodeDeviceNotFound, "device not found"},
+		{"not admin", "kien", plain, 403, api.ErrCodeAdminOnly, "admin authorization failed"},
+		{"admin via CLI", "admin-cli", plain, 403, api.ErrCodeAdminPortalOnly, "admin authorization failed"},
 	} {
 		n := f.countAudit(t, api.ActionDeviceUnattest)
 		rec := do(t, f.h, "DELETE", attestPath(c.id), c.token, nil)

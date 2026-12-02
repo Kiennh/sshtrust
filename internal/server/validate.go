@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -34,12 +35,23 @@ const (
 	maxGrantLifetime = 10 * 366 * 24 * time.Hour
 )
 
-// errBadInput carries a Vietnamese message for a 400 response.
-type errBadInput struct{ msg string }
+// errBadInput carries a Vietnamese message for a 400 response, and
+// optionally the stable code and params clients translate (empty code: the
+// generic bad_request).
+type errBadInput struct {
+	msg    string
+	code   string
+	params map[string]string
+}
 
 func (e errBadInput) Error() string { return e.msg }
 
-func bad(format string, a ...any) error { return errBadInput{fmt.Sprintf(format, a...)} }
+func bad(format string, a ...any) error { return errBadInput{msg: fmt.Sprintf(format, a...)} }
+
+// badCode is bad with a specific code and params (nil for none).
+func badCode(code string, params map[string]string, format string, a ...any) error {
+	return errBadInput{msg: fmt.Sprintf(format, a...), code: code, params: params}
+}
 
 // decodeStrict reads one JSON object with a size limit and no unknown fields.
 func decodeStrict(w http.ResponseWriter, r *http.Request, v any) error {
@@ -100,7 +112,8 @@ func serverFromRequest(req *api.ServerRequest) (*registry.Server, error) {
 		return nil, bad("description tối đa %d byte, không chứa ký tự điều khiển", api.MaxDescriptionLen)
 	}
 	if len(req.Accounts) > api.MaxAccountsPerServer {
-		return nil, bad("tối đa %d account mỗi server", api.MaxAccountsPerServer)
+		return nil, badCode(api.ErrCodeTooManyAccounts, map[string]string{"max": strconv.Itoa(api.MaxAccountsPerServer)},
+			"tối đa %d account mỗi server", api.MaxAccountsPerServer)
 	}
 	accounts := make([]string, 0, len(req.Accounts))
 	for _, a := range req.Accounts {
@@ -181,7 +194,8 @@ func validateGrantRequest(req *api.GrantRequest, now time.Time) error {
 		// Prod servers and policy.sensitive patterns need the server (checked
 		// by the handler); root is refused for every target.
 		if req.Account == policy.RootAccount {
-			return bad("không cấp quyền account root cho mọi người dùng (everyone): principal root luôn nhạy cảm")
+			return badCode(api.ErrCodeEveryoneSensitive, map[string]string{"account": policy.RootAccount},
+				"không cấp quyền account root cho mọi người dùng (everyone): principal root luôn nhạy cảm")
 		}
 	default:
 		return bad("subject_type phải là user | group | role | device | everyone")
@@ -208,11 +222,13 @@ const (
 
 func validateRequestedPrincipals(ps []string) error {
 	if len(ps) > maxRequestedPrincipals {
-		return bad("tối đa %d principals mỗi yêu cầu", maxRequestedPrincipals)
+		return badCode(api.ErrCodeTooManyPrincipals, map[string]string{"max": strconv.Itoa(maxRequestedPrincipals)},
+			"tối đa %d principals mỗi yêu cầu", maxRequestedPrincipals)
 	}
 	for _, p := range ps {
 		if p == "" || len(p) > maxPrincipalLen || !validText(p, maxPrincipalLen) || strings.ContainsAny(p, " \t\n,") {
-			return bad("principal không hợp lệ (1..%d byte, không khoảng trắng, không dấu phẩy)", maxPrincipalLen)
+			return badCode(api.ErrCodePrincipalInvalid, map[string]string{"max_len": strconv.Itoa(maxPrincipalLen)},
+				"principal không hợp lệ (1..%d byte, không khoảng trắng, không dấu phẩy)", maxPrincipalLen)
 		}
 	}
 	return nil

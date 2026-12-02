@@ -46,7 +46,14 @@ func grantEvent(action string, g *registry.Grant, server string, d *registry.Dev
 	return e
 }
 
+// badRequest answers 400 with err's message; an errBadInput made by badCode
+// also gives its code and params, anything else the generic bad_request.
 func badRequest(w http.ResponseWriter, err error) {
+	var bi errBadInput
+	if errors.As(err, &bi) {
+		writeErrParams(w, http.StatusBadRequest, bi.code, bi.msg, bi.params)
+		return
+	}
 	writeErr(w, http.StatusBadRequest, err.Error())
 }
 
@@ -67,12 +74,12 @@ func (s *Server) myServers(w http.ResponseWriter, r *http.Request) {
 	if qs := r.URL.Query(); qs.Has("device_id") {
 		did := qs.Get("device_id")
 		if !idRe.MatchString(did) {
-			writeErr(w, http.StatusNotFound, "không tìm thấy thiết bị")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeDeviceNotFound, "không tìm thấy thiết bị")
 			return
 		}
 		d, err := s.Store.GetDevice(r.Context(), did)
 		if errors.Is(err, registry.ErrNotFound) || (err == nil && d.OwnerSub != id.Subject) {
-			writeErr(w, http.StatusNotFound, "không tìm thấy thiết bị")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeDeviceNotFound, "không tìm thấy thiết bị")
 			return
 		} else if err != nil {
 			s.internal(w, err)
@@ -208,9 +215,9 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.CreateServer(r.Context(), sv); err != nil {
 		switch {
 		case errors.Is(err, registry.ErrExists):
-			writeErr(w, http.StatusConflict, "đã có server tên "+sv.Name)
+			writeErrParams(w, http.StatusConflict, api.ErrCodeServerExists, "đã có server tên "+sv.Name, map[string]string{"name": sv.Name})
 		case errors.Is(err, registry.ErrNodeClientInUse):
-			writeErr(w, http.StatusConflict, nodeClientInUseMsg(sv.NodeClient))
+			writeNodeClientInUse(w, sv.NodeClient)
 		default:
 			s.internal(w, err)
 		}
@@ -237,7 +244,16 @@ func (s *Server) adminCreateServer(w http.ResponseWriter, r *http.Request) {
 func pathID(w http.ResponseWriter, r *http.Request, what string) (string, bool) {
 	id := r.PathValue("id")
 	if !idRe.MatchString(id) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy "+what)
+		code := api.ErrCodeNotFound
+		switch what {
+		case "server":
+			code = api.ErrCodeServerNotFound
+		case "grant":
+			code = api.ErrCodeGrantNotFound
+		case "nhóm server":
+			code = api.ErrCodeServerGroupNotFound
+		}
+		writeErrCode(w, http.StatusNotFound, code, "không tìm thấy "+what)
 		return "", false
 	}
 	return id, true
@@ -250,7 +266,7 @@ func (s *Server) adminGetServer(w http.ResponseWriter, r *http.Request) {
 	}
 	sv, err := s.Store.GetServer(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -270,7 +286,7 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ProvisionNodeClient {
-		writeErr(w, http.StatusBadRequest, "provision_node_client chỉ dùng khi tạo server; sửa node_client không tạo client mới trên Keycloak")
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeProvisionOnCreateOnly, "provision_node_client chỉ dùng khi tạo server; sửa node_client không tạo client mới trên Keycloak")
 		return
 	}
 	upd, err := serverFromRequest(&req)
@@ -280,7 +296,7 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	}
 	cur, err := s.Store.GetServer(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
@@ -289,7 +305,7 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	if upd.Name != cur.Name {
 		// The name is part of every principal; renaming would silently
 		// orphan the principals files on nodes. Delete and recreate instead.
-		writeErr(w, http.StatusBadRequest, "không được đổi name của server (name nằm trong principal); hãy xóa và tạo lại")
+		writeErrCode(w, http.StatusBadRequest, api.ErrCodeServerRenameForbidden, "không được đổi name của server (name nằm trong principal); hãy xóa và tạo lại")
 		return
 	}
 	// Effective host_allow (config ∪ admin patterns), read now.
@@ -355,10 +371,10 @@ func (s *Server) adminUpdateServer(w http.ResponseWriter, r *http.Request) {
 	res, err := s.Store.UpdateServer(ctx, upd, s.Now(), s.Policy.ServerRevokePlan)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	case errors.Is(err, registry.ErrNodeClientInUse):
-		writeErr(w, http.StatusConflict, nodeClientInUseMsg(upd.NodeClient))
+		writeNodeClientInUse(w, upd.NodeClient)
 		return
 	case err != nil:
 		s.auditMutationError(r, ev, err)
@@ -395,7 +411,7 @@ func (s *Server) adminDeleteServer(w http.ResponseWriter, r *http.Request) {
 	ev := registry.AuditEvent{Action: api.ActionServerDelete, TargetType: "server", TargetID: id, Detail: map[string]any{}}
 	sv, res, err := s.Store.DeleteServer(context.WithoutCancel(r.Context()), id, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
 		s.auditMutationError(r, ev, err)
@@ -426,7 +442,8 @@ func checkHostAllow(sv *registry.Server, allow []string) error {
 		return nil
 	}
 	if err := policy.CheckServerHostnameIn(sv.Hostname, allow); err != nil {
-		return bad("hostname %s nằm ngoài policy.host_allow của CA (%s) nên node của server này không xin được host certificate; "+
+		code, _ := policy.ErrorCode(err)
+		return badCode(code, map[string]string{"hostname": sv.Hostname}, "hostname %s nằm ngoài policy.host_allow của CA (%s) nên node của server này không xin được host certificate; "+
 			"dùng hostname trong phạm vi đó, bỏ node_client, hoặc thêm mẫu khớp hostname ở mục host_allow của admin portal",
 			sv.Hostname, hostAllowList(allow))
 	}
@@ -443,9 +460,10 @@ func (s *Server) checkHostnameFree(w http.ResponseWriter, r *http.Request, sv *r
 		return false
 	}
 	if o := policy.HostnameConflict(sv, svs); o != nil {
-		writeErr(w, http.StatusConflict, "hostname "+sv.Hostname+" đã dùng cho server "+o.Name+
+		writeErrParams(w, http.StatusConflict, api.ErrCodeHostnameInUse, "hostname "+sv.Hostname+" đã dùng cho server "+o.Name+
 			"; khi một trong hai server có node_client thì hostname không được trùng (node xin host certificate theo hostname "+
-			"của server, trùng thì không rõ node nào sở hữu hostname) — dùng hostname riêng hoặc bỏ node_client")
+			"của server, trùng thì không rõ node nào sở hữu hostname) — dùng hostname riêng hoặc bỏ node_client",
+			map[string]string{"hostname": sv.Hostname, "server": o.Name})
 		return false
 	}
 	return true
@@ -453,6 +471,10 @@ func (s *Server) checkHostnameFree(w http.ResponseWriter, r *http.Request, sv *r
 
 func nodeClientInUseMsg(client string) string {
 	return "node_client " + client + " đã gắn với server khác; mỗi node_client chỉ được gắn một server"
+}
+
+func writeNodeClientInUse(w http.ResponseWriter, client string) {
+	writeErrParams(w, http.StatusConflict, api.ErrCodeNodeClientInUse, nodeClientInUseMsg(client), map[string]string{"node_client": client})
 }
 
 // maxCascadeIDs: grant IDs listed in audit detail; beyond that only the count.
@@ -671,26 +693,28 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 	case registry.TargetServer:
 		sv, err = s.Store.GetServer(r.Context(), req.ServerID)
 		if errors.Is(err, registry.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "không tìm thấy server")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 			return
 		} else if err != nil {
 			s.internal(w, err)
 			return
 		}
 		if !sv.HasAccount(req.Account) {
-			writeErr(w, http.StatusBadRequest, "account "+req.Account+" không có trên server "+sv.Name)
+			writeErrParams(w, http.StatusBadRequest, api.ErrCodeAccountNotOnServer, "account "+req.Account+" không có trên server "+sv.Name,
+				map[string]string{"server": sv.Name, "account": req.Account})
 			return
 		}
 		// Defence in depth: policy ignores such a grant anyway.
 		if req.SubjectType == api.SubjectEveryone && s.Policy.EveryoneAllowed(sv, req.Account) != nil {
-			writeErr(w, http.StatusBadRequest, "không cấp quyền cho mọi người dùng (everyone) trên principal nhạy cảm "+
-				api.ServerPrincipal(sv.Name, req.Account)+" (server prod, account root, hoặc khớp policy.sensitive)")
+			writeErrParams(w, http.StatusBadRequest, api.ErrCodeEveryoneSensitive, "không cấp quyền cho mọi người dùng (everyone) trên principal nhạy cảm "+
+				api.ServerPrincipal(sv.Name, req.Account)+" (server prod, account root, hoặc khớp policy.sensitive)",
+				map[string]string{"server": sv.Name, "account": req.Account})
 			return
 		}
 	case registry.TargetServerGroup:
 		grp, err = s.Store.GetServerGroup(r.Context(), req.ServerGroupID)
 		if errors.Is(err, registry.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "không tìm thấy nhóm server")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeServerGroupNotFound, "không tìm thấy nhóm server")
 			return
 		} else if err != nil {
 			s.internal(w, err)
@@ -735,9 +759,9 @@ func (s *Server) adminCreateGrant(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.CreateGrant(r.Context(), g); err != nil {
 		switch {
 		case errors.Is(err, registry.ErrExists):
-			writeErr(w, http.StatusConflict, "grant này đã tồn tại")
+			writeErrCode(w, http.StatusConflict, api.ErrCodeGrantExists, "grant này đã tồn tại")
 		case errors.Is(err, registry.ErrNotFound):
-			writeErr(w, http.StatusNotFound, "server, account hoặc nhóm server vừa bị xóa")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeGrantTargetGone, "server, account hoặc nhóm server vừa bị xóa")
 		default:
 			s.internal(w, err)
 		}
@@ -755,7 +779,7 @@ func (s *Server) adminDeleteGrant(w http.ResponseWriter, r *http.Request) {
 	// Deletion and revocation commit together (see AccessStore.DeleteGrant).
 	del, err := s.Store.DeleteGrantDetail(context.WithoutCancel(r.Context()), id, s.Now())
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy grant")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeGrantNotFound, "không tìm thấy grant")
 		return
 	} else if err != nil {
 		s.auditMutationError(r, registry.AuditEvent{Action: api.ActionGrantDelete, TargetType: "grant", TargetID: id}, err)

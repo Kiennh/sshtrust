@@ -927,8 +927,10 @@ const (
 	// must only be in tokens of keycloak.admin_elevated_client. Every admin
 	// request with such a token is refused until Keycloak is fixed.
 	ErrCodePortalTokenOverprivileged = "portal_token_overprivileged"
-	// ErrCodeDeviceNotFound (HTTP 400): POST /v1/admin/grants with
-	// subject_type=device names no enrolled device.
+	// ErrCodeDeviceNotFound: no such device. HTTP 400 on POST
+	// /v1/admin/grants with subject_type=device; HTTP 404 on the device
+	// endpoints (revoke, approve, attest, delete). Params (grants):
+	// device_id.
 	ErrCodeDeviceNotFound = "device_not_found"
 	// ErrCodeDeviceRevoked (HTTP 409): POST /v1/admin/grants with
 	// subject_type=device names a revoked device.
@@ -941,7 +943,9 @@ const (
 	// ErrCodeSelfAttest (HTTP 403): the device belongs to the calling
 	// administrator (separation of duties).
 	ErrCodeSelfAttest = "self_attest"
-	// ErrCodeDeviceNotActive (HTTP 409): the device is pending or revoked.
+	// ErrCodeDeviceNotActive: the device is pending or revoked. HTTP 409 on
+	// the attest endpoints; HTTP 403 on POST /v1/ssh/sign, where Params has
+	// status (pending | revoked).
 	ErrCodeDeviceNotActive = "device_not_active"
 	// ErrCodeSoftwareKey (HTTP 409): the device declares key_protection
 	// software.
@@ -971,19 +975,257 @@ const (
 	// (policy.host_allow in YAML); only the config file can remove it.
 	ErrCodeConfigManaged = "config_managed"
 
+	// Codes added in API 0.17.0. Each names one reason a client can
+	// translate; Params (when listed) are stable keys with untrusted string
+	// values. Clients must keep falling back to ErrorResponse.Error (and to
+	// the generic status codes) for codes they do not know.
+	//
+	// Authentication and admin access.
+
+	// ErrCodeTokenMissing (HTTP 401): no bearer token in the request.
+	ErrCodeTokenMissing = "token_missing"
+	// ErrCodeTokenInvalid (HTTP 401): the token was rejected (expired, wrong
+	// audience, bad signature...). The reason is only logged by the CA.
+	ErrCodeTokenInvalid = "token_invalid"
+	// ErrCodeAuthRateLimited (HTTP 429): too many failed authentications
+	// from this address. Params: retry_after_seconds.
+	ErrCodeAuthRateLimited = "auth_rate_limited"
+	// ErrCodeOriginNotAllowed (HTTP 403): CORS preflight from an origin not
+	// in the CA's cors_origins.
+	ErrCodeOriginNotAllowed = "origin_not_allowed"
+	// ErrCodeAdminOnly (HTTP 403): the caller is not in the admin group.
+	ErrCodeAdminOnly = "admin_only"
+	// ErrCodeAdminPortalNotConfigured (HTTP 403): the CA has no
+	// keycloak.admin_portal_client, so every admin function is refused.
+	ErrCodeAdminPortalNotConfigured = "admin_portal_not_configured"
+	// ErrCodeAdminPortalOnly (HTTP 403): the token was issued to another
+	// client than the admin portal's. Params: client.
+	ErrCodeAdminPortalOnly = "admin_portal_only"
+	// ErrCodeServiceAccountToken (HTTP 403): a service-account (node) token
+	// used on a user or admin endpoint.
+	ErrCodeServiceAccountToken = "service_account_token"
+
+	// Refusals of POST /v1/ssh/sign (HTTP 403), mapped from internal/policy.
+
+	// ErrCodeNoPrincipals: no principal can go into the certificate (the
+	// user has none, none requested is allowed, or a software key was asked
+	// for a hardware-only principal). Params: hardware_backed ("true" |
+	// "false": whether the CA treats the key as hardware-backed).
+	ErrCodeNoPrincipals = "no_principals"
+	// ErrCodeDeviceNotOwned: the device belongs to another user (also HTTP
+	// 403 on DELETE/revoke of a device that is not the caller's).
+	ErrCodeDeviceNotOwned = "device_not_owned"
+	// ErrCodeAttestationRequired: policy.require_attestation=enforce and the
+	// device has no platform attestation.
+	ErrCodeAttestationRequired = "attestation_required"
+	// ErrCodeStepUpRequired: a requested principal is sensitive and the
+	// token has no step-up MFA (acr).
+	ErrCodeStepUpRequired = "step_up_required"
+	// ErrCodeKeyTypeNotAllowed: the key is not a plain
+	// ecdsa-sha2-nistp256 public key. Params (host certificates): field.
+	ErrCodeKeyTypeNotAllowed = "key_type_not_allowed"
+	// ErrCodeUnknownDevice (HTTP 403): the device_id of /v1/ssh/sign is not
+	// enrolled.
+	ErrCodeUnknownDevice = "unknown_device"
+	// ErrCodeProofInvalid: the proof-of-possession is malformed or its
+	// signature does not verify (HTTP 400 on enroll, 403 on sign and
+	// hosts/sign).
+	ErrCodeProofInvalid = "proof_invalid"
+	// ErrCodeProofClockSkew: the proof timestamp is outside MaxClockSkew of
+	// the CA's clock. Params: max_skew_seconds.
+	ErrCodeProofClockSkew = "proof_clock_skew"
+	// ErrCodeAccessChanged (HTTP 409): access changed while the certificate
+	// was being issued; nothing was returned, ask again.
+	ErrCodeAccessChanged = "access_changed"
+	// ErrCodeTooManyPrincipals (HTTP 400): more requested principals than
+	// allowed per request. Params: max.
+	ErrCodeTooManyPrincipals = "too_many_principals"
+	// ErrCodePrincipalInvalid (HTTP 400): a requested principal is empty,
+	// too long or has forbidden characters. Params: max_len.
+	ErrCodePrincipalInvalid = "principal_invalid"
+
+	// Enrollment (POST /v1/devices) and devices.
+
+	// ErrCodeInvalidPublicKey (HTTP 400): the public key is not exactly one
+	// ecdsa-sha2-nistp256 key in authorized_keys format. Params: field
+	// (device_public_key | ssh_public_key | host_public_key).
+	ErrCodeInvalidPublicKey = "invalid_public_key"
+	// ErrCodeUnknownPlatform (HTTP 400): platform is not a known value.
+	ErrCodeUnknownPlatform = "unknown_platform"
+	// ErrCodeInvalidKeyProtection (HTTP 400): key_protection is not a known
+	// value.
+	ErrCodeInvalidKeyProtection = "invalid_key_protection"
+	// ErrCodeAttestationFailed (HTTP 403): the attestation did not verify
+	// and policy.require_attestation=enforce.
+	ErrCodeAttestationFailed = "attestation_failed"
+	// ErrCodeDeviceExists (HTTP 409): this key is already enrolled.
+	ErrCodeDeviceExists = "device_exists"
+	// ErrCodeTooManyPendingDevices (HTTP 409): the owner already has the
+	// maximum of pending devices. Params: max.
+	ErrCodeTooManyPendingDevices = "too_many_pending_devices"
+	// ErrCodeDeviceNotPending (HTTP 409): approve of a device that is not
+	// pending. Params: status (pending | active | revoked).
+	ErrCodeDeviceNotPending = "device_not_pending"
+
+	// Host certificates (POST /v1/hosts/sign, node endpoints), mapped from
+	// internal/policy; HTTP 403 unless noted.
+
+	ErrCodeNotNodeIdentity = "not_node_identity"
+	// ErrCodeNodeSubjectMismatch: the token's sub is not the node's pinned
+	// service account.
+	ErrCodeNodeSubjectMismatch = "node_subject_mismatch"
+	// ErrCodeNodeUnknown: the token's client is in neither policy.hosts nor
+	// a server's node_client.
+	ErrCodeNodeUnknown = "node_unknown"
+	ErrCodeNoHostnames = "no_hostnames"
+	// ErrCodeTooManyHostnames: params max.
+	ErrCodeTooManyHostnames = "too_many_hostnames"
+	ErrCodeHostnameInvalid  = "hostname_invalid"
+	// ErrCodeHostnameNotAllowed: a requested hostname is outside what the
+	// node may certify.
+	ErrCodeHostnameNotAllowed = "hostname_not_allowed"
+	// ErrCodeNodeTokenRotated: the node token predates the last secret
+	// rotation of its client.
+	ErrCodeNodeTokenRotated = "node_token_rotated"
+	// ErrCodeHostAllowOff: policy.host_allow is empty, so servers' nodes
+	// cannot obtain host certificates.
+	ErrCodeHostAllowOff = "host_allow_off"
+	// ErrCodeServerHostnameInvalid, ErrCodeServerHostnameNotAllowed,
+	// ErrCodeServerHostnameShared: the hostname of the node's registry
+	// server is invalid, outside host_allow, or shared with another node.
+	ErrCodeServerHostnameInvalid    = "server_hostname_invalid"
+	ErrCodeServerHostnameNotAllowed = "server_hostname_not_allowed"
+	ErrCodeServerHostnameShared     = "server_hostname_shared"
+	// ErrCodeNodeClientHostRule: node_client equals the client of a
+	// policy.hosts rule that does not pin a subject (HTTP 400/409 on
+	// provisioning, rotation and install sessions).
+	ErrCodeNodeClientHostRule = "node_client_host_rule"
+	// ErrCodeServerChanged (HTTP 409): the server changed (deleted, hostname
+	// or node_client edited) during the operation; retry.
+	ErrCodeServerChanged = "server_changed"
+	// ErrCodeNodeNotAssigned: the node's client is not the node_client of
+	// any server (POST /v1/node/events).
+	ErrCodeNodeNotAssigned = "node_not_assigned"
+	// ErrCodeTooManyEvents (HTTP 400): batch too large. Params: max.
+	ErrCodeTooManyEvents = "too_many_events"
+	// ErrCodeHostCAMissing (HTTP 404): the CA has no Host CA (GET
+	// /v1/krl/host).
+	ErrCodeHostCAMissing = "host_ca_missing"
+
+	// Servers, accounts, groups and grants (admin).
+
+	ErrCodeServerNotFound = "server_not_found"
+	// ErrCodeServerExists (HTTP 409): params name.
+	ErrCodeServerExists = "server_exists"
+	// ErrCodeNodeClientInUse (HTTP 409): another server already uses this
+	// node_client. Params: node_client.
+	ErrCodeNodeClientInUse = "node_client_in_use"
+	// ErrCodeServerRenameForbidden (HTTP 400): name cannot change.
+	ErrCodeServerRenameForbidden = "server_rename_forbidden"
+	// ErrCodeProvisionOnCreateOnly (HTTP 400): provision_node_client on PUT.
+	ErrCodeProvisionOnCreateOnly = "provision_on_create_only"
+	// ErrCodeNodeClientRequired (HTTP 400): provision_node_client without
+	// node_client.
+	ErrCodeNodeClientRequired = "node_client_required"
+	// ErrCodeHostnameInUse (HTTP 409): another server has this hostname and
+	// one of them has a node_client. Params: hostname, server.
+	ErrCodeHostnameInUse = "hostname_in_use"
+	// ErrCodeTooManyAccounts (HTTP 400): params max.
+	ErrCodeTooManyAccounts = "too_many_accounts"
+	// ErrCodeAccountNotOnServer (HTTP 400): grant for an account the server
+	// does not list. Params: server, account.
+	ErrCodeAccountNotOnServer = "account_not_on_server"
+	// ErrCodeEveryoneSensitive (HTTP 400): an "everyone" grant on a
+	// sensitive principal (prod, root, policy.sensitive). Params: account,
+	// server (when known).
+	ErrCodeEveryoneSensitive = "everyone_sensitive"
+	ErrCodeGrantExists       = "grant_exists"
+	ErrCodeGrantNotFound     = "grant_not_found"
+	// ErrCodeGrantTargetGone (HTTP 404): the server, account or server group
+	// was deleted while the grant was created.
+	ErrCodeGrantTargetGone     = "grant_target_gone"
+	ErrCodeServerGroupNotFound = "server_group_not_found"
+	// ErrCodeServerGroupExists (HTTP 409): params name.
+	ErrCodeServerGroupExists = "server_group_exists"
+	// ErrCodeServerGroupMemberNotFound (HTTP 404): the server is not in the
+	// group (or the group does not exist).
+	ErrCodeServerGroupMemberNotFound = "server_group_member_not_found"
+	// ErrCodeHostAllowNotFound (HTTP 404): DELETE of a pattern that is in
+	// neither the admin list nor the CA config. Params: pattern.
+	ErrCodeHostAllowNotFound = "host_allow_not_found"
+
+	// Audit and queries.
+
+	// ErrCodeAuditActionNotAllowed (HTTP 400): action not available in the
+	// personal audit. Params: action.
+	ErrCodeAuditActionNotAllowed = "audit_action_not_allowed"
+	// ErrCodeUnsupportedParameter (HTTP 400): unknown query parameter.
+	// Params: parameter.
+	ErrCodeUnsupportedParameter = "unsupported_parameter"
+
+	// Keycloak admin API, node clients and install sessions (admin).
+
+	// ErrCodeKeycloakAdminAPIDisabled: keycloak.admin_api is off (HTTP 409;
+	// HTTP 400 when provision_node_client was requested).
+	ErrCodeKeycloakAdminAPIDisabled = "keycloak_admin_api_disabled"
+	// ErrCodeKeycloakUserNotFound, ErrCodeKeycloakUserDisabled (HTTP 400):
+	// params username.
+	ErrCodeKeycloakUserNotFound = "keycloak_user_not_found"
+	ErrCodeKeycloakUserDisabled = "keycloak_user_disabled"
+	// ErrCodeKeycloakUnavailable (HTTP 502): a Keycloak lookup failed; the
+	// operation did not happen.
+	ErrCodeKeycloakUnavailable = "keycloak_unavailable"
+	// ErrCodeKeycloakTokenRejected (HTTP 502): Keycloak did not accept the
+	// admin's token.
+	ErrCodeKeycloakTokenRejected = "keycloak_token_rejected"
+	// ErrCodeKeycloakClientExists (HTTP 409): provisioning found a client
+	// with that ID. Params: node_client, server, orphaned, rollback_failed.
+	ErrCodeKeycloakClientExists = "keycloak_client_exists"
+	// ErrCodeNodeClientCreateFailed (HTTP 502): provisioning failed. Params:
+	// node_client, server, orphaned ("true" when a client may be left on
+	// Keycloak), rollback_failed ("true" when the server row could not be
+	// removed).
+	ErrCodeNodeClientCreateFailed = "node_client_create_failed"
+	// ErrCodeNodeClientRotateFailed (HTTP 502): rotating the secret failed;
+	// it may or may not have changed. Params: node_client.
+	ErrCodeNodeClientRotateFailed = "node_client_rotate_failed"
+	// ErrCodeNodeClientNotManaged (HTTP 409): the Keycloak client does not
+	// exist or was not created by SSHTrust for this server. Params:
+	// node_client.
+	ErrCodeNodeClientNotManaged = "node_client_not_managed"
+	// ErrCodeNodeClientMissing (HTTP 409): the server has no node_client.
+	// Params: server.
+	ErrCodeNodeClientMissing = "node_client_missing"
+	// ErrCodePublicURLMissing (HTTP 409): the CA has no public_url.
+	ErrCodePublicURLMissing = "public_url_missing"
+	// ErrCodeInstallNotScriptSafe (HTTP 409): the server name or node_client
+	// cannot be embedded safely in the install script.
+	ErrCodeInstallNotScriptSafe = "install_not_script_safe"
+	// ErrCodeInstallSecretUnsafe (HTTP 409): the Keycloak client secret
+	// cannot be embedded safely in the install script.
+	ErrCodeInstallSecretUnsafe = "install_secret_unsafe"
+	// ErrCodeInstallTemplateInvalid (HTTP 500): CA misconfiguration, the
+	// install script template has no place for the node data.
+	ErrCodeInstallTemplateInvalid = "install_template_invalid"
+
 	// Generic status codes cover legacy writeErr call sites while clients
 	// migrate to more specific codes. They are deliberately stable and
 	// map one-to-one to the HTTP status used by the response.
-	ErrCodeBadRequest       = "bad_request"
-	ErrCodeUnauthorized     = "unauthorized"
-	ErrCodeForbidden        = "forbidden"
-	ErrCodeNotFound         = "not_found"
-	ErrCodeConflict         = "conflict"
+	ErrCodeBadRequest   = "bad_request"
+	ErrCodeUnauthorized = "unauthorized"
+	ErrCodeForbidden    = "forbidden"
+	ErrCodeNotFound     = "not_found"
+	ErrCodeConflict     = "conflict"
+	// ErrCodeTooManyRequests (HTTP 429): per-endpoint rate limit. Params:
+	// retry_after_seconds (also in the Retry-After header).
 	ErrCodeTooManyRequests  = "too_many_requests"
 	ErrCodeBadGateway       = "bad_gateway"
 	ErrCodeInternal         = "internal"
 	ErrCodeMethodNotAllowed = "method_not_allowed"
-	ErrCodePolicyDenied     = "policy_denied"
+	// ErrCodePolicyDenied is deprecated: CA 0.16.0 sent it for every
+	// "policy:" refusal; since 0.17.0 each refusal has its own code. Kept in
+	// the enum so clients of 0.16.0 keep validating.
+	ErrCodePolicyDenied = "policy_denied"
 )
 
 // ErrorCodes is the complete set of values accepted in ErrorResponse.Code.
@@ -999,6 +1241,30 @@ var ErrorCodes = []string{
 	ErrCodeUnauthorized, ErrCodeForbidden, ErrCodeNotFound, ErrCodeConflict,
 	ErrCodeTooManyRequests, ErrCodeBadGateway, ErrCodeInternal,
 	ErrCodeMethodNotAllowed, ErrCodePolicyDenied,
+	// 0.17.0
+	ErrCodeTokenMissing, ErrCodeTokenInvalid, ErrCodeAuthRateLimited, ErrCodeOriginNotAllowed,
+	ErrCodeAdminOnly, ErrCodeAdminPortalNotConfigured, ErrCodeAdminPortalOnly,
+	ErrCodeServiceAccountToken, ErrCodeNoPrincipals, ErrCodeDeviceNotOwned,
+	ErrCodeAttestationRequired, ErrCodeStepUpRequired, ErrCodeKeyTypeNotAllowed, ErrCodeUnknownDevice,
+	ErrCodeProofInvalid, ErrCodeProofClockSkew, ErrCodeAccessChanged, ErrCodeTooManyPrincipals,
+	ErrCodePrincipalInvalid, ErrCodeInvalidPublicKey, ErrCodeUnknownPlatform,
+	ErrCodeInvalidKeyProtection, ErrCodeAttestationFailed, ErrCodeDeviceExists,
+	ErrCodeTooManyPendingDevices, ErrCodeDeviceNotPending, ErrCodeNotNodeIdentity,
+	ErrCodeNodeSubjectMismatch, ErrCodeNodeUnknown, ErrCodeNoHostnames, ErrCodeTooManyHostnames,
+	ErrCodeHostnameInvalid, ErrCodeHostnameNotAllowed, ErrCodeNodeTokenRotated, ErrCodeHostAllowOff,
+	ErrCodeServerHostnameInvalid, ErrCodeServerHostnameNotAllowed, ErrCodeServerHostnameShared,
+	ErrCodeNodeClientHostRule, ErrCodeServerChanged, ErrCodeNodeNotAssigned, ErrCodeTooManyEvents,
+	ErrCodeHostCAMissing, ErrCodeServerNotFound, ErrCodeServerExists, ErrCodeNodeClientInUse,
+	ErrCodeServerRenameForbidden, ErrCodeProvisionOnCreateOnly, ErrCodeNodeClientRequired,
+	ErrCodeHostnameInUse, ErrCodeTooManyAccounts, ErrCodeAccountNotOnServer, ErrCodeEveryoneSensitive,
+	ErrCodeGrantExists, ErrCodeGrantNotFound, ErrCodeGrantTargetGone, ErrCodeServerGroupNotFound,
+	ErrCodeServerGroupExists, ErrCodeServerGroupMemberNotFound, ErrCodeHostAllowNotFound,
+	ErrCodeAuditActionNotAllowed, ErrCodeUnsupportedParameter, ErrCodeKeycloakAdminAPIDisabled,
+	ErrCodeKeycloakUserNotFound, ErrCodeKeycloakUserDisabled, ErrCodeKeycloakUnavailable,
+	ErrCodeKeycloakTokenRejected, ErrCodeKeycloakClientExists, ErrCodeNodeClientCreateFailed,
+	ErrCodeNodeClientRotateFailed, ErrCodeNodeClientNotManaged, ErrCodeNodeClientMissing,
+	ErrCodePublicURLMissing, ErrCodeInstallNotScriptSafe, ErrCodeInstallSecretUnsafe,
+	ErrCodeInstallTemplateInvalid,
 }
 
 // MaxClockSkew bounds how old a proof timestamp may be.
@@ -1031,11 +1297,15 @@ func Prove(device ssh.Signer, msg []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(ssh.Marshal(sig)), nil
 }
 
+// ErrProofClockSkew is returned by VerifyProof when the timestamp is outside
+// MaxClockSkew of now (a client or CA clock problem, not a bad signature).
+var ErrProofClockSkew = fmt.Errorf("proof timestamp outside ±%s", MaxClockSkew)
+
 // VerifyProof checks freshness and the device signature.
 func VerifyProof(devicePub ssh.PublicKey, msg []byte, ts int64, proof string, now time.Time) error {
 	t := time.Unix(ts, 0)
 	if d := now.Sub(t); d > MaxClockSkew || d < -MaxClockSkew {
-		return fmt.Errorf("proof timestamp outside ±%s", MaxClockSkew)
+		return ErrProofClockSkew
 	}
 	raw, err := base64.StdEncoding.DecodeString(proof)
 	if err != nil {

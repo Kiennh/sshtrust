@@ -144,7 +144,7 @@ func (s *Server) fresh(op reauthOp, next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireRecentLogin(w http.ResponseWriter, r *http.Request, op reauthOp) bool {
 	id, ok := authn.FromContext(r.Context())
 	if !ok || id == nil {
-		writeErr(w, http.StatusUnauthorized, "thiếu bearer token")
+		writeErrCode(w, http.StatusUnauthorized, api.ErrCodeTokenMissing, "thiếu bearer token")
 		return false
 	}
 	maxAge := s.reauthMaxAge()

@@ -39,8 +39,8 @@ func TestWriteErrCauseUsesPolicyCode(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writeErrCause(rec, http.StatusForbidden, policy.ErrNoPrincipals)
 	got := decode[api.ErrorResponse](t, rec)
-	if got.Code != api.ErrCodePolicyDenied {
-		t.Fatalf("code %q, want %q", got.Code, api.ErrCodePolicyDenied)
+	if got.Code != api.ErrCodeNoPrincipals {
+		t.Fatalf("code %q, want %q", got.Code, api.ErrCodeNoPrincipals)
 	}
 }
 

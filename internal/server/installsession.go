@@ -22,6 +22,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -201,11 +202,11 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if s.NodeInstall.PublicURL == "" {
-		writeErr(w, http.StatusConflict, "CA chưa cấu hình public_url nên không tạo được lệnh cài node")
+		writeErrCode(w, http.StatusConflict, api.ErrCodePublicURLMissing, "CA chưa cấu hình public_url nên không tạo được lệnh cài node")
 		return
 	}
 	if s.NodeClients == nil {
-		writeErr(w, http.StatusConflict, "CA chưa bật keycloak.admin_api nên không tạo được phiên cài một lần; dùng lệnh cài thường và nhập client secret thủ công")
+		writeErrCode(w, http.StatusConflict, api.ErrCodeKeycloakAdminAPIDisabled, "CA chưa bật keycloak.admin_api nên không tạo được phiên cài một lần; dùng lệnh cài thường và nhập client secret thủ công")
 		return
 	}
 	if !scriptSafe.MatchString(s.NodeInstall.PublicURL) {
@@ -214,27 +215,30 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 	}
 	// Refuse before reading the secret if no script could carry it.
 	if !s.sessionTemplateOK(s.NodeInstall.installTemplate()) {
-		writeErr(w, http.StatusInternalServerError, "CA cấu hình sai: script cài thiếu chỗ nhúng thông tin node; chưa có gì bị thay đổi")
+		writeErrCode(w, http.StatusInternalServerError, api.ErrCodeInstallTemplateInvalid, "CA cấu hình sai: script cài thiếu chỗ nhúng thông tin node; chưa có gì bị thay đổi")
 		return
 	}
 	sv, err := s.Store.GetServer(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeErr(w, http.StatusNotFound, "không tìm thấy server")
+		writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "không tìm thấy server")
 		return
 	} else if err != nil {
 		s.internal(w, err)
 		return
 	}
 	if sv.NodeClient == "" {
-		writeErr(w, http.StatusConflict, "server "+sv.Name+" chưa có node_client; gắn node_client (do SSHTrust tạo) trước khi tạo phiên cài")
+		writeErrParams(w, http.StatusConflict, api.ErrCodeNodeClientMissing, "server "+sv.Name+" chưa có node_client; gắn node_client (do SSHTrust tạo) trước khi tạo phiên cài",
+			map[string]string{"server": sv.Name})
 		return
 	}
 	if !installClientIDRe.MatchString(sv.NodeClient) || !installServerRe.MatchString(sv.Name) {
-		writeErr(w, http.StatusConflict, "tên server hoặc node_client chứa ký tự không nhúng an toàn được vào script cài; dùng lệnh cài thường")
+		writeErrCode(w, http.StatusConflict, api.ErrCodeInstallNotScriptSafe, "tên server hoặc node_client chứa ký tự không nhúng an toàn được vào script cài; dùng lệnh cài thường")
 		return
 	}
 	if err := s.Policy.CheckProvisionableNodeClient(sv.NodeClient); err != nil {
-		writeErr(w, http.StatusConflict, "không tạo phiên cài cho client "+sv.NodeClient+": policy.hosts tin client này để cấp host certificate mà không ghim subject; ghim subject trong policy.hosts hoặc đổi node_client")
+		code, _ := policy.ErrorCode(err)
+		writeErrParams(w, http.StatusConflict, code, "không tạo phiên cài cho client "+sv.NodeClient+": policy.hosts tin client này để cấp host certificate mà không ghim subject; ghim subject trong policy.hosts hoặc đổi node_client",
+			map[string]string{"node_client": sv.NodeClient})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), keycloakOpTimeout)
@@ -245,11 +249,12 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		if s.writeKeycloakAuthErr(w, err, roleManageClients, "; phiên cài chưa được tạo") {
 			return
 		}
-		writeErr(w, http.StatusBadGateway, "không kiểm tra được Keycloak client của node (xem log CA); hãy thử lại")
+		writeErrCode(w, http.StatusBadGateway, api.ErrCodeKeycloakUnavailable, "không kiểm tra được Keycloak client của node (xem log CA); hãy thử lại")
 		return
 	}
 	if !managed {
-		writeErr(w, http.StatusConflict, "Keycloak client "+sv.NodeClient+" không tồn tại hoặc không do SSHTrust tạo cho server này; phiên cài một lần chỉ dùng với client do CA tạo (provision_node_client) — hãy dùng lệnh cài thường và nhập secret thủ công")
+		writeErrParams(w, http.StatusConflict, api.ErrCodeNodeClientNotManaged, "Keycloak client "+sv.NodeClient+" không tồn tại hoặc không do SSHTrust tạo cho server này; phiên cài một lần chỉ dùng với client do CA tạo (provision_node_client) — hãy dùng lệnh cài thường và nhập secret thủ công",
+			map[string]string{"node_client": sv.NodeClient})
 		return
 	}
 	actor, _ := authn.FromContext(r.Context())
@@ -279,10 +284,11 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if errors.Is(err, keycloakadmin.ErrNotManaged) {
-			writeErr(w, http.StatusConflict, "Keycloak client "+sv.NodeClient+" vừa thay đổi và không còn do SSHTrust tạo cho server này; phiên cài chưa được tạo")
+			writeErrParams(w, http.StatusConflict, api.ErrCodeNodeClientNotManaged, "Keycloak client "+sv.NodeClient+" vừa thay đổi và không còn do SSHTrust tạo cho server này; phiên cài chưa được tạo",
+				map[string]string{"node_client": sv.NodeClient})
 			return
 		}
-		writeErr(w, http.StatusBadGateway, "không đọc được client secret trên Keycloak (xem log CA); phiên cài chưa được tạo, secret của node không đổi")
+		writeErrCode(w, http.StatusBadGateway, api.ErrCodeKeycloakUnavailable, "không đọc được client secret trên Keycloak (xem log CA); phiên cài chưa được tạo, secret của node không đổi")
 		return
 	}
 	if !installSecretRe.MatchString(secret) {
@@ -291,7 +297,7 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		s.auditMutationError(r, ev, errors.New("node client secret not script-safe"))
 		// 409, not 502: this is a configuration state that only an admin
 		// action (rotating the secret) clears; retrying never helps.
-		writeErr(w, http.StatusConflict, "client secret hiện tại trên Keycloak không nhúng an toàn được vào script; thử lại không giúp được, hãy xoay secret (node-client/rotate-secret) rồi tạo phiên lại — phiên cài chưa được tạo")
+		writeErrCode(w, http.StatusConflict, api.ErrCodeInstallSecretUnsafe, "client secret hiện tại trên Keycloak không nhúng an toàn được vào script; thử lại không giúp được, hãy xoay secret (node-client/rotate-secret) rồi tạo phiên lại — phiên cài chưa được tạo")
 		return
 	}
 	sess.SecretCiphertext, err = sealInstallSecret(tok, sess, secret)
@@ -306,7 +312,7 @@ func (s *Server) adminCreateInstallSession(w http.ResponseWriter, r *http.Reques
 		ev.Detail["reason"] = "store failed"
 		s.auditMutationError(r, ev, err)
 		if errors.Is(err, registry.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "server vừa bị xóa")
+			writeErrCode(w, http.StatusNotFound, api.ErrCodeServerNotFound, "server vừa bị xóa")
 			return
 		}
 		s.internal(w, err)

@@ -122,7 +122,7 @@ func TestHostAllowAdminLifecycle(t *testing.T) {
 		{"POST", hostAllowPath, map[string]string{"pattern": "x.evg.internal", "extra": "1"}, http.StatusBadRequest, api.ErrCodeBadRequest},
 		{"DELETE", hostAllowDel("ads3"), nil, http.StatusConflict, api.ErrCodeConfigManaged},
 		{"DELETE", hostAllowDel("ADS3."), nil, http.StatusConflict, api.ErrCodeConfigManaged},
-		{"DELETE", hostAllowDel("*.nope.evg.internal"), nil, http.StatusNotFound, api.ErrCodeNotFound},
+		{"DELETE", hostAllowDel("*.nope.evg.internal"), nil, http.StatusNotFound, api.ErrCodeHostAllowNotFound},
 		{"DELETE", hostAllowPath, nil, http.StatusBadRequest, api.ErrCodeBadRequest},
 		{"DELETE", hostAllowDel("*.evg.internal") + "&pattern=ads3", nil, http.StatusBadRequest, api.ErrCodeBadRequest},
 		{"DELETE", hostAllowDel("*.evg.internal") + "&x=1", nil, http.StatusBadRequest, api.ErrCodeBadRequest},
