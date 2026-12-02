@@ -181,11 +181,11 @@ public final class AppModel: ObservableObject {
 
     /// Thêm CA (`sshtrust ca add`) rồi chọn nó. Địa chỉ được kiểm tra trước khi gọi CLI.
     public func addProfile(url: String, name: String?) async throws {
-        guard let cli else { throw ConnectError(message: "Không có sshtrust để quản lý CA.") }
+        guard let cli else { throw ConnectError(message: MacLocalization.text("mac.ca.missing")) }
         let raw = url.trimmingCharacters(in: .whitespacesAndNewlines)
         try ProfileLayout.checkCAURL(raw)
         let before = Set(profiles.map(\.name))
-        busy = "Đang thêm CA…"
+        busy = MacLocalization.text("mac.ca.adding")
         defer { busy = nil }
         try await cli.add(url: raw, name: name?.trimmingCharacters(in: .whitespacesAndNewlines))
         await reloadProfiles()
@@ -196,8 +196,8 @@ public final class AppModel: ObservableObject {
 
     /// Xóa CA khỏi máy (`sshtrust ca remove --yes`, thu hồi thiết bị trước trừ khi `local`). CLI lỗi thì giữ nguyên.
     public func removeProfile(_ name: String, local: Bool) async throws {
-        guard let cli else { throw ConnectError(message: "Không có sshtrust để quản lý CA.") }
-        busy = "Đang xóa CA…"
+        guard let cli else { throw ConnectError(message: MacLocalization.text("mac.ca.missing")) }
+        busy = MacLocalization.text("mac.ca.removing")
         defer { busy = nil }
         try await cli.remove(name: name, local: local)
         runtimes[name]?.agent?.stop()
@@ -207,7 +207,7 @@ public final class AppModel: ObservableObject {
 
     /// Đặt CA mặc định (`sshtrust ca default`).
     public func setDefaultProfile(_ name: String) async throws {
-        guard let cli else { throw ConnectError(message: "Không có sshtrust để quản lý CA.") }
+        guard let cli else { throw ConnectError(message: MacLocalization.text("mac.ca.missing")) }
         try await cli.setDefault(name: name)
         await reloadProfiles()
     }
@@ -343,9 +343,9 @@ public final class AppModel: ObservableObject {
 
     public func signIn() async {
         guard let name = selectedProfile, let rt = runtimes[name] else {
-            return fail(ConnectError(message: "Chưa có CA nào. Thêm CA trong Cài đặt."))
+            return fail(ConnectError(message: MacLocalization.text("mac.login.missing_ca")))
         }
-        busy = "Đang đăng nhập qua trình duyệt…"
+        busy = MacLocalization.text("mac.login.starting")
         defer { busy = nil }
         do {
             try await rt.backend.login()
@@ -354,7 +354,7 @@ public final class AppModel: ObservableObject {
             afterChange()
             if stages[name]?.isReady == true { await refreshServers(force: true) }
         } catch let e as OIDCError where e == .cancelled {
-            info("Đã hủy đăng nhập.")
+            info(MacLocalization.text("mac.login.cancelled"))
         } catch {
             fail(error, profile: name)
         }
@@ -365,8 +365,8 @@ public final class AppModel: ObservableObject {
     public func enroll(name: String) async {
         guard let pn = selectedProfile, let rt = runtimes[pn] else { return }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n.count <= 100 else { return fail(ConnectError(message: "Tên thiết bị không được để trống (tối đa 100 ký tự).")) }
-        busy = "Đang đăng ký thiết bị…"
+        guard !n.isEmpty, n.count <= 100 else { return fail(ConnectError(message: MacLocalization.text("mac.device.name_required"))) }
+        busy = MacLocalization.text("mac.device.enrolling")
         defer { busy = nil }
         do {
             let d = try await rt.backend.enroll(name: n)
@@ -378,7 +378,7 @@ public final class AppModel: ObservableObject {
             banner = nil
             await refreshProfile(pn)
             afterChange()
-            if stages[pn]?.isPending == true { info("Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi vài giây.", profile: pn) }
+            if stages[pn]?.isPending == true { info(MacLocalization.text("mac.device.pending"), profile: pn) }
         } catch {
             if isLoginRequired(error) { sessionExpired(pn, error) } else { fail(error, profile: pn) }
         }
@@ -401,7 +401,7 @@ public final class AppModel: ObservableObject {
             return rt.fetchedAt.map { t.timeIntervalSince($0) >= ServerCache.ttl } ?? true
         }
         guard !targets.isEmpty else { return }
-        if !quiet { busy = "Đang tải danh sách server…" }
+        if !quiet { busy = MacLocalization.text("mac.servers.loading") }
         defer { if !quiet { busy = nil } }
         for name in targets {
             guard let rt = runtimes[name] else { continue }
@@ -435,11 +435,11 @@ public final class AppModel: ObservableObject {
     /// Trước khi cấp chứng chỉ hay mở ssh: CA của server phải đang sẵn sàng.
     private func readyRuntime(for profile: String) -> ProfileRuntime? {
         guard let rt = runtimes[profile] else {
-            fail(ConnectError(message: "Không có CA \(SSHCommand.clean(profile)) trong máy này."))
+            fail(ConnectError(message: MacLocalization.text("mac.ca.not_found", MacLocalization.clean(SSHCommand.clean(profile)))))
             return nil
         }
         guard stages[profile]?.isReady == true else {
-            fail(ConnectError(message: "Thiết bị chưa sẵn sàng với CA \(SSHCommand.clean(profile)): \(stages[profile]?.title ?? Stage.signedOut.title)."))
+            fail(ConnectError(message: MacLocalization.text("mac.device.not_ready", MacLocalization.clean(SSHCommand.clean(profile)), MacLocalization.clean(stages[profile]?.title ?? Stage.signedOut.title))))
             return nil
         }
         return rt
@@ -448,7 +448,7 @@ public final class AppModel: ObservableObject {
     public func connect(server: ServerEntry, account: String) async {
         guard let rt = readyRuntime(for: server.profile) else { return }
         let name = SSHCommand.clean(server.server.name)
-        busy = "Đang chuẩn bị kết nối \(name)…"
+        busy = MacLocalization.text("mac.connect.preparing", MacLocalization.clean(name))
         defer { busy = nil }
         if let argv = rt.backend.sshInvocation(server: server.server.name, account: account) {
             do {
@@ -456,7 +456,7 @@ public final class AppModel: ObservableObject {
                 let script = try rt.dir.writeScript(SSHCommand.terminalScript(command: argv, title: "\(server.server.name):\(account) (CA \(server.profile)) — SSHTrust"))
                 do { try await launcher.open(script: script) } catch {
                     try? FileManager.default.removeItem(at: script)
-                    throw ConnectError(message: "Không mở được Terminal: \(error.localizedDescription)")
+                    throw ConnectError(message: MacLocalization.text("mac.connect.terminal", MacLocalization.clean(error.localizedDescription)))
                 }
                 banner = nil
             } catch { fail(error, profile: server.profile) }
@@ -477,7 +477,7 @@ public final class AppModel: ObservableObject {
     /// Trả nil và hiện banner lỗi nếu không chuẩn bị được. Không mở Terminal.
     public func sshCommandLine(server: ServerEntry, account: String) async -> String? {
         guard let rt = readyRuntime(for: server.profile) else { return nil }
-        busy = "Đang chuẩn bị lệnh ssh cho \(SSHCommand.clean(server.server.name))…"
+        busy = MacLocalization.text("mac.ssh.preparing", MacLocalization.clean(SSHCommand.clean(server.server.name)))
         defer { busy = nil }
         if let argv = rt.backend.sshInvocation(server: server.server.name, account: account) {
             banner = nil
@@ -510,7 +510,7 @@ public final class AppModel: ObservableObject {
         guard let name = selectedProfile, let rt = runtimes[name], stage != .signedOut else { return }
         var q = AuditQuery(); q.limit = 50
         if more { guard let c = auditNextCursor else { return }; q.cursor = c }
-        busy = "Đang tải nhật ký…"
+        busy = MacLocalization.text("mac.audit.loading")
         defer { busy = nil }
         do {
             let p = try await rt.backend.audit(q)
@@ -550,7 +550,7 @@ public final class AppModel: ObservableObject {
         buildRuntimes() // chọn lại loại khóa theo cài đặt hiện tại
         await refreshProfile(name)
         afterChange()
-        info("Đã xóa khóa và thông tin thiết bị trên máy này.", profile: name)
+        info(MacLocalization.text("mac.device.key_deleted"), profile: name)
     }
 
     /// Có gì để hủy ở CA đang chọn: đã ghi thiết bị hoặc loại khóa trên máy.
@@ -562,17 +562,17 @@ public final class AppModel: ObservableObject {
     public func unenroll(localOnly: Bool = false) async {
         guard let name = selectedProfile, let rt = runtimes[name] else { return }
         if !localOnly, !settings.deviceID.isEmpty {
-            busy = "Đang thu hồi thiết bị ở CA…"
+            busy = MacLocalization.text("mac.device.revoking")
             defer { busy = nil }
             do { try await rt.backend.revokeDevice(id: settings.deviceID) } catch {
                 if let c = error as? CAError, c.code == "not_found" {
                     // Đã không còn trên CA: tiếp tục xóa cục bộ.
                 } else if isLoginRequired(error) {
                     sessionExpired(name, error)
-                    banner = Banner(text: label("Chưa đăng nhập nên chưa thu hồi được thiết bị ở CA (khóa trên máy được giữ nguyên). Đăng nhập rồi thử lại, hoặc chọn \"Chỉ xóa trên máy\".", profile: name), kind: .error)
+                    banner = Banner(text: label(MacLocalization.text("mac.device.revoke_login"), profile: name), kind: .error)
                     return
                 } else {
-                    fail(error, extra: "\n  khóa trên máy được giữ nguyên; thử lại hoặc chọn \"Chỉ xóa trên máy\"", profile: name)
+                    fail(error, extra: MacLocalization.text("mac.device.revoke_failed"), profile: name)
                     return
                 }
             }
@@ -581,8 +581,8 @@ public final class AppModel: ObservableObject {
         await forgetDevice()
         guard banner?.kind != .error else { return } // forgetDevice báo lỗi xóa khóa
         info(revoked
-             ? "Đã hủy đăng ký: thiết bị đã thu hồi ở CA, khóa trên máy đã xóa. Đăng nhập rồi đăng ký lại."
-             : "Đã xóa khóa và thông tin thiết bị trên máy này (chưa thu hồi ở CA).", profile: name)
+             ? MacLocalization.text("mac.device.unenrolled_remote")
+             : MacLocalization.text("mac.device.unenrolled_local"), profile: name)
     }
 
     // MARK: Lỗi

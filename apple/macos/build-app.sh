@@ -5,11 +5,26 @@ set -euo pipefail
 cd "$(dirname "$0")"
 CONF="${1:-release}"
 swift build -c "$CONF"
-BIN="$(swift build -c "$CONF" --show-bin-path)/SSHTrust"
+BIN_DIR="$(swift build -c "$CONF" --show-bin-path)"
+BIN="$BIN_DIR/SSHTrust"
 APP="build/SSHTrust.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$BIN" "$APP/Contents/MacOS/SSHTrust"
+# SPM emits localized resource bundles next to the executable. Copy them into
+# the hand-built app; without this step SwiftUI falls back to Vietnamese.
+for bundle in "$BIN_DIR"/*.bundle; do
+  [ -d "$bundle" ] || continue
+  cp -R "$bundle" "$APP/Contents/Resources/"
+  # SwiftUI looks up Localizable.strings in the application bundle, while
+  # Bundle.module keeps the MacCore catalog in its package bundle.
+  if [[ "$(basename "$bundle")" == *"_SSHTrust.bundle" ]]; then
+    for lproj in "$bundle"/Contents/Resources/*.lproj; do
+      [ -d "$lproj" ] || continue
+      cp -R "$lproj" "$APP/Contents/Resources/"
+    done
+  fi
+done
 # Binary phụ cho CLI Go: luôn bản release đã ký (kể cả khi app dựng debug) vì bản debug có cờ tắt xác thực.
 ./build-helper.sh >/dev/null
 # CLI Go: app chỉ là giao diện của sshtrust (cấu hình ~/.sshtrust dùng chung với dòng lệnh). Đặt ở Helpers/, KHÔNG ở MacOS/:

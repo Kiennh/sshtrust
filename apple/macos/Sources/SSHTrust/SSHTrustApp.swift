@@ -17,7 +17,7 @@ struct SSHTrustApp: App {
         let m = AppModel(
             makeBackend: { profile, settings in
                 guard let bin = CLILocator.find() else {
-                    throw ConnectError(message: "Không tìm thấy binary sshtrust. Dựng lại app bằng apple/macos/build-app.sh (đã gói sshtrust), hoặc cài sshtrust vào /usr/local/bin, hoặc đặt SSHTRUST_BIN.")
+                    throw ConnectError(message: MacLocalization.text("mac.cli.missing"))
                 }
                 let config = ConfigFile(dir: ProfileLayout.directory(home: home, profile: profile.name))
                 return CLIBackend(profile: profile.name, settings: settings, runner: ProcessCLIRunner(executable: bin), config: config)

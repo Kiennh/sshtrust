@@ -168,15 +168,16 @@ final class AppModelTests: XCTestCase {
         await m.start(runLoop: false)
         await m.refreshServers(force: true)
         XCTAssertEqual(Set(be.serversDeviceIDs), ["dev-1"])
-        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)
+        XCTAssertNil(m.banner)
 
         be.serversUnrecognized = true
         await m.refreshServers(force: true, quiet: true)
-        XCTAssertNotEqual(m.banner?.text.contains("không nhận thiết bị"), true)   // quiet: không cảnh báo
+        XCTAssertNil(m.banner)   // quiet: không cảnh báo
         await m.refreshServers(force: true)
         XCTAssertEqual(m.servers.count, 1)
         XCTAssertEqual(m.banner?.kind, .info)
-        XCTAssertTrue(m.banner?.text.contains("dev-1") == true && m.banner?.text.contains("đăng ký lại") == true)
+        XCTAssertTrue(m.banner?.text.contains("dev-1") == true)
+        XCTAssertFalse(m.banner?.text.isEmpty ?? true)
     }
 
     func testSignOutWipesLocalEvenWhenServerLogoutFails() async throws {

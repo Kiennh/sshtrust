@@ -37,14 +37,20 @@ public enum SSHCommand {
 
     /// Tương đương `ValidServer` của Go.
     public static func validate(_ s: MyServer) throws {
-        if !isValidServerName(s.name) { throw ValidationError(message: "tên server không hợp lệ: \"\(clean(s.name))\"") }
-        if !isSafeHostname(s.hostname) { throw ValidationError(message: "hostname của \(clean(s.name)) không hợp lệ: \"\(clean(s.hostname))\"") }
-        if !s.address.isEmpty && !ServerLogic.isSafeAddress(s.address) {
-            throw ValidationError(message: "address của \(clean(s.name)) không hợp lệ (IP hoặc tên miền, không kèm port): \"\(clean(s.address))\"")
+        if !isValidServerName(s.name) {
+            throw ValidationError(message: MacLocalization.text("mac.validation.server", MacLocalization.clean(s.name)))
         }
-        if !(1...65535).contains(s.port) { throw ValidationError(message: "port của \(clean(s.name)) không hợp lệ: \(s.port)") }
+        if !isSafeHostname(s.hostname) {
+            throw ValidationError(message: MacLocalization.text("mac.validation.hostname", MacLocalization.clean(s.name), MacLocalization.clean(s.hostname)))
+        }
+        if !s.address.isEmpty && !ServerLogic.isSafeAddress(s.address) {
+            throw ValidationError(message: MacLocalization.text("mac.validation.address", MacLocalization.clean(s.name), MacLocalization.clean(s.address)))
+        }
+        if !(1...65535).contains(s.port) {
+            throw ValidationError(message: MacLocalization.text("mac.validation.port", MacLocalization.clean(s.name), s.port))
+        }
         for a in s.accounts where !isValidAccount(a.account) {
-            throw ValidationError(message: "account của \(clean(s.name)) không hợp lệ: \"\(clean(a.account))\"")
+            throw ValidationError(message: MacLocalization.text("mac.validation.account", MacLocalization.clean(s.name), MacLocalization.clean(a.account)))
         }
     }
 
@@ -55,7 +61,7 @@ public enum SSHCommand {
     /// Giá trị trong `-o Key=value`: ssh tách theo khoảng trắng và '%' mở rộng token.
     public static func optionValue(_ path: String) throws -> String {
         for u in path.unicodeScalars where u == "\"" || u.properties.generalCategory == .control {
-            throw ValidationError(message: "đường dẫn chứa ký tự không an toàn: \(path.debugDescription)")
+            throw ValidationError(message: MacLocalization.text("mac.validation.path", MacLocalization.clean(path.debugDescription)))
         }
         var p = path.replacingOccurrences(of: "%", with: "%%")
         if p.contains(" ") || p.contains("\t") { p = "\"" + p + "\"" }
@@ -97,7 +103,7 @@ public enum SSHCommand {
     /// `none`/`SSH_AUTH_SOCK` là giá trị đặc biệt), ngoài ra theo cùng quy tắc `optionValue` như các đường dẫn khác.
     static func agentOptionValue(_ path: String) throws -> String {
         guard path.hasPrefix("/"), !path.contains("$") else {
-            throw ValidationError(message: "đường dẫn agent phải tuyệt đối và không chứa '$': \(path.debugDescription)")
+            throw ValidationError(message: MacLocalization.text("mac.validation.agent_path", MacLocalization.clean(path.debugDescription)))
         }
         return try optionValue(path)
     }
@@ -186,6 +192,7 @@ public enum SSHCommand {
     /// Như trên nhưng với lệnh tùy ý (vd `sshtrust ssh account@server`).
     public static func terminalScript(command: [String], title: String) -> String {
         let cmd = command.map(shellQuote).joined(separator: " ")
+        let exitFormat = MacLocalization.text("mac.ssh.exit", "%s")
         return """
         #!/bin/zsh
         rm -f -- "$0"
@@ -193,7 +200,7 @@ public enum SSHCommand {
         \(cmd)
         code=$?
         if [ "$code" -ne 0 ]; then
-          printf '\\nssh kết thúc với mã %s. Nhấn Enter để đóng.\\n' "$code"
+          printf '\\n%s\\n' "$(printf \(shellQuote(exitFormat)) "$code")"
           read -r _
         fi
         exit "$code"

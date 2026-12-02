@@ -21,6 +21,7 @@ let package = Package(
         .target(
             name: "SSHTrustMacCore",
             dependencies: [.product(name: "SSHTrustKit", package: "SSHTrustKit")],
+            resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // Lõi của sshtrust-se (tách khỏi main.swift để test được); chỉ phụ thuộc SSHTrustKit.
@@ -37,6 +38,7 @@ let package = Package(
         .executableTarget(
             name: "SSHTrust",
             dependencies: ["SSHTrustMacCore", .product(name: "SSHTrustKit", package: "SSHTrustKit")],
+            resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

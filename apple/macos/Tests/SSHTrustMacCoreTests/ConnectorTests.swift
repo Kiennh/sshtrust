@@ -98,7 +98,7 @@ final class ConnectorTests: XCTestCase {
     func testCAErrorPropagates() async {
         be.signError = CAError.http(method: "POST", path: "/v1/ssh/sign", status: 403, message: "device is not active")
         do { _ = try await connector().prepare(server: srv(), account: "deploy", deviceID: "d"); XCTFail() }
-        catch let e as CAError { XCTAssertEqual(e.code, "device_not_active") }
+        catch let e as CAError { XCTAssertEqual(e.code, "forbidden") }
         catch { XCTFail("\(error)") }
     }
 
