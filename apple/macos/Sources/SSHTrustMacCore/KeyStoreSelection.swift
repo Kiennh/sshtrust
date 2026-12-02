@@ -37,7 +37,7 @@ public enum KeyStoreSelection {
     }
 
     /// Blob Secure Enclave nằm trong file 0600 ở `dir.seKeysDir` (không dùng Keychain: chữ ký ad-hoc đổi mỗi
-    /// lần build nên Keychain hỏi lại quyền; xem docs/keys.md mục 2.1). Điều kiện ký theo Touch ID có hay không.
+    /// lần build nên Keychain hỏi lại quyền; xem docs/vi/dev/keys.md mục 2.1). Điều kiện ký theo Touch ID có hay không.
     public static func makeStore(settings s: AppSettings, dir: StateDir,
                                  secureEnclaveAvailable: Bool = KeyStoreSelection.secureEnclaveUsable) -> any KeyStore {
         switch choose(settings: s, secureEnclaveAvailable: secureEnclaveAvailable).protection {
@@ -79,7 +79,7 @@ public struct KeyStatus: Equatable, Sendable {
     }
 
     /// Khóa Secure Enclave vẫn chỉ được CA coi là khóa phần cứng khi thiết bị được xác nhận: quản trị viên xác nhận thủ công
-    /// (docs/keys.md mục 3.1) hoặc, về sau, có attestation thật. Chưa có thì CA đối xử như khóa phần mềm.
+    /// (docs/vi/dev/keys.md mục 3.1) hoặc, về sau, có attestation thật. Chưa có thì CA đối xử như khóa phần mềm.
     public static let attestationNote = "CA chưa tự xác minh được khóa nằm trong chip (chưa có attestation). Khóa Secure Enclave chỉ được coi là khóa phần cứng, và chỉ khi đó mới có thể vào server prod, sau khi quản trị viên xác nhận thủ công thiết bị này; trước đó CA đối xử như khóa phần mềm (chứng chỉ ngắn hạn, không vào prod)."
 
     /// Dòng trạng thái xác nhận cho UI. `attested` là cờ CA trả trong danh sách thiết bị (nil = chưa biết).

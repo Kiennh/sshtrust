@@ -1,7 +1,7 @@
 import Foundation
 import SSHTrustKit
 
-// Nhiều CA (docs/plans/multi-ca.md, "App macOS"). Nguồn sự thật là CLI Go: app đọc `~/.sshtrust/profiles.json`,
+// Nhiều CA (docs/vi/dev/plans/multi-ca.md, "App macOS"). Nguồn sự thật là CLI Go: app đọc `~/.sshtrust/profiles.json`,
 // còn thêm/xóa/đặt mặc định đi qua lệnh `sshtrust ca ...` (app không tự ghi profiles.json).
 //
 //   ~/.sshtrust/profiles.json          {"version":1,"default":"trust","profiles":[{"name":"trust","ca_url":"..."}]}

@@ -38,7 +38,7 @@ public struct ConnectPlan: Equatable, Sendable {
     public let certExpiry: Date?
 }
 
-/// Nguồn KRL của Host CA (thu hồi host certificate, docs/keys.md mục 9). App macOS chưa có bộ tải KRL như
+/// Nguồn KRL của Host CA (thu hồi host certificate, docs/vi/dev/keys.md mục 9). App macOS chưa có bộ tải KRL như
 /// `HostKRLStore` của Go, nên mặc định là `.unavailable`: Connector từ chối kết nối trước mọi lời gọi mạng.
 public enum HostRevocation: Equatable, Sendable {
     /// Không có KRL: ssh sẽ không kiểm host certificate đã thu hồi, nên không kết nối.

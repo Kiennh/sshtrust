@@ -2,7 +2,7 @@ import Foundation
 import SSHTrustKit
 
 /// Lõi của binary phụ `sshtrust-se` (CLI Go gọi qua stdin/stdout, không qua shell). Tách khỏi `main.swift`
-/// để test được. Giao thức cố định (docs/keys.md mục 2.1):
+/// để test được. Giao thức cố định (docs/vi/dev/keys.md mục 2.1):
 ///
 ///     sshtrust-se available                              exit 0 nếu có Secure Enclave, ngược lại 1
 ///     sshtrust-se pubkey --dir D --role device|user      in một dòng authorized_keys, tạo khóa nếu chưa có

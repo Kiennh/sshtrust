@@ -2,7 +2,7 @@ import SSHTrustKit
 import XCTest
 @testable import SSHTrustMacCore
 
-// Nhiều CA trên app macOS (docs/plans/multi-ca.md, "App macOS"): đọc profiles.json, lệnh ca, và cách AppModel tách
+// Nhiều CA trên app macOS (docs/vi/dev/plans/multi-ca.md, "App macOS"): đọc profiles.json, lệnh ca, và cách AppModel tách
 // từng CA (backend, thư mục, cấu hình, cache) nhưng gộp server ở tầng hiển thị.
 
 final class ProfileLayoutTests: XCTestCase {
