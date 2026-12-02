@@ -126,13 +126,13 @@ public enum ServerLogic {
 
     /// "5 phút", "7 giờ 12 phút", "3 ngày" (giống HumanDuration của Go).
     public static func humanDuration(_ d: TimeInterval) -> String {
-        if d <= 0 { return "đã hết" }
-        if d < 60 { return "dưới 1 phút" }
-        if d < 3600 { return "\(Int(d / 60)) phút" }
+        if d <= 0 { return SSHTrustLocalization.text("duration.expired") }
+        if d < 60 { return SSHTrustLocalization.text("duration.under_minute") }
+        if d < 3600 { return SSHTrustLocalization.text("duration.minutes", Int64(d / 60)) }
         if d < 48 * 3600 {
-            let h = Int(d / 3600), m = Int(d / 60) % 60
-            return m == 0 ? "\(h) giờ" : "\(h) giờ \(m) phút"
+            let h = Int64(d / 3600), m = Int64(d / 60) % 60
+            return m == 0 ? SSHTrustLocalization.text("duration.hours", h) : SSHTrustLocalization.text("duration.hours_minutes", h, m)
         }
-        return "\(Int(d / 86400)) ngày"
+        return SSHTrustLocalization.text("duration.days", Int64(d / 86400))
     }
 }

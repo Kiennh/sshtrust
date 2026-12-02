@@ -24,7 +24,7 @@ final class HTTPGuardTests: XCTestCase {
             XCTFail("phải lỗi khi gặp chuyển hướng")
         } catch let e as CAError {
             guard case .invalidResponse(let m) = e else { return XCTFail("\(e)") }
-            XCTAssertTrue(m.contains("chuyển hướng HTTP 307"), m)
+            XCTAssertTrue(m.contains("307"), m)
             XCTAssertFalse(m.contains("evil.test"), "thông điệp không được lặp lại URL đích")
             XCTAssertFalse(m.contains("SECRET"))
         }
@@ -75,7 +75,7 @@ final class HTTPGuardTests: XCTestCase {
             XCTFail("phải lỗi")
         } catch let e as CAError {
             guard case .invalidResponse(let m) = e else { return XCTFail("\(e)") }
-            XCTAssertTrue(m.contains("lớn hơn"), m)
+            XCTAssertTrue(m.contains("byte"), m)
         }
     }
 

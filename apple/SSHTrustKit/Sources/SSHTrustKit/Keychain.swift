@@ -10,7 +10,7 @@ public protocol SecretStorage: Sendable {
 
 public struct KeychainError: Error, CustomStringConvertible, Equatable {
     public let status: OSStatus
-    public var description: String { "Keychain lỗi \(status)" }
+    public var description: String { SSHTrustLocalization.text("keychain.error", Int32(status)) }
 }
 
 /// Keychain thật (kSecClassGenericPassword). Dữ liệu chỉ dùng được sau lần mở khóa đầu và

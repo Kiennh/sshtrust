@@ -63,7 +63,7 @@ final class CertTests: XCTestCase {
         XCTAssertTrue(c.isValid(now: t0))
         XCTAssertFalse(c.isValid(now: Date(timeIntervalSince1970: 1767225599)))
         XCTAssertTrue(c.isExpired(now: Date(timeIntervalSince1970: 1767229200)))
-        XCTAssertEqual(ServerLogic.humanDuration(c.remaining(now: t0)!), "50 phút")
+        XCTAssertEqual(withLocale("vi") { ServerLogic.humanDuration(c.remaining(now: t0)!) }, "50 phút")
     }
 
     func testRejectsGarbage() {
@@ -129,10 +129,12 @@ final class ServerLogicTests: XCTestCase {
     }
 
     func testHumanDuration() {
-        XCTAssertEqual(ServerLogic.humanDuration(0), "đã hết")
-        XCTAssertEqual(ServerLogic.humanDuration(30), "dưới 1 phút")
-        XCTAssertEqual(ServerLogic.humanDuration(7 * 3600 + 12 * 60), "7 giờ 12 phút")
-        XCTAssertEqual(ServerLogic.humanDuration(3 * 86400), "3 ngày")
+        withLocale("vi") {
+            XCTAssertEqual(ServerLogic.humanDuration(0), "đã hết")
+            XCTAssertEqual(ServerLogic.humanDuration(30), "dưới 1 phút")
+            XCTAssertEqual(ServerLogic.humanDuration(7 * 3600 + 12 * 60), "7 giờ 12 phút")
+            XCTAssertEqual(ServerLogic.humanDuration(3 * 86400), "3 ngày")
+        }
     }
 }
 

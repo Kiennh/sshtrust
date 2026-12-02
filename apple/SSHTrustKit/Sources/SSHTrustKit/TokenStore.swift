@@ -21,7 +21,7 @@ public struct TokenSet: Codable, Equatable, Sendable, CustomStringConvertible, C
         return e.timeIntervalSince(now) > leeway
     }
 
-    public var description: String { "TokenSet(<đã ẩn>)" }
+    public var description: String { "TokenSet(<hidden>)" }
     public var debugDescription: String { description }
 }
 

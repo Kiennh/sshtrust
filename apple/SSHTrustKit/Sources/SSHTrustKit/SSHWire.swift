@@ -78,7 +78,7 @@ public struct SSHReader {
 
     public mutating func utf8String() throws -> String {
         guard let s = String(data: try string(), encoding: .utf8) else {
-            throw SSHWireError.invalidFormat("chuỗi không phải UTF-8")
+            throw SSHWireError.invalidFormat("string is not valid UTF-8")
         }
         return s
     }

@@ -1,7 +1,10 @@
 import Foundation
 
-/// Error returned while calling the CA. The server `code` is stable and is
-/// used for localization; the diagnostic `error` remains a fallback only.
+/// Error returned while calling the CA.
+///
+/// The CA's stable `code` selects the translated message and `params` fill its placeholders (values are
+/// untrusted and sanitized here). The Vietnamese `error` text is a diagnostic, shown only as a fallback: for a CA
+/// that sends no `code`, or for a code this client does not know. Routing never looks inside the message text.
 public enum CAError: Error, Equatable {
     /// Kept for source compatibility with callers that construct CA errors locally.
     case http(method: String, path: String, status: Int, message: String)
@@ -10,6 +13,12 @@ public enum CAError: Error, Equatable {
     case network(String)
     case invalidResponse(String)
     case loginRequired(String)
+
+    /// True when the client has a translation for this server code (`CAErrorCatalog`, generated from the
+    /// `ErrorCodes` of API 0.17.0). Unknown codes show `error.ca.unknown_code` instead.
+    static func hasTranslation(code: String) -> Bool {
+        translated(code: code, path: "", status: 500, params: [:], suffix: "") != nil
+    }
 
     public var code: String {
         switch self {
@@ -36,8 +45,12 @@ public enum CAError: Error, Equatable {
         }
     }
 
-    /// 401 or an expired session requires signing in again.
-    public var requiresLogin: Bool { code == "login_required" }
+    /// 401 or an expired session requires signing in again (`reauth_required` is a fresh-login request for
+    /// administrator operations and is not a reason to sign out).
+    public var requiresLogin: Bool {
+        let c = code
+        return c == "login_required" || c == "unauthorized"
+    }
 
     public var userMessage: String {
         switch self {
@@ -55,43 +68,45 @@ public enum CAError: Error, Equatable {
     }
 
     private func localizedHTTP(path: String, status: Int, message: String, serverCode: String?, params: [String: String]) -> String {
-        let detail = SSHTrustLocalization.detail(message)
-        let resolvedCode = (serverCode?.isEmpty == false) ? serverCode! : Self.fallbackCode(status: status)
-        switch resolvedCode {
-        case "login_required":
-            return SSHTrustLocalization.text("error.ca.login_required", detail)
-        case "device_not_active":
-            return SSHTrustLocalization.text("error.ca.device_not_active", detail)
-        case "unknown_device":
-            return SSHTrustLocalization.text("error.ca.unknown_device", detail)
-        case "step_up_required":
-            return SSHTrustLocalization.text("error.ca.step_up_required", detail)
-        case "attestation_required":
-            return SSHTrustLocalization.text("error.ca.attestation_required", detail)
-        case "device_other_user":
-            return SSHTrustLocalization.text("error.ca.device_other_user", detail)
-        case "no_principals":
-            return SSHTrustLocalization.text("error.ca.no_principals", detail)
-        case "bad_proof":
-            return SSHTrustLocalization.text("error.ca.bad_proof", detail)
-        case "forbidden":
-            return SSHTrustLocalization.text(path.hasPrefix("/v1/admin") ? "error.ca.forbidden_admin" : "error.ca.forbidden", detail)
-        case "conflict":
-            return SSHTrustLocalization.text(path.hasPrefix("/v1/ssh/sign") ? "error.ca.conflict_sign" : "error.ca.conflict", detail)
-        case "not_found":
-            return SSHTrustLocalization.text("error.ca.not_found", detail)
-        case "bad_request":
-            return SSHTrustLocalization.text("error.ca.bad_request", detail)
-        case "server_error":
-            return SSHTrustLocalization.text("error.ca.server_error", status, detail)
-        case "network":
-            return SSHTrustLocalization.text("error.ca.network", SSHTrustLocalization.parameter(params, "message", default: message))
-        default:
-            if resolvedCode.hasPrefix("http_") {
-                return SSHTrustLocalization.text("error.ca.http", status, detail)
+        if let serverCode, !serverCode.isEmpty {
+            // The CA named the error: the code decides. The Vietnamese `message` is not shown next to a translation.
+            if let text = Self.translated(code: serverCode, path: path, status: status, params: params, suffix: "") {
+                return text
             }
-            return SSHTrustLocalization.text("error.ca.unknown_code", SSHTrustLocalization.value(resolvedCode), detail)
+            return SSHTrustLocalization.text("error.ca.unknown_code",
+                                             SSHTrustLocalization.value(serverCode), SSHTrustLocalization.detail(message))
         }
+        // Old CA without `code`: classify by HTTP status and keep its message as diagnostics.
+        let fallback = Self.fallbackCode(status: status)
+        return Self.translated(code: fallback, path: path, status: status, params: [:],
+                               suffix: SSHTrustLocalization.detail(message))
+            ?? SSHTrustLocalization.text("error.ca.http", Int32(status), SSHTrustLocalization.detail(message))
+    }
+
+    /// Translated text for one code, or nil when the client has no translation for it.
+    /// `suffix` is the diagnostic appended to the message (empty for server codes); parameters are sanitized.
+    private static func translated(code: String, path: String, status: Int, params: [String: String], suffix: String) -> String? {
+        // Codes whose wording depends on the endpoint or on the HTTP status.
+        switch code {
+        case "forbidden":
+            return SSHTrustLocalization.text(path.hasPrefix("/v1/admin") ? "error.ca.forbidden_admin" : "error.ca.forbidden", suffix)
+        case "conflict":
+            return SSHTrustLocalization.text(path.hasPrefix("/v1/ssh/sign") ? "error.ca.conflict_sign" : "error.ca.conflict", suffix)
+        case "internal", "bad_gateway", "server_error":
+            return SSHTrustLocalization.text("error.ca.server_error", Int32(status), suffix)
+        case "network":
+            return SSHTrustLocalization.text("error.ca.network", SSHTrustLocalization.parameter(params, "message", default: ""))
+        default:
+            break
+        }
+        if let entry = CAErrorCatalog.entries[code] {
+            let arguments: [CVarArg] = entry.params.map { SSHTrustLocalization.parameter(params, $0) } + [suffix]
+            return SSHTrustLocalization.format(entry.key, arguments)
+        }
+        if code.hasPrefix("http_") {
+            return SSHTrustLocalization.text("error.ca.http", Int32(status), suffix)
+        }
+        return nil
     }
 }
 

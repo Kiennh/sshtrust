@@ -51,7 +51,7 @@ public struct SSHCertificate: Equatable, Sendable {
         let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
         guard fields.count >= 2, fields[0].hasSuffix("-cert-v01@openssh.com"),
               let blob = Data(base64Encoded: String(fields[1])) else {
-            throw SSHWireError.invalidFormat("không phải chứng chỉ OpenSSH")
+            throw SSHWireError.invalidFormat("not an OpenSSH certificate")
         }
         try self.init(blob: blob)
     }
@@ -61,7 +61,7 @@ public struct SSHCertificate: Equatable, Sendable {
         var r = SSHReader(blob)
         keyType = try r.utf8String()
         guard keyType.hasSuffix("-cert-v01@openssh.com") else {
-            throw SSHWireError.invalidFormat("kiểu chứng chỉ không hợp lệ")
+            throw SSHWireError.invalidFormat("invalid certificate type")
         }
         _ = try r.string() // nonce
         // Trường khóa công khai tùy kiểu.
@@ -79,7 +79,7 @@ public struct SSHCertificate: Equatable, Sendable {
             throw SSHWireError.unsupportedKeyType(keyType)
         }
         serial = try r.uint64()
-        guard let k = Kind(rawValue: try r.uint32()) else { throw SSHWireError.invalidFormat("loại chứng chỉ không hợp lệ") }
+        guard let k = Kind(rawValue: try r.uint32()) else { throw SSHWireError.invalidFormat("invalid certificate kind") }
         kind = k
         keyID = try r.utf8String()
         var pr = SSHReader(try r.string())
@@ -93,7 +93,7 @@ public struct SSHCertificate: Equatable, Sendable {
         _ = try r.string() // reserved
         _ = try r.string() // signature key
         _ = try r.string() // signature
-        guard r.isAtEnd else { throw SSHWireError.invalidFormat("dữ liệu thừa sau chứng chỉ") }
+        guard r.isAtEnd else { throw SSHWireError.invalidFormat("trailing data after certificate") }
     }
 
     private static func parseOptions(_ d: Data) throws -> [String: Data] {

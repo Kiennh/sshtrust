@@ -3,280 +3,2884 @@
   "strings" : {
     "error.ca.detail" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : " (CA: %@)" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : " (CA: %@)" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (CA: %@)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (CA: %@)"
+          }
+        }
       }
     },
     "error.ca.network" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "cannot connect to the CA: %@\n  hint: check the network/VPN and CA address" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không kết nối được CA: %@\n  gợi ý: kiểm tra mạng/VPN và địa chỉ CA" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cannot connect to the CA: %@\n  hint: check the network/VPN and CA address"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không kết nối được CA: %@\n  gợi ý: kiểm tra mạng/VPN và địa chỉ CA"
+          }
+        }
       }
     },
     "error.ca.invalid_response" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA returned an invalid response: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA trả về dữ liệu không hợp lệ: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA returned an invalid response: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA trả về dữ liệu không hợp lệ: %@"
+          }
+        }
       }
     },
     "error.ca.login_required" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA rejected the login session (expired or invalid)%@\n  next: sign in again and retry" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA không chấp nhận phiên đăng nhập (hết hạn hoặc không hợp lệ)%@\n  bước tiếp: đăng nhập lại rồi thử lại" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không chấp nhận phiên đăng nhập (hết hạn hoặc không hợp lệ)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA rejected the login session (expired or invalid)%@"
+          }
+        }
       }
     },
     "error.ca.device_not_active" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The device has not been approved or was revoked%@\n  next: wait for an administrator to approve it, or enroll it again if it was revoked" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "thiết bị chưa được duyệt hoặc đã bị thu hồi%@\n  bước tiếp: chờ quản trị viên duyệt, hoặc đăng ký lại thiết bị nếu đã bị thu hồi" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị chưa được duyệt hoặc đã bị thu hồi (trạng thái: %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device has not been approved or was revoked (status: %@)%@"
+          }
+        }
       }
     },
     "error.ca.unknown_device" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA does not recognize this device%@\n  next: enroll the device" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA không biết thiết bị này%@\n  bước tiếp: đăng ký thiết bị (enroll)" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không biết thiết bị này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA does not recognize this device%@"
+          }
+        }
       }
     },
     "error.ca.step_up_required" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This server requires multi-factor authentication (MFA)%@\n  next: sign in again and complete MFA" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "server này cần xác thực nhiều lớp (MFA)%@\n  bước tiếp: đăng nhập lại và hoàn tất bước MFA" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "server này cần xác thực nhiều lớp (MFA)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This server requires multi-factor authentication (MFA)%@"
+          }
+        }
       }
     },
     "error.ca.attestation_required" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA requires a hardware-attested device%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA yêu cầu thiết bị có chứng thực phần cứng%@" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA yêu cầu thiết bị có chứng thực phần cứng%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA requires a hardware-attested device%@"
+          }
+        }
       }
     },
     "error.ca.device_other_user" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This device belongs to another user%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "thiết bị thuộc người dùng khác%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device belongs to another user%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị thuộc người dùng khác%@"
+          }
+        }
       }
     },
     "error.ca.no_principals" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "No suitable permission is available to issue a certificate%@\n  common causes: permission was not granted or expired; production servers do not issue for software-backed device keys" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không có quyền phù hợp để cấp chứng chỉ%@\n  nguyên nhân thường gặp: chưa được cấp quyền hoặc đã hết hạn; server prod không cấp cho thiết bị khóa phần mềm" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không có quyền phù hợp để cấp chứng chỉ (khóa phần cứng: %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No suitable permission is available to issue a certificate (hardware key: %@)%@"
+          }
+        }
       }
     },
     "error.ca.bad_proof" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA rejected the device proof of possession%@\n  hint: check the system clock (maximum drift ±2 minutes)" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA từ chối bằng chứng sở hữu khóa của thiết bị%@\n  gợi ý: kiểm tra đồng hồ máy (lệch tối đa ±2 phút)" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA từ chối bằng chứng sở hữu khóa của thiết bị%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA rejected the device proof of possession%@"
+          }
+        }
       }
     },
     "error.ca.forbidden_admin" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Administrator permission is required%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "cần quyền quản trị%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrator permission is required%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cần quyền quản trị%@"
+          }
+        }
       }
     },
     "error.ca.forbidden" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA rejected the request%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA từ chối yêu cầu%@" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA từ chối yêu cầu%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA rejected the request%@"
+          }
+        }
       }
     },
     "error.ca.conflict_sign" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Access changed while issuing the certificate%@\n  next: retry" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ%@\n  bước tiếp: thử lại" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access changed while issuing the certificate%@\n  next: retry"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ%@\n  bước tiếp: thử lại"
+          }
+        }
       }
     },
     "error.ca.conflict" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Data conflict%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "xung đột dữ liệu%@" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "xung đột dữ liệu%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data conflict%@"
+          }
+        }
       }
     },
     "error.ca.not_found" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not found%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không tìm thấy%@" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not found%@"
+          }
+        }
       }
     },
     "error.ca.bad_request" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invalid request%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "yêu cầu không hợp lệ%@" } }
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "yêu cầu không hợp lệ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid request%@"
+          }
+        }
       }
     },
     "error.ca.server_error" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA encountered an error (HTTP %d)%@\n  next: retry later; contact an administrator if it persists" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA đang gặp lỗi (HTTP %d)%@\n  bước tiếp: thử lại sau, báo quản trị viên nếu lỗi kéo dài" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA encountered an error (HTTP %d)%@\n  next: retry later; contact an administrator if it persists"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA đang gặp lỗi (HTTP %d)%@\n  bước tiếp: thử lại sau, báo quản trị viên nếu lỗi kéo dài"
+          }
+        }
       }
     },
     "error.ca.http" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP %d%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP %d%@"
+          }
+        }
       }
     },
     "error.ca.unknown_code" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA returned an error (%@)%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA trả về lỗi (%@)%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA returned an error (%@)%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA trả về lỗi (%@)%@"
+          }
+        }
       }
     },
     "error.oidc.login_required" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@"
+          }
+        }
       }
     },
     "error.oidc.offline_hint" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "\\nHint: Keycloak did not grant offline_access to this user/client. Ask an administrator to grant the `offline_access` role, then sign in again." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "\\ngợi ý: Keycloak không cấp quyền offline_access cho người dùng/client này — nhờ quản trị viên gán role `offline_access` rồi đăng nhập lại." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\\nHint: Keycloak did not grant offline_access to this user/client. Ask an administrator to grant the `offline_access` role, then sign in again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\\ngợi ý: Keycloak không cấp quyền offline_access cho người dùng/client này — nhờ quản trị viên gán role `offline_access` rồi đăng nhập lại."
+          }
+        }
       }
     },
     "error.oidc.discovery" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not read OIDC configuration: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không đọc được cấu hình OIDC: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not read OIDC configuration: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không đọc được cấu hình OIDC: %@"
+          }
+        }
       }
     },
     "error.oidc.state_mismatch" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The login response does not match this session (state); sign in again" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "phản hồi đăng nhập không khớp phiên (state), hãy đăng nhập lại" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The login response does not match this session (state); sign in again"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phản hồi đăng nhập không khớp phiên (state), hãy đăng nhập lại"
+          }
+        }
       }
     },
     "error.oidc.missing_code" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The login response is missing an authorization code" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "phản hồi đăng nhập thiếu mã xác thực" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The login response is missing an authorization code"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phản hồi đăng nhập thiếu mã xác thực"
+          }
+        }
       }
     },
     "error.oidc.provider" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak reported an error: %@%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak báo lỗi: %@%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak reported an error: %@%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak báo lỗi: %@%@"
+          }
+        }
       }
     },
     "error.oidc.token_endpoint" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Token exchange failed: %@%@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "đổi mã lấy token thất bại: %@%@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token exchange failed: %@%@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đổi mã lấy token thất bại: %@%@"
+          }
+        }
       }
     },
     "error.oidc.invalid_response" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invalid OIDC response: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "phản hồi OIDC không hợp lệ: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid OIDC response: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phản hồi OIDC không hợp lệ: %@"
+          }
+        }
       }
     },
     "error.oidc.cancelled" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign-in was cancelled" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "đã hủy đăng nhập" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in was cancelled"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã hủy đăng nhập"
+          }
+        }
       }
     },
     "logout.warning.revoke" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not revoke the refresh token: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không thu hồi được refresh token: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not revoke the refresh token: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không thu hồi được refresh token: %@"
+          }
+        }
       }
     },
     "logout.warning.browser" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not end the browser session: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không đóng được phiên trình duyệt: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not end the browser session: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không đóng được phiên trình duyệt: %@"
+          }
+        }
       }
     },
     "logout.warning.timeout" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Timed out while ending the browser session" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "quá thời gian chờ đóng phiên trình duyệt" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Timed out while ending the browser session"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá thời gian chờ đóng phiên trình duyệt"
+          }
+        }
       }
     },
     "logout.warning.no_endpoint" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak did not publish an end_session_endpoint" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak không công bố end_session_endpoint" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak did not publish an end_session_endpoint"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak không công bố end_session_endpoint"
+          }
+        }
       }
     },
     "logout.warning.keycloak" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not contact Keycloak to sign out: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không liên lạc được Keycloak để đăng xuất: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not contact Keycloak to sign out: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không liên lạc được Keycloak để đăng xuất: %@"
+          }
+        }
       }
     },
     "error.secure_enclave.unavailable" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This device has no Secure Enclave (for example, an iOS Simulator). Disable “Prefer Secure Enclave” in Settings to use a software key." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thiết bị này không có Secure Enclave (ví dụ iOS Simulator). Tắt \"Ưu tiên Secure Enclave\" trong Cài đặt để dùng khóa phần mềm." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device has no Secure Enclave (for example, an iOS Simulator). Disable “Prefer Secure Enclave” in Settings to use a software key."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị này không có Secure Enclave (ví dụ iOS Simulator). Tắt \"Ưu tiên Secure Enclave\" trong Cài đặt để dùng khóa phần mềm."
+          }
+        }
       }
     },
     "error.secure_enclave.user_cancelled" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Biometric authentication was cancelled, so signing did not complete. Try again with Face ID/Touch ID." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Bạn đã hủy xác thực sinh trắc học nên chưa ký được. Hãy thử lại và xác thực bằng Face ID/Touch ID." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biometric authentication was cancelled, so signing did not complete. Try again with Face ID/Touch ID."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn đã hủy xác thực sinh trắc học nên chưa ký được. Hãy thử lại và xác thực bằng Face ID/Touch ID."
+          }
+        }
       }
     },
     "error.secure_enclave.authentication_failed" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Biometric authentication failed. Try again." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xác thực sinh trắc học không thành công. Hãy thử lại." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biometric authentication failed. Try again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xác thực sinh trắc học không thành công. Hãy thử lại."
+          }
+        }
       }
     },
     "error.secure_enclave.biometry_unavailable" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Face ID/Touch ID is not ready. Check device settings and try again." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Face ID/Touch ID chưa sẵn sàng (chưa đăng ký, bị khóa do thử sai nhiều lần, hoặc chưa đặt passcode). Kiểm tra trong Cài đặt iPhone rồi thử lại." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID/Touch ID is not ready. Check device settings and try again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID/Touch ID chưa sẵn sàng (chưa đăng ký, bị khóa do thử sai nhiều lần, hoặc chưa đặt passcode). Kiểm tra trong Cài đặt iPhone rồi thử lại."
+          }
+        }
       }
     },
     "error.secure_enclave.missing_entitlement" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The app is not signed to use Secure Enclave/Keychain. Run a signed app on a real device." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "App chưa được ký đúng nên không dùng được Secure Enclave/Keychain. Chạy app đã ký (Xcode, Personal Team) trên máy thật." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The app is not signed to use Secure Enclave/Keychain. Run a signed app on a real device."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App chưa được ký đúng nên không dùng được Secure Enclave/Keychain. Chạy app đã ký (Xcode, Personal Team) trên máy thật."
+          }
+        }
       }
     },
     "error.secure_enclave.key_invalidated" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The Secure Enclave key is no longer usable. Forget the device in Settings and enroll it again." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Khóa Secure Enclave không còn dùng được (đã đổi sinh trắc học/passcode hoặc dữ liệu hỏng). Vào Cài đặt, chọn \"Quên thiết bị\" rồi đăng ký lại." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Secure Enclave key is no longer usable. Forget the device in Settings and enroll it again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa Secure Enclave không còn dùng được (đã đổi sinh trắc học/passcode hoặc dữ liệu hỏng). Vào Cài đặt, chọn \"Quên thiết bị\" rồi đăng ký lại."
+          }
+        }
       }
     },
     "error.secure_enclave.creation_failed" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not create a Secure Enclave key (%@). The device needs a passcode and Face ID/Touch ID." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không tạo được khóa trong Secure Enclave (%@). Máy cần đặt passcode và đăng ký Face ID/Touch ID." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not create a Secure Enclave key (%@). The device needs a passcode and Face ID/Touch ID."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tạo được khóa trong Secure Enclave (%@). Máy cần đặt passcode và đăng ký Face ID/Touch ID."
+          }
+        }
       }
     },
     "error.secure_enclave.keychain" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keychain error %d while storing the Secure Enclave key." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Keychain lỗi %d khi lưu khóa Secure Enclave." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keychain error %d while storing the Secure Enclave key."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keychain lỗi %d khi lưu khóa Secure Enclave."
+          }
+        }
       }
     },
     "error.secure_enclave.storage" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not save/read the Secure Enclave key: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không lưu/đọc được khóa Secure Enclave: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save/read the Secure Enclave key: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không lưu/đọc được khóa Secure Enclave: %@"
+          }
+        }
       }
     },
     "error.secure_enclave.other" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Secure Enclave error: %@" } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Lỗi Secure Enclave: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave error: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lỗi Secure Enclave: %@"
+          }
+        }
       }
     },
     "server.unrecognized_warning" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA does not recognize device %@ (deleted or not owned by this account) — listing only permissions for you/groups, excluding device-specific permissions; enroll the device again." } },
-        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA không nhận thiết bị %@ (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; hãy đăng ký lại thiết bị." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA does not recognize device %@ (deleted or not owned by this account) — listing only permissions for you/groups, excluding device-specific permissions; enroll the device again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không nhận thiết bị %@ (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; hãy đăng ký lại thiết bị."
+          }
+        }
       }
     },
-    "error.oidc.http" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d" } } } },
-    "error.oidc.invalid_json" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Invalid JSON" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "JSON không hợp lệ" } } } },
-    "error.oidc.issuer_mismatch" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "OIDC issuer does not match the configured issuer (%@)" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "issuer OIDC không khớp issuer đã cấu hình (%@)" } } } },
-    "error.oidc.invalid_login_url" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not build the sign-in URL" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "không dựng được URL đăng nhập" } } } },
-    "error.oidc.refresh_missing" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The session expired and has no refresh token — sign in again" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "phiên hết hạn và không có refresh token — hãy đăng nhập lại" } } } },
-    "error.oidc.no_revocation_endpoint" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "OIDC discovery has no revocation endpoint" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "discovery không có revocation_endpoint" } } } }
+    "error.oidc.http" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP %d"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HTTP %d"
+          }
+        }
+      }
+    },
+    "error.oidc.invalid_json" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid JSON"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON không hợp lệ"
+          }
+        }
+      }
+    },
+    "error.oidc.issuer_mismatch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OIDC issuer does not match the configured issuer (%@)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "issuer OIDC không khớp issuer đã cấu hình (%@)"
+          }
+        }
+      }
+    },
+    "error.oidc.invalid_login_url" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not build the sign-in URL"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không dựng được URL đăng nhập"
+          }
+        }
+      }
+    },
+    "error.oidc.refresh_missing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The session expired and has no refresh token — sign in again"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phiên hết hạn và không có refresh token — hãy đăng nhập lại"
+          }
+        }
+      }
+    },
+    "error.oidc.no_revocation_endpoint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OIDC discovery has no revocation endpoint"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "discovery không có revocation_endpoint"
+          }
+        }
+      }
+    },
+    "error.ca.reauth_required" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thao tác này yêu cầu đăng nhập gần đây hơn%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This operation requires a more recent sign-in%@"
+          }
+        }
+      }
+    },
+    "error.ca.auth_time_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "token quản trị không có thời điểm đăng nhập (auth_time); cần cấu hình Keycloak%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The admin token has no login time (auth_time); Keycloak must be configured%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_forbidden" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak từ chối thao tác quản trị: tài khoản thiếu quyền %@%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak refused the admin operation: the account lacks the %@ role%@"
+          }
+        }
+      }
+    },
+    "error.ca.portal_token_overprivileged" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cấu hình Keycloak sai: token của cổng quản trị (%@) có quyền vượt mức; quyền đó chỉ thuộc client %@%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak is misconfigured: the admin portal token (%@) has excess privileges; that role belongs only to client %@%@"
+          }
+        }
+      }
+    },
+    "error.ca.device_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không tìm thấy thiết bị %@%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA could not find device %@%@"
+          }
+        }
+      }
+    },
+    "error.ca.device_revoked" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị %@ đã bị thu hồi%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device %@ has been revoked%@"
+          }
+        }
+      }
+    },
+    "error.ca.admin_attestation_disabled" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chứng thực do quản trị viên đang tắt trên CA%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrator attestation is turned off on the CA%@"
+          }
+        }
+      }
+    },
+    "error.ca.self_attest" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không được chứng thực thiết bị của chính bạn%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You cannot attest your own device%@"
+          }
+        }
+      }
+    },
+    "error.ca.software_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị dùng khóa phần mềm nên không chứng thực được là khóa phần cứng%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device uses a software key and cannot be attested as hardware%@"
+          }
+        }
+      }
+    },
+    "error.ca.platform_attested" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị đã có chứng thực nền tảng, không ghi đè được%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device already has platform attestation%@"
+          }
+        }
+      }
+    },
+    "error.ca.not_admin_attested" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị chưa có xác nhận thủ công của quản trị viên%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device has no administrator confirmation%@"
+          }
+        }
+      }
+    },
+    "error.ca.self_delete" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không được xóa thiết bị của chính bạn%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You cannot delete your own device%@"
+          }
+        }
+      }
+    },
+    "error.ca.device_deleted" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "khóa này thuộc thiết bị đã bị xóa; cần đăng ký lại bằng khóa mới%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This key belongs to a deleted device; enroll again with a new key%@"
+          }
+        }
+      }
+    },
+    "error.ca.host_allow_exists" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mẫu host này đã có trong danh sách%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This host pattern is already in the list%@"
+          }
+        }
+      }
+    },
+    "error.ca.host_allow_limit" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã đạt giới hạn số mẫu host do quản trị viên thêm%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The limit of administrator host patterns has been reached%@"
+          }
+        }
+      }
+    },
+    "error.ca.config_managed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mẫu host này khai báo trong cấu hình CA, chỉ xóa được trong file cấu hình%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This host pattern is set in the CA configuration; remove it from the config file%@"
+          }
+        }
+      }
+    },
+    "error.ca.policy_denied" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chính sách của CA từ chối yêu cầu%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA policy denied the request%@"
+          }
+        }
+      }
+    },
+    "error.ca.too_many_requests" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều yêu cầu; thử lại sau %@ giây%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many requests; try again in %@ seconds%@"
+          }
+        }
+      }
+    },
+    "error.ca.method_not_allowed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không hỗ trợ phương thức này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA does not support this method%@"
+          }
+        }
+      }
+    },
+    "oidc.missing_access_token" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiếu access_token"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "missing access_token"
+          }
+        }
+      }
+    },
+    "oidc.not_signed_in" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chưa đăng nhập"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not signed in"
+          }
+        }
+      }
+    },
+    "oidc.session_expired_detail" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phiên hết hạn, hãy đăng nhập lại (%@)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "session expired, sign in again (%@)"
+          }
+        }
+      }
+    },
+    "oidc.unknown_error" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "lỗi không xác định"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "unknown error"
+          }
+        }
+      }
+    },
+    "oidc.browser_start_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không mở được phiên đăng nhập (đóng cửa sổ đăng nhập đang mở rồi thử lại)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "could not open the sign-in session (close any open sign-in window and try again)"
+          }
+        }
+      }
+    },
+    "ca.invalid.certificate" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chứng chỉ không phân tích được"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the certificate could not be parsed"
+          }
+        }
+      }
+    },
+    "ca.invalid.user_pub_empty" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "user.pub rỗng"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "user.pub is empty"
+          }
+        }
+      }
+    },
+    "ca.invalid.json" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không giải mã được JSON"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the JSON could not be decoded"
+          }
+        }
+      }
+    },
+    "ca.invalid.url" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "địa chỉ CA không hợp lệ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the CA address is invalid"
+          }
+        }
+      }
+    },
+    "guard.redirect" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phản hồi là chuyển hướng HTTP %d; app không theo chuyển hướng để không gửi token hoặc nội dung yêu cầu tới địa chỉ khác, hãy kiểm tra địa chỉ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the response is an HTTP redirect (%d); the app does not follow redirects, so tokens and request content are not sent to another address; check the address"
+          }
+        }
+      }
+    },
+    "guard.too_large" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "phản hồi lớn hơn %lld byte"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the response is larger than %lld bytes"
+          }
+        }
+      }
+    },
+    "guard.not_http" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không phải HTTP"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not an HTTP response"
+          }
+        }
+      }
+    },
+    "keychain.error" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keychain lỗi %d"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keychain error %d"
+          }
+        }
+      }
+    },
+    "storage.invalid_account" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tên mục lưu không hợp lệ: %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid storage item name: %@."
+          }
+        }
+      }
+    },
+    "storage.unsafe_directory" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục lưu khóa không an toàn: %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key storage directory is not safe: %@."
+          }
+        }
+      }
+    },
+    "storage.io" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lỗi ghi/đọc file khi %@ (errno %d: %@)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File read/write error while %@ (errno %d: %@)."
+          }
+        }
+      }
+    },
+    "storage.reason.create_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tạo được thư mục"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "could not create the directory"
+          }
+        }
+      }
+    },
+    "storage.reason.not_directory" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đường dẫn không phải thư mục thật (symlink hoặc file)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the path is not a real directory (symlink or file)"
+          }
+        }
+      }
+    },
+    "storage.reason.other_owner" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thư mục thuộc user khác"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the directory belongs to another user"
+          }
+        }
+      }
+    },
+    "storage.reason.not_regular" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mục lưu không phải file thường hoặc quá lớn"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the item is not a regular file or is too large"
+          }
+        }
+      }
+    },
+    "storage.op.check_directory" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "kiểm tra thư mục"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "checking the directory"
+          }
+        }
+      }
+    },
+    "storage.op.tighten_directory" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "siết quyền thư mục"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tightening directory permissions"
+          }
+        }
+      }
+    },
+    "storage.op.open_file" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mở file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "opening the file"
+          }
+        }
+      }
+    },
+    "storage.op.read_attributes" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đọc thuộc tính file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "reading file attributes"
+          }
+        }
+      }
+    },
+    "storage.op.read_file" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đọc file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "reading the file"
+          }
+        }
+      }
+    },
+    "storage.op.create_temp" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tạo file tạm"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "creating the temporary file"
+          }
+        }
+      }
+    },
+    "storage.op.set_permissions" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đặt quyền file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "setting file permissions"
+          }
+        }
+      }
+    },
+    "storage.op.sync_file" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đồng bộ file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "syncing the file"
+          }
+        }
+      }
+    },
+    "storage.op.close_file" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đóng file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "closing the file"
+          }
+        }
+      }
+    },
+    "storage.op.rename_file" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đổi tên file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "renaming the file"
+          }
+        }
+      }
+    },
+    "storage.op.delete_file" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "xóa file"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "deleting the file"
+          }
+        }
+      }
+    },
+    "se.foreign_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "khóa không phải khóa của Kit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the key does not belong to SSHTrustKit"
+          }
+        }
+      }
+    },
+    "duration.expired" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã hết"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "expired"
+          }
+        }
+      }
+    },
+    "duration.under_minute" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dưới 1 phút"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "under 1 min"
+          }
+        }
+      }
+    },
+    "duration.minutes" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld phút"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld min"
+          }
+        }
+      }
+    },
+    "duration.hours" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld giờ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld h"
+          }
+        }
+      }
+    },
+    "duration.hours_minutes" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld giờ %lld phút"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld h %lld min"
+          }
+        }
+      }
+    },
+    "duration.days" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld ngày"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld d"
+          }
+        }
+      }
+    },
+    "error.ca.device_exists" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị với khóa này đã tồn tại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A device with this key already exists%@"
+          }
+        }
+      }
+    },
+    "error.ca.too_many_pending_devices" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều thiết bị đang chờ duyệt (tối đa %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many devices are waiting for approval (maximum %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.device_not_pending" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị không ở trạng thái chờ duyệt (trạng thái: %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device is not pending approval (status: %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.device_not_owned" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiết bị thuộc người dùng khác%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device belongs to another user%@"
+          }
+        }
+      }
+    },
+    "error.ca.key_type_not_allowed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "loại khóa không được phép; chỉ chấp nhận ecdsa-sha2-nistp256%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key type not allowed; only ecdsa-sha2-nistp256 is accepted%@"
+          }
+        }
+      }
+    },
+    "error.ca.proof_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA từ chối bằng chứng sở hữu khóa của thiết bị%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA rejected the device proof of possession%@"
+          }
+        }
+      }
+    },
+    "error.ca.proof_clock_skew" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đồng hồ máy lệch quá %@ giây so với CA; kiểm tra ngày giờ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device clock differs from the CA by more than %@ seconds; check the date and time%@"
+          }
+        }
+      }
+    },
+    "error.ca.access_changed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quyền vừa thay đổi trong lúc cấp chứng chỉ; thử lại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access changed while issuing the certificate; retry%@"
+          }
+        }
+      }
+    },
+    "error.ca.too_many_principals" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều principal trong một yêu cầu (tối đa %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many principals in one request (maximum %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.principal_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "principal không hợp lệ hoặc quá dài (tối đa %@ ký tự)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid or too long principal (maximum %@ characters)%@"
+          }
+        }
+      }
+    },
+    "error.ca.invalid_public_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "khóa công khai không hợp lệ (%@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid public key (%@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.unknown_platform" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nền tảng thiết bị không được hỗ trợ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsupported device platform%@"
+          }
+        }
+      }
+    },
+    "error.ca.invalid_key_protection" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "kiểu bảo vệ khóa không hợp lệ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid key protection type%@"
+          }
+        }
+      }
+    },
+    "error.ca.attestation_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "xác thực thiết bị không đạt%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device attestation failed%@"
+          }
+        }
+      }
+    },
+    "error.ca.token_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "thiếu token đăng nhập%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sign-in token is missing%@"
+          }
+        }
+      }
+    },
+    "error.ca.token_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "token đăng nhập không hợp lệ hoặc đã hết hạn%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sign-in token is invalid or expired%@"
+          }
+        }
+      }
+    },
+    "error.ca.auth_rate_limited" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều lần thử đăng nhập; thử lại sau %@ giây%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many sign-in attempts; try again in %@ seconds%@"
+          }
+        }
+      }
+    },
+    "error.ca.origin_not_allowed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "trình duyệt không được phép gọi CA từ địa chỉ này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This browser origin is not allowed to call the CA%@"
+          }
+        }
+      }
+    },
+    "error.ca.admin_only" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cần quyền quản trị viên%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Administrator permission is required%@"
+          }
+        }
+      }
+    },
+    "error.ca.admin_portal_not_configured" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA chưa cấu hình client của cổng quản trị%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA has no admin portal client configured%@"
+          }
+        }
+      }
+    },
+    "error.ca.admin_portal_only" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "token không được cấp cho client cổng quản trị (%@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The token was not issued to the admin portal client (%@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.service_account_token" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không dùng được token service account ở endpoint này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A service account token cannot be used on this endpoint%@"
+          }
+        }
+      }
+    },
+    "error.ca.not_node_identity" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "token không phải danh tính của node%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The token is not a node identity%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_subject_mismatch" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "danh tính node không khớp với khóa đã đăng ký%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node identity does not match the registered key%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_unknown" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không biết node này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA does not know this node%@"
+          }
+        }
+      }
+    },
+    "error.ca.no_hostnames" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "yêu cầu không có hostname nào%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The request has no hostnames%@"
+          }
+        }
+      }
+    },
+    "error.ca.too_many_hostnames" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều hostname trong một yêu cầu (tối đa %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many hostnames in one request (maximum %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.hostname_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname không hợp lệ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid hostname%@"
+          }
+        }
+      }
+    },
+    "error.ca.hostname_not_allowed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname không nằm trong danh sách được phép%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The hostname is not in the allowed list%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_token_rotated" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "token node đã được đổi; dùng token mới%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node token was rotated; use the new token%@"
+          }
+        }
+      }
+    },
+    "error.ca.host_allow_off" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tính năng host_allow đang tắt trên CA%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "host_allow is turned off on the CA%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_hostname_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname của server không hợp lệ (server %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server hostname is invalid (server %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_hostname_not_allowed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname của server không được phép (server %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server hostname is not allowed (server %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_hostname_shared" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname này đang dùng chung với server %@%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This hostname is shared with server %@%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_changed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "server đã thay đổi trong lúc cấp chứng chỉ; thử lại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server changed while the certificate was issued; retry%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_not_assigned" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "node chưa được gắn server%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node is not assigned to a server%@"
+          }
+        }
+      }
+    },
+    "error.ca.too_many_events" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều sự kiện trong một lần gửi (tối đa %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many events in one upload (maximum %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.host_ca_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA chưa có Host CA%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA has no Host CA%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy server%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server not found%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_exists" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "server tên %@ đã tồn tại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A server named %@ already exists%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_in_use" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "node client %@ đang được server khác dùng%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Node client %@ is in use by another server%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_rename_forbidden" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không được đổi tên server%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renaming a server is not allowed%@"
+          }
+        }
+      }
+    },
+    "error.ca.provision_on_create_only" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chỉ được tạo node client khi tạo server%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Node clients can only be provisioned when creating a server%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_required" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cần node client cho thao tác này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A node client is required for this operation%@"
+          }
+        }
+      }
+    },
+    "error.ca.hostname_in_use" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname %@ đã dùng bởi server %@%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hostname %@ is already used by server %@%@"
+          }
+        }
+      }
+    },
+    "error.ca.too_many_accounts" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quá nhiều account (tối đa %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many accounts (maximum %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.account_not_on_server" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "account %@ không có trên server %@%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account %@ is not on server %@%@"
+          }
+        }
+      }
+    },
+    "error.ca.everyone_sensitive" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không thể cấp quyền nhạy cảm cho mọi người (account %@, server %@)%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A sensitive permission cannot be granted to everyone (account %@, server %@)%@"
+          }
+        }
+      }
+    },
+    "error.ca.grant_exists" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "quyền này đã được cấp%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This grant already exists%@"
+          }
+        }
+      }
+    },
+    "error.ca.grant_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy quyền cấp%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grant not found%@"
+          }
+        }
+      }
+    },
+    "error.ca.grant_target_gone" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đối tượng của quyền cấp không còn tồn tại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The grant's target no longer exists%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_group_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy nhóm server%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server group not found%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_group_exists" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nhóm server %@ đã tồn tại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server group %@ already exists%@"
+          }
+        }
+      }
+    },
+    "error.ca.server_group_member_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "server không thuộc nhóm này%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server is not a member of this group%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_host_rule" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "node client %@ trùng với quy tắc host trong cấu hình%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Node client %@ conflicts with a host rule in the configuration%@"
+          }
+        }
+      }
+    },
+    "error.ca.host_allow_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy mẫu host_allow%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "host_allow pattern not found%@"
+          }
+        }
+      }
+    },
+    "error.ca.audit_action_not_allowed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hành động audit không được phép%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This audit action is not allowed%@"
+          }
+        }
+      }
+    },
+    "error.ca.unsupported_parameter" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tham số không được hỗ trợ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsupported parameter%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_admin_api_disabled" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak Admin API đang tắt trong cấu hình%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Keycloak Admin API is disabled in the configuration%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_user_not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy người dùng trong Keycloak%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "User not found in Keycloak%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_user_disabled" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "người dùng Keycloak đang bị vô hiệu hóa%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Keycloak user is disabled%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_unavailable" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không liên lạc được Keycloak%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not reach Keycloak%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_token_rejected" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak từ chối token dùng cho quản trị%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keycloak rejected the admin token%@"
+          }
+        }
+      }
+    },
+    "error.ca.keycloak_client_exists" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "client Keycloak đã tồn tại%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Keycloak client already exists%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_create_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tạo được node client trên Keycloak%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not create the node client in Keycloak%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_rotate_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không đổi được secret của node client%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not rotate the node client secret%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_not_managed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "node client không do SSHTrust quản lý%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node client is not managed by SSHTrust%@"
+          }
+        }
+      }
+    },
+    "error.ca.node_client_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "node client không tồn tại trên Keycloak%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node client does not exist in Keycloak%@"
+          }
+        }
+      }
+    },
+    "error.ca.public_url_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA chưa cấu hình địa chỉ công khai%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA has no public URL configured%@"
+          }
+        }
+      }
+    },
+    "error.ca.install_not_script_safe" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mẫu script cài đặt không an toàn%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The install script template is not safe%@"
+          }
+        }
+      }
+    },
+    "error.ca.install_secret_unsafe" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bí mật trong script cài đặt không an toàn%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The install secret is not safe for a script%@"
+          }
+        }
+      }
+    },
+    "error.ca.install_template_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mẫu script cài đặt không hợp lệ%@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The install script template is invalid%@"
+          }
+        }
+      }
+    }
   },
   "version" : "1.0"
 }

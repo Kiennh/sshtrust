@@ -22,7 +22,7 @@ public enum PoP {
     /// Chữ ký SSH wire: string "ecdsa-sha2-nistp256" || string(mpint r || mpint s).
     /// `raw` là r||s (64 byte) như CryptoKit `rawRepresentation`.
     public static func sshSignature(rawRS raw: Data) throws -> Data {
-        guard raw.count == 64 else { throw SSHWireError.invalidFormat("chữ ký ECDSA P-256 phải 64 byte") }
+        guard raw.count == 64 else { throw SSHWireError.invalidFormat("ECDSA P-256 signature must be 64 bytes") }
         var inner = SSHWriter()
         inner.mpint(raw.prefix(32))
         inner.mpint(raw.suffix(32))
@@ -38,13 +38,13 @@ public enum PoP {
         let format = try r.utf8String()
         guard format == SSHPublicKey.keyType else { throw SSHWireError.unsupportedKeyType(format) }
         let blob = try r.string()
-        guard r.isAtEnd else { throw SSHWireError.invalidFormat("chữ ký có byte thừa") }
+        guard r.isAtEnd else { throw SSHWireError.invalidFormat("signature has trailing bytes") }
         var br = SSHReader(blob)
         let rr = try br.string(), ss = try br.string()
-        guard br.isAtEnd else { throw SSHWireError.invalidFormat("blob chữ ký có byte thừa") }
+        guard br.isAtEnd else { throw SSHWireError.invalidFormat("signature blob has trailing bytes") }
         func pad(_ d: Data) throws -> Data {
             let t = Data(d.drop(while: { $0 == 0 }))
-            guard t.count <= 32 else { throw SSHWireError.invalidFormat("r/s quá dài") }
+            guard t.count <= 32 else { throw SSHWireError.invalidFormat("r/s value is too long") }
             return Data(repeating: 0, count: 32 - t.count) + t
         }
         return try pad(rr) + pad(ss)

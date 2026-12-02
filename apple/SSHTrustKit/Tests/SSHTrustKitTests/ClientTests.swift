@@ -211,8 +211,9 @@ final class CAClientTests: XCTestCase {
         } catch let e as CAError {
             XCTAssertEqual(e.code, "device_not_active")
             XCTAssertFalse(e.requiresLogin)
-            XCTAssertFalse(e.userMessage.isEmpty)
-            XCTAssertTrue(e.userMessage.contains("device is not active"), "diagnostic is retained only as detail")
+            // The code selects the translation; the CA's English diagnostic is not repeated beside it.
+            XCTAssertTrue(withLocale("en") { e.userMessage }.hasPrefix("The device has not been approved or was revoked"))
+            XCTAssertFalse(withLocale("en") { e.userMessage }.contains("device is not active"))
         }
         let c401 = client { _, _ in (401, [:], Data()) }
         do { _ = try await c401.devices(token: "T"); XCTFail() } catch let e as CAError {

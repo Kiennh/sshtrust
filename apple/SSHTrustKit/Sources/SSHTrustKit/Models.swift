@@ -111,7 +111,7 @@ public struct SignResponse: Codable, Equatable, Sendable {
 func decodeStringUInt64<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ k: K) throws -> UInt64 {
     let s = try c.decode(String.self, forKey: k)
     guard let v = UInt64(s) else {
-        throw DecodingError.dataCorruptedError(forKey: k, in: c, debugDescription: "serial không phải uint64: \(s)")
+        throw DecodingError.dataCorruptedError(forKey: k, in: c, debugDescription: "serial is not a uint64: \(s)")
     }
     return v
 }
@@ -249,7 +249,7 @@ public struct AuditEvent: Codable, Equatable, Sendable, Identifiable {
         server = try s(.server); account = try s(.account); deviceID = try s(.deviceID)
         if let str = try c.decodeIfPresent(String.self, forKey: .serial) {
             guard let v = UInt64(str) else {
-                throw DecodingError.dataCorruptedError(forKey: .serial, in: c, debugDescription: "serial không phải uint64")
+                throw DecodingError.dataCorruptedError(forKey: .serial, in: c, debugDescription: "serial is not a uint64")
             }
             serial = v
         } else { serial = nil }
@@ -343,7 +343,7 @@ enum APIDate {
         dec.dateDecodingStrategy = .custom { d in
             let s = try d.singleValueContainer().decode(String.self)
             guard let date = parse(s) else {
-                throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "ngày không hợp lệ: \(s)"))
+                throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "invalid date: \(s)"))
             }
             return date
         }

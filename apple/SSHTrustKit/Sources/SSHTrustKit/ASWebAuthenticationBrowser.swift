@@ -36,7 +36,7 @@ public final class ASWebAuthenticationBrowser: NSObject, BrowserAuthenticating, 
                 // Khi `start()` thất bại, handler không bao giờ được gọi: resume ở đây là duy nhất.
                 if !s.start() {
                     self.session = nil
-                    cont.resume(throwing: OIDCError.invalidResponse("không mở được phiên đăng nhập (đóng cửa sổ đăng nhập đang mở rồi thử lại)"))
+                    cont.resume(throwing: OIDCError.invalidResponse(SSHTrustLocalization.text("oidc.browser_start_failed")))
                 }
             }
         }

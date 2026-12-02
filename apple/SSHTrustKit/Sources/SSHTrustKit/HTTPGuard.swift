@@ -9,15 +9,15 @@ public enum HTTPGuardError: Error, Equatable, Sendable {
     case bodyTooLarge(limit: Int)
     case notHTTP
 
-    /// Mô tả tiếng Việt, để bên gọi ghép vào thông điệp lỗi của mình.
+    /// Localized description, so the caller can include it in its own error message.
     public var message: String {
         switch self {
         case .redirectRefused(let status):
-            return "phản hồi là chuyển hướng HTTP \(status); app không theo chuyển hướng để không gửi token hoặc nội dung yêu cầu tới địa chỉ khác, hãy kiểm tra địa chỉ"
+            return SSHTrustLocalization.text("guard.redirect", Int32(status))
         case .bodyTooLarge(let limit):
-            return "phản hồi lớn hơn \(limit) byte"
+            return SSHTrustLocalization.text("guard.too_large", Int64(limit))
         case .notHTTP:
-            return "không phải HTTP"
+            return SSHTrustLocalization.text("guard.not_http")
         }
     }
 }

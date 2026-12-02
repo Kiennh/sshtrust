@@ -55,11 +55,11 @@ public enum OIDCError: Error, Equatable {
             return SSHTrustLocalization.text("error.oidc.missing_code")
         case .provider(let message):
             let clean = SSHTrustLocalization.value(message)
-            return SSHTrustLocalization.text("error.oidc.provider", clean, Self.hint(clean))
+            return SSHTrustLocalization.text("error.oidc.provider", clean, "")
         case .tokenEndpoint(_, let error, let description):
             let message = description.isEmpty ? error : "\(error): \(description)"
             let clean = SSHTrustLocalization.value(message)
-            return SSHTrustLocalization.text("error.oidc.token_endpoint", clean, Self.hint(clean))
+            return SSHTrustLocalization.text("error.oidc.token_endpoint", clean, Self.hint(errorCode: error))
         case .invalidResponse(let message):
             return SSHTrustLocalization.text("error.oidc.invalid_response", SSHTrustLocalization.value(message))
         case .loginRequired(let message):
@@ -69,10 +69,10 @@ public enum OIDCError: Error, Equatable {
         }
     }
 
-    private static func hint(_ message: String) -> String {
-        let lowercased = message.lowercased()
-        return (lowercased.contains("offline") || lowercased.contains("not_allowed"))
-            ? SSHTrustLocalization.text("error.oidc.offline_hint") : ""
+    /// Hint for the structured OAuth `error` value only (never a substring of the free-text description).
+    /// `invalid_scope` is what the token endpoint returns when offline_access is refused; not yet checked against a live Keycloak.
+    private static func hint(errorCode: String) -> String {
+        errorCode == "invalid_scope" ? SSHTrustLocalization.text("error.oidc.offline_hint") : ""
     }
 }
 
@@ -133,7 +133,7 @@ public struct OIDCFlow: Sendable {
     static func randomURLSafe(bytes: Int) -> String {
         var b = [UInt8](repeating: 0, count: bytes)
         let st = SecRandomCopyBytes(kSecRandomDefault, bytes, &b)
-        precondition(st == errSecSuccess, "SecRandomCopyBytes thất bại")
+        precondition(st == errSecSuccess, "SecRandomCopyBytes failed")
         return base64URL(Data(b))
     }
 
@@ -282,7 +282,7 @@ public struct OIDCFlow: Sendable {
             throw OIDCError.tokenEndpoint(status: resp.statusCode, error: tr?.error ?? "http_\(resp.statusCode)",
                                           description: tr?.error_description ?? "")
         }
-        guard let tr, let at = tr.access_token, !at.isEmpty else { throw OIDCError.invalidResponse("thiếu access_token") }
+        guard let tr, let at = tr.access_token, !at.isEmpty else { throw OIDCError.invalidResponse(SSHTrustLocalization.text("oidc.missing_access_token")) }
         return TokenSet(accessToken: at, refreshToken: tr.refresh_token ?? previousRefresh, idToken: tr.id_token,
                         expiry: tr.expires_in.map { now().addingTimeInterval($0) })
     }
@@ -338,7 +338,7 @@ public actor OIDCClient {
     /// access token còn hạn; tự refresh và lưu lại token mới khi cần.
     public func validAccessToken() async throws -> String {
         guard let tok = try store.load() else {
-            throw OIDCError.loginRequired("chưa đăng nhập")
+            throw OIDCError.loginRequired(SSHTrustLocalization.text("oidc.not_signed_in"))
         }
         if tok.isValid(now: flow.now()) { return tok.accessToken }
         let disc = try await discovery()
@@ -347,7 +347,7 @@ public actor OIDCClient {
             try store.save(fresh)
             return fresh.accessToken
         } catch OIDCError.tokenEndpoint(let status, let e, _) where (400..<500).contains(status) {
-            throw OIDCError.loginRequired("phiên hết hạn, hãy đăng nhập lại (\(e))")
+            throw OIDCError.loginRequired(SSHTrustLocalization.text("oidc.session_expired_detail", SSHTrustLocalization.value(e)))
         }
     }
 
@@ -402,7 +402,7 @@ public actor OIDCClient {
     }
 
     /// Mô tả lỗi ngắn, không kèm dữ liệu nhạy cảm (URL có id_token_hint không được đưa vào thông điệp).
-    private static func brief(_ e: Error) -> String { (e as? OIDCError)?.userMessage ?? "lỗi không xác định" }
+    private static func brief(_ e: Error) -> String { (e as? OIDCError)?.userMessage ?? SSHTrustLocalization.text("oidc.unknown_error") }
 
     /// Chạy trình duyệt nhưng không chờ quá `timeout`; nil khi quá hạn. Tác vụ trình duyệt bị bỏ lại (cửa sổ do người dùng đóng).
     private static func runBrowser(_ browser: BrowserAuthenticating, url: URL, scheme: String,

@@ -11,7 +11,7 @@ public struct SSHPublicKey: Equatable, Sendable {
 
     public init(x963: Data) throws {
         guard x963.count == 65, x963.first == 0x04 else {
-            throw SSHWireError.invalidFormat("điểm P-256 không hợp lệ")
+            throw SSHWireError.invalidFormat("invalid P-256 point")
         }
         // Kiểm tra điểm nằm trên đường cong.
         _ = try P256.Signing.PublicKey(x963Representation: x963)
@@ -54,9 +54,9 @@ public struct SSHPublicKey: Equatable, Sendable {
         let type = try r.utf8String()
         guard type == Self.keyType else { throw SSHWireError.unsupportedKeyType(type) }
         let curve = try r.utf8String()
-        guard curve == Self.curveName else { throw SSHWireError.invalidFormat("đường cong \(curve) không được hỗ trợ") }
+        guard curve == Self.curveName else { throw SSHWireError.invalidFormat("curve \(curve) is not supported") }
         let q = try r.string()
-        guard r.isAtEnd else { throw SSHWireError.invalidFormat("dữ liệu thừa sau khóa công khai") }
+        guard r.isAtEnd else { throw SSHWireError.invalidFormat("trailing data after public key") }
         try self.init(x963: q)
     }
 
@@ -67,7 +67,7 @@ public struct SSHPublicKey: Equatable, Sendable {
             throw SSHWireError.unsupportedKeyType(fields.first.map(String.init) ?? "")
         }
         guard let blob = Data(base64Encoded: String(fields[1])) else {
-            throw SSHWireError.invalidFormat("base64 không hợp lệ")
+            throw SSHWireError.invalidFormat("invalid base64")
         }
         try self.init(blob: blob)
     }

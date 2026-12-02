@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Lỗi của `FileSecretStorage`. Thông điệp tiếng Việt, không chứa nội dung dữ liệu.
+/// Errors of `FileSecretStorage`. Messages are localized and never contain stored data.
 public enum FileStorageError: Error, LocalizedError, Equatable {
     case invalidAccount(String)
     case unsafeDirectory(String)
@@ -10,11 +10,11 @@ public enum FileStorageError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .invalidAccount(let a):
-            return "Tên mục lưu không hợp lệ: \(a.debugDescription)."
+            return SSHTrustLocalization.text("storage.invalid_account", SSHTrustLocalization.value(a.debugDescription))
         case .unsafeDirectory(let why):
-            return "Thư mục lưu khóa không an toàn: \(why)."
+            return SSHTrustLocalization.text("storage.unsafe_directory", SSHTrustLocalization.value(why))
         case .io(let op, let e):
-            return "Lỗi ghi/đọc file khi \(op) (errno \(e): \(String(cString: strerror(e))))."
+            return SSHTrustLocalization.text("storage.io", SSHTrustLocalization.value(op), Int32(e), SSHTrustLocalization.value(String(cString: strerror(e))))
         }
     }
 }
@@ -51,19 +51,19 @@ public struct FileSecretStorage: SecretStorage {
         let p = directory.path
         var st = stat()
         if lstat(p, &st) != 0 {
-            guard errno == ENOENT else { throw FileStorageError.io(op: "kiểm tra thư mục", errno: errno) }
+            guard errno == ENOENT else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.check_directory"), errno: errno) }
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
-            } catch { throw FileStorageError.unsafeDirectory("không tạo được thư mục") }
-            guard lstat(p, &st) == 0 else { throw FileStorageError.io(op: "kiểm tra thư mục", errno: errno) }
+            } catch { throw FileStorageError.unsafeDirectory(SSHTrustLocalization.text("storage.reason.create_failed")) }
+            guard lstat(p, &st) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.check_directory"), errno: errno) }
         }
         guard (st.st_mode & S_IFMT) == S_IFDIR else {
-            throw FileStorageError.unsafeDirectory("đường dẫn không phải thư mục thật (symlink hoặc file)")
+            throw FileStorageError.unsafeDirectory(SSHTrustLocalization.text("storage.reason.not_directory"))
         }
-        guard st.st_uid == getuid() else { throw FileStorageError.unsafeDirectory("thư mục thuộc user khác") }
+        guard st.st_uid == getuid() else { throw FileStorageError.unsafeDirectory(SSHTrustLocalization.text("storage.reason.other_owner")) }
         if (st.st_mode & 0o777) != 0o700 {
-            guard chmod(p, 0o700) == 0 else { throw FileStorageError.io(op: "siết quyền thư mục", errno: errno) }
+            guard chmod(p, 0o700) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.tighten_directory"), errno: errno) }
         }
     }
 
@@ -72,13 +72,13 @@ public struct FileSecretStorage: SecretStorage {
         let fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         if fd < 0 {
             if errno == ENOENT { return nil }
-            throw FileStorageError.io(op: "mở file", errno: errno)
+            throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.open_file"), errno: errno)
         }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0 else { throw FileStorageError.io(op: "đọc thuộc tính file", errno: errno) }
+        guard fstat(fd, &st) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.read_attributes"), errno: errno) }
         guard (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= 1 << 20 else {
-            throw FileStorageError.unsafeDirectory("mục lưu không phải file thường hoặc quá lớn")
+            throw FileStorageError.unsafeDirectory(SSHTrustLocalization.text("storage.reason.not_regular"))
         }
         var out = Data()
         var buf = [UInt8](repeating: 0, count: 4096)
@@ -86,7 +86,7 @@ public struct FileSecretStorage: SecretStorage {
             let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
             if n < 0 {
                 if errno == EINTR { continue }
-                throw FileStorageError.io(op: "đọc file", errno: errno)
+                throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.read_file"), errno: errno)
             }
             if n == 0 { break }
             out.append(contentsOf: buf[0..<n])
@@ -100,7 +100,7 @@ public struct FileSecretStorage: SecretStorage {
         let tmp = directory.appendingPathComponent(".tmp-" + UUID().uuidString).path
         // O_EXCL: không ghi đè hay đi theo symlink đặt sẵn.
         let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw FileStorageError.io(op: "tạo file tạm", errno: errno) }
+        guard fd >= 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.create_temp"), errno: errno) }
         var ok = false
         defer { if !ok { unlink(tmp) } }
         do {
@@ -115,16 +115,16 @@ public struct FileSecretStorage: SecretStorage {
                     off += n
                 }
             }
-            guard fchmod(fd, 0o600) == 0 else { throw FileStorageError.io(op: "đặt quyền file", errno: errno) }
-            guard fsync(fd) == 0 else { throw FileStorageError.io(op: "đồng bộ file", errno: errno) }
+            guard fchmod(fd, 0o600) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.set_permissions"), errno: errno) }
+            guard fsync(fd) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.sync_file"), errno: errno) }
         } catch { close(fd); throw error }
-        guard close(fd) == 0 else { throw FileStorageError.io(op: "đóng file", errno: errno) }
-        guard rename(tmp, final) == 0 else { throw FileStorageError.io(op: "đổi tên file", errno: errno) }
+        guard close(fd) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.close_file"), errno: errno) }
+        guard rename(tmp, final) == 0 else { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.rename_file"), errno: errno) }
         ok = true
     }
 
     public func delete(service: String, account: String) throws {
         let p = try path(account)
-        if unlink(p) != 0 && errno != ENOENT { throw FileStorageError.io(op: "xóa file", errno: errno) }
+        if unlink(p) != 0 && errno != ENOENT { throw FileStorageError.io(op: SSHTrustLocalization.text("storage.op.delete_file"), errno: errno) }
     }
 }

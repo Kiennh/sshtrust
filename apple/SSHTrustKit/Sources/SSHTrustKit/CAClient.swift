@@ -97,7 +97,7 @@ public struct CAClient: Sendable {
             let cert = try SSHCertificate(authorizedKey: resp.certificate)
             return SignedCertificate(response: resp, certificate: cert)
         } catch {
-            throw CAError.invalidResponse("chứng chỉ không phân tích được")
+            throw CAError.invalidResponse(SSHTrustLocalization.text("ca.invalid.certificate"))
         }
     }
 
@@ -130,7 +130,7 @@ public struct CAClient: Sendable {
     public func userCAPublicKey() async throws -> String {
         let (data, _) = try await raw("GET", "/v1/ca/user.pub", token: nil, body: nil, accept: "text/plain")
         guard let s = String(data: data, encoding: .utf8), !s.isEmpty else {
-            throw CAError.invalidResponse("user.pub rỗng")
+            throw CAError.invalidResponse(SSHTrustLocalization.text("ca.invalid.user_pub_empty"))
         }
         return s
     }
@@ -153,19 +153,19 @@ public struct CAClient: Sendable {
         do {
             return try APIDate.makeDecoder().decode(T.self, from: data)
         } catch {
-            throw CAError.invalidResponse("không giải mã được JSON")
+            throw CAError.invalidResponse(SSHTrustLocalization.text("ca.invalid.json"))
         }
     }
 
     private func raw(_ method: String, _ path: String, query: [URLQueryItem] = [], token: String?,
                      body: (any Encodable)?, accept: String) async throws -> (Data, HTTPURLResponse) {
         guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
-            throw CAError.invalidResponse("địa chỉ CA không hợp lệ")
+            throw CAError.invalidResponse(SSHTrustLocalization.text("ca.invalid.url"))
         }
         let basePath = comps.percentEncodedPath.hasSuffix("/") ? String(comps.percentEncodedPath.dropLast()) : comps.percentEncodedPath
         comps.percentEncodedPath = basePath + path
         if !query.isEmpty { comps.queryItems = query }
-        guard let url = comps.url else { throw CAError.invalidResponse("địa chỉ CA không hợp lệ") }
+        guard let url = comps.url else { throw CAError.invalidResponse(SSHTrustLocalization.text("ca.invalid.url")) }
 
         var req = URLRequest(url: url)
         req.httpMethod = method
