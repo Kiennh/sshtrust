@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"os"
 	"path"
 	"path/filepath"
@@ -49,7 +50,7 @@ func hasInclude(config []byte, line string) bool {
 func (a *app) installInclude(line string, aliases []string, yes bool) error {
 	home := userHome()
 	if home == "" {
-		return fmt.Errorf("không xác định được thư mục home")
+		return errors.New(i18n.T("sync.no_home"))
 	}
 	sshDir := filepath.Join(home, ".ssh")
 	cfgPath := filepath.Join(sshDir, "config")
@@ -66,21 +67,21 @@ func (a *app) installInclude(line string, aliases []string, yes bool) error {
 		return err
 	}
 	if hasInclude(old, line) {
-		fmt.Fprintf(a.out, "%s đã có dòng Include, không cần làm gì.\n", cfgPath)
+		fmt.Fprintf(a.out, i18n.T("sync.include_present"), cfgPath)
 		return nil
 	}
 	sc := conflictingHosts(old, sshDir, aliases)
 	if len(sc.exact) > 0 {
-		return fmt.Errorf("%s (kể cả các file Include) đã có Host/Match trùng alias của sshtrust (%s): từ chối chèn Include để không đổi hướng kết nối đang dùng — đổi tên khối đó hoặc server rồi thử lại", cfgPath, strings.Join(sc.exact, ", "))
+		return fmt.Errorf(i18n.T("sync.host_conflict"), cfgPath, strings.Join(sc.exact, ", "))
 	}
 	if len(sc.wild) > 0 {
-		fmt.Fprintf(a.errw, "cảnh báo: %s có mẫu Host/Match khớp alias sshtrust (%s); kiểm tra rằng chúng không đổi hướng kết nối ngoài ý muốn.\n", cfgPath, strings.Join(sc.wild, ", "))
+		fmt.Fprintf(a.errw, i18n.T("sync.host_match_warning"), cfgPath, strings.Join(sc.wild, ", "))
 	}
 	for _, w := range sc.warn {
-		fmt.Fprintf(a.errw, "cảnh báo: %s\n", agent.Clean(w))
+		fmt.Fprintf(a.errw, i18n.T("label.warning_line"), agent.Clean(w))
 	}
-	if !yes && !a.confirm(fmt.Sprintf("Thêm `%s` vào đầu %s (bản cũ được sao lưu)?", line, cfgPath), false) {
-		fmt.Fprintln(a.out, "Không thay đổi ~/.ssh/config.")
+	if !yes && !a.confirm(fmt.Sprintf(i18n.T("sync.install_confirm"), line, cfgPath), false) {
+		fmt.Fprintln(a.out, i18n.T("sync.install_unchanged"))
 		return nil
 	}
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
@@ -89,15 +90,15 @@ func (a *app) installInclude(line string, aliases []string, yes bool) error {
 	if old != nil {
 		bak := cfgPath + ".sshtrust-bak-" + a.now().Format("20060102-150405")
 		if err := agent.WriteFileAtomic(bak, old, 0o600); err != nil {
-			return fmt.Errorf("không sao lưu được %s: %w", cfgPath, err)
+			return fmt.Errorf(i18n.T("sync.backup_failed"), cfgPath, err)
 		}
-		fmt.Fprintf(a.out, "Đã sao lưu: %s\n", bak)
+		fmt.Fprintf(a.out, i18n.T("sync.backed_up"), bak)
 	}
 	next := append([]byte(line+"\n\n"), old...)
 	if err := agent.WriteFileAtomic(cfgPath, next, mode); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "Đã thêm Include vào %s.\n", cfgPath)
+	fmt.Fprintf(a.out, i18n.T("sync.include_added"), cfgPath)
 	return nil
 }
 
@@ -200,11 +201,11 @@ func (sc *hostScan) scan(config []byte, sshDir string, aliases []string, depth i
 
 func (sc *hostScan) include(ref, sshDir string, aliases []string, depth int) {
 	if depth >= maxIncludeDepth {
-		sc.warn = append(sc.warn, "Include lồng quá sâu, không đọc tiếp: "+ref)
+		sc.warn = append(sc.warn, i18n.T("sync.warn_nested", ref))
 		return
 	}
 	if strings.ContainsAny(ref, "$%") {
-		sc.warn = append(sc.warn, "Include dùng biến/token, không kiểm tra được: "+ref)
+		sc.warn = append(sc.warn, i18n.T("sync.warn_variable", ref))
 		return
 	}
 	p := ref
@@ -216,18 +217,18 @@ func (sc *hostScan) include(ref, sshDir string, aliases []string, depth int) {
 	}
 	matches, err := filepath.Glob(p)
 	if err != nil {
-		sc.warn = append(sc.warn, "Include có mẫu không hợp lệ: "+ref)
+		sc.warn = append(sc.warn, i18n.T("sync.warn_bad_pattern", ref))
 		return
 	}
 	for _, f := range matches {
 		if sc.files >= maxIncludeFiles {
-			sc.warn = append(sc.warn, "quá nhiều file Include, không đọc tiếp")
+			sc.warn = append(sc.warn, i18n.T("sync.too_many_includes"))
 			return
 		}
 		sc.files++
 		b, err := os.ReadFile(f)
 		if err != nil {
-			sc.warn = append(sc.warn, "không đọc được file Include "+f)
+			sc.warn = append(sc.warn, i18n.T("sync.warn_unreadable", f))
 			continue
 		}
 		sc.scan(b, sshDir, aliases, depth+1)
@@ -247,7 +248,7 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 			// The generated Host blocks name a private key file; a Secure Enclave
 			// key has none and ssh would fail the login. ssh only gets signatures
 			// from the agent that `sshtrust ssh` serves while it runs.
-			return errors.New("khóa Secure Enclave không dùng được với `ssh <server>.sshtrust` thuần OpenSSH (ssh cần agent tạm do sshtrust mở): dùng `sshtrust ssh <server>`")
+			return errors.New(i18n.T("sync.se_no_plain_ssh"))
 		}
 	}
 	// Every CA is checked before anything is refused, so that each overlapping CA
@@ -284,7 +285,7 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 		for _, srv := range s.servers {
 			if others := count[strings.ToLower(srv.Name)]; len(others) > 1 {
 				skipped = append(skipped, agent.SkippedServer{Name: agent.Clean(srv.Name),
-					Reason: fmt.Sprintf("trùng tên ở CA %s: không có Host trong ssh_config; dùng `sshtrust ssh --ca <CA> %s`", agent.Clean(strings.Join(others, ", ")), agent.Clean(srv.Name))})
+					Reason: fmt.Sprintf(i18n.T("sync.name_clash"), agent.Clean(strings.Join(others, ", ")), agent.Clean(srv.Name))})
 				continue
 			}
 			keep = append(keep, srv)
@@ -308,7 +309,7 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 		if khErr == nil && kh == "" {
 			if srv, ok := certifiedServer(keep, m.caHostPattern()); ok {
 				if m.hostCAMayExist() {
-					return fmt.Errorf("known_hosts của sshtrust không có Host CA mà CA có thể có: từ chối ghi ssh_config, vì ssh sẽ TOFU host %s (không chuyển sang TOFU); chạy `sshtrust cert -s %s` để lưu Host CA, rồi chạy lại", agent.Clean(srv.Hostname), agent.Clean(srv.Name))
+					return fmt.Errorf(i18n.T("sync.hostca_missing"), agent.Clean(srv.Hostname), agent.Clean(srv.Name))
 				}
 				fmt.Fprintln(a.errw, noHostCAWarning(srv.Hostname))
 			}
@@ -317,7 +318,7 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 		// Plain ssh reads the KRL file without sshtrust, so an old file stays in use
 		// until the next sshtrust run: say so when it is old (R2-02).
 		if age, ok := m.hostKRL.CacheAge(); krl != "" && ok && age > agent.HostKRLStaleAfter {
-			fmt.Fprintf(a.errw, "cảnh báo: KRL của Host CA trong ssh_config đã cũ %.0f giờ; ssh thuần (không qua sshtrust) sẽ dùng bản này cho tới lần chạy sshtrust kế tiếp\n", age.Hours())
+			fmt.Fprintf(a.errw, i18n.T("sync.krl_stale"), age.Hours())
 		}
 		label := ""
 		if multi {
@@ -343,12 +344,12 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	if err := agent.WriteFileAtomic(path, []byte(content), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "Đã ghi %s (%d server).\n", path, written-len(rendered))
+	fmt.Fprintf(a.out, i18n.T("sync.written"), path, written-len(rendered))
 	for _, s := range skipped {
-		fmt.Fprintf(a.errw, "bỏ qua server %q: %s\n", agent.Clean(s.Name), agent.Clean(s.Reason))
+		fmt.Fprintf(a.errw, i18n.T("sync.skipped_server"), agent.Clean(s.Name), agent.Clean(s.Reason))
 	}
 	for _, m := range members {
-		m.noteNoHostPattern(a.errw, "cảnh báo:")
+		m.noteNoHostPattern(a.errw, i18n.T("label.warning"))
 	}
 	line, err := agent.IncludeLine(includePath(path, userHome()))
 	if err != nil {
@@ -357,8 +358,8 @@ func (a *app) cmdSyncConfig(ctx context.Context, p *agent.Parsed) error {
 	if p.Bool("install") {
 		return a.installInclude(line, aliases, p.Bool("yes"))
 	}
-	fmt.Fprintf(a.out, "\nThêm dòng sau vào ĐẦU ~/.ssh/config (hoặc chạy lại với --install):\n  %s\n", line)
-	fmt.Fprintf(a.out, "Sau đó dùng alias có hậu tố %s, ví dụ `ssh %s` (tên server gốc không được dùng làm Host nên không thể đè lên host thật như github.com);\n", agent.AliasSuffix, agent.SSHAlias("<server>"))
-	fmt.Fprintln(a.out, "chứng chỉ hết hạn thì chạy `sshtrust cert -s <server>` (hoặc dùng `sshtrust ssh <server>`).")
+	fmt.Fprintf(a.out, i18n.T("sync.add_line_hint"), line)
+	fmt.Fprintf(a.out, i18n.T("sync.alias_hint"), agent.AliasSuffix, agent.SSHAlias("<server>"))
+	fmt.Fprintln(a.out, i18n.T("sync.cert_hint"))
 	return nil
 }

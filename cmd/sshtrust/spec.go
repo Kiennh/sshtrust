@@ -74,7 +74,7 @@ func commandTree() *agent.CmdSpec {
 				{Name: "forget-device", Desc: i18n.T("flag.forget_device")},
 			}},
 		{Name: "completion", Desc: i18n.T("cmd.completion.desc"),
-			Usage: "bash|zsh|fish|powershell", Long: agent.CompletionInstallHelp,
+			Usage: "bash|zsh|fish|powershell", Long: agent.CompletionInstallHelp(),
 			Args: []agent.ArgKind{agent.ArgShell}},
 		{Name: "version", Desc: i18n.T("cmd.version.desc")},
 		{Name: "__complete", Hidden: true, Variadic: true, Args: []agent.ArgKind{agent.ArgFree}},

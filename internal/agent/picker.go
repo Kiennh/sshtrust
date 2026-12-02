@@ -3,16 +3,17 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"strings"
 	"unicode/utf8"
 )
 
 // ErrCancelled means the user left the picker (Esc / Ctrl-C).
-var ErrCancelled = errors.New("đã hủy")
+var ErrCancelled error = localizedSentinel{key: "agent.cancelled"}
 
 // ErrNotTerminal means an interactive picker was requested without a TTY.
-var ErrNotTerminal = errors.New("không có terminal tương tác")
+var ErrNotTerminal error = localizedSentinel{key: "agent.not_terminal"}
 
 // PickItem is one row of the picker.
 type PickItem struct {
@@ -199,7 +200,7 @@ func (m *pickerModel) view(title string, width, rows int, color bool) []string {
 		end = len(m.vis)
 	}
 	if len(m.vis) == 0 {
-		lines = append(lines, dim+"  (không có kết quả khớp)"+off)
+		lines = append(lines, dim+i18n.T("agent.picker_no_match")+off)
 	}
 	for pos := m.top; pos < end; pos++ {
 		it := m.items[m.vis[pos]]
@@ -237,7 +238,7 @@ func (m *pickerModel) view(title string, width, rows int, color bool) []string {
 		}
 		lines = append(lines, line)
 	}
-	foot := fmt.Sprintf("%d/%d · gõ để lọc · ↑/↓ chọn · Enter xác nhận · Esc thoát", len(m.vis), len(m.items))
+	foot := fmt.Sprintf(i18n.T("agent.picker_footer"), len(m.vis), len(m.items))
 	lines = append(lines, dim+fit(foot, maxw)+off)
 	return lines
 }
@@ -256,7 +257,7 @@ type PickerOptions struct {
 // because raw mode disables output post-processing.
 func RunPicker(kr KeyReader, out io.Writer, title string, items []PickItem, opt PickerOptions) (int, error) {
 	if len(items) == 0 {
-		return 0, errors.New("không có mục nào để chọn")
+		return 0, errors.New(i18n.T("agent.picker_empty"))
 	}
 	if opt.Width <= 0 {
 		opt.Width = 80

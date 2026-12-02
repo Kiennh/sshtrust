@@ -81,7 +81,7 @@ func TestSyncConfigKRLNoteAndStaleWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	krl := filepath.Join(e.a.dir, "host_krl")
-	if !strings.Contains(string(cfg), "RevokedHostKeys "+krl) || !strings.Contains(string(cfg), "chỉ mới bằng lần chạy sshtrust gần nhất") {
+	if !strings.Contains(string(cfg), "RevokedHostKeys "+krl) || !strings.Contains(string(cfg), "only as new as the last sshtrust run") {
 		t.Fatalf("ssh_config lacks the KRL line or its note:\n%s", cfg)
 	}
 	if !strings.Contains(e.errw.String(), "đã cũ 25 giờ") {

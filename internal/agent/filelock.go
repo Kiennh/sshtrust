@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"errors"
 	"time"
 )
 
@@ -15,4 +14,4 @@ const lockWait = 2 * time.Second
 const lockPoll = 50 * time.Millisecond
 
 // errLockBusy means the lock stayed held by someone else for lockWait.
-var errLockBusy = errors.New("khóa đang do tiến trình khác giữ quá 2 giây")
+var errLockBusy error = localizedSentinel{key: "agent.lock_busy"}

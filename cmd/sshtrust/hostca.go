@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 
 // noHostPatternNotice is printed whenever the CA's answer has no host_pattern.
 // The client then trusts the Host CA for no host at all (docs/vi/dev/keys.md mục 9).
-const noHostPatternNotice = "CA không công bố host_pattern, không tin Host CA cho host nào (host chưa có chứng chỉ host dùng TOFU như thường)"
+func noHostPatternNotice() string { return i18n.T("hostca.no_host_pattern") }
 
 // hostCARecheckAfter is how long a recorded "CA has no Host CA" answer is
 // trusted without asking the CA again, while a certificate is still valid
@@ -126,13 +127,13 @@ func (a *app) syncKnownHosts(w io.Writer, hostCA string, cert *ssh.Certificate) 
 			return "", err
 		}
 		if prev != nil && prev.HasHostCA {
-			fmt.Fprintln(w, "cảnh báo: CA không còn công bố Host CA (lần ký này không trả host_ca): khóa Host CA cũ đã được gỡ khỏi known_hosts của sshtrust; host được chứng nhận sẽ dùng TOFU như host chưa có chứng chỉ cho tới khi CA công bố lại Host CA")
+			fmt.Fprintln(w, i18n.T("hostca.no_longer_published"))
 		}
 	} else {
 		p, err = agent.SyncKnownHosts(a.dir, pat, hostCA)
 	}
 	if rerr := a.recordHostCA(hostCA != "" || p != "", pat, userCAKey(cert)); rerr != nil && err == nil {
-		err = fmt.Errorf("không ghi được trạng thái Host CA: %w", rerr)
+		err = fmt.Errorf(i18n.T("hostca.state_write_failed"), rerr)
 	}
 	return p, err
 }
@@ -200,7 +201,7 @@ func (a *app) knownHostsPath() (string, error) {
 		return "", err
 	}
 	if p == "" && pat != "" && statErr == nil {
-		return "", fmt.Errorf("%s không phải file do sshtrust ghi nên đã được chuyển sang file .bak; Host CA đã lưu không còn: chạy `sshtrust cert -s <server>` để lấy lại Host CA", path)
+		return "", fmt.Errorf(i18n.T("hostca.not_ours"), path)
 	}
 	return p, nil
 }
@@ -217,10 +218,10 @@ func (a *app) checkKnownHosts(w io.Writer, hosts []string, err error) error {
 	pat := a.caHostPattern()
 	for _, h := range hosts {
 		if agent.HostCertified(h, pat) {
-			return fmt.Errorf("không dùng được Host CA đã lưu, từ chối kết nối tới %s (không chuyển sang TOFU): %w", agent.Clean(h), err)
+			return fmt.Errorf(i18n.T("hostca.unusable"), agent.Clean(h), err)
 		}
 	}
-	fmt.Fprintf(w, "cảnh báo: %s\n", agent.Clean(err.Error()))
+	fmt.Fprintf(w, i18n.T("label.warning_line"), agent.Clean(err.Error()))
 	return nil
 }
 
@@ -229,14 +230,14 @@ func (a *app) checkKnownHosts(w io.Writer, hosts []string, err error) error {
 // answer is unknown.
 func (a *app) noteNoHostPattern(w io.Writer, prefix string) {
 	if pat, known := a.hostPatternState(); known && pat == "" {
-		fmt.Fprintf(w, "%s %s\n", prefix, noHostPatternNotice)
+		fmt.Fprintf(w, "%s %s\n", prefix, noHostPatternNotice())
 	}
 }
 
 // noHostCAWarning is printed when a host the pattern certifies has no Host CA
 // stored and the CA has none either: ssh then accepts its key on first use.
 func noHostCAWarning(host string) string {
-	return fmt.Sprintf("cảnh báo: CA không có Host CA (theo lần hỏi gần nhất): %s không được kiểm bằng Host CA, lần đầu sẽ TOFU như host chưa có chứng chỉ", agent.Clean(host))
+	return fmt.Sprintf(i18n.T("hostca.none_for_host"), agent.Clean(host))
 }
 
 // overlapError is the check of a host_pattern that overlaps another CA's (M1,
@@ -265,7 +266,7 @@ func (a *app) overlapError() error {
 	}
 	msg := strings.Join(msgs, "\n")
 	if len(errs) > 0 {
-		return fmt.Errorf("%s\n(không gỡ được khóa Host CA khỏi known_hosts: %w)", msg, errors.Join(errs...))
+		return fmt.Errorf(i18n.T("hostca.key_remove_failed"), msg, errors.Join(errs...))
 	}
-	return fmt.Errorf("%s\n(khóa Host CA của các CA trên đã gỡ khỏi known_hosts)", msg)
+	return fmt.Errorf(i18n.T("hostca.keys_removed"), msg)
 }

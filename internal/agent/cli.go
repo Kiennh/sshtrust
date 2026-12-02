@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"strings"
 )
 
@@ -132,11 +133,11 @@ func ParseArgs(spec *CmdSpec, args []string) (*Parsed, error) {
 				}
 			}
 			if f == nil {
-				return nil, fmt.Errorf("cờ không hợp lệ: %s (xem --help)", Clean(a))
+				return nil, fmt.Errorf(i18n.T("cli.flag_invalid"), Clean(a))
 			}
 			if !f.Takes {
 				if hasVal && val != "true" && val != "false" {
-					return nil, fmt.Errorf("cờ --%s không nhận giá trị", f.Name)
+					return nil, fmt.Errorf(i18n.T("cli.flag_no_value"), f.Name)
 				}
 				if hasVal && val == "false" {
 					delete(p.Flags, f.Name)
@@ -147,13 +148,13 @@ func ParseArgs(spec *CmdSpec, args []string) (*Parsed, error) {
 			}
 			if !hasVal {
 				if i+1 >= len(args) {
-					return nil, fmt.Errorf("cờ --%s cần một giá trị", f.Name)
+					return nil, fmt.Errorf(i18n.T("cli.flag_needs_value"), f.Name)
 				}
 				i++
 				val = args[i]
 			}
 			if _, dup := p.Flags[f.Name]; dup && !f.Multi {
-				return nil, fmt.Errorf("cờ --%s chỉ được dùng một lần", f.Name)
+				return nil, fmt.Errorf(i18n.T("cli.flag_once"), f.Name)
 			}
 			p.Flags[f.Name] = append(p.Flags[f.Name], val)
 		default:
@@ -169,9 +170,9 @@ func finishParse(spec *CmdSpec, p *Parsed) error {
 	}
 	if !spec.Variadic && len(p.Pos) > len(spec.Args) {
 		if len(spec.Subs) > 0 {
-			return fmt.Errorf("lệnh con không hợp lệ: %s", Clean(p.Pos[0]))
+			return fmt.Errorf(i18n.T("cli.subcommand_invalid"), Clean(p.Pos[0]))
 		}
-		return fmt.Errorf("thừa đối số: %s", Clean(strings.Join(p.Pos[len(spec.Args):], " ")))
+		return fmt.Errorf(i18n.T("cli.extra_args"), Clean(strings.Join(p.Pos[len(spec.Args):], " ")))
 	}
 	return nil
 }
@@ -180,9 +181,9 @@ func finishParse(spec *CmdSpec, p *Parsed) error {
 func HelpText(prog string, spec *CmdSpec, path []string) string {
 	var b strings.Builder
 	full := strings.Join(append([]string{prog}, path...), " ")
-	fmt.Fprintf(&b, "Dùng: %s", full)
+	fmt.Fprintf(&b, i18n.T("cli.usage_line"), full)
 	if len(spec.Subs) > 0 {
-		b.WriteString(" <lệnh>")
+		b.WriteString(i18n.T("cli.usage_command"))
 	}
 	if spec.Usage != "" {
 		b.WriteString(" " + spec.Usage)
@@ -201,13 +202,13 @@ func HelpText(prog string, spec *CmdSpec, path []string) string {
 		}
 	}
 	if len(subs) > 0 {
-		b.WriteString("\nLệnh:\n")
+		b.WriteString(i18n.T("cli.section_commands"))
 		for _, s := range subs {
 			fmt.Fprintf(&b, "  %-14s %s\n", s.Name, s.Desc)
 		}
 	}
 	if len(spec.Flags) > 0 {
-		b.WriteString("\nCờ:\n")
+		b.WriteString(i18n.T("cli.section_flags"))
 		for _, f := range spec.Flags {
 			names := "--" + f.Name
 			if f.Short != "" {
@@ -216,13 +217,13 @@ func HelpText(prog string, spec *CmdSpec, path []string) string {
 			if f.Takes {
 				meta := f.Meta
 				if meta == "" {
-					meta = "GIÁ_TRỊ"
+					meta = i18n.T("cli.value_placeholder")
 				}
 				names += " " + meta
 			}
 			desc := f.Desc
 			if f.Multi {
-				desc += " (lặp lại được)"
+				desc += i18n.T("cli.repeatable")
 			}
 			fmt.Fprintf(&b, "  %-26s %s\n", names, desc)
 		}

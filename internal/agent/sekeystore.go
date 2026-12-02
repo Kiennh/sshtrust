@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,13 +95,13 @@ func (s *SecureEnclaveKeyStore) helper() (seHelper, error) {
 		return *s.h, nil
 	}
 	if !seEligibleOS {
-		return seHelper{}, errors.New("khóa Secure Enclave chỉ dùng được trên macOS")
+		return seHelper{}, errors.New(i18n.T("agent.se_macos_only"))
 	}
 	p := s.HelperPath
 	if p == "" {
 		var err error
 		if p, err = FindSEHelper(); err != nil {
-			return seHelper{}, fmt.Errorf("thiết bị dùng khóa Secure Enclave nhưng %w", err)
+			return seHelper{}, fmt.Errorf(i18n.T("agent.se_device_key_mismatch"), err)
 		}
 	}
 	s.h = &seHelper{path: p}
@@ -171,9 +172,7 @@ func (s *SecureEnclaveKeyStore) UserKey() (ssh.Signer, any, error) {
 		s.mu.Lock()
 		s.user = nil
 		s.mu.Unlock()
-		return nil, nil, fmt.Errorf("%s trả khóa người dùng khác khóa thiết bị: %s này lệch phiên bản với sshtrust "+
-			"(bản mới dùng chung một khóa Secure Enclave cho cả hai vai trò) — cập nhật %s cùng phiên bản với sshtrust",
-			seHelperName, seHelperName, seHelperName)
+		return nil, nil, fmt.Errorf(i18n.T("agent.se_helper_version"), seHelperName, seHelperName, seHelperName)
 	}
 	return sg, nil, nil
 }
@@ -226,7 +225,7 @@ func KeyStoreFor(dir, protection string) DesktopKeyStore {
 		return &SecureEnclaveKeyStore{Dir: dir}
 	}
 	return &brokenKeyStore{SoftwareKeyStore: SoftwareKeyStore{Dir: dir}, prot: protection,
-		err: fmt.Errorf("thiết bị đã đăng ký với loại khóa %q mà bản sshtrust này chưa hỗ trợ", Clean(protection))}
+		err: fmt.Errorf(i18n.T("agent.key_type_unsupported"), Clean(protection))}
 }
 
 // ChooseEnrollKeyStore picks the key type for a device that is not enrolled
@@ -243,7 +242,7 @@ func ChooseEnrollKeyStore(ctx context.Context, dir string, notify func(msg strin
 		return soft, nil
 	case "", "auto", ProtectionSecureEnclave:
 	default:
-		return nil, fmt.Errorf("%s=%q không hợp lệ (dùng software, secure_enclave hoặc auto)", KeyProtectionEnv, Clean(mode))
+		return nil, fmt.Errorf(i18n.T("agent.key_protection_invalid"), KeyProtectionEnv, Clean(mode))
 	}
 	force := mode == ProtectionSecureEnclave
 	fallback := func(why string) (DesktopKeyStore, error) {
@@ -251,19 +250,19 @@ func ChooseEnrollKeyStore(ctx context.Context, dir string, notify func(msg strin
 			return nil, errors.New(why)
 		}
 		if notify != nil && seEligibleOS {
-			notify(why + "; dùng khóa phần mềm (đặt " + KeyProtectionEnv + "=software để tắt thông báo này).")
+			notify(i18n.T("agent.software_key_notice", why, KeyProtectionEnv))
 		}
 		return soft, nil
 	}
 	if !seEligibleOS {
-		return fallback("Secure Enclave chỉ có trên macOS")
+		return fallback(i18n.T("agent.se_macos_only_fallback"))
 	}
 	path, err := FindSEHelper()
 	if err != nil {
-		return fallback("Không dùng được Secure Enclave: " + err.Error())
+		return fallback(i18n.T("agent.se_unusable", err.Error()))
 	}
 	if !seAvailable(ctx, path) {
-		return fallback("Máy này không có Secure Enclave dùng được (cần chip Secure Enclave và Touch ID hoặc mật khẩu đăng nhập)")
+		return fallback(i18n.T("agent.se_unavailable"))
 	}
 	return &SecureEnclaveKeyStore{Dir: dir, HelperPath: path}, nil
 }

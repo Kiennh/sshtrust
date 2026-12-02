@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"net/url"
 	"os"
@@ -56,7 +57,8 @@ var profileNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 var tokenStoreFor = agent.DefaultTokenStore
 
 // errNoCA is the answer of a command that needs a CA when there is none.
-var errNoCA = errUsage{"Thiếu cấu hình: chưa có CA nào — thêm bằng `sshtrust ca add <ca_url>` (hoặc đặt SSHTRUST_CA_URL)"}
+// errNoCA is built on each use so that its text follows the language in force then.
+func errNoCA() errUsage { return errUsage{i18n.T("profile.no_ca")} }
 
 func profilesPath(home string) string { return filepath.Join(home, profilesFile) }
 
@@ -164,7 +166,7 @@ func (pf *profileFile) lookup(sel string) (profile, error) {
 		p = pf.find(strings.ToLower(sel))
 	}
 	if p == nil {
-		return profile{}, errUsage{fmt.Sprintf("không có CA %q (xem `sshtrust ca list`)", agent.Clean(sel))}
+		return profile{}, errUsage{fmt.Sprintf(i18n.T("ca.not_found"), agent.Clean(sel))}
 	}
 	return *p, nil
 }
@@ -183,11 +185,11 @@ func (pf *profileFile) choose(sel string) (profile, error) {
 	}
 	switch len(pf.Profiles) {
 	case 0:
-		return profile{}, errNoCA
+		return profile{}, errNoCA()
 	case 1:
 		return pf.Profiles[0], nil
 	}
-	return profile{}, errUsage{fmt.Sprintf("có %d CA mà chưa chọn: thêm --ca <tên> hoặc đặt mặc định bằng `sshtrust ca default <tên>` (%s)", len(pf.Profiles), pf.names())}
+	return profile{}, errUsage{fmt.Sprintf(i18n.T("profile.several_unchosen"), len(pf.Profiles), pf.names())}
 }
 
 // names lists the profile names, for messages.
@@ -201,15 +203,15 @@ func (pf *profileFile) names() string {
 
 func (pf *profileFile) validate() error {
 	if pf.Version != profilesVersion {
-		return fmt.Errorf("phiên bản %d không được hỗ trợ (cần %d)", pf.Version, profilesVersion)
+		return fmt.Errorf(i18n.T("profile.version_unsupported"), pf.Version, profilesVersion)
 	}
 	names, urls := map[string]bool{}, map[string]string{}
 	for _, p := range pf.Profiles {
 		if !profileNameRe.MatchString(p.Name) {
-			return fmt.Errorf("tên CA %q không hợp lệ (chữ thường, số, '-'; tối đa 32 ký tự)", agent.Clean(p.Name))
+			return fmt.Errorf(i18n.T("profile.name_invalid"), agent.Clean(p.Name))
 		}
 		if names[p.Name] {
-			return fmt.Errorf("tên CA %q bị trùng", p.Name)
+			return fmt.Errorf(i18n.T("profile.name_duplicate"), p.Name)
 		}
 		names[p.Name] = true
 		canon, err := canonicalCAURL(p.CAURL)
@@ -217,12 +219,12 @@ func (pf *profileFile) validate() error {
 			return fmt.Errorf("CA %s: %w", p.Name, err)
 		}
 		if other, dup := urls[canon]; dup {
-			return fmt.Errorf("hai CA %s và %s cùng một địa chỉ", other, p.Name)
+			return fmt.Errorf(i18n.T("profile.address_duplicate"), other, p.Name)
 		}
 		urls[canon] = p.Name
 	}
 	if pf.Default != "" && !names[pf.Default] {
-		return fmt.Errorf("CA mặc định %q không có trong danh sách", agent.Clean(pf.Default))
+		return fmt.Errorf(i18n.T("profile.default_missing"), agent.Clean(pf.Default))
 	}
 	return nil
 }
@@ -234,11 +236,11 @@ func readProfiles(home string) (*profileFile, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("không đọc được %s: %w", profilesPath(home), err)
+		return nil, fmt.Errorf(i18n.T("profile.read_failed"), profilesPath(home), err)
 	}
 	var pf profileFile
 	if err := json.Unmarshal(b, &pf); err != nil {
-		return nil, fmt.Errorf("%s hỏng: %w", profilesPath(home), err)
+		return nil, fmt.Errorf(i18n.T("profile.corrupt"), profilesPath(home), err)
 	}
 	if err := pf.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", profilesPath(home), err)
@@ -273,7 +275,7 @@ func withStateLock(home string, fn func() error) error {
 	}
 	unlock, err := agent.LockState(filepath.Join(home, stateLockName))
 	if err != nil {
-		return fmt.Errorf("không khóa được thư mục trạng thái %s: %w (tiến trình sshtrust khác đang chạy?)", home, err)
+		return fmt.Errorf(i18n.T("profile.lock_failed"), home, err)
 	}
 	defer unlock()
 	return fn()
@@ -309,14 +311,14 @@ func newProfile(pf *profileFile, raw, name string) (profile, error) {
 		return profile{}, errUsage{err.Error()}
 	}
 	if p := pf.findURL(canon); p != nil {
-		return profile{}, errUsage{fmt.Sprintf("CA %s đã có trong profile %q", agent.Clean(raw), p.Name)}
+		return profile{}, errUsage{fmt.Sprintf(i18n.T("profile.already_present"), agent.Clean(raw), p.Name)}
 	}
 	if name == "" {
 		name = pf.uniqueName(deriveProfileName(canon))
 	} else if !profileNameRe.MatchString(name) {
-		return profile{}, errUsage{fmt.Sprintf("tên CA %q không hợp lệ: chỉ chữ thường, số và '-', tối đa 32 ký tự", agent.Clean(name))}
+		return profile{}, errUsage{fmt.Sprintf(i18n.T("profile.name_invalid_short"), agent.Clean(name))}
 	} else if pf.find(name) != nil {
-		return profile{}, errUsage{fmt.Sprintf("đã có CA tên %q", name)}
+		return profile{}, errUsage{fmt.Sprintf(i18n.T("profile.name_taken"), name)}
 	}
 	return profile{Name: name, CAURL: raw}, nil
 }
@@ -325,7 +327,7 @@ func newProfile(pf *profileFile, raw, name string) (profile, error) {
 // ca_url is the profile's, whatever config.json or the environment says.
 func openProfile(home string, p profile, out, errw io.Writer) (*app, error) {
 	if err := agent.CheckCAURL(p.CAURL); err != nil {
-		return nil, fmt.Errorf("CA %s: %w (đặt ca_url https; http chỉ dùng cho localhost)", agent.Clean(p.Name), err)
+		return nil, fmt.Errorf(i18n.T("profile.ca_url_invalid"), agent.Clean(p.Name), err)
 	}
 	dir := profileDir(home, p.Name)
 	cfg := readConfig(dir)
@@ -393,7 +395,7 @@ func (a *app) clashesWith(own string) []clash {
 
 // clashMessage says what overlaps, naming both CAs.
 func (a *app) clashMessage(c clash) string {
-	return fmt.Sprintf("host_pattern của CA %s (%s) và CA %s (%s) chồng nhau (%s, %s): không ghi @cert-authority cho phần chồng; đổi host_allow của một trong hai CA",
+	return fmt.Sprintf(i18n.T("profile.pattern_overlap"),
 		agent.Clean(a.label()), agent.Clean(c.own), agent.Clean(c.peer.Name), agent.Clean(c.other), agent.Clean(c.x), agent.Clean(c.y))
 }
 
@@ -410,7 +412,7 @@ func (a *app) hostPatternClash() error {
 // label names the CA of this app in messages ("này" when it has no profile).
 func (a *app) label() string {
 	if a.name == "" {
-		return "này"
+		return i18n.T("profile.label_current")
 	}
 	return a.name
 }

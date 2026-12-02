@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ func runProfiles(ctx context.Context, home string, path []string, p *agent.Parse
 	envURLSel := strings.TrimSpace(os.Getenv(envCAURL))
 	if name == "sync-config" {
 		if flagSel != "" || envCASel != "" {
-			return errUsage{"sync-config ghi một ssh_config chung cho mọi CA: bỏ --ca / SSHTRUST_CA (lệnh này không thu hẹp được)"}
+			return errUsage{i18n.T("ca.sync_no_scope")}
 		}
 		return fleetDispatch(ctx, home, pf, pf.Profiles, path, p, out, errw)
 	}
@@ -68,7 +69,7 @@ func runProfiles(ctx context.Context, home string, path []string, p *agent.Parse
 			profs = []profile{one}
 		}
 		if len(profs) == 0 {
-			return errNoCA
+			return errNoCA()
 		}
 		return fleetDispatch(ctx, home, pf, profs, path, p, out, errw)
 	}
@@ -106,7 +107,7 @@ func selector(flagSel, envCASel, envURLSel string) (sel string, fromURL bool) {
 func (pf *profileFile) resolveSelector(sel string, fromURL bool) (profile, error) {
 	pr, err := pf.lookup(sel)
 	if err != nil && fromURL {
-		return profile{}, errUsage{"SSHTRUST_CA_URL trỏ tới CA chưa có trên máy: thêm bằng `sshtrust ca add " + agent.Clean(sel) + "`"}
+		return profile{}, errUsage{i18n.T("ca.env_url_unknown", agent.Clean(sel))}
 	}
 	return pr, err
 }
@@ -115,7 +116,7 @@ func (pf *profileFile) resolveSelector(sel string, fromURL bool) (profile, error
 // first one carrying the fleet.
 func fleetDispatch(ctx context.Context, home string, pf *profileFile, profs []profile, path []string, p *agent.Parsed, out, errw io.Writer) error {
 	if len(profs) == 0 {
-		return errNoCA
+		return errNoCA()
 	}
 	apps, err := openAll(home, pf, profs, out, errw)
 	if err != nil {
@@ -134,13 +135,13 @@ func statusAll(ctx context.Context, home string, pf *profileFile, p *agent.Parse
 		for _, pr := range pf.Profiles {
 			a, err := openProfile(home, pr, out, errw)
 			if err != nil {
-				writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
+				writePrefixed(errw, i18n.T("label.error_line", agent.CleanLines(agent.Explain(err))), "["+agent.Clean(pr.Name)+"] ")
 				continue
 			}
 			a.setPeers(pf)
 			st, err := a.statusReport(ctx)
 			if err != nil {
-				writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
+				writePrefixed(errw, i18n.T("label.error_line", agent.CleanLines(agent.Explain(err))), "["+agent.Clean(pr.Name)+"] ")
 				continue
 			}
 			list = append(list, st)
@@ -154,12 +155,12 @@ func statusAll(ctx context.Context, home string, pf *profileFile, p *agent.Parse
 		fmt.Fprintf(out, "== CA %s (%s) ==\n", agent.Clean(pr.Name), agent.Clean(pr.CAURL))
 		a, err := openProfile(home, pr, out, errw)
 		if err != nil {
-			writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
+			writePrefixed(errw, i18n.T("label.error_line", agent.CleanLines(agent.Explain(err))), "["+agent.Clean(pr.Name)+"] ")
 			continue
 		}
 		a.setPeers(pf)
 		if err := a.dispatch(ctx, []string{"status"}, p); err != nil {
-			writePrefixed(errw, "lỗi: "+agent.CleanLines(agent.Explain(err))+"\n", "["+agent.Clean(pr.Name)+"] ")
+			writePrefixed(errw, i18n.T("label.error_line", agent.CleanLines(agent.Explain(err))), "["+agent.Clean(pr.Name)+"] ")
 		}
 	}
 	return nil
@@ -181,7 +182,7 @@ func withPF(home string, errw io.Writer, fn func(pf *profileFile) error) error {
 // cmdCA runs `ca add|list|remove|default`.
 func cmdCA(ctx context.Context, home string, path []string, p *agent.Parsed, out, errw io.Writer) error {
 	if len(path) < 2 {
-		return errUsage{"dùng: sshtrust ca add|list|remove|default (xem `sshtrust ca --help`)"}
+		return errUsage{i18n.T("ca.usage_subcommands")}
 	}
 	switch path[1] {
 	case "add":
@@ -193,13 +194,13 @@ func cmdCA(ctx context.Context, home string, path []string, p *agent.Parsed, out
 	case "default":
 		return withPF(home, errw, func(pf *profileFile) error { return caDefault(home, pf, p, out) })
 	}
-	return fmt.Errorf("lệnh chưa được cài đặt: %s", strings.Join(path, " "))
+	return fmt.Errorf(i18n.T("cli.not_installed"), strings.Join(path, " "))
 }
 
 // positional returns the one argument of a ca subcommand.
 func positional(p *agent.Parsed, usage string) (string, error) {
 	if len(p.Pos) != 1 || strings.TrimSpace(p.Pos[0]) == "" {
-		return "", errUsage{"dùng: " + usage}
+		return "", errUsage{i18n.T("label.usage_line", usage)}
 	}
 	return strings.TrimSpace(p.Pos[0]), nil
 }
@@ -210,7 +211,7 @@ func positional(p *agent.Parsed, usage string) (string, error) {
 // checking that the list did not change meanwhile (F4). A CA that does not
 // answer is added anyway; its host_pattern is checked at the next login.
 func caAdd(ctx context.Context, home string, p *agent.Parsed, out, errw io.Writer) error {
-	raw, err := positional(p, "sshtrust ca add <ca_url> [--name TÊN]")
+	raw, err := positional(p, i18n.T("ca.usage_add"))
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func caAdd(ctx context.Context, home string, p *agent.Parsed, out, errw io.Write
 	// Without the lock: learn the host_pattern and compare it with the others.
 	own := ""
 	if d, err := agent.FetchClientConfig(ctx, np.CAURL, nil); err != nil {
-		fmt.Fprintf(errw, "cảnh báo: chưa lấy được cấu hình từ CA (%s); host_pattern sẽ được kiểm tra khi đăng nhập\n", agent.CleanLines(agent.Explain(err)))
+		fmt.Fprintf(errw, i18n.T("ca.config_fetch_warning"), agent.CleanLines(agent.Explain(err)))
 	} else {
 		own = d.HostPattern
 	}
@@ -242,10 +243,10 @@ func caAdd(ctx context.Context, home string, p *agent.Parsed, out, errw io.Write
 	isDefault := false
 	err = withPF(home, errw, func(pf *profileFile) error {
 		if pf.find(np.Name) != nil || pf.findURL(np.CAURL) != nil {
-			return errUsage{fmt.Sprintf("CA %s đã có trong profile khi đang chờ CA trả lời: chạy lại lệnh", agent.Clean(np.CAURL))}
+			return errUsage{fmt.Sprintf(i18n.T("ca.added_during_probe"), agent.Clean(np.CAURL))}
 		}
 		if pathExists(dir) {
-			return errUsage{fmt.Sprintf("thư mục của CA %q còn sót từ lần trước (%s): xóa thư mục đó rồi thử lại", agent.Clean(np.Name), agent.Clean(dir))}
+			return errUsage{fmt.Sprintf(i18n.T("ca.leftover_dir"), agent.Clean(np.Name), agent.Clean(dir))}
 		}
 		// A token keyed by this directory (left by a removed CA) is not reused.
 		_ = tokenStoreFor(dir).Delete()
@@ -263,7 +264,7 @@ func caAdd(ctx context.Context, home string, p *agent.Parsed, out, errw io.Write
 		if err := saveConfig(dir, &clientConfig{CAURL: np.CAURL}); err != nil {
 			restore()
 			if rerr := writeProfiles(home, pf); rerr != nil {
-				return errors.Join(err, fmt.Errorf("không khôi phục được profiles.json: %w", rerr))
+				return errors.Join(err, fmt.Errorf(i18n.T("ca.restore_profiles_failed"), rerr))
 			}
 			return err
 		}
@@ -272,11 +273,11 @@ func caAdd(ctx context.Context, home string, p *agent.Parsed, out, errw io.Write
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Đã thêm CA %s (%s).", agent.Clean(np.Name), agent.Clean(np.CAURL))
+	fmt.Fprintf(out, i18n.T("ca.added"), agent.Clean(np.Name), agent.Clean(np.CAURL))
 	if isDefault {
-		fmt.Fprint(out, " CA này là mặc định.")
+		fmt.Fprint(out, i18n.T("ca.added_default"))
 	}
-	fmt.Fprintf(out, "\nĐăng nhập: sshtrust login --ca %s\n", agent.Clean(np.Name))
+	fmt.Fprintf(out, i18n.T("ca.added_next"), agent.Clean(np.Name))
 	return nil
 }
 
@@ -299,17 +300,17 @@ func caList(home string, pf *profileFile, p *agent.Parsed, out io.Writer) error 
 		return writeJSON(out, rows)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(out, "Chưa có CA nào. Thêm bằng `sshtrust ca add <ca_url>`.")
+		fmt.Fprintln(out, i18n.T("ca.none_yet"))
 		return nil
 	}
-	fmt.Fprintf(out, "%-16s %-8s %-10s %s\n", "TÊN", "MẶC ĐỊNH", "THIẾT BỊ", "CA")
+	fmt.Fprintf(out, "%-16s %-8s %-10s %s\n", i18n.T("ca.table_name"), i18n.T("ca.table_default"), i18n.T("ca.table_device"), "CA")
 	for _, r := range rows {
-		def, dev := "", "chưa"
+		def, dev := "", i18n.T("ca.device_not_yet")
 		if r.Default {
 			def = "*"
 		}
 		if r.Enrolled {
-			dev = "đã đăng ký"
+			dev = i18n.T("ca.device_enrolled")
 		}
 		fmt.Fprintf(out, "%-16s %-8s %-10s %s\n", agent.Clean(r.Name), def, dev, agent.Clean(r.CAURL))
 	}
@@ -321,7 +322,7 @@ func caList(home string, pf *profileFile, p *agent.Parsed, out io.Writer) error 
 // profile. Nothing is removed when the CA cannot revoke the device. The prompt
 // and the CA's answer come without the state lock (F4).
 func caRemove(ctx context.Context, home string, p *agent.Parsed, out, errw io.Writer) error {
-	name, err := positional(p, "sshtrust ca remove <tên> [--local] [--yes]")
+	name, err := positional(p, i18n.T("ca.usage_remove"))
 	if err != nil {
 		return err
 	}
@@ -329,7 +330,7 @@ func caRemove(ctx context.Context, home string, p *agent.Parsed, out, errw io.Wr
 	if err := withPF(home, errw, func(pf *profileFile) error {
 		f := pf.find(name)
 		if f == nil {
-			return errUsage{fmt.Sprintf("không có CA %q (xem `sshtrust ca list`)", agent.Clean(name))}
+			return errUsage{fmt.Sprintf(i18n.T("ca.not_found"), agent.Clean(name))}
 		}
 		pr = *f
 		return nil
@@ -343,9 +344,9 @@ func caRemove(ctx context.Context, home string, p *agent.Parsed, out, errw io.Wr
 	local := p.Bool("local")
 	if !p.Bool("yes") {
 		if !a.interactive() {
-			return errUsage{"không có terminal tương tác để xác nhận; thêm --yes để xóa CA này khỏi máy"}
+			return errUsage{i18n.T("ca.remove_no_terminal")}
 		}
-		if !a.confirm(fmt.Sprintf("Xóa CA %s khỏi máy này (khóa, chứng chỉ, token, cache)?", agent.Clean(pr.Name)), false) {
+		if !a.confirm(fmt.Sprintf(i18n.T("ca.remove_confirm"), agent.Clean(pr.Name)), false) {
 			return agent.ErrCancelled
 		}
 	}
@@ -358,7 +359,7 @@ func caRemove(ctx context.Context, home string, p *agent.Parsed, out, errw io.Wr
 	agent.RemoveCaches(a.dir)
 	err = withPF(home, errw, func(pf *profileFile) error {
 		if err := os.RemoveAll(a.dir); err != nil {
-			return fmt.Errorf("không xóa được thư mục của CA %s: %w", agent.Clean(pr.Name), err)
+			return fmt.Errorf(i18n.T("ca.remove_dir_failed"), agent.Clean(pr.Name), err)
 		}
 		kept := make([]profile, 0, len(pf.Profiles))
 		for _, q := range pf.Profiles {
@@ -375,27 +376,27 @@ func caRemove(ctx context.Context, home string, p *agent.Parsed, out, errw io.Wr
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Đã xóa CA %s khỏi máy này.\n", agent.Clean(pr.Name))
+	fmt.Fprintf(out, i18n.T("ca.removed"), agent.Clean(pr.Name))
 	if pathExists(filepath.Join(home, "ssh_config")) {
-		fmt.Fprintln(out, "ssh_config vẫn có nhóm của CA đã xóa: chạy `sshtrust sync-config` để cập nhật.")
+		fmt.Fprintln(out, i18n.T("ca.removed_sync_hint"))
 	}
 	return nil
 }
 
 // caDefault sets the CA that commands use when --ca is not given.
 func caDefault(home string, pf *profileFile, p *agent.Parsed, out io.Writer) error {
-	name, err := positional(p, "sshtrust ca default <tên>")
+	name, err := positional(p, i18n.T("ca.usage_default"))
 	if err != nil {
 		return err
 	}
 	pr := pf.find(strings.ToLower(name))
 	if pr == nil {
-		return errUsage{fmt.Sprintf("không có CA %q (xem `sshtrust ca list`)", agent.Clean(name))}
+		return errUsage{fmt.Sprintf(i18n.T("ca.not_found"), agent.Clean(name))}
 	}
 	pf.Default = pr.Name
 	if err := writeProfiles(home, pf); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "CA mặc định: %s\n", agent.Clean(pr.Name))
+	fmt.Fprintf(out, i18n.T("ca.default_is"), agent.Clean(pr.Name))
 	return nil
 }

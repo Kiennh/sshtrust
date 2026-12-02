@@ -120,7 +120,7 @@ func ParseTarget(s string) (Target, error) {
 }
 
 // ErrNeedAccountChoice means several accounts are usable and none was named.
-var ErrNeedAccountChoice = errors.New("server có nhiều account, cần chọn một")
+var ErrNeedAccountChoice error = localizedSentinel{key: "agent.need_account_choice"}
 
 // UsableAccounts drops accounts whose grant has already expired (the cache may
 // be a few minutes old) and returns the rest sorted by name.
@@ -154,7 +154,7 @@ func PickAccount(s api.MyServer, want string, now time.Time) (api.MyAccount, err
 		for i, a := range acc {
 			names[i] = a.Account
 		}
-		return api.MyAccount{}, fmt.Errorf("bạn không có quyền dùng account %q trên %s (có: %s)", Clean(want), Clean(s.Name), Clean(strings.Join(names, ", ")))
+		return api.MyAccount{}, fmt.Errorf(i18n.T("server.account_not_granted"), Clean(want), Clean(s.Name), Clean(strings.Join(names, ", ")))
 	}
 	if len(acc) == 1 {
 		return acc[0], nil
@@ -306,11 +306,11 @@ func HumanDuration(d time.Duration) string {
 	case d < 48*time.Hour:
 		h, m := int(d.Hours()), int(d.Minutes())%60
 		if m == 0 {
-			return fmt.Sprintf("%d giờ", h)
+			return fmt.Sprintf(i18n.T("duration.hours"), h)
 		}
-		return fmt.Sprintf("%d giờ %d phút", h, m)
+		return fmt.Sprintf(i18n.T("duration.hours_minutes"), h, m)
 	}
-	return fmt.Sprintf("%d ngày", int(d.Hours()/24))
+	return fmt.Sprintf(i18n.T("duration.days"), int(d.Hours()/24))
 }
 
 // ParseSpan parses a duration such as "90m", "8h", "7d" or "2w" (Go's
@@ -332,18 +332,18 @@ func ParseSpan(s string) (time.Duration, error) {
 	if mult != 0 {
 		n, err := strconv.ParseFloat(s[:len(s)-1], 64)
 		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n > 1e6 {
-			return 0, fmt.Errorf("thời lượng %q không hợp lệ (ví dụ: 90m, 8h, 7d)", s)
+			return 0, fmt.Errorf(i18n.T("duration.invalid"), s)
 		}
 		d = time.Duration(n * float64(mult))
 	} else {
 		var err error
 		d, err = time.ParseDuration(s)
 		if err != nil {
-			return 0, fmt.Errorf("thời lượng %q không hợp lệ (ví dụ: 90m, 8h, 7d)", s)
+			return 0, fmt.Errorf(i18n.T("duration.invalid"), s)
 		}
 	}
 	if d <= 0 {
-		return 0, fmt.Errorf("thời lượng %q phải lớn hơn 0", s)
+		return 0, fmt.Errorf(i18n.T("duration.positive"), s)
 	}
 	return d, nil
 }

@@ -22,14 +22,14 @@ func (a *app) cmdSSH(ctx context.Context, name string, p *agent.Parsed) error {
 		target = p.Pos[0]
 	}
 	if target == "" && !a.interactive() {
-		return errUsage{"không có terminal tương tác để chọn server. Dùng tên cụ thể: `sshtrust ssh [account@]server` (xem danh sách bằng `sshtrust servers`)"}
+		return errUsage{i18n.T("sshcmd.no_terminal")}
 	}
 	sets, err := a.loadFleet(ctx, p.Bool("refresh"))
 	if err != nil {
 		return err
 	}
 	if fleetTotal(sets) == 0 {
-		return errors.New("bạn chưa được cấp quyền vào server nào — nhờ quản trị viên cấp quyền (grant)")
+		return errors.New(i18n.T("sshcmd.no_grant"))
 	}
 	o, account, err := a.chooseFleetTarget(sets, target)
 	if err != nil {
@@ -76,7 +76,7 @@ func accountItems(s api.MyServer, accs []api.MyAccount, now time.Time) []agent.P
 	for i, ac := range accs {
 		detail := ""
 		if ac.ExpiresAt != nil {
-			detail = "grant còn " + agent.HumanDuration(ac.ExpiresAt.Sub(now))
+			detail = i18n.T("sshcmd.grant_left", agent.HumanDuration(ac.ExpiresAt.Sub(now)))
 		}
 		warn := ""
 		if ac.Sensitive {
@@ -90,7 +90,7 @@ func accountItems(s api.MyServer, accs []api.MyAccount, now time.Time) []agent.P
 // connect makes sure a valid certificate exists and runs (or prints) ssh.
 func (a *app) connect(ctx context.Context, srv api.MyServer, account string, extra []string, printOnly bool) error {
 	if err := agent.ValidServer(srv); err != nil {
-		return fmt.Errorf("CA trả dữ liệu server không an toàn, từ chối kết nối: %w", err)
+		return fmt.Errorf(i18n.T("sshcmd.unsafe_server_data"), err)
 	}
 	// Another CA of this machine certifies the same hosts: nothing is connected (M1).
 	if err := a.overlapError(); err != nil {
@@ -102,7 +102,7 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	// judged, and nothing is connected (R4-01).
 	_ = a.ensureConfig(ctx, false)
 	if _, known := a.hostPatternState(); !known {
-		return fmt.Errorf("không biết host_pattern của CA (CA không trả lời và chưa có bản đã lưu), từ chối kết nối tới %s để không TOFU host được Host CA chứng nhận: khi CA truy cập được, chạy `sshtrust status`", agent.Clean(srv.Hostname))
+		return fmt.Errorf(i18n.T("sshcmd.host_pattern_unknown"), agent.Clean(srv.Hostname))
 	}
 	kh, khErr := a.knownHostsPath()
 	certified := agent.HostCertified(srv.Hostname, a.caHostPattern())
@@ -115,15 +115,15 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 		if force {
 			// Explain, not %w: it would replace this text with the cause's own
 			// explanation (a network error), and the fix must stay visible.
-			msg := fmt.Sprintf("Host CA đã lưu của sshtrust thiếu và không lấy lại được từ CA, từ chối kết nối tới %s (không chuyển sang TOFU): %s", agent.Clean(srv.Hostname), agent.Explain(err))
+			msg := fmt.Sprintf(i18n.T("sshcmd.hostca_missing"), agent.Clean(srv.Hostname), agent.Explain(err))
 			// Only an unreachable CA is fixed by waiting; when the CA answered
 			// (MFA, expired session, policy) Explain already names the next step
 			// and "when the CA is reachable" would send the user the wrong way.
 			var ne *agent.NetworkError
 			if errors.As(err, &ne) {
-				msg += fmt.Sprintf("\n  khi CA truy cập được, chạy `sshtrust cert -s %s`", agent.Clean(srv.Name))
+				msg += fmt.Sprintf(i18n.T("sshcmd.hostca_retry_network"), agent.Clean(srv.Name))
 			} else {
-				msg += fmt.Sprintf("\n  sau đó chạy lại, hoặc chạy `sshtrust cert -s %s` để lấy lại Host CA", agent.Clean(srv.Name))
+				msg += fmt.Sprintf(i18n.T("sshcmd.hostca_retry"), agent.Clean(srv.Name))
 			}
 			return errors.New(msg)
 		}
@@ -137,11 +137,11 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	}
 	if khErr == nil && kh == "" && certified {
 		if hostCA != "" {
-			return fmt.Errorf("CA đã trả Host CA nhưng không lưu được, từ chối kết nối tới %s (không chuyển sang TOFU); chạy `sshtrust cert -s %s` để thử lại", agent.Clean(srv.Hostname), agent.Clean(srv.Name))
+			return fmt.Errorf(i18n.T("sshcmd.hostca_not_saved"), agent.Clean(srv.Hostname), agent.Clean(srv.Name))
 		}
 		fmt.Fprintln(a.errw, noHostCAWarning(srv.Hostname))
 	}
-	a.noteNoHostPattern(a.errw, "cảnh báo:")
+	a.noteNoHostPattern(a.errw, i18n.T("label.warning"))
 	krl := a.hostKRL.Refresh(ctx)
 	if se, ok := a.ks.(*agent.SecureEnclaveKeyStore); ok {
 		return a.connectSE(se, srv, account, certPath, kh, krl, extra, printOnly)
@@ -150,7 +150,7 @@ func (a *app) connect(ctx context.Context, srv api.MyServer, account string, ext
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), agent.Endpoint(srv))
+	fmt.Fprintf(a.errw, i18n.T("sshcmd.connecting"), account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), agent.Endpoint(srv))
 	if printOnly {
 		fmt.Fprintln(a.out, agent.DisplayCommand("ssh", args))
 		return nil
@@ -177,29 +177,29 @@ func (a *app) connectSE(se *agent.SecureEnclaveKeyStore, srv api.MyServer, accou
 	}
 	cert, err := agent.ReadCert(certPath)
 	if err != nil {
-		return fmt.Errorf("không đọc được chứng chỉ: %w", err)
+		return fmt.Errorf(i18n.T("sshcmd.cert_unreadable"), err)
 	}
 	if !agent.CertCovers(cert, signer.PublicKey(), api.ServerPrincipal(srv.Name, account), a.now(), 0) {
-		return errors.New("chứng chỉ không khớp khóa Secure Enclave hiện tại — chạy `sshtrust ssh` lại để xin chứng chỉ mới")
+		return errors.New(i18n.T("sshcmd.cert_mismatch"))
 	}
 	params := func(sock string) agent.SSHParams {
 		return agent.SSHParams{Server: srv, Account: account, CertPath: certPath, AgentSock: sock, KnownHosts: kh, CAHostPattern: a.caHostPattern(), RevokedHostKeys: krl, Extra: extra}
 	}
-	fmt.Fprintf(a.errw, "Kết nối %s@%s %s (%s)\n", account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), agent.Endpoint(srv))
+	fmt.Fprintf(a.errw, i18n.T("sshcmd.connecting"), account, agent.Clean(srv.Name), agent.EnvTag(srv.Env, a.interactive()), agent.Endpoint(srv))
 	if printOnly {
 		args, err := agent.SSHArgs(params(printAgentSock))
 		if err != nil {
 			return err
 		}
 		fmt.Fprintln(a.out, agent.DisplayCommand("ssh", args))
-		fmt.Fprintln(a.errw, "Lưu ý: khóa Secure Enclave cần agent tạm do sshtrust mở nên lệnh trên chỉ để tham khảo; chạy không có --print để kết nối.")
+		fmt.Fprintln(a.errw, i18n.T("sshcmd.print_note"))
 		return nil
 	}
 	prog, err := a.findSSH()
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(a.errw, "Khóa Secure Enclave: sẽ hỏi Touch ID hoặc mật khẩu để ký phiên SSH.")
+	fmt.Fprintln(a.errw, i18n.T("sshcmd.se_prompt"))
 	code, err := a.runSSHAgent(agent.SEAgentRun{
 		SSHPath: prog, Cert: cert, Signer: signer,
 		BuildArgs: func(sock string) ([]string, error) { return agent.SSHArgs(params(sock)) },
@@ -235,11 +235,11 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string, 
 		return "", nil
 	}
 	if a.cfg.DeviceID == "" {
-		return "", errors.New("thiết bị chưa đăng ký — chạy `sshtrust enroll`")
+		return "", errors.New(i18n.T("cli.not_enrolled"))
 	}
 	for _, ac := range srv.Accounts {
 		if ac.Account == account && ac.Sensitive {
-			fmt.Fprintln(a.errw, "Lưu ý: account này cần xác thực MFA; nếu CA từ chối, chạy `sshtrust login` và hoàn tất MFA.")
+			fmt.Fprintln(a.errw, i18n.T("sshcmd.mfa_note"))
 		}
 	}
 	resp, cert, _, err := a.signRetry(ctx, []string{principal})
@@ -247,18 +247,18 @@ func (a *app) ensureCert(ctx context.Context, srv api.MyServer, account string, 
 		return "", err
 	}
 	if !hasPrincipal(cert, principal) {
-		return "", fmt.Errorf("CA không cấp principal %s (chỉ cấp: %v) — quyền có thể vừa thay đổi, hoặc server prod chỉ cấp cho thiết bị được CA công nhận khóa phần cứng (khóa phần mềm, hay Secure Enclave chưa được quản trị viên xác nhận, không được cấp); chạy `sshtrust servers --refresh`", agent.Clean(principal), cleanAll(cert.ValidPrincipals))
+		return "", fmt.Errorf(i18n.T("sshcmd.principal_missing"), agent.Clean(principal), cleanAll(cert.ValidPrincipals))
 	}
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
-		return "", fmt.Errorf("không lưu được chứng chỉ: %w", err)
+		return "", fmt.Errorf(i18n.T("sshcmd.cert_save_failed"), err)
 	}
 	if _, serr := a.syncKnownHosts(a.errw, resp.HostCA, cert); serr != nil {
 		if force {
-			return "", fmt.Errorf("không lưu được Host CA: %w", serr)
+			return "", fmt.Errorf(i18n.T("sshcmd.hostca_save_failed"), serr)
 		}
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %s\n", agent.Clean(serr.Error())) // best effort: the caller checks again
+		fmt.Fprintf(a.errw, i18n.T("cli.hostca_save_warning"), agent.Clean(serr.Error())) // best effort: the caller checks again
 	}
-	fmt.Fprintf(a.errw, "Đã xin chứng chỉ %s, hết hạn %s\n", agent.Clean(principal), resp.ValidUntil.Local().Format("15:04:05 02/01"))
+	fmt.Fprintf(a.errw, i18n.T("sshcmd.cert_requested"), agent.Clean(principal), resp.ValidUntil.Local().Format("15:04:05 02/01"))
 	return resp.HostCA, nil
 }
 

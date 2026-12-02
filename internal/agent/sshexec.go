@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,7 +61,7 @@ func ReadCert(path string) (*ssh.Certificate, error) {
 	}
 	c, ok := pk.(*ssh.Certificate)
 	if !ok {
-		return nil, errors.New("không phải chứng chỉ SSH")
+		return nil, errors.New(i18n.T("agent.not_ssh_cert"))
 	}
 	return c, nil
 }
@@ -161,7 +162,7 @@ func sshValue(p string) (string, error) {
 	}
 	for _, r := range p {
 		if r == '"' || r == '$' || unicode.IsControl(r) {
-			return "", fmt.Errorf("đường dẫn chứa ký tự không an toàn (\", $ hoặc ký tự điều khiển): %q", p)
+			return "", fmt.Errorf(i18n.T("agent.path_unsafe"), p)
 		}
 	}
 	p = strings.ReplaceAll(p, "%", "%%")
@@ -200,7 +201,7 @@ func SSHArgs(p SSHParams) ([]string, error) {
 		return nil, err
 	}
 	if !api.AccountRe.MatchString(p.Account) {
-		return nil, fmt.Errorf("account không hợp lệ: %q", Clean(p.Account))
+		return nil, fmt.Errorf(i18n.T("agent.account_invalid"), Clean(p.Account))
 	}
 	cert, err := sshValue(p.CertPath)
 	if err != nil {
@@ -337,13 +338,13 @@ func FindSSH() (string, error) {
 	var hint string
 	switch runtime.GOOS {
 	case "windows":
-		hint = "Windows: bật tính năng \"OpenSSH Client\" (Settings > System > Optional features), hoặc chạy `winget install Microsoft.OpenSSH.Beta`, rồi mở lại terminal."
+		hint = i18n.T("agent.hint_windows_ssh")
 	case "darwin":
-		hint = "macOS thường có sẵn /usr/bin/ssh — kiểm tra biến PATH."
+		hint = i18n.T("agent.hint_macos_ssh")
 	default:
-		hint = "Cài gói OpenSSH client, ví dụ: `sudo apt install openssh-client`."
+		hint = i18n.T("agent.hint_linux_ssh")
 	}
-	return "", fmt.Errorf("không tìm thấy lệnh `ssh` trong PATH.\n  %s", hint)
+	return "", fmt.Errorf(i18n.T("agent.ssh_not_found"), hint)
 }
 
 // DisplayCommand formats a command for humans (`--print`). It is only for

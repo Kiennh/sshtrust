@@ -151,7 +151,7 @@ func main() {
 // ran as a child).
 type errExit int
 
-func (e errExit) Error() string { return fmt.Sprintf("ssh kết thúc với mã %d", int(e)) }
+func (e errExit) Error() string { return fmt.Sprintf(i18n.T("cli.exit_code"), int(e)) }
 
 // enrolledProtection is the key type to open for the current state: only an
 // enrolled device has one recorded (software when the field is absent).
@@ -245,7 +245,7 @@ func (a *app) warnRetiredEnv() {
 		return
 	}
 	a.warnedEnv = true
-	fmt.Fprintf(a.errw, "cảnh báo: biến %s đã bỏ, tự lấy từ CA (GET /v1/client-config); hãy xóa khỏi môi trường\n", strings.Join(set, ", "))
+	fmt.Fprintf(a.errw, i18n.T("cli.env_dropped"), strings.Join(set, ", "))
 }
 
 // ensureConfig resolves issuer, client_id and host_pattern from the CA's
@@ -298,41 +298,67 @@ func (a *app) apply() {
 // discoveryError says why the CA's configuration is not available.
 func (a *app) discoveryError() error {
 	if errors.Is(a.discErr, agent.ErrDiscoveryUnsupported) {
-		return fmt.Errorf("CA %s không cung cấp /v1/client-config: cần CA mới (API ≥ 0.11.0)", a.cfg.CAURL)
+		return fmt.Errorf(i18n.T("cli.discovery_unsupported"), a.cfg.CAURL)
 	}
-	return fmt.Errorf("không lấy được cấu hình từ CA %s: %s", agent.Clean(a.cfg.CAURL), agent.Clean(a.discErr.Error()))
+	return fmt.Errorf(i18n.T("cli.discovery_failed"), agent.Clean(a.cfg.CAURL), agent.Clean(a.discErr.Error()))
 }
 
 // extractLanguageFlag removes the client-wide --lang option before command
-// resolution. It is accepted before or after a command, but not after the
-// literal -- delimiter passed through to ssh.
-func extractLanguageFlag(args []string) ([]string, string) {
+// resolution. It is accepted before or after a command, but never after the
+// literal -- delimiter, which passes everything that follows through to ssh
+// (a remote command may itself use --lang). The last --lang wins. A missing or
+// unsupported value is an error, so a typo is not silently ignored.
+func extractLanguageFlag(args []string) ([]string, string, error) {
 	out := make([]string, 0, len(args))
 	lang := ""
+	var value string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
 			out = append(out, args[i:]...)
 			break
 		}
-		if args[i] == "--lang" {
-			if i+1 < len(args) {
-				lang = args[i+1]
-				i++
+		switch {
+		case args[i] == "--lang":
+			if i+1 >= len(args) {
+				return nil, "", langFlagError{value: "", missing: true}
 			}
+			value = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--lang="):
+			value = strings.TrimPrefix(args[i], "--lang=")
+		default:
+			out = append(out, args[i])
 			continue
 		}
-		if strings.HasPrefix(args[i], "--lang=") {
-			lang = strings.TrimPrefix(args[i], "--lang=")
-			continue
+		if i18n.Normalize(value) == "" {
+			return nil, "", langFlagError{value: value}
 		}
-		out = append(out, args[i])
+		lang = value
 	}
-	return out, lang
+	return out, lang, nil
+}
+
+// langFlagError reports a --lang without a value (missing) or with a value that
+// is not vi or en.
+type langFlagError struct {
+	value   string
+	missing bool
+}
+
+func (e langFlagError) Error() string {
+	if e.missing {
+		return i18n.T("cli.lang_flag_missing")
+	}
+	return i18n.T("cli.lang_flag_invalid", agent.Clean(e.value))
 }
 
 func run(ctx context.Context, args []string, out, errw io.Writer) int {
-	args, explicitLang := extractLanguageFlag(args)
-	i18n.SetLanguageResolved(explicitLang, os.Getenv, os.Getenv("LANG"))
+	args, explicitLang, langErr := extractLanguageFlag(args)
+	i18n.SetLanguageResolved(explicitLang, os.Getenv, i18n.SystemLocale)
+	if langErr != nil {
+		fmt.Fprintln(errw, langErr.Error())
+		return 2
+	}
 	root := commandTree()
 	if len(args) == 0 {
 		fmt.Fprint(errw, topHelp(root))
@@ -345,15 +371,15 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	}
 	if args[0] == "admin" {
 		// Removed: the CA no longer accepts CLI tokens on /v1/admin/*.
-		fmt.Fprintf(errw, "lệnh admin đã bỏ; dùng admin portal\n(xem `%s --help` cho các lệnh còn lại)\n", progName)
+		fmt.Fprintf(errw, i18n.T("cli.admin_removed"), progName)
 		return 2
 	}
 	spec, path, rest, ok := agent.Resolve(root, args)
 	if !ok {
 		if strings.HasPrefix(args[0], "--ca") {
-			fmt.Fprintf(errw, "cờ --ca đặt sau tên lệnh: sshtrust <lệnh> --ca <tên>, ví dụ `sshtrust status --ca <tên>`\n")
+			fmt.Fprint(errw, i18n.T("cli.ca_flag_position"))
 		}
-		fmt.Fprintf(errw, "lệnh không hợp lệ: %s\n\n%s", agent.Clean(args[0]), topHelp(root))
+		fmt.Fprintf(errw, i18n.T("cli.invalid_command"), agent.Clean(args[0]), topHelp(root))
 		return 2
 	}
 	home := stateDir()
@@ -369,7 +395,7 @@ func run(ctx context.Context, args []string, out, errw io.Writer) int {
 	}
 	p, err := agent.ParseArgs(spec, rest)
 	if err != nil {
-		fmt.Fprintf(errw, "lỗi: %s\n(xem `%s %s --help`)\n", agent.Clean(err.Error()), progName, strings.Join(path, " "))
+		fmt.Fprintf(errw, i18n.T("cli.error_help"), agent.Clean(err.Error()), progName, strings.Join(path, " "))
 		return 2
 	}
 	if p.Help || (len(spec.Subs) > 0 && !hasHandler(path)) {
@@ -397,13 +423,13 @@ func report(errw io.Writer, err error) int {
 	case errors.As(err, &ex):
 		return int(ex)
 	case errors.Is(err, agent.ErrCancelled):
-		fmt.Fprintln(errw, "Đã hủy.")
+		fmt.Fprintln(errw, i18n.T("cli.cancelled"))
 		return 130
 	case errors.As(err, &eu):
-		fmt.Fprintln(errw, "lỗi:", agent.CleanLines(eu.msg))
+		fmt.Fprintln(errw, i18n.T("label.error"), agent.CleanLines(eu.msg))
 		return 2
 	}
-	fmt.Fprintln(errw, "lỗi:", agent.Explain(err))
+	fmt.Fprintln(errw, i18n.T("label.error"), agent.Explain(err))
 	return 1
 }
 
@@ -419,10 +445,8 @@ func hasHandler(path []string) bool {
 
 func topHelp(root *agent.CmdSpec) string {
 	r := *root
-	r.Desc = "SSH bằng chứng chỉ ngắn hạn: không cần nhớ lệnh hay tên server."
-	r.Long = `Bắt đầu: sshtrust login  →  sshtrust enroll  →  (quản trị viên duyệt)  →  sshtrust connect
-Nhiều CA: sshtrust ca add <ca_url> (mỗi CA một profile); chọn CA bằng --ca <tên> hoặc SSHTRUST_CA (xem sshtrust ca --help).
-Chi tiết từng lệnh: sshtrust <lệnh> --help`
+	r.Desc = i18n.T("cli.root_desc")
+	r.Long = i18n.T("cli.root_long")
 	return agent.HelpText(progName, &r, nil)
 }
 
@@ -450,7 +474,7 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 			// The Keycloak session can only be ended when the issuer is known;
 			// without it (no cache, CA unreachable) fall back to a local logout.
 			if err := a.ensureConfig(ctx, false); err != nil {
-				fmt.Fprintf(a.errw, "cảnh báo: %s\nchỉ đăng xuất cục bộ (không kết thúc phiên Keycloak).\n", agent.Clean(err.Error()))
+				fmt.Fprintf(a.errw, i18n.T("cli.logout_warning"), agent.Clean(err.Error()))
 				local = true
 			}
 		}
@@ -458,7 +482,7 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 			return err
 		}
 		agent.RemoveCaches(a.dir)
-		fmt.Fprintln(a.out, "Đã đăng xuất.")
+		fmt.Fprintln(a.out, i18n.T("cli.logged_out"))
 		if p.Bool("forget-device") {
 			return a.forgetDevice(ctx, false)
 		}
@@ -477,7 +501,7 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 		a.refreshAll()
 		return nil
 	}
-	return fmt.Errorf("lệnh chưa được cài đặt: %s", strings.Join(path, " "))
+	return fmt.Errorf(i18n.T("cli.not_installed"), strings.Join(path, " "))
 }
 
 // ---- basic commands (login, enroll, cert, status) ----
@@ -506,12 +530,12 @@ func (a *app) cmdLogin(ctx context.Context, device bool) error {
 	if marker := filepath.Join(a.dir, pendingTokenMarker); pathExists(marker) {
 		_ = os.Remove(marker)
 		if derr := tokenStoreFor(a.home).Delete(); derr != nil {
-			fmt.Fprintf(a.errw, "cảnh báo: không xóa được token cũ: %s\n", agent.Clean(derr.Error()))
+			fmt.Fprintf(a.errw, i18n.T("cli.old_token_warning"), agent.Clean(derr.Error()))
 		}
 	}
 	// The cache describes one user; a new login may be someone else.
 	agent.RemoveCaches(a.dir)
-	fmt.Fprintln(a.out, "Đăng nhập thành công.")
+	fmt.Fprintln(a.out, i18n.T("cli.logged_in"))
 	a.refreshServersQuiet(ctx)
 	return nil
 }
@@ -526,14 +550,14 @@ func (a *app) warnACRMismatch(accessToken string) {
 	if !bad {
 		return
 	}
-	have := "không có claim acr"
+	have := i18n.T("cli.no_acr_claim")
 	if got != "" {
 		if len(got) > 64 {
 			got = got[:64] + "..."
 		}
 		have = fmt.Sprintf("acr=%q", got)
 	}
-	fmt.Fprintf(a.errw, "cảnh báo: CA yêu cầu acr %s nhưng token vừa nhận %s: Keycloak không cấp mức MFA; kiểm tra OTP và flow LoA của realm (client ánh xạ acr). Server nhạy cảm sẽ từ chối cho đến khi đạt mức này.\n",
+	fmt.Fprintf(a.errw, i18n.T("cli.acr_warning"),
 		a.login.ACR, have)
 }
 
@@ -564,13 +588,13 @@ func (a *app) cmdEnroll(ctx context.Context, name string, asJSON bool) error {
 		a.refreshServersQuietWith(ctx, tok)
 		return writeJSON(a.out, d)
 	}
-	fmt.Fprintf(a.out, "Đã đăng ký thiết bị %s (%s), trạng thái: %s\n", agent.Clean(d.Name), agent.Clean(d.ID), agent.Clean(d.Status))
+	fmt.Fprintf(a.out, i18n.T("cli.enrolled"), agent.Clean(d.Name), agent.Clean(d.ID), agent.Clean(d.Status))
 	if a.cfg.KeyProtection == agent.ProtectionSecureEnclave {
-		fmt.Fprintln(a.out, "Khóa thiết bị nằm trong Secure Enclave (không xuất được) và cũng là khóa của chứng chỉ SSH; mỗi lần xin chứng chỉ hoặc kết nối SSH sẽ hỏi Touch ID/mật khẩu.")
-		fmt.Fprintln(a.out, "CA chỉ công nhận khóa phần cứng (và cấp server prod) sau khi quản trị viên xác nhận thủ công thiết bị trên admin portal hoặc khi có attestation thật; trước đó thiết bị bị xử lý như khóa phần mềm.")
+		fmt.Fprintln(a.out, i18n.T("cli.enroll_se_note"))
+		fmt.Fprintln(a.out, i18n.T("cli.enroll_hw_note"))
 	}
 	if d.Status == "pending" {
-		fmt.Fprintln(a.out, "Chờ quản trị viên duyệt trước khi xin chứng chỉ.")
+		fmt.Fprintln(a.out, i18n.T("cli.enroll_wait"))
 	}
 	// The cached list was fetched without this device: it may lack servers
 	// granted to the device itself.
@@ -580,7 +604,7 @@ func (a *app) cmdEnroll(ctx context.Context, name string, asJSON bool) error {
 
 func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	if a.cfg.DeviceID == "" {
-		return errors.New("thiết bị chưa đăng ký — chạy `sshtrust enroll`")
+		return errors.New(i18n.T("cli.not_enrolled"))
 	}
 	principals := append([]string(nil), p.List("principal")...)
 	if specs := p.List("server"); len(specs) > 0 {
@@ -606,44 +630,44 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 	untrustedAgent := errors.Is(err, agent.ErrUntrustedAgent)
 	if untrustedAgent {
 		// The cert file is already on disk; only the agent load was refused.
-		fmt.Fprintf(a.errw, "cảnh báo: %s\n%s\n", agent.Clean(err.Error()), agent.UntrustedAgentHint(a.ks.UserKeyPath()))
+		fmt.Fprintf(a.errw, i18n.T("cli.warning_pair"), agent.Clean(err.Error()), agent.UntrustedAgentHint(a.ks.UserKeyPath()))
 		loaded, err = false, nil
 	}
 	if err != nil {
 		return err
 	}
 	if err := agent.StoreServerCerts(a.dir, cert); err != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được chứng chỉ theo server: %s\n", agent.Clean(err.Error()))
+		fmt.Fprintf(a.errw, i18n.T("cli.cert_store_warning"), agent.Clean(err.Error()))
 	}
-	fmt.Fprintf(a.out, "Chứng chỉ %s, principals %v, hết hạn %s\n", agent.Clean(cert.KeyId), cleanAll(resp.Principals), resp.ValidUntil.Local().Format(time.DateTime))
+	fmt.Fprintf(a.out, i18n.T("cli.cert_issued"), agent.Clean(cert.KeyId), cleanAll(resp.Principals), resp.ValidUntil.Local().Format(time.DateTime))
 	if loaded {
-		fmt.Fprintln(a.out, "Đã nạp vào ssh-agent.")
+		fmt.Fprintln(a.out, i18n.T("cli.loaded_agent"))
 	} else if raw == nil {
-		fmt.Fprintln(a.out, "Khóa Secure Enclave không nạp được vào ssh-agent của hệ thống; dùng `sshtrust ssh <server>` (sshtrust tự mở agent tạm).")
+		fmt.Fprintln(a.out, i18n.T("cli.se_not_loaded"))
 	} else if !untrustedAgent { // the warning above already explained `ssh -i`
-		fmt.Fprintf(a.out, "Dùng: ssh -i %s user@host\n", a.ks.UserKeyPath())
+		fmt.Fprintf(a.out, i18n.T("cli.use_ssh_key"), a.ks.UserKeyPath())
 	}
 	// The Host CA KRL is refreshed here as well as by ssh and sync-config, so
 	// that the file the user is told to configure is current (R2-02).
 	krl := a.hostKRL.Refresh(ctx)
 	if kh, serr := a.syncKnownHosts(a.errw, resp.HostCA, cert); serr != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không lưu được Host CA: %s\n", agent.Clean(serr.Error()))
+		fmt.Fprintf(a.errw, i18n.T("cli.hostca_save_warning"), agent.Clean(serr.Error()))
 	} else if kh != "" {
 		if a.home != "" && len(a.peers) > 0 {
 			// Several CAs: a global UserKnownHostsFile would make every CA's Host CA
 			// trusted for every host. The per-CA blocks of sync-config use the right file (F1).
-			fmt.Fprintf(a.out, "Host CA của CA %s lưu tại %s. Không thêm UserKnownHostsFile toàn cục khi có nhiều CA; dùng `sshtrust ssh <server>` hoặc `sshtrust sync-config` (mỗi CA có khối Host với known_hosts riêng)\n", agent.Clean(a.label()), kh)
+			fmt.Fprintf(a.out, i18n.T("cli.hostca_saved_multi"), agent.Clean(a.label()), kh)
 		} else {
 			// Not a global UserKnownHostsFile: it would apply to every host, so a host
 			// certified by the Host CA would also accept a plain key from ~/.ssh/known_hosts.
-			fmt.Fprintf(a.out, "Host CA lưu tại %s — dùng `sshtrust ssh <server>` hoặc `sshtrust sync-config` (khối Host riêng cho từng server; đừng thêm UserKnownHostsFile toàn cục vào ~/.ssh/config)\n", kh)
+			fmt.Fprintf(a.out, i18n.T("cli.hostca_saved"), kh)
 		}
 	}
 	if krl != "" {
-		fmt.Fprintf(a.out, "KRL của Host CA lưu tại %s — thêm `RevokedHostKeys %s` vào ~/.ssh/config (ssh thuần chỉ dùng KRL tới lần chạy sshtrust gần nhất)\n", krl, krl)
+		fmt.Fprintf(a.out, i18n.T("cli.krl_saved"), krl, krl)
 	}
-	a.noteNoHostPattern(a.errw, "lưu ý:")
-	fmt.Fprintln(a.out, "Mẹo: `sshtrust ssh <server>` hoặc `sshtrust connect` tự xin chứng chỉ và kết nối.")
+	a.noteNoHostPattern(a.errw, i18n.T("label.note"))
+	fmt.Fprintln(a.out, i18n.T("cli.tip"))
 	a.refreshServersQuietWith(ctx, tok)
 	return nil
 }
@@ -651,17 +675,17 @@ func (a *app) cmdCert(ctx context.Context, p *agent.Parsed) error {
 func (a *app) cmdStatus(ctx context.Context) error {
 	// Its error, if any, is reported by a.token below.
 	_ = a.ensureConfig(ctx, false)
-	fmt.Fprintf(a.out, "CA: %s\nKeycloak: %s\nThiết bị: %s\n", a.cfg.CAURL, firstNonEmpty(a.login.Issuer, "(chưa xác định)"), orNone(a.cfg.DeviceID))
+	fmt.Fprintf(a.out, i18n.T("cli.status_header"), a.cfg.CAURL, firstNonEmpty(a.login.Issuer, i18n.T("cli.not_determined")), orNone(a.cfg.DeviceID))
 	if a.cfg.DeviceID != "" {
-		fmt.Fprintf(a.out, "Loại khóa: %s\n", a.ks.Protection())
+		fmt.Fprintf(a.out, i18n.T("cli.key_type"), a.ks.Protection())
 	}
 	if c, err := agent.ReadCert(a.ks.UserKeyPath() + "-cert.pub"); err == nil {
 		until := time.Unix(int64(c.ValidBefore), 0)
-		state := "còn hạn"
+		state := i18n.T("cli.state_valid")
 		if a.now().After(until) {
-			state = "HẾT HẠN"
+			state = i18n.T("cli.state_expired")
 		}
-		fmt.Fprintf(a.out, "Chứng chỉ: %s %v, %s đến %s\n", agent.Clean(c.KeyId), cleanAll(c.ValidPrincipals), state, until.Local().Format(time.DateTime))
+		fmt.Fprintf(a.out, i18n.T("cli.cert_line"), agent.Clean(c.KeyId), cleanAll(c.ValidPrincipals), state, until.Local().Format(time.DateTime))
 	}
 	tok, err := a.token(ctx)
 	if err != nil {
@@ -681,7 +705,7 @@ func (a *app) cmdStatus(ctx context.Context) error {
 	}
 	if servers, err := a.fetchServers(ctx, tok, true); err == nil {
 		a.saveServers(servers)
-		fmt.Fprintf(a.out, "Server truy cập được: %d (xem `sshtrust servers`)\n", len(servers))
+		fmt.Fprintf(a.out, i18n.T("cli.servers_accessible"), len(servers))
 	}
 	return nil
 }
@@ -803,12 +827,12 @@ func readLegacyIssuer(b []byte) *string {
 func loadConfig(dir string) (*clientConfig, error) {
 	cfg := readConfig(dir)
 	if cfg.CAURL == "" {
-		return nil, fmt.Errorf("Thiếu cấu hình: đặt ca_url trong %s (hoặc biến SSHTRUST_CA_URL); issuer, client_id và host_pattern tự lấy từ CA", filepath.Join(dir, "config.json"))
+		return nil, fmt.Errorf(i18n.T("cli.config_missing"), filepath.Join(dir, "config.json"))
 	}
 	// Every request to the CA carries the user's token: plain http is allowed
 	// for localhost only.
 	if err := agent.CheckCAURL(cfg.CAURL); err != nil {
-		return nil, fmt.Errorf("%w (đặt ca_url https; http chỉ dùng cho localhost)", err)
+		return nil, fmt.Errorf(i18n.T("cli.ca_url_https"), err)
 	}
 	return cfg, nil
 }
@@ -831,12 +855,12 @@ func saveConfig(dir string, cfg *clientConfig) error {
 // owner or an admin revokes it, and enrolling again creates a new one.
 func (a *app) forgetDevice(ctx context.Context, revoked bool) error {
 	if a.cfg.DeviceID == "" && a.cfg.KeyProtection == "" {
-		fmt.Fprintln(a.out, "Máy này chưa đăng ký thiết bị, không có khóa nào để xóa.")
+		fmt.Fprintln(a.out, i18n.T("cli.nothing_to_remove"))
 		return nil
 	}
 	oldID := a.cfg.DeviceID
 	if err := a.ks.Forget(ctx); err != nil {
-		fmt.Fprintf(a.errw, "cảnh báo: không xóa hết được khóa: %s\n", agent.Clean(err.Error()))
+		fmt.Fprintf(a.errw, i18n.T("cli.keys_delete_warning"), agent.Clean(err.Error()))
 	}
 	_ = os.RemoveAll(filepath.Join(a.dir, "certs"))
 	a.cfg.DeviceID, a.cfg.KeyProtection = "", ""
@@ -845,14 +869,14 @@ func (a *app) forgetDevice(ctx context.Context, revoked bool) error {
 	}
 	a.ks = agent.KeyStoreFor(a.dir, "")
 	if revoked {
-		fmt.Fprintln(a.out, "Đã thu hồi thiết bị trên CA và xóa khóa, chứng chỉ, thông tin thiết bị trên máy này. Chạy `sshtrust enroll` để đăng ký lại.")
+		fmt.Fprintln(a.out, i18n.T("cli.unenrolled_remote"))
 		return nil
 	}
-	fmt.Fprintln(a.out, "Đã xóa khóa và thông tin thiết bị trên máy này (chưa thu hồi trên CA).")
+	fmt.Fprintln(a.out, i18n.T("cli.unenrolled_local"))
 	if oldID != "" {
-		fmt.Fprintf(a.out, "Thiết bị %s vẫn còn trên CA: thu hồi nó trên admin portal (hoặc nhờ quản trị viên). Lần sau dùng `sshtrust unenroll` để thu hồi rồi xóa khóa trong một bước.\n", oldID)
+		fmt.Fprintf(a.out, i18n.T("cli.still_on_ca"), oldID)
 	}
-	fmt.Fprintln(a.out, "Chạy `sshtrust enroll` để đăng ký lại.")
+	fmt.Fprintln(a.out, i18n.T("cli.enroll_again"))
 	return nil
 }
 
@@ -869,20 +893,20 @@ func attestationLabel(d api.DeviceResponse) string {
 	}
 	switch {
 	case d.Attested && d.AttestationMethod == api.AttestationAdmin:
-		return "phần cứng: quản trị viên đã xác nhận"
+		return i18n.T("cli.hw_admin_confirmed")
 	case d.Attested && d.AttestationMethod == api.AttestationPlatform:
-		return "phần cứng: đã có attestation"
+		return i18n.T("cli.hw_attested")
 	case d.Attested:
-		return "phần cứng: đã xác nhận"
+		return i18n.T("cli.hw_confirmed")
 	case d.AttestationMethod == api.AttestationAdmin:
-		return "phần cứng: quản trị viên đã xác nhận nhưng CA đang tắt xác nhận thủ công, xử lý như khóa phần mềm"
+		return i18n.T("cli.hw_admin_manual_off")
 	}
-	return "phần cứng: chưa xác nhận, CA xử lý như khóa phần mềm"
+	return i18n.T("cli.hw_unconfirmed")
 }
 
 func orNone(s string) string {
 	if s == "" {
-		return "(chưa đăng ký)"
+		return i18n.T("cli.not_enrolled_label")
 	}
 	return s
 }

@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"io/fs"
 	"os"
@@ -128,7 +129,7 @@ func recoverStaging(home string) error {
 			return err
 		}
 	case len(entries) > 0 && !pathExists(staging):
-		return fmt.Errorf("%s có nội dung nhưng không có %s: không biết trạng thái nào là đúng; xử lý thủ công rồi chạy lại", profilesRoot, profilesFile)
+		return fmt.Errorf(i18n.T("migrate.has_content_no_file"), profilesRoot, profilesFile)
 	}
 	if !pathExists(staging) {
 		return nil
@@ -155,7 +156,7 @@ func restoreStaging(home string) error {
 		}
 		dst := filepath.Join(home, e.Name())
 		if pathExists(dst) {
-			return fmt.Errorf("không khôi phục được trạng thái cũ từ %s: %s đã tồn tại; xử lý thủ công rồi chạy lại", staging, dst)
+			return fmt.Errorf(i18n.T("migrate.restore_exists"), staging, dst)
 		}
 		if err := os.Rename(src, dst); err != nil {
 			return err
@@ -191,7 +192,7 @@ func legacyCAURL(home string) (string, error) {
 		return "", nil
 	}
 	if err := agent.CheckCAURL(raw); err != nil {
-		return "", fmt.Errorf("trạng thái cũ có ca_url không hợp lệ: %w", err)
+		return "", fmt.Errorf(i18n.T("migrate.invalid_ca_url"), err)
 	}
 	return raw, nil
 }
@@ -232,7 +233,7 @@ func migrateLegacy(home string, warn io.Writer) error {
 	legacyStore := tokenStoreFor(home)
 	tok, err := legacyStore.Load()
 	if err != nil && !errors.Is(err, agent.ErrNoToken) {
-		return fmt.Errorf("không chuyển được trạng thái cũ sang profile: không đọc được token cũ (%s); mở khóa kho bảo mật rồi chạy lại", agent.Clean(err.Error()))
+		return fmt.Errorf(i18n.T("migrate.token_unreadable"), agent.Clean(err.Error()))
 	}
 	p := profile{Name: deriveProfileName(canon), CAURL: raw}
 	target := profileDir(home, p.Name)
@@ -245,7 +246,7 @@ func migrateLegacy(home string, warn io.Writer) error {
 	for _, name := range legacy {
 		if err := os.Rename(filepath.Join(home, name), filepath.Join(staging, name)); err != nil {
 			_ = restoreStaging(home)
-			return fmt.Errorf("không chuyển được %s sang profile: %w", agent.Clean(name), err)
+			return fmt.Errorf(i18n.T("migrate.move_failed"), agent.Clean(name), err)
 		}
 	}
 	if tok != nil {
@@ -269,7 +270,7 @@ func migrateLegacy(home string, warn io.Writer) error {
 		if rerr := os.Rename(target, staging); rerr == nil {
 			_ = restoreStaging(home)
 		}
-		return fmt.Errorf("không ghi được %s, trạng thái cũ được giữ nguyên: %w", profilesFile, err)
+		return fmt.Errorf(i18n.T("migrate.write_failed"), profilesFile, err)
 	}
 	// 5. The token follows the profile.
 	if tok != nil {
@@ -278,9 +279,9 @@ func migrateLegacy(home string, warn io.Writer) error {
 	// 6. The generated ssh_config names the old key paths: drop it, sync-config
 	// writes a new one. An Include of a missing file is ignored by ssh.
 	if err := os.Remove(filepath.Join(home, "ssh_config")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(warn, "cảnh báo: không xóa được ssh_config cũ: %s\n", agent.Clean(err.Error()))
+		fmt.Fprintf(warn, i18n.T("migrate.ssh_config_warning"), agent.Clean(err.Error()))
 	}
-	fmt.Fprintf(warn, "Đã chuyển trạng thái cũ sang CA %s (%s). Chạy `sshtrust sync-config` để tạo lại ssh_config.\n", agent.Clean(p.Name), agent.Clean(raw))
+	fmt.Fprintf(warn, i18n.T("migrate.moved"), agent.Clean(p.Name), agent.Clean(raw))
 	return nil
 }
 
@@ -292,11 +293,11 @@ func migrateLegacy(home string, warn io.Writer) error {
 func finishTokenMove(home, target, name string, tok *oauth2.Token, warn io.Writer) {
 	marker := filepath.Join(target, pendingTokenMarker)
 	if err := tokenStoreFor(target).Save(tok); err != nil {
-		fmt.Fprintf(warn, "cảnh báo: chưa chuyển được token sang CA %s (%s): sẽ thử lại lần chạy sau; để dùng ngay: `sshtrust login --ca %s`\n", agent.Clean(name), agent.Clean(err.Error()), agent.Clean(name))
+		fmt.Fprintf(warn, i18n.T("migrate.token_pending"), agent.Clean(name), agent.Clean(err.Error()), agent.Clean(name))
 		return
 	}
 	if err := tokenStoreFor(home).Delete(); err != nil {
-		fmt.Fprintf(warn, "cảnh báo: chưa xóa được token cũ (sẽ thử lại lần chạy sau): %s\n", agent.Clean(err.Error()))
+		fmt.Fprintf(warn, i18n.T("migrate.old_token_pending"), agent.Clean(err.Error()))
 		return
 	}
 	_ = os.Remove(marker)
@@ -317,7 +318,7 @@ func resumeTokenMoves(home string, pf *profileFile, warn io.Writer) {
 		case errors.Is(err, agent.ErrNoToken):
 			_ = os.Remove(filepath.Join(target, pendingTokenMarker))
 		case err != nil:
-			fmt.Fprintf(warn, "cảnh báo: không đọc được token cũ của CA %s (%s); sẽ thử lại lần sau\n", agent.Clean(p.Name), agent.Clean(err.Error()))
+			fmt.Fprintf(warn, i18n.T("migrate.token_read_warning"), agent.Clean(p.Name), agent.Clean(err.Error()))
 		default:
 			finishTokenMove(home, target, p.Name, tok, warn)
 		}

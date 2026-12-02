@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"strings"
 	"time"
 )
@@ -47,7 +48,7 @@ var ErrUntrustedAgent = errors.New("ssh-agent is not owned by the current user")
 type UntrustedAgentError struct{ Detail string }
 
 func (e *UntrustedAgentError) Error() string {
-	return "không xác minh được chủ sở hữu ssh-agent (" + e.Detail + "): không nạp khóa vào agent để tránh lộ khóa riêng"
+	return i18n.T("agent.owner_unverified", e.Detail)
 }
 
 func (e *UntrustedAgentError) Is(target error) bool { return target == ErrUntrustedAgent }
@@ -92,7 +93,5 @@ func startedBefore(created, dialStart time.Time) bool {
 // UntrustedAgentHint is the Vietnamese guidance printed after an
 // *UntrustedAgentError: how to use the certificate without the shared agent.
 func UntrustedAgentHint(keyPath string) string {
-	return "Không xác minh được chủ sở hữu của ssh-agent nên khóa riêng KHÔNG được nạp vào agent; chứng chỉ vẫn đã được ghi ra file.\n" +
-		"  - Dùng trực tiếp: ssh -i " + keyPath + " user@host (ssh tự lấy " + keyPath + "-cert.pub nằm cạnh khóa).\n" +
-		"  - Hoặc chạy ssh-agent dưới tài khoản của bạn, đặt SSH_AUTH_SOCK trỏ tới socket (hoặc pipe) của agent đó, rồi chạy lại `sshtrust cert`."
+	return i18n.T("agent.owner_unverified_hint", keyPath)
 }

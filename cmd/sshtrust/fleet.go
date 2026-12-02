@@ -104,7 +104,7 @@ func (a *app) loadFleet(ctx context.Context, refresh bool) ([]fleetSet, error) {
 				firstErr = r.err
 			}
 			if multi {
-				writePrefixed(rootErr, "lỗi: "+agent.CleanLines(agent.Explain(r.err))+"\n", prefix)
+				writePrefixed(rootErr, i18n.T("label.error_line", agent.CleanLines(agent.Explain(r.err))), prefix)
 			}
 			continue
 		}
@@ -222,7 +222,7 @@ func (a *app) chooseFleetTarget(sets []fleetSet, target string) (owned, string, 
 				}
 				return o, "", errors.New(i18n.T("fleet.multiple_servers", agent.Clean(t.Server), ownedNames(m, multi), hint))
 			}
-			fmt.Fprintf(a.errw, "%q khớp %d server, hãy chọn:\n", agent.Clean(t.Server), len(m))
+			fmt.Fprintf(a.errw, i18n.T("fleet.matches_several"), agent.Clean(t.Server), len(m))
 			i, err := a.pick(i18n.T("fleet.choose_server"), fleetItems(m, now, multi), "")
 			if err != nil {
 				return o, "", err

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -12,17 +13,40 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 )
 
-var actionLabels = map[string]string{
-	api.ActionCertIssue:      "xin chứng chỉ",
-	api.ActionCertDeny:       "bị từ chối chứng chỉ",
-	api.ActionDeviceEnroll:   "đăng ký thiết bị",
-	api.ActionDeviceApprove:  "thiết bị được duyệt",
-	api.ActionDeviceRevoke:   "thiết bị bị thu hồi",
-	api.ActionSSHLogin:       "đăng nhập SSH",
-	api.ActionSSHLoginFailed: "đăng nhập SSH lỗi",
+// actionLabel returns the translated name of an audit action. The CA stores
+// actions verbatim; an action this client does not know gives "" (shown as is).
+func actionLabel(action string) string {
+	switch action {
+	case api.ActionCertIssue:
+		return i18n.T("log.action.cert_issue")
+	case api.ActionCertDeny:
+		return i18n.T("log.action.cert_deny")
+	case api.ActionDeviceEnroll:
+		return i18n.T("log.action.device_enroll")
+	case api.ActionDeviceApprove:
+		return i18n.T("log.action.device_approve")
+	case api.ActionDeviceRevoke:
+		return i18n.T("log.action.device_revoke")
+	case api.ActionSSHLogin:
+		return i18n.T("log.action.ssh_login")
+	case api.ActionSSHLoginFailed:
+		return i18n.T("log.action.ssh_login_failed")
+	}
+	return ""
 }
 
-var resultLabels = map[string]string{"ok": "ok", "denied": "từ chối", "error": "lỗi"}
+// resultLabel returns the translated outcome of an audit event; unknown values give "".
+func resultLabel(result string) string {
+	switch result {
+	case "ok":
+		return i18n.T("log.result.ok")
+	case "denied":
+		return i18n.T("log.result.denied")
+	case "error":
+		return i18n.T("log.result.error")
+	}
+	return ""
+}
 
 // parseLimit parses --limit: an integer in 1..max, or def when empty.
 func parseLimit(s string, def, max int) (int, error) {
@@ -31,7 +55,7 @@ func parseLimit(s string, def, max int) (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 {
-		return 0, errUsage{fmt.Sprintf("--limit %q không hợp lệ (số nguyên từ 1 đến %d)", agent.Clean(s), max)}
+		return 0, errUsage{fmt.Sprintf(i18n.T("log.limit_invalid"), agent.Clean(s), max)}
 	}
 	if n > max {
 		n = max
@@ -67,12 +91,12 @@ func (a *app) cmdLog(ctx context.Context, p *agent.Parsed) error {
 		return writeJSON(a.out, page)
 	}
 	if len(page.Events) == 0 {
-		fmt.Fprintln(a.out, "Không có sự kiện nào.")
+		fmt.Fprintln(a.out, i18n.T("log.no_events"))
 		return nil
 	}
 	renderAudit(a.out, page.Events, false)
 	if page.NextCursor != "" {
-		fmt.Fprintln(a.out, "… còn nữa: tăng --limit hoặc thu hẹp bằng --since.")
+		fmt.Fprintln(a.out, i18n.T("log.more_events"))
 	}
 	return nil
 }
@@ -85,7 +109,7 @@ func auditTarget(ev api.AuditEvent) string {
 	case ev.Server != "":
 		return ev.Server
 	case ev.DeviceID != "":
-		return "thiết bị " + ev.DeviceID
+		return i18n.T("log.target_device", ev.DeviceID)
 	}
 	return "-"
 }
@@ -107,7 +131,7 @@ func auditDetail(ev api.AuditEvent) string {
 		parts = append(parts, "ttl "+v)
 	}
 	if ev.RemoteAddr != "" {
-		parts = append(parts, "từ "+ev.RemoteAddr)
+		parts = append(parts, i18n.T("log.from_addr", ev.RemoteAddr))
 	}
 	return strings.Join(parts, "; ")
 }
@@ -115,16 +139,16 @@ func auditDetail(ev api.AuditEvent) string {
 func renderAudit(w interface{ Write([]byte) (int, error) }, events []api.AuditEvent, admin bool) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	if admin {
-		fmt.Fprintln(tw, "THỜI GIAN\tHÀNH ĐỘNG\tKẾT QUẢ\tNGƯỜI DÙNG\tĐÍCH\tCHI TIẾT")
+		fmt.Fprintln(tw, i18n.T("log.header_full"))
 	} else {
-		fmt.Fprintln(tw, "THỜI GIAN\tHÀNH ĐỘNG\tKẾT QUẢ\tĐÍCH\tCHI TIẾT")
+		fmt.Fprintln(tw, i18n.T("log.header_self"))
 	}
 	for _, ev := range events {
-		label := actionLabels[ev.Action]
+		label := actionLabel(ev.Action)
 		if label == "" {
 			label = ev.Action
 		}
-		res := resultLabels[ev.Result]
+		res := resultLabel(ev.Result)
 		if res == "" {
 			res = ev.Result
 		}

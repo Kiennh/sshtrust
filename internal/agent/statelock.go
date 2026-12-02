@@ -1,14 +1,13 @@
 package agent
 
 import (
-	"errors"
 	"os"
 )
 
 // ErrStateLockUnsupported means this build has no inter-process file lock, so
 // a state root cannot be locked (F9): the client refuses to change state
 // rather than changing it unlocked. The supported targets all have a lock.
-var ErrStateLockUnsupported = errors.New("khóa thư mục trạng thái không có trên nền tảng này")
+var ErrStateLockUnsupported error = localizedSentinel{key: "agent.state_lock_unsupported"}
 
 // LockSupported reports whether LockState can lock a state root here.
 func LockSupported() bool { return lockSupported }

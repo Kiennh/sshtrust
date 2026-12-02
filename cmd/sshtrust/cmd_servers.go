@@ -91,7 +91,7 @@ func (a *app) loadServers(ctx context.Context, refresh bool) ([]api.MyServer, er
 			if ne != nil {
 				reason = ne.Error()
 			} else {
-				reason = "CA đang gặp lỗi (" + he.StatusText + ")"
+				reason = i18n.T("servers.ca_error", he.StatusText)
 			}
 			fmt.Fprintf(a.errw, i18n.T("servers.cache_warning"), agent.Clean(reason), cache.FetchedAt.Local().Format(time.DateTime))
 			return cache.Servers, nil
@@ -213,7 +213,7 @@ func uniqueServer(servers []api.MyServer, q string) (*api.MyServer, error) {
 	case 1:
 		return &m[0], nil
 	}
-	return nil, fmt.Errorf("%q khớp nhiều server: %s — gõ rõ hơn", agent.Clean(q), nameList(m))
+	return nil, fmt.Errorf(i18n.T("servers.match_several"), agent.Clean(q), nameList(m))
 }
 
 func nameList(m []api.MyServer) string {
@@ -287,9 +287,9 @@ func renderServers(w io.Writer, servers []api.MyServer, now time.Time) {
 func renderRows(w io.Writer, rows []owned, now time.Time, withCA bool) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	if withCA {
-		fmt.Fprintln(tw, "CA\tTÊN\tENV\tHOST:PORT\tACCOUNT\tCỜ\tHẠN\tMÔ TẢ")
+		fmt.Fprintln(tw, i18n.T("servers.header_admin"))
 	} else {
-		fmt.Fprintln(tw, "TÊN\tENV\tHOST:PORT\tACCOUNT\tCỜ\tHẠN\tMÔ TẢ")
+		fmt.Fprintln(tw, i18n.T("servers.header"))
 	}
 	for _, r := range rows {
 		s := r.srv

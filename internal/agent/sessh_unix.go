@@ -5,6 +5,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"os"
 	"os/exec"
@@ -46,7 +47,7 @@ func RunSSHWithSEAgent(r SEAgentRun) (int, error) {
 
 	srv, err := StartSEAgent(r.Cert, r.Signer)
 	if err != nil {
-		return 1, fmt.Errorf("không mở được ssh-agent tạm: %w", err)
+		return 1, fmt.Errorf(i18n.T("agent.temp_agent_failed"), err)
 	}
 	defer srv.Close()
 
@@ -105,7 +106,7 @@ func RunSSHWithSEAgent(r SEAgentRun) (int, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		mu.Unlock()
-		return 1, fmt.Errorf("không chạy được ssh: %w", err)
+		return 1, fmt.Errorf(i18n.T("agent.ssh_run_failed"), err)
 	}
 	started = true
 	mu.Unlock()

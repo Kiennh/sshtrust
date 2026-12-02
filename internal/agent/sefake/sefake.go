@@ -47,7 +47,7 @@ import (
 // Run executes one helper invocation and returns its exit code.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "thiếu lệnh")
+		fmt.Fprintln(stderr, "missing command")
 		return 1
 	}
 	logCall(args)
@@ -60,10 +60,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch os.Getenv("SSHTRUST_FAKE_SE_FAIL") {
 	case "nosupport":
-		fmt.Fprintln(stderr, "máy không có Secure Enclave")
+		fmt.Fprintln(stderr, "this machine has no Secure Enclave")
 		return 3
 	case "other":
-		fmt.Fprintln(stderr, "lỗi giả lập")
+		fmt.Fprintln(stderr, "simulated error")
 		return 1
 	}
 	dir, role := "", ""
@@ -76,7 +76,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if dir == "" {
-		fmt.Fprintln(stderr, "thiếu --dir")
+		fmt.Fprintln(stderr, "missing --dir")
 		return 1
 	}
 	switch cmd {
@@ -87,11 +87,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "pubkey", "sign":
 		if role != "device" && role != "user" {
-			fmt.Fprintln(stderr, "role không hợp lệ")
+			fmt.Fprintln(stderr, "invalid role")
 			return 1
 		}
 	default:
-		fmt.Fprintln(stderr, "lệnh không hợp lệ")
+		fmt.Fprintln(stderr, "invalid command")
 		return 1
 	}
 	keyRole := "device"
@@ -100,7 +100,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	key, err := loadOrCreate(dir, keyRole)
 	if err != nil {
-		fmt.Fprintln(stderr, "lỗi khóa:", err)
+		fmt.Fprintln(stderr, "key error:", err)
 		return 1
 	}
 	if cmd == "pubkey" {
@@ -113,7 +113,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if os.Getenv("SSHTRUST_FAKE_SE_FAIL") == "cancel" {
-		fmt.Fprintln(stderr, "người dùng đã hủy xác thực")
+		fmt.Fprintln(stderr, "user cancelled authentication")
 		return 2
 	}
 	if ms, _ := strconv.Atoi(os.Getenv("SSHTRUST_FAKE_SE_SLEEP")); ms > 0 {
@@ -121,7 +121,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	msg, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
 	if err != nil {
-		fmt.Fprintln(stderr, "đọc stdin:", err)
+		fmt.Fprintln(stderr, "reading stdin:", err)
 		return 1
 	}
 	if why := checkDomain(role, msg, &key.PublicKey); why != "" {
@@ -131,7 +131,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	h := sha256.Sum256(msg)
 	r, s, err := ecdsa.Sign(rand.Reader, key, h[:])
 	if err != nil {
-		fmt.Fprintln(stderr, "ký lỗi:", err)
+		fmt.Fprintln(stderr, "sign error:", err)
 		return 1
 	}
 	raw := make([]byte, 64)
@@ -143,7 +143,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "sig":
 		raw[10] ^= 0xff
 	case "b64":
-		fmt.Fprintln(stdout, "!!không phải base64!!")
+		fmt.Fprintln(stdout, "!!not base64!!")
 		return 0
 	}
 	fmt.Fprintln(stdout, base64.StdEncoding.EncodeToString(raw))
@@ -169,7 +169,7 @@ func loadOrCreate(dir, role string) (*ecdsa.PrivateKey, error) {
 	if b, err := os.ReadFile(path); err == nil {
 		blk, _ := pem.Decode(b)
 		if blk == nil {
-			return nil, fmt.Errorf("blob hỏng")
+			return nil, fmt.Errorf("corrupt blob")
 		}
 		return x509.ParseECPrivateKey(blk.Bytes)
 	}
@@ -196,9 +196,9 @@ func checkDomain(role string, msg []byte, pub *ecdsa.PublicKey) string {
 		if bytes.HasPrefix(msg, []byte("sshtrust-enroll-v1\n")) || bytes.HasPrefix(msg, []byte("sshtrust-sign-v1\n")) {
 			return ""
 		}
-		return "Thông điệp không phải EnrollMessage/SignMessage của SSHTrust nên khóa thiết bị từ chối ký."
+		return "The message is not an EnrollMessage/SignMessage of SSHTrust, so the device key refuses to sign."
 	}
-	const refuse = "Thông điệp không phải yêu cầu xác thực SSH cho chứng chỉ ecdsa-sha2-nistp256 nên khóa người dùng từ chối ký."
+	const refuse = "The message is not an SSH authentication request for an ecdsa-sha2-nistp256 certificate, so the user key refuses to sign."
 	blob, ok := userAuthCertBlob(msg)
 	if !ok {
 		return refuse
@@ -213,7 +213,7 @@ func checkDomain(role string, msg []byte, pub *ecdsa.PublicKey) string {
 	}
 	mine, _ := ssh.NewPublicKey(pub)
 	if !bytes.Equal(cert.Key.Marshal(), mine.Marshal()) {
-		return "Chứng chỉ trong yêu cầu không thuộc khóa người dùng của thiết bị này nên không ký."
+		return "The certificate in the request does not belong to this device's user key, so nothing is signed."
 	}
 	return ""
 }

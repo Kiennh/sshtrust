@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"os"
 	"os/exec"
@@ -15,7 +16,7 @@ import (
 // cmdCompletion prints the completion script for a shell.
 func cmdCompletion(out io.Writer, p *agent.Parsed) error {
 	if len(p.Pos) != 1 {
-		return errUsage{"dùng: sshtrust completion bash|zsh|fish|powershell (xem `sshtrust completion --help` để biết cách cài)"}
+		return errUsage{i18n.T("completion.usage")}
 	}
 	s, err := agent.CompletionScript(p.Pos[0], commandTree(), progName)
 	if err != nil {

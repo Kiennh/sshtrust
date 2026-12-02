@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 
 	"golang.org/x/crypto/ssh"
@@ -20,5 +21,5 @@ type SEAgentRun struct {
 
 // RunSSHWithSEAgent is not available on Windows (no Secure Enclave there).
 func RunSSHWithSEAgent(SEAgentRun) (int, error) {
-	return 1, errors.New("khóa Secure Enclave chỉ dùng được trên macOS")
+	return 1, errors.New(i18n.T("agent.se_macos_only"))
 }

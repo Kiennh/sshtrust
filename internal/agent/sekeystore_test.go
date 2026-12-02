@@ -144,7 +144,7 @@ func TestSecureEnclaveHelperErrors(t *testing.T) {
 	}{
 		{fail: "cancel", isCancel: true, want: "hủy"},
 		{fail: "nosupport", isUnsup: true, want: "Secure Enclave"},
-		{fail: "other", want: "lỗi giả lập"},
+		{fail: "other", want: "simulated error"},
 		{bad: "short", want: "63 byte"},
 		{bad: "b64", want: "base64"},
 		{bad: "sig", want: "không khớp"},

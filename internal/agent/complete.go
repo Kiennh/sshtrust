@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -94,7 +95,7 @@ func Complete(root *CmdSpec, args []string, d CompleteData) []Candidate {
 			}
 		}
 		if strings.HasPrefix("--help", cur) && len(cur) > 1 {
-			out = append(out, Candidate{"--help", "Xem trợ giúp"})
+			out = append(out, Candidate{"--help", i18n.T("agent.complete_help")})
 		}
 		return out
 	}
@@ -216,7 +217,7 @@ func serverDesc(s api.MyServer) string {
 
 func accountDesc(a api.MyAccount) string {
 	if a.Sensitive {
-		return "cần MFA"
+		return i18n.T("agent.complete_needs_mfa")
 	}
 	return ""
 }

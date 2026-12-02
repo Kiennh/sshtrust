@@ -33,7 +33,7 @@ type ServerCache struct {
 }
 
 // ErrNoCache means there is no usable server cache (never fetched, other CA).
-var ErrNoCache = errors.New("chưa có danh sách server trong cache")
+var ErrNoCache error = localizedSentinel{key: "agent.no_server_cache"}
 
 // Fresh reports whether the cache is younger than ttl.
 func (c *ServerCache) Fresh(now time.Time, ttl time.Duration) bool {

@@ -11,14 +11,7 @@ import (
 var CompletionShells = []string{"bash", "zsh", "fish", "powershell"}
 
 // CompletionInstallHelp explains how to install the script of each shell.
-const CompletionInstallHelp = `Cài đặt (chạy một lần, rồi mở lại terminal):
-  bash        echo 'source <(sshtrust completion bash)' >> ~/.bashrc
-  zsh         echo 'source <(sshtrust completion zsh)' >> ~/.zshrc      # sau dòng compinit
-              hoặc: sshtrust completion zsh > "${fpath[1]}/_sshtrust"
-  fish        sshtrust completion fish > ~/.config/fish/completions/sshtrust.fish
-  powershell  sshtrust completion powershell | Out-String | Invoke-Expression
-              (thêm dòng trên vào $PROFILE để dùng thường xuyên)
-Gợi ý tên server/account đọc từ cache ~/.sshtrust/servers.json (không gọi mạng).`
+func CompletionInstallHelp() string { return i18n.T("completion.install_help") }
 
 // CompletionScript returns the completion script of shell. Top-level command
 // names are embedded (instant, no process); everything deeper is answered by
@@ -59,7 +52,7 @@ func bashScript(prog string, cmds []CmdSpec) string {
 	for i, c := range cmds {
 		names[i] = c.Name
 	}
-	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.Join(names, " ")).Replace(`# bash completion cho @PROG@ — cài đặt: source <(@PROG@ completion bash)
+	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.Join(names, " ")).Replace(`# bash completion for @PROG@ — install: source <(@PROG@ completion bash)
 _@PROG@_complete() {
   local line="${COMP_LINE:0:COMP_POINT}" cur out l i prefix=""
   local -a words
@@ -91,7 +84,7 @@ func zshScript(prog string, cmds []CmdSpec) string {
 		b.WriteString("    " + posixQuote(strings.ReplaceAll(c.Name, ":", `\:`)+":"+c.Desc) + "\n")
 	}
 	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.TrimRight(b.String(), "\n")).Replace(`#compdef @PROG@
-# zsh completion cho @PROG@ — cài đặt: source <(@PROG@ completion zsh)  (sau compinit)
+# zsh completion for @PROG@ — install: source <(@PROG@ completion zsh)  (after compinit)
 compdef _@PROG@ @PROG@
 _@PROG@() {
   local -a items cmds
@@ -100,7 +93,7 @@ _@PROG@() {
     cmds=(
 @CMDS@
     )
-    _describe -t commands 'lệnh' cmds
+    _describe -t commands 'commands' cmds
     return
   fi
   for line in "${(@f)$(${words[1]} __complete "${(@)words[2,CURRENT]}" 2>/dev/null)}"; do
@@ -110,7 +103,7 @@ _@PROG@() {
     [[ $line == *$'\t'* ]] && d=${line#*$'\t'}
     items+=("${v//:/\\:}:${d}")
   done
-  (( ${#items} )) && _describe -t values 'gợi ý' items
+  (( ${#items} )) && _describe -t values 'suggestions' items
 }
 # don't run the completion function when being sourced
 if [ "$funcstack[1]" = "_@PROG@" ]; then _@PROG@ "$@"; fi
@@ -122,7 +115,7 @@ func fishScript(prog string, cmds []CmdSpec) string {
 	for _, c := range cmds {
 		fmt.Fprintf(&b, "complete -c %s -n '__fish_use_subcommand' -a %s -d %s\n", prog, fishQuote(c.Name), fishQuote(c.Desc))
 	}
-	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.TrimRight(b.String(), "\n")).Replace(`# fish completion cho @PROG@ — cài đặt: @PROG@ completion fish > ~/.config/fish/completions/@PROG@.fish
+	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.TrimRight(b.String(), "\n")).Replace(`# fish completion for @PROG@ — install: @PROG@ completion fish > ~/.config/fish/completions/@PROG@.fish
 function __@PROG@_complete
     set -l toks (commandline -opc)
     set -l cur (commandline -ct)
@@ -139,7 +132,7 @@ func powershellScript(prog string, cmds []CmdSpec) string {
 	for _, c := range cmds {
 		fmt.Fprintf(&b, "        @(%s, %s)\n", psQuote(c.Name), psQuote(c.Desc))
 	}
-	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.TrimRight(b.String(), "\n")).Replace(`# PowerShell completion cho @PROG@ — cài đặt: @PROG@ completion powershell | Out-String | Invoke-Expression
+	return strings.NewReplacer("@PROG@", prog, "@CMDS@", strings.TrimRight(b.String(), "\n")).Replace(`# PowerShell completion for @PROG@ — install: @PROG@ completion powershell | Out-String | Invoke-Expression
 Register-ArgumentCompleter -Native -CommandName @PROG@ -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     $words = @($commandAst.CommandElements | Where-Object { $_.Extent.EndOffset -le $cursorPosition } | ForEach-Object { $_.ToString() })

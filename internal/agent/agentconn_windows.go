@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"net"
 	"time"
 	"unsafe"
@@ -29,7 +30,7 @@ func dialAgent(sock string) (net.Conn, error) {
 		// user who can write the directory it lies in (a shared temp dir), so
 		// nothing is sent to it. Only the named pipe, verified below, is used
 		// (R4-02).
-		return nil, untrusted("SSH_AUTH_SOCK %q là unix socket; trên Windows chỉ dùng named pipe đã kiểm chủ sở hữu", addr)
+		return nil, untrusted(i18n.T("agent.sock_is_unix"), addr)
 	}
 	dialStart := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), agentDialTimeout)
@@ -57,28 +58,28 @@ func dialAgent(sock string) (net.Conn, error) {
 func verifyPipeServer(conn net.Conn, dialStart time.Time) error {
 	fd, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
-		return untrusted("không lấy được handle của pipe")
+		return untrusted(i18n.T("agent.pipe_handle"))
 	}
 	var pid uint32
 	if err := windows.GetNamedPipeServerProcessId(windows.Handle(fd.Fd()), &pid); err != nil {
-		return untrusted("không xác định được tiến trình phục vụ pipe: %v", err)
+		return untrusted(i18n.T("agent.pipe_server_unknown"), err)
 	}
 	userSID, err := currentUserSID()
 	if err != nil {
-		return untrusted("không đọc được SID của bạn: %v", err)
+		return untrusted(i18n.T("agent.own_sid"), err)
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return untrusted("không mở được tiến trình %d: %v", pid, err)
+		return untrusted(i18n.T("agent.open_process"), pid, err)
 	}
 	defer windows.CloseHandle(h)
 
 	var created, exited, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
-		return untrusted("không đọc được thời điểm tạo tiến trình %d: %v", pid, err)
+		return untrusted(i18n.T("agent.process_start_time"), pid, err)
 	}
 	if !startedBefore(time.Unix(0, created.Nanoseconds()), dialStart) {
-		return untrusted("tiến trình %d được tạo sau khi bắt đầu kết nối (PID bị tái sử dụng)", pid)
+		return untrusted(i18n.T("agent.process_reused"), pid)
 	}
 
 	var tok windows.Token
@@ -90,18 +91,18 @@ func verifyPipeServer(conn net.Conn, dialStart time.Time) error {
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) && isSSHAgentService(pid) {
 			return nil
 		}
-		return untrusted("không đọc được chủ sở hữu tiến trình %d: %v", pid, err)
+		return untrusted(i18n.T("agent.process_owner"), pid, err)
 	}
 	defer tok.Close()
 	tu, err := tok.GetTokenUser()
 	if err != nil {
-		return untrusted("không đọc được chủ tiến trình %d: %v", pid, err)
+		return untrusted(i18n.T("agent.process_owner_sid"), pid, err)
 	}
 	owner := tu.User.Sid.String()
 	if agentOwnerAllowed(owner, userSID) {
 		return nil
 	}
-	return untrusted("tiến trình %d thuộc SID %s", pid, owner)
+	return untrusted(i18n.T("agent.process_sid"), pid, owner)
 }
 
 func currentUserSID() (string, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"net"
 	"os"
 	"path/filepath"
@@ -34,17 +35,17 @@ type seAgent struct {
 
 var _ sshagent.ExtendedAgent = (*seAgent)(nil)
 
-var errAgentRefused = errors.New("sshtrust-agent: thao tác không được hỗ trợ")
+var errAgentRefused error = localizedSentinel{key: "agent.se_refused"}
 
 func newSEAgent(cert *ssh.Certificate, signer ssh.Signer) (*seAgent, error) {
 	if cert == nil || signer == nil {
-		return nil, errors.New("thiếu chứng chỉ hoặc khóa")
+		return nil, errors.New(i18n.T("agent.se_cert_or_key_missing"))
 	}
 	if cert.CertType != ssh.UserCert {
-		return nil, errors.New("không phải chứng chỉ người dùng")
+		return nil, errors.New(i18n.T("agent.se_not_user_cert"))
 	}
 	if !bytes.Equal(cert.Key.Marshal(), signer.PublicKey().Marshal()) {
-		return nil, errors.New("chứng chỉ không thuộc khóa Secure Enclave này")
+		return nil, errors.New(i18n.T("agent.se_cert_other_key"))
 	}
 	return &seAgent{cert: cert, blob: cert.Marshal(), signer: signer}, nil
 }
@@ -59,13 +60,13 @@ func (a *seAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 
 func (a *seAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	if key == nil || !bytes.Equal(key.Marshal(), a.blob) {
-		return nil, errors.New("sshtrust-agent: khóa yêu cầu không phải chứng chỉ đang phục vụ")
+		return nil, errors.New(i18n.T("agent.se_key_not_served"))
 	}
 	if flags != 0 { // the RSA hash flags; this key is ECDSA
-		return nil, fmt.Errorf("sshtrust-agent: cờ ký %d không áp dụng cho khóa ECDSA", flags)
+		return nil, fmt.Errorf(i18n.T("agent.se_flags_ecdsa"), flags)
 	}
 	if !isUserAuthFor(data, a.cert.Type(), a.blob) {
-		return nil, errors.New("sshtrust-agent: chỉ ký yêu cầu xác thực SSH cho chứng chỉ này")
+		return nil, errors.New(i18n.T("agent.se_user_auth_only"))
 	}
 	return a.signer.Sign(nil, data)
 }
@@ -162,7 +163,7 @@ const (
 // (a variable so tests can shorten it). It is refreshed on every read and write.
 var seAgentIdle = 60 * time.Second
 
-var errAgentPacketTooLarge = errors.New("sshtrust-agent: gói quá lớn")
+var errAgentPacketTooLarge error = localizedSentinel{key: "agent.se_packet_too_large"}
 
 // guardedConn enforces seAgentIdle and seAgentMaxPacket under ServeAgent: it
 // follows the length-prefixed framing of what is read and closes the

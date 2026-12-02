@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,12 +54,12 @@ func WriteKnownHosts(dir, hostPattern, hostCA string) (string, error) {
 	}
 	for i := 0; i < len(hostCA); i++ {
 		if c := hostCA[i]; c < ' ' || c == 0x7f {
-			return "", errors.New("khóa host CA chứa xuống dòng hoặc ký tự điều khiển")
+			return "", errors.New(i18n.T("agent.hostca_key_control"))
 		}
 	}
 	pat := knownHostsPattern(hostPattern)
 	if pat == "" {
-		return "", fmt.Errorf("host_pattern không hợp lệ: %q", clip(hostPattern))
+		return "", fmt.Errorf(i18n.T("agent.host_pattern_invalid"), clip(hostPattern))
 	}
 	path := filepath.Join(dir, "known_hosts")
 	if err := refuseSSHDir(path); err != nil {
@@ -197,7 +198,7 @@ func readKnownHostsFile(path string) (raw []byte, found bool, err error) {
 		return nil, false, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, true, fmt.Errorf("%s không phải file thường (symlink hoặc thư mục): sshtrust không ghi và không xóa nó; hãy chuyển nó đi rồi chạy lại", path)
+		return nil, true, fmt.Errorf(i18n.T("agent.known_hosts_not_regular"), path)
 	}
 	raw, err = os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -252,7 +253,7 @@ func reserveBakName(path string) (string, error) {
 		}
 		return bak, nil
 	}
-	return "", fmt.Errorf("%s.bak… đã tồn tại đủ %d tên; hãy dọn các file .bak cũ rồi chạy lại", path, maxSetAside)
+	return "", fmt.Errorf(i18n.T("agent.known_hosts_bak_full"), path, maxSetAside)
 }
 
 // refuseSSHDir refuses to write or remove <dir>/known_hosts when that file lies
@@ -265,7 +266,7 @@ func refuseSSHDir(path string) error {
 		return nil
 	}
 	if sameDir(filepath.Dir(path), filepath.Join(home, ".ssh")) {
-		return fmt.Errorf("%s nằm trong ~/.ssh: sshtrust không ghi hay xóa known_hosts ở đó; đặt SSHTRUST_HOME sang thư mục khác", path)
+		return fmt.Errorf(i18n.T("agent.known_hosts_in_ssh"), path)
 	}
 	return nil
 }

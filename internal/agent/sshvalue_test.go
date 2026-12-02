@@ -58,7 +58,7 @@ func TestRenderSSHConfigKRLNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(with, "# KRL của Host CA (RevokedHostKeys) chỉ mới bằng lần chạy sshtrust gần nhất") {
+	if !strings.Contains(with, "# The Host CA KRL (RevokedHostKeys) is only as new as the last sshtrust run") {
 		t.Fatalf("note missing:\n%s", with)
 	}
 	without, _, err := RenderSSHConfig(SSHConfigParams{Servers: []api.MyServer{srv}, Dir: "/h/.sshtrust", KeyPath: "/h/id", Now: testNow})

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"os"
 	"runtime"
 )
@@ -25,7 +26,7 @@ func EnsurePrivateDir(dir string) error {
 		return nil
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("không siết được quyền thư mục %s (cần 0700): %w", dir, err)
+		return fmt.Errorf(i18n.T("agent.dir_perm_failed"), dir, err)
 	}
 	return nil
 }
@@ -45,7 +46,7 @@ func tightenFile(path string) error {
 		return nil
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("không siết được quyền %s (cần 0600): %w", path, err)
+		return fmt.Errorf(i18n.T("agent.file_perm_failed"), path, err)
 	}
 	return nil
 }

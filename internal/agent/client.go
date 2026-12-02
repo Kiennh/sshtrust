@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/evgcorp/sshtrust/internal/i18n"
 	"io"
 	"net/http"
 	"os"
@@ -41,7 +42,7 @@ func (c *CAClient) do(ctx context.Context, method, path, token string, in, out a
 			return &NetworkError{URL: c.BaseURL, Err: err}
 		}
 		if len(b) > maxCAResponseBytes {
-			return fmt.Errorf("phản hồi của CA lớn hơn %d MiB, từ chối", maxCAResponseBytes>>20)
+			return fmt.Errorf(i18n.T("agent.response_too_large"), maxCAResponseBytes>>20)
 		}
 		return json.NewDecoder(bytes.NewReader(b)).Decode(out)
 	}
@@ -94,7 +95,8 @@ func (c *CAClient) request(ctx context.Context, method, path, token string, in a
 		// The message is the CA's text, and so is the reason phrase (a proxy writes
 		// its own): both are cleaned here, so that no path that prints them can
 		// carry control sequences to the terminal (R4-05, R5-03).
-		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: Clean(resp.Status), Message: Clean(e.Error)}
+		code, params := cleanErrorBody(e)
+		return nil, &HTTPError{Method: method, Path: path, Status: resp.StatusCode, StatusText: Clean(resp.Status), Message: Clean(e.Error), Code: code, Params: params}
 	}
 	return resp, nil
 }
