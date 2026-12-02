@@ -41,6 +41,7 @@ export const en = {
     audit: 'Access log',
   },
   common: {
+    unknownValue: 'unknown',
     unknownPrincipal: 'unknown',
     close: 'Close',
     retry: 'Retry',

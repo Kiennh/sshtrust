@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import i18n, { changeLanguage } from '../i18n';
+import { KNOWN_ERROR_CODES } from './errorCodes';
 import { messageFor, paramsForCode } from './client';
 
 // Thứ tự ưu tiên của messageFor: reauth/keycloak đặc biệt => errors.<code> (mã đã biết) => error (mã lạ) => theo status.
@@ -82,5 +83,26 @@ describe('everyone_sensitive: principal trong thông điệp', () => {
     } finally {
       await changeLanguage('vi');
     }
+  });
+});
+
+// Tham số thiếu (CA không gửi): không được để lộ placeholder `{{...}}` ở bất kỳ mã đã biết nào, vi và en.
+describe('messageFor: không lộ placeholder khi thiếu params', () => {
+  for (const lang of ['vi', 'en'] as const) {
+    it.each(KNOWN_ERROR_CODES)(`${lang}: mã %s với params rỗng`, async (code) => {
+      await changeLanguage(lang);
+      try {
+        const msg = messageFor(400, { code, params: {} });
+        expect(msg).not.toContain('{{');
+        expect(msg).not.toContain('}}');
+        expect(msg.trim().length).toBeGreaterThan(0);
+      } finally {
+        await changeLanguage('vi');
+      }
+    });
+  }
+
+  it('thiếu name: hiện từ trung tính, không hiện placeholder', () => {
+    expect(messageFor(409, { code: 'server_exists' })).toContain(i18n.t('common.unknownValue'));
   });
 });

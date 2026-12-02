@@ -39,6 +39,7 @@ export const vi = {
     audit: 'Log truy cập',
   },
   common: {
+    unknownValue: 'không rõ',
     unknownPrincipal: 'không rõ',
     close: 'Đóng',
     retry: 'Thử lại',

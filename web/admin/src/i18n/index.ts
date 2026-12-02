@@ -51,6 +51,8 @@ export function initializeI18n(): SupportedLanguage {
     // React escape nội dung khi render (t() trả chuỗi đưa vào JSX). Không đúng cho Trans: Trans parse chuỗi đã nội suy
     // như markup, nên mọi thành phần Trans phải đi qua SafeTrans (src/i18n/SafeTrans.tsx); test ratchet chặn `Trans` trực tiếp.
     interpolation: { escapeValue: false },
+    // Tham số thiếu (CA không gửi) không được để lộ `{{name}}`: thay bằng từ trung tính theo ngôn ngữ đang dùng.
+    missingInterpolationHandler: () => tKey('common.unknownValue'),
     keySeparator: '.',
     nsSeparator: false,
     initImmediate: false,
