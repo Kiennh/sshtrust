@@ -264,6 +264,7 @@ final class AgentTests: XCTestCase {
     }
 
     func testRemovesStaleSocketButRefusesForeignFile() throws {
+        try MacLocalization.$localeOverride.withValue(Locale(identifier: "vi")) {
         // Socket cũ do tiến trình trước bỏ lại.
         let runDir = root.appendingPathComponent("run")
         try FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
@@ -280,6 +281,7 @@ final class AgentTests: XCTestCase {
         try FileManager.default.removeItem(atPath: sock)
         try FileManager.default.createSymbolicLink(atPath: sock, withDestinationPath: "/etc/hosts")
         XCTAssertThrowsError(try server().ensureRunning())
+    }
     }
 
     func testRefusesSymlinkedRunDirAndTightensLooseOne() throws {
@@ -351,9 +353,11 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(connect(), -1)
     }
 
-    func testTooLongSocketPathFailsClearly() {
+    func testTooLongSocketPathFailsClearly() throws {
+        try MacLocalization.$localeOverride.withValue(Locale(identifier: "vi")) {
         let long = root.appendingPathComponent(String(repeating: "d", count: 100)).appendingPathComponent("agent.sock").path
         XCTAssertThrowsError(try server(path: long).ensureRunning()) { XCTAssertTrue(($0 as? AgentError)?.message.contains("quá dài") == true) }
+    }
     }
 
     func testSignsAreSerialized() async throws {

@@ -1,57 +1,2236 @@
 {
   "sourceLanguage" : "vi",
   "strings" : {
-    "mac.cli.missing" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không tìm thấy binary sshtrust. Dựng lại app bằng apple/macos/build-app.sh (đã gói sshtrust), hoặc cài sshtrust vào /usr/local/bin, hoặc đặt SSHTRUST_BIN." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "The sshtrust binary was not found. Rebuild with apple/macos/build-app.sh (which bundles sshtrust), install sshtrust in /usr/local/bin, or set SSHTRUST_BIN." } } } },
-    "mac.ca.missing" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không có sshtrust để quản lý CA." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "sshtrust is not available to manage CAs." } } } },
-    "mac.ca.adding" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang thêm CA…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Adding CA…" } } } },
-    "mac.ca.removing" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang xóa CA…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Removing CA…" } } } },
-    "mac.login.missing_ca" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa có CA nào. Thêm CA trong Cài đặt." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "No CA is configured. Add one in Settings." } } } },
-    "mac.login.starting" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang đăng nhập qua trình duyệt…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Signing in through the browser…" } } } },
-    "mac.login.cancelled" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã hủy đăng nhập." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign-in was cancelled." } } } },
-    "mac.device.name_required" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Tên thiết bị không được để trống (tối đa 100 ký tự)." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Device name cannot be empty (maximum 100 characters)." } } } },
-    "mac.device.enrolling" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang đăng ký thiết bị…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Enrolling device…" } } } },
-    "mac.device.pending" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi vài giây." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Enrolled. Waiting for an administrator to approve the device; the app checks again every few seconds." } } } },
-    "mac.servers.loading" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang tải danh sách server…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Loading server list…" } } } },
-    "mac.ca.not_found": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không có CA %@ trong máy này." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "CA %@ is not configured on this Mac." } } } },
-    "mac.device.not_ready": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thiết bị chưa sẵn sàng với CA %@: %@" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "The device is not ready with CA %@: %@" } } } },
-    "mac.connect.preparing": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang chuẩn bị kết nối %@…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Preparing connection to %@…" } } } },
-    "mac.connect.terminal": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không mở được Terminal: %@" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not open Terminal: %@" } } } },
-    "mac.ssh.preparing": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang chuẩn bị lệnh ssh cho %@…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Preparing the ssh command for %@…" } } } },
-    "mac.audit.loading": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang tải nhật ký…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Loading audit log…" } } } },
-    "mac.device.key_deleted": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã xóa khóa và thông tin thiết bị trên máy này." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "The key and device information were deleted from this Mac." } } } },
-    "mac.device.revoking": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang thu hồi thiết bị ở CA…" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Revoking device at the CA…" } } } },
-    "mac.device.revoke_login" : { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa đăng nhập nên chưa thu hồi được thiết bị ở CA (khóa trên máy được giữ nguyên). Đăng nhập rồi thử lại, hoặc chọn \"Chỉ xóa trên máy\"." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "The device could not be revoked because you are signed out (the key on this Mac was kept). Sign in and try again, or choose \"Delete from this Mac only\"." } } } },
-    "mac.device.revoke_failed": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "\n  khóa trên máy được giữ nguyên; thử lại hoặc chọn \"Chỉ xóa trên máy\"" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "\n  the key on this Mac was kept; try again or choose \"Delete from this Mac only\"" } } } },
-    "mac.device.unenrolled_remote": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã hủy đăng ký: thiết bị đã thu hồi ở CA, khóa trên máy đã xóa. Đăng nhập rồi đăng ký lại." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Unenrolled: the device was revoked at the CA and the key was deleted from this Mac. Sign in and enroll again." } } } },
-    "mac.device.unenrolled_local": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã xóa khóa và thông tin thiết bị trên máy này (chưa thu hồi ở CA)." } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "The key and device information were deleted from this Mac (the device was not revoked at the CA)." } } } },
-    "mac.profile.label": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA %@: %@" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "CA %@: %@" } } } },
-    "mac.se.enroll": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "SSHTrust: đăng ký thiết bị" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "SSHTrust: enroll device" } } } },
-    "mac.se.certificate": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "SSHTrust: xin chứng chỉ" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "SSHTrust: request certificate" } } } },
-    "mac.se.user_auth": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "SSHTrust: đăng nhập SSH" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "SSHTrust: SSH login" } } } },
-    "mac.se.usage": { "localizations" : { "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cách dùng: sshtrust-se available | pubkey --dir D --role device|user | sign --dir D --role device|user | delete --dir D" } }, "en" : { "stringUnit" : { "state" : "translated", "value" : "Usage: sshtrust-se available | pubkey --dir D --role device|user | sign --dir D --role device|user | delete --dir D" } } } },
-    "Cửa sổ chính" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Main window" } } } },
-    "Thoát" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Quit" } } } },
-    "Đăng nhập" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign in" } } } },
-    "Đăng ký thiết bị" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Enroll device" } } } },
-    "Trạng thái" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Status" } } } },
-    "Máy chủ" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Servers" } } } },
-    "Nhật ký của tôi" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "My audit log" } } } },
-    "Cài đặt" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings" } } } },
-    "Chọn" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Select" } } } },
-    "Xóa…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete…" } } } },
-    "Làm mới" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Refresh" } } } },
-    "Đăng xuất" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign out" } } } },
-    "Quên thiết bị…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Forget device…" } } } },
-    "Tên thiết bị" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Device name" } } } },
-    "CA" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "CA" } } } },
-    "mac.validation.server" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "invalid server name: \"%@\"" } } } },
-    "mac.validation.hostname" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "hostname for %@ is invalid: \"%@\"" } } } },
-    "mac.validation.address" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "address for %@ is invalid (IP or hostname without a port): \"%@\"" } } } },
-    "mac.validation.port" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "port for %@ is invalid: %ld" } } } },
-    "mac.validation.account" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "account for %@ is invalid: \"%@\"" } } } },
-    "mac.validation.path" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "path contains unsafe characters: %@" } } } },
-    "mac.validation.agent_path" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "agent path must be absolute and must not contain '$': %@" } } } },
-    "mac.ssh.exit" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "ssh exited with code %@. Press Enter to close." } } } }
+    "mac.cli.missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tìm thấy binary sshtrust. Dựng lại app bằng apple/macos/build-app.sh (đã gói sshtrust), hoặc cài sshtrust vào /usr/local/bin, hoặc đặt SSHTRUST_BIN."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sshtrust binary was not found. Rebuild with apple/macos/build-app.sh (which bundles sshtrust), install sshtrust in /usr/local/bin, or set SSHTRUST_BIN."
+          }
+        }
+      }
+    },
+    "mac.ca.missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có sshtrust để quản lý CA."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust is not available to manage CAs."
+          }
+        }
+      }
+    },
+    "mac.ca.adding" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang thêm CA…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adding CA…"
+          }
+        }
+      }
+    },
+    "mac.ca.removing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang xóa CA…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing CA…"
+          }
+        }
+      }
+    },
+    "mac.login.missing_ca" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có CA nào. Thêm CA trong Cài đặt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No CA is configured. Add one in Settings."
+          }
+        }
+      }
+    },
+    "mac.login.starting" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang đăng nhập qua trình duyệt…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signing in through the browser…"
+          }
+        }
+      }
+    },
+    "mac.login.cancelled" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã hủy đăng nhập."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in was cancelled."
+          }
+        }
+      }
+    },
+    "mac.device.name_required" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tên thiết bị không được để trống (tối đa 100 ký tự)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device name cannot be empty (maximum 100 characters)."
+          }
+        }
+      }
+    },
+    "mac.device.enrolling" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang đăng ký thiết bị…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enrolling device…"
+          }
+        }
+      }
+    },
+    "mac.device.pending" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đăng ký. Chờ admin duyệt thiết bị; app tự kiểm tra lại mỗi vài giây."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enrolled. Waiting for an administrator to approve the device; the app checks again every few seconds."
+          }
+        }
+      }
+    },
+    "mac.servers.loading" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tải danh sách server…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading server list…"
+          }
+        }
+      }
+    },
+    "mac.ca.not_found" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có CA %@ trong máy này."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA %@ is not configured on this Mac."
+          }
+        }
+      }
+    },
+    "mac.device.not_ready" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị chưa sẵn sàng với CA %@: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device is not ready with CA %@: %@"
+          }
+        }
+      }
+    },
+    "mac.connect.preparing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chuẩn bị kết nối %@…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing connection to %@…"
+          }
+        }
+      }
+    },
+    "mac.connect.terminal" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không mở được Terminal: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open Terminal: %@"
+          }
+        }
+      }
+    },
+    "mac.ssh.preparing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chuẩn bị lệnh ssh cho %@…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing the ssh command for %@…"
+          }
+        }
+      }
+    },
+    "mac.audit.loading" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tải nhật ký…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading audit log…"
+          }
+        }
+      }
+    },
+    "mac.device.key_deleted" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã xóa khóa và thông tin thiết bị trên máy này."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key and device information were deleted from this Mac."
+          }
+        }
+      }
+    },
+    "mac.device.revoking" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang thu hồi thiết bị ở CA…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoking device at the CA…"
+          }
+        }
+      }
+    },
+    "mac.device.revoke_login" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa đăng nhập nên chưa thu hồi được thiết bị ở CA (khóa trên máy được giữ nguyên). Đăng nhập rồi thử lại, hoặc chọn \"Chỉ xóa trên máy\"."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device could not be revoked because you are signed out (the key on this Mac was kept). Sign in and try again, or choose \"Delete from this Mac only\"."
+          }
+        }
+      }
+    },
+    "mac.device.revoke_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\n  khóa trên máy được giữ nguyên; thử lại hoặc chọn \"Chỉ xóa trên máy\""
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\n  the key on this Mac was kept; try again or choose \"Delete from this Mac only\""
+          }
+        }
+      }
+    },
+    "mac.device.unenrolled_remote" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã hủy đăng ký: thiết bị đã thu hồi ở CA, khóa trên máy đã xóa. Đăng nhập rồi đăng ký lại."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unenrolled: the device was revoked at the CA and the key was deleted from this Mac. Sign in and enroll again."
+          }
+        }
+      }
+    },
+    "mac.device.unenrolled_local" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã xóa khóa và thông tin thiết bị trên máy này (chưa thu hồi ở CA)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key and device information were deleted from this Mac (the device was not revoked at the CA)."
+          }
+        }
+      }
+    },
+    "mac.profile.label" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA %@: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA %@: %@"
+          }
+        }
+      }
+    },
+    "mac.se.enroll" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: đăng ký thiết bị"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: enroll device"
+          }
+        }
+      }
+    },
+    "mac.se.certificate" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: xin chứng chỉ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: request certificate"
+          }
+        }
+      }
+    },
+    "mac.se.user_auth" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: đăng nhập SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: SSH login"
+          }
+        }
+      }
+    },
+    "mac.se.usage" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cách dùng: sshtrust-se available | pubkey --dir D --role device|user | sign --dir D --role device|user | delete --dir D"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usage: sshtrust-se available | pubkey --dir D --role device|user | sign --dir D --role device|user | delete --dir D"
+          }
+        }
+      }
+    },
+    "Cửa sổ chính" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Main window"
+          }
+        }
+      }
+    },
+    "Thoát" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit"
+          }
+        }
+      }
+    },
+    "Đăng nhập" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in"
+          }
+        }
+      }
+    },
+    "Đăng ký thiết bị" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enroll device"
+          }
+        }
+      }
+    },
+    "Trạng thái" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status"
+          }
+        }
+      }
+    },
+    "Máy chủ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servers"
+          }
+        }
+      }
+    },
+    "Nhật ký của tôi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "My audit log"
+          }
+        }
+      }
+    },
+    "Cài đặt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings"
+          }
+        }
+      }
+    },
+    "Chọn" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select"
+          }
+        }
+      }
+    },
+    "Xóa…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete…"
+          }
+        }
+      }
+    },
+    "Làm mới" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh"
+          }
+        }
+      }
+    },
+    "Đăng xuất" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign out"
+          }
+        }
+      }
+    },
+    "Quên thiết bị…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forget device…"
+          }
+        }
+      }
+    },
+    "Tên thiết bị" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device name"
+          }
+        }
+      }
+    },
+    "CA" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA"
+          }
+        }
+      }
+    },
+    "mac.validation.server" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tên server không hợp lệ: \"%@\""
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "invalid server name: \"%@\""
+          }
+        }
+      }
+    },
+    "mac.validation.hostname" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname của %@ không hợp lệ: \"%@\""
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hostname for %@ is invalid: \"%@\""
+          }
+        }
+      }
+    },
+    "mac.validation.address" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "địa chỉ của %@ không hợp lệ (IP hoặc hostname, không kèm cổng): \"%@\""
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "address for %@ is invalid (IP or hostname without a port): \"%@\""
+          }
+        }
+      }
+    },
+    "mac.validation.port" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cổng của %@ không hợp lệ: %ld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "port for %@ is invalid: %ld"
+          }
+        }
+      }
+    },
+    "mac.validation.account" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "account của %@ không hợp lệ: \"%@\""
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "account for %@ is invalid: \"%@\""
+          }
+        }
+      }
+    },
+    "mac.validation.path" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đường dẫn chứa ký tự không an toàn: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "path contains unsafe characters: %@"
+          }
+        }
+      }
+    },
+    "mac.validation.agent_path" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đường dẫn agent phải là tuyệt đối và không được chứa '$': %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agent path must be absolute and must not contain '$': %@"
+          }
+        }
+      }
+    },
+    "mac.ssh.exit" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ssh đã thoát với mã %@. Nhấn Enter để đóng."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ssh exited with code %@. Press Enter to close."
+          }
+        }
+      }
+    },
+    "mac.cli.exit_code" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust kết thúc với mã %d"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust exited with code %d"
+          }
+        }
+      }
+    },
+    "mac.cli.status_unreadable" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust trả về dữ liệu trạng thái không đọc được: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust returned status data that could not be read: %@"
+          }
+        }
+      }
+    },
+    "mac.backend.cert_managed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chứng chỉ do sshtrust cấp khi kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The certificate is issued by sshtrust when connecting."
+          }
+        }
+      }
+    },
+    "mac.backend.key_managed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa do sshtrust quản lý."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key is managed by sshtrust."
+          }
+        }
+      }
+    },
+    "mac.backend.no_agent_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backend này không có khóa ký cho agent."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This backend has no signing key for the agent."
+          }
+        }
+      }
+    },
+    "mac.mfa.relogin" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đăng xuất rồi đăng nhập lại và hoàn tất MFA trong trình duyệt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign out, sign in again, and complete MFA in the browser."
+          }
+        }
+      }
+    },
+    "mac.ks.reason_enrolled_se" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị đã đăng ký bằng khóa Secure Enclave."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device is enrolled with a Secure Enclave key."
+          }
+        }
+      }
+    },
+    "mac.ks.reason_enrolled_software" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị đã đăng ký bằng khóa phần mềm; muốn đổi sang Secure Enclave phải \"Quên thiết bị\" rồi đăng ký lại."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device is enrolled with a software key; to switch to Secure Enclave, choose \"Forget device\" and enroll again."
+          }
+        }
+      }
+    },
+    "mac.ks.reason_will_se" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sẽ dùng Secure Enclave khi đăng ký."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave will be used when enrolling."
+          }
+        }
+      }
+    },
+    "mac.ks.reason_no_se" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy này không có Secure Enclave (Mac Intel không có chip T2, máy ảo...) nên dùng khóa phần mềm."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no Secure Enclave (Intel Macs without a T2 chip, virtual machines...), so a software key is used."
+          }
+        }
+      }
+    },
+    "mac.ks.reason_pref_off" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tắt ưu tiên Secure Enclave nên dùng khóa phần mềm."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave preference is off, so a software key is used."
+          }
+        }
+      }
+    },
+    "mac.auth.device_reason" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: đăng ký thiết bị hoặc xin chứng chỉ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: enroll device or request certificate"
+          }
+        }
+      }
+    },
+    "mac.auth.user_reason" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: đăng nhập SSH"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSHTrust: sign in to SSH"
+          }
+        }
+      }
+    },
+    "mac.ks.label_se" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave (không xuất được, cần Touch ID/mật khẩu mỗi lần ssh)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave (cannot be exported; needs Touch ID or password for each ssh)"
+          }
+        }
+      }
+    },
+    "mac.ks.label_software" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa phần mềm (Keychain)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Software key (Keychain)"
+          }
+        }
+      }
+    },
+    "mac.ks.label_will_se" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sẽ dùng Secure Enclave khi đăng ký"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Will use Secure Enclave when enrolling"
+          }
+        }
+      }
+    },
+    "mac.ks.label_will_software" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sẽ dùng khóa phần mềm (Keychain)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Will use a software key (Keychain)"
+          }
+        }
+      }
+    },
+    "mac.ks.attestation_note" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA chưa tự xác minh được khóa nằm trong chip (chưa có attestation). Khóa Secure Enclave chỉ được coi là khóa phần cứng, và chỉ khi đó mới có thể vào server prod, sau khi quản trị viên xác nhận thủ công thiết bị này; trước đó CA đối xử như khóa phần mềm (chứng chỉ ngắn hạn, không vào prod)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA cannot yet verify that the key is in the chip (no attestation). A Secure Enclave key counts as a hardware key only then, and only then can it reach production servers, after an administrator confirms this device manually; until then the CA treats it as a software key (short-lived certificates, no production access)."
+          }
+        }
+      }
+    },
+    "mac.ks.note_software" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa phần mềm: CA giới hạn TTL và không cấp server prod cho thiết bị này."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Software key: the CA limits TTL and does not issue production server access to this device."
+          }
+        }
+      }
+    },
+    "mac.ks.note_hardware" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA đã ghi nhận thiết bị này là khóa phần cứng (quản trị viên xác nhận hoặc attestation). Quyền vào prod vẫn theo grant và MFA."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA has recorded this device as a hardware key (administrator confirmation or attestation). Production access still follows grants and MFA."
+          }
+        }
+      }
+    },
+    "mac.settings.ca_https_required" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Địa chỉ CA phải là địa chỉ https hợp lệ, ví dụ https://ca.corp.example (không chứa user:pass)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA address must be a valid https address, for example https://ca.corp.example (without user:pass)"
+          }
+        }
+      }
+    },
+    "mac.settings.ca_http_refused" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Địa chỉ CA dùng http không mã hóa tới %@: chỉ cho phép http tới localhost, 127.0.0.1 hoặc ::1. Máy khác phải dùng https."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA address uses unencrypted http to %@: http is allowed only to localhost, 127.0.0.1 or ::1. Other machines must use https."
+          }
+        }
+      }
+    },
+    "mac.onb.signed_out" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa đăng nhập"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not signed in"
+          }
+        }
+      }
+    },
+    "mac.onb.needs_enroll" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa đăng ký thiết bị"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device not enrolled"
+          }
+        }
+      }
+    },
+    "mac.onb.pending" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chờ admin duyệt thiết bị"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for admin approval"
+          }
+        }
+      }
+    },
+    "mac.onb.ready" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sẵn sàng"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready"
+          }
+        }
+      }
+    },
+    "mac.onb.revoked" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị đã bị thu hồi"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device revoked"
+          }
+        }
+      }
+    },
+    "mac.onb.pending_short" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chờ admin duyệt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for approval"
+          }
+        }
+      }
+    },
+    "mac.onb.no_cert" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có chứng chỉ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No certificate yet"
+          }
+        }
+      }
+    },
+    "mac.onb.has_cert" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có chứng chỉ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate present"
+          }
+        }
+      }
+    },
+    "mac.onb.expiring" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chứng chỉ sắp hết hạn"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificate expiring soon"
+          }
+        }
+      }
+    },
+    "mac.host.pattern_rejected" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mẫu host CA phải cụ thể (ví dụ *.corp.example), chỉ gồm ASCII in được không khoảng trắng, và không chỉ gồm ký tự đại diện như \"*\"."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA host pattern must be specific (for example *.corp.example), contain only printable ASCII without spaces, and not be a wildcard alone such as \"*\"."
+          }
+        }
+      }
+    },
+    "mac.host.no_pattern" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không công bố host_pattern (host_allow chưa cấu hình), nên app không xác minh được host key; từ chối kết nối. Nhờ quản trị viên bật host_allow trên CA."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA does not publish host_pattern (host_allow is not configured), so the app cannot verify the host key and refuses to connect. Ask an administrator to enable host_allow on the CA."
+          }
+        }
+      }
+    },
+    "mac.host.bad_host_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA trả host CA không phải khóa ssh %@ hợp lệ; không ghi known_hosts, từ chối kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA returned a host CA that is not a valid ssh %@ key; known_hosts is not written and the connection is refused."
+          }
+        }
+      }
+    },
+    "mac.host.ca_address_invalid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Địa chỉ CA không hợp lệ."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA address is invalid."
+          }
+        }
+      }
+    },
+    "mac.host.pattern_invalid_response" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA trả phản hồi không hợp lệ khi lấy host_pattern (%@); không kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA returned an invalid response while fetching host_pattern (%@); not connecting."
+          }
+        }
+      }
+    },
+    "mac.host.pattern_unreachable" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không kết nối được CA để lấy host_pattern (%@); không kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not reach the CA to fetch host_pattern (%@); not connecting."
+          }
+        }
+      }
+    },
+    "mac.host.no_client_config" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không có /v1/client-config (CA cũ), nên app không biết host_pattern; không kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA has no /v1/client-config (old CA), so the app does not know host_pattern; not connecting."
+          }
+        }
+      }
+    },
+    "mac.host.pattern_http" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA trả HTTP %lld khi lấy host_pattern; thử lại sau."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA returned HTTP %lld while fetching host_pattern; try again later."
+          }
+        }
+      }
+    },
+    "mac.host.config_unreadable" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cấu hình từ CA không đọc được; không kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the configuration from the CA could not be read; not connecting."
+          }
+        }
+      }
+    },
+    "mac.files.bad_name" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tên server/account không hợp lệ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the server/account name is invalid"
+          }
+        }
+      }
+    },
+    "mac.files.known_hosts_write" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không ghi được known_hosts: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not write known_hosts: %@"
+          }
+        }
+      }
+    },
+    "mac.profiles.read_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không đọc được %@: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not read %@: %@"
+          }
+        }
+      }
+    },
+    "mac.profiles.corrupt" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "profiles.json hỏng, chạy `sshtrust ca list` để kiểm tra: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "profiles.json is damaged; run `sshtrust ca list` to check: %@"
+          }
+        }
+      }
+    },
+    "mac.profiles.version" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "profiles.json phiên bản %lld không được hỗ trợ (cần %lld); cập nhật app."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "profiles.json version %lld is not supported (need %lld); update the app."
+          }
+        }
+      }
+    },
+    "mac.profiles.bad_name" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tên CA \"%@\" không hợp lệ (chữ thường, số, '-'; tối đa 32 ký tự)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA name \"%@\" is invalid (lowercase letters, digits, '-'; at most 32 characters)"
+          }
+        }
+      }
+    },
+    "mac.profiles.duplicate" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tên CA \"%@\" bị trùng trong profiles.json"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA name \"%@\" is duplicated in profiles.json"
+          }
+        }
+      }
+    },
+    "mac.profiles.default_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA mặc định \"%@\" không có trong danh sách"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The default CA \"%@\" is not in the list"
+          }
+        }
+      }
+    },
+    "mac.profiles.list_unreadable" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust trả về danh sách CA không đọc được: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sshtrust returned a CA list that could not be read: %@"
+          }
+        }
+      }
+    },
+    "mac.cli.run_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không chạy được %@: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "could not run %@: %@"
+          }
+        }
+      }
+    },
+    "mac.connect.no_terminal" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không tìm thấy Terminal.app"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal.app was not found"
+          }
+        }
+      }
+    },
+    "mac.connect.no_revocation" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối trực tiếp tạm thời chưa hỗ trợ: chưa có KRL của Host CA để ssh kiểm host certificate đã thu hồi, nên app từ chối kết nối (không xin chứng chỉ, không ghi known_hosts). Dùng `sshtrust ssh` trong CLI để kết nối."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direct connection is temporarily not supported: there is no Host CA KRL yet for ssh to check revoked host certificates, so the app refuses the connection (no certificate request, no known_hosts write). Use `sshtrust ssh` in the CLI to connect."
+          }
+        }
+      }
+    },
+    "mac.connect.no_rights" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn không còn quyền nào trên %@ (grant đã hết hạn?). Hãy làm mới danh sách server."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You no longer have any permission on %@ (has the grant expired?). Refresh the server list."
+          }
+        }
+      }
+    },
+    "mac.connect.account_denied" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn không có quyền dùng account %@ trên %@ (có: %@)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You do not have permission to use account %@ on %@ (available: %@)."
+          }
+        }
+      }
+    },
+    "mac.connect.choose_account" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server có nhiều account, hãy chọn một account."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server has several accounts; choose one."
+          }
+        }
+      }
+    },
+    "mac.connect.unsafe_server_data" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA trả dữ liệu server không an toàn, từ chối kết nối: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA returned unsafe server data; connection refused: %@"
+          }
+        }
+      }
+    },
+    "mac.connect.not_enrolled" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị chưa đăng ký."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device is not enrolled."
+          }
+        }
+      }
+    },
+    "mac.connect.principal_missing" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA không cấp principal %@ (chỉ cấp: %@). Quyền có thể vừa thay đổi, hoặc server prod không cấp cho khóa phần mềm."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The CA did not issue principal %@ (issued only: %@). Permissions may have just changed, or production servers do not issue for software keys."
+          }
+        }
+      }
+    },
+    "mac.connect.cert_save_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không lưu được chứng chỉ: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save the certificate: %@"
+          }
+        }
+      }
+    },
+    "mac.connect.agent_not_ready" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa Secure Enclave cần ssh-agent của app nhưng agent chưa sẵn sàng. Khởi động lại app."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Secure Enclave key needs the app's ssh-agent, but the agent is not ready. Restart the app."
+          }
+        }
+      }
+    },
+    "mac.connect.no_cert_for_agent" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có chứng chỉ để nạp vào agent."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no certificate to load into the agent."
+          }
+        }
+      }
+    },
+    "mac.connect.agent_prepare_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không chuẩn bị được ssh-agent cho khóa Secure Enclave: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not prepare ssh-agent for the Secure Enclave key: %@"
+          }
+        }
+      }
+    },
+    "mac.connect.hardware_no_agent" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa nằm trong phần cứng nhưng không có ssh-agent để ký."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key is in hardware but there is no ssh-agent to sign with."
+          }
+        }
+      }
+    },
+    "mac.connect.terminal_open_failed" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không mở được Terminal: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open Terminal: %@"
+          }
+        }
+      }
+    },
+    "mac.agent.only_user_cert" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ nạp chứng chỉ người dùng ecdsa-sha2-nistp256 vào agent."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only ecdsa-sha2-nistp256 user certificates can be loaded into the agent."
+          }
+        }
+      }
+    },
+    "mac.agent.cert_not_valid" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chứng chỉ đã hết hạn hoặc chưa có hiệu lực, không nạp vào agent."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The certificate has expired or is not yet valid; not loading it into the agent."
+          }
+        }
+      }
+    },
+    "mac.agent.no_user_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent chưa có khóa người dùng."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent has no user key yet."
+          }
+        }
+      }
+    },
+    "mac.agent.cert_other_key" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chứng chỉ không thuộc khóa người dùng của thiết bị này, không nạp vào agent."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The certificate does not belong to this device's user key; not loading it into the agent."
+          }
+        }
+      }
+    },
+    "mac.agent.socket_path_long" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đường dẫn socket quá dài cho unix socket (%lld byte, tối đa %lld)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The socket path is too long for a unix socket (%lld bytes, maximum %lld)."
+          }
+        }
+      }
+    },
+    "mac.agent.path_taken" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đường dẫn agent đã có một thứ không phải socket của bạn; từ chối ghi đè."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent path already holds something that is not your socket; refusing to overwrite it."
+          }
+        }
+      }
+    },
+    "mac.agent.socket_create" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tạo được socket (errno %d)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not create the socket (errno %d)."
+          }
+        }
+      }
+    },
+    "mac.agent.bind" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không bind được socket agent (errno %d)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not bind the agent socket (errno %d)."
+          }
+        }
+      }
+    },
+    "mac.agent.listen" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không mở được socket agent (errno %d)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open the agent socket (errno %d)."
+          }
+        }
+      }
+    },
+    "mac.agent.pipe" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tạo được pipe (errno %d)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not create a pipe (errno %d)."
+          }
+        }
+      }
+    },
+    "mac.agent.dir_check" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không kiểm tra được thư mục agent (errno %d)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not check the agent directory (errno %d)."
+          }
+        }
+      }
+    },
+    "mac.agent.dir_create" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tạo được thư mục agent: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not create the agent directory: %@"
+          }
+        }
+      }
+    },
+    "mac.agent.dir_not_dir" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục agent là symlink hoặc file, từ chối dùng."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent directory is a symlink or a file; refusing to use it."
+          }
+        }
+      }
+    },
+    "mac.agent.dir_other_owner" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục agent thuộc user khác, từ chối dùng."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent directory belongs to another user; refusing to use it."
+          }
+        }
+      }
+    },
+    "mac.agent.dir_perms" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không siết được quyền thư mục agent (errno %d)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not tighten the agent directory permissions (errno %d)."
+          }
+        }
+      }
+    },
+    "mac.cmd.bad_account" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "account không hợp lệ: \"%@\""
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "invalid account: \"%@\""
+          }
+        }
+      }
+    },
+    "mac.app.last_fetch" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated %@"
+          }
+        }
+      }
+    },
+    "mac.app.not_fetched" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa tải"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not loaded yet"
+          }
+        }
+      }
+    },
+    "mac.app.from_ca" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (từ CA)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (from CA)"
+          }
+        }
+      }
+    },
+    "mac.app.issuer_unknown" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "chưa lấy được từ CA"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not yet fetched from the CA"
+          }
+        }
+      }
+    },
+    "mac.app.remaining" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "còn %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ left"
+          }
+        }
+      }
+    },
+    "mac.app.expired" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đã hết hạn"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "expired"
+          }
+        }
+      }
+    },
+    "mac.app.no_expiry" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "không hết hạn"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "does not expire"
+          }
+        }
+      }
+    },
+    "mac.app.tag_default" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mặc định"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "default"
+          }
+        }
+      }
+    },
+    "mac.app.tag_selected" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "đang chọn"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "selected"
+          }
+        }
+      }
+    },
+    "mac.app.keys_hint" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng khóa trong chip nếu Mac có (Apple Silicon hoặc Intel có chip T2). Chỉ áp dụng cho lần đăng ký tiếp theo của mỗi CA: thiết bị đã đăng ký giữ nguyên loại khóa cho tới khi \"Quên thiết bị\". %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use a chip-backed key when the Mac has one (Apple Silicon, or Intel with a T2 chip). It applies only to the next enrollment of each CA: an enrolled device keeps its key type until \"Forget device\". %@"
+          }
+        }
+      }
+    },
+    "mac.app.no_servers_granted" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn chưa được cấp quyền server nào."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have not been granted any server."
+          }
+        }
+      }
+    },
+    "mac.app.no_match" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có server khớp."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No matching servers."
+          }
+        }
+      }
+    },
+    "mac.app.no_events" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa có sự kiện."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No events yet."
+          }
+        }
+      }
+    },
+    "mac.app.loading" : {
+      "localizations" : {
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang tải…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading…"
+          }
+        }
+      }
+    }
   },
   "version" : "1.0"
 }

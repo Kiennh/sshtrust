@@ -7,6 +7,8 @@
 name: SSHTrustMac
 options:
   bundleIdPrefix: vn.evgcorp.sshtrust
+  developmentLanguage: vi
+  knownRegions: [vi, en]
   deploymentTarget:
     macOS: "13.0"
   createIntermediateGroups: true

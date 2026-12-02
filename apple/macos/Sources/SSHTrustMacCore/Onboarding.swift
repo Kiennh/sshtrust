@@ -38,11 +38,11 @@ public enum Stage: Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .signedOut: return "Chưa đăng nhập"
-        case .needsEnroll: return "Chưa đăng ký thiết bị"
-        case .pending: return "Chờ admin duyệt thiết bị"
-        case .ready: return "Sẵn sàng"
-        case .revoked: return "Thiết bị đã bị thu hồi"
+        case .signedOut: return MacLocalization.text("mac.onb.signed_out")
+        case .needsEnroll: return MacLocalization.text("mac.onb.needs_enroll")
+        case .pending: return MacLocalization.text("mac.onb.pending")
+        case .ready: return MacLocalization.text("mac.onb.ready")
+        case .revoked: return MacLocalization.text("mac.onb.revoked")
         }
     }
 }
@@ -77,11 +77,11 @@ public enum TrayStatus: Equatable, Sendable {
 
     public var label: String {
         switch self {
-        case .signedOut: return "Chưa đăng nhập"
-        case .pending: return "Chờ admin duyệt"
-        case .ready: return "Chưa có chứng chỉ"
-        case .hasCert: return "Có chứng chỉ"
-        case .expiring: return "Chứng chỉ sắp hết hạn"
+        case .signedOut: return MacLocalization.text("mac.onb.signed_out")
+        case .pending: return MacLocalization.text("mac.onb.pending_short")
+        case .ready: return MacLocalization.text("mac.onb.no_cert")
+        case .hasCert: return MacLocalization.text("mac.onb.has_cert")
+        case .expiring: return MacLocalization.text("mac.onb.expiring")
         }
     }
 }

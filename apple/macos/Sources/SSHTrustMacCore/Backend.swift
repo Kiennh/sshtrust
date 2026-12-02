@@ -53,7 +53,7 @@ public extension Backend {
     func revokeDevice(id: String) async throws {}
     func sshInvocation(server: String, account: String) -> [String]? { nil }
     var keyProtection: KeyProtection { .software }
-    func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: "Backend này không có khóa ký cho agent.") }
+    func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: MacLocalization.text("mac.backend.no_agent_key")) }
 }
 
 /// Cài đặt thật: Keycloak (OIDC + PKCE) + CA + khóa phần mềm (Keychain) hoặc Secure Enclave.

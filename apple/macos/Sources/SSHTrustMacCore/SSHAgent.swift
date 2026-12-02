@@ -83,13 +83,13 @@ public final class SSHAgentServer: AgentService, @unchecked Sendable {
 
     public func register(certificate cert: SSHCertificate) throws {
         guard cert.kind == .user, cert.keyType == "ecdsa-sha2-nistp256-cert-v01@openssh.com" else {
-            throw AgentError(message: "Chỉ nạp chứng chỉ người dùng ecdsa-sha2-nistp256 vào agent.")
+            throw AgentError(message: MacLocalization.text("mac.agent.only_user_cert"))
         }
-        guard cert.isValid(now: now()) else { throw AgentError(message: "Chứng chỉ đã hết hạn hoặc chưa có hiệu lực, không nạp vào agent.") }
-        guard let provider = currentProvider() else { throw AgentError(message: "Agent chưa có khóa người dùng.") }
+        guard cert.isValid(now: now()) else { throw AgentError(message: MacLocalization.text("mac.agent.cert_not_valid")) }
+        guard let provider = currentProvider() else { throw AgentError(message: MacLocalization.text("mac.agent.no_user_key")) }
         let pub = try provider().publicKey
         guard cert.ecdsaPoint == pub.x963 else {
-            throw AgentError(message: "Chứng chỉ không thuộc khóa người dùng của thiết bị này, không nạp vào agent.")
+            throw AgentError(message: MacLocalization.text("mac.agent.cert_other_key"))
         }
         lock.lock(); defer { lock.unlock() }
         identities.removeAll { $0.blob == cert.blob }
@@ -185,7 +185,7 @@ public final class SSHAgentServer: AgentService, @unchecked Sendable {
 
     private func startLocked() throws {
         guard socketPath.utf8.count <= Self.maxSocketPathBytes else {
-            throw AgentError(message: "Đường dẫn socket quá dài cho unix socket (\(socketPath.utf8.count) byte, tối đa \(Self.maxSocketPathBytes)).")
+            throw AgentError(message: MacLocalization.text("mac.agent.socket_path_long", Int(socketPath.utf8.count), Int(Self.maxSocketPathBytes)))
         }
         let dirURL = URL(fileURLWithPath: socketPath).deletingLastPathComponent()
         try Self.prepareDirectory(dirURL)
@@ -193,12 +193,12 @@ public final class SSHAgentServer: AgentService, @unchecked Sendable {
         var st = stat()
         if lstat(socketPath, &st) == 0 {
             guard (st.st_mode & S_IFMT) == S_IFSOCK, st.st_uid == geteuid() else {
-                throw AgentError(message: "Đường dẫn agent đã có một thứ không phải socket của bạn; từ chối ghi đè.")
+                throw AgentError(message: MacLocalization.text("mac.agent.path_taken"))
             }
             unlink(socketPath)
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw AgentError(message: "Không tạo được socket (errno \(errno)).") }
+        guard fd >= 0 else { throw AgentError(message: MacLocalization.text("mac.agent.socket_create", Int32(errno))) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -213,14 +213,14 @@ public final class SSHAgentServer: AgentService, @unchecked Sendable {
         }
         guard bound == 0 else {
             let e = errno; close(fd)
-            throw AgentError(message: "Không bind được socket agent (errno \(e)).")
+            throw AgentError(message: MacLocalization.text("mac.agent.bind", Int32(e)))
         }
         guard chmod(socketPath, 0o600) == 0, listen(fd, 16) == 0 else {
             let e = errno; close(fd); unlink(socketPath)
-            throw AgentError(message: "Không mở được socket agent (errno \(e)).")
+            throw AgentError(message: MacLocalization.text("mac.agent.listen", Int32(e)))
         }
         var pipeFDs: [Int32] = [0, 0]
-        guard pipe(&pipeFDs) == 0 else { close(fd); unlink(socketPath); throw AgentError(message: "Không tạo được pipe (errno \(errno)).") }
+        guard pipe(&pipeFDs) == 0 else { close(fd); unlink(socketPath); throw AgentError(message: MacLocalization.text("mac.agent.pipe", Int32(errno))) }
         _ = fcntl(pipeFDs[0], F_SETFD, FD_CLOEXEC); _ = fcntl(pipeFDs[1], F_SETFD, FD_CLOEXEC)
         listenFD = fd; wakeWrite = pipeFDs[1]
         generation += 1
@@ -233,15 +233,15 @@ public final class SSHAgentServer: AgentService, @unchecked Sendable {
     static func prepareDirectory(_ url: URL) throws {
         var st = stat()
         if lstat(url.path, &st) != 0 {
-            guard errno == ENOENT else { throw AgentError(message: "Không kiểm tra được thư mục agent (errno \(errno)).") }
+            guard errno == ENOENT else { throw AgentError(message: MacLocalization.text("mac.agent.dir_check", Int32(errno))) }
             do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
-            catch { throw AgentError(message: "Không tạo được thư mục agent: \(error.localizedDescription)") }
-            guard lstat(url.path, &st) == 0 else { throw AgentError(message: "Không kiểm tra được thư mục agent (errno \(errno)).") }
+            catch { throw AgentError(message: MacLocalization.text("mac.agent.dir_create", error.localizedDescription)) }
+            guard lstat(url.path, &st) == 0 else { throw AgentError(message: MacLocalization.text("mac.agent.dir_check", Int32(errno))) }
         }
-        guard (st.st_mode & S_IFMT) == S_IFDIR else { throw AgentError(message: "Thư mục agent là symlink hoặc file, từ chối dùng.") }
-        guard st.st_uid == geteuid() else { throw AgentError(message: "Thư mục agent thuộc user khác, từ chối dùng.") }
+        guard (st.st_mode & S_IFMT) == S_IFDIR else { throw AgentError(message: MacLocalization.text("mac.agent.dir_not_dir")) }
+        guard st.st_uid == geteuid() else { throw AgentError(message: MacLocalization.text("mac.agent.dir_other_owner")) }
         if (st.st_mode & 0o777) != 0o700, chmod(url.path, 0o700) != 0 {
-            throw AgentError(message: "Không siết được quyền thư mục agent (errno \(errno)).")
+            throw AgentError(message: MacLocalization.text("mac.agent.dir_perms", Int32(errno)))
         }
     }
 

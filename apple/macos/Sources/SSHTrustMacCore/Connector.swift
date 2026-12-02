@@ -14,7 +14,7 @@ public struct TerminalAppLauncher: TerminalLauncher {
     public init() {}
     public func open(script: URL) async throws {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            throw SSHCommand.ValidationError(message: "không tìm thấy Terminal.app")
+            throw SSHCommand.ValidationError(message: MacLocalization.text("mac.connect.no_terminal"))
         }
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
@@ -66,7 +66,7 @@ public struct Connector: Sendable {
     public let revocation: HostRevocation
 
     /// Thông điệp khi không có KRL của Host CA (tiếng Việt).
-    public static let noRevocationMessage = "Kết nối trực tiếp tạm thời chưa hỗ trợ: chưa có KRL của Host CA để ssh kiểm host certificate đã thu hồi, nên app từ chối kết nối (không xin chứng chỉ, không ghi known_hosts). Dùng `sshtrust ssh` trong CLI để kết nối."
+    public static var noRevocationMessage: String { MacLocalization.text("mac.connect.no_revocation") }
 
     /// `hostPattern`: mẫu host CA công bố (`host_pattern` của `/v1/client-config`). Không có mặc định `*`:
     /// mẫu rỗng hoặc quá rộng thì `prepare` từ chối trước khi gọi CA.
@@ -81,17 +81,17 @@ public struct Connector: Sendable {
         do {
             return try ServerLogic.pickAccount(server, want: want, now: now())
         } catch ServerLogic.PickError.noAccess(let s) {
-            throw ConnectError(message: "Bạn không còn quyền nào trên \(SSHCommand.clean(s)) (grant đã hết hạn?). Hãy làm mới danh sách server.")
+            throw ConnectError(message: MacLocalization.text("mac.connect.no_rights", SSHCommand.clean(s)))
         } catch ServerLogic.PickError.noSuchAccount(let s, let a, let avail) {
-            throw ConnectError(message: "Bạn không có quyền dùng account \(SSHCommand.clean(a)) trên \(SSHCommand.clean(s)) (có: \(SSHCommand.clean(avail.joined(separator: ", ")))).")
+            throw ConnectError(message: MacLocalization.text("mac.connect.account_denied", SSHCommand.clean(a), SSHCommand.clean(s), SSHCommand.clean(avail.joined(separator: ", "))))
         } catch ServerLogic.PickError.needAccountChoice {
-            throw ConnectError(message: "Server có nhiều account, hãy chọn một account.")
+            throw ConnectError(message: MacLocalization.text("mac.connect.choose_account"))
         }
     }
 
     public func prepare(server: MyServer, account want: String, deviceID: String) async throws -> ConnectPlan {
         do { try SSHCommand.validate(server) } catch {
-            throw ConnectError(message: "CA trả dữ liệu server không an toàn, từ chối kết nối: \(error.localizedDescription)")
+            throw ConnectError(message: MacLocalization.text("mac.connect.unsafe_server_data", error.localizedDescription))
         }
         // Trước mọi lời gọi mạng: không có mẫu host đủ cụ thể thì không xác minh được host key, không kết nối.
         guard HostPatternRules.isAcceptable(hostPattern) else {
@@ -114,17 +114,17 @@ public struct Connector: Sendable {
         let reusable = cert?.covers(key: pub, principal: principal, now: now(), minLeft: SSHCommand.minCertLife) == true
             && dir.knownHostsPattern() == hostPattern
         if !reusable {
-            guard !deviceID.isEmpty else { throw ConnectError(message: "Thiết bị chưa đăng ký.") }
+            guard !deviceID.isEmpty else { throw ConnectError(message: MacLocalization.text("mac.connect.not_enrolled")) }
             let r = try await backend.sign(deviceID: deviceID, principal: principal)
             guard r.cert.principals.contains(principal) else {
-                throw ConnectError(message: "CA không cấp principal \(principal) (chỉ cấp: \(SSHCommand.clean(r.cert.principals.joined(separator: ", ")))). Quyền có thể vừa thay đổi, hoặc server prod không cấp cho khóa phần mềm.")
+                throw ConnectError(message: MacLocalization.text("mac.connect.principal_missing", principal, SSHCommand.clean(r.cert.principals.joined(separator: ", "))))
             }
             // Ghi known_hosts TRƯỚC khi lưu chứng chỉ: host CA lỗi thì không để lại chứng chỉ dùng được.
             try dir.writeKnownHosts(hostCA: r.hostCA, pattern: hostPattern)
             do {
                 try dir.storeCert(authorizedKey: r.authorizedKey, cert: r.cert)
             } catch {
-                throw ConnectError(message: "Không lưu được chứng chỉ: \(error.localizedDescription)")
+                throw ConnectError(message: MacLocalization.text("mac.connect.cert_save_failed", error.localizedDescription))
             }
             cert = r.cert
             issued = true
@@ -134,14 +134,14 @@ public struct Connector: Sendable {
         if backend.keyProtection == .secureEnclave {
             // Khóa trong chip: không xuất PEM. Đăng ký chứng chỉ vào agent rồi để ssh hỏi agent (hộp Touch ID hiện lúc ký).
             guard let agent else {
-                throw ConnectError(message: "Khóa Secure Enclave cần ssh-agent của app nhưng agent chưa sẵn sàng. Khởi động lại app.")
+                throw ConnectError(message: MacLocalization.text("mac.connect.agent_not_ready"))
             }
-            guard let cert else { throw ConnectError(message: "Không có chứng chỉ để nạp vào agent.") }
+            guard let cert else { throw ConnectError(message: MacLocalization.text("mac.connect.no_cert_for_agent")) }
             do {
                 try agent.ensureRunning()
                 try agent.register(certificate: cert)
             } catch {
-                throw ConnectError(message: "Không chuẩn bị được ssh-agent cho khóa Secure Enclave: \(error.localizedDescription)")
+                throw ConnectError(message: MacLocalization.text("mac.connect.agent_prepare_failed", error.localizedDescription))
             }
             let args = try SSHCommand.args(.init(server: server, account: acc.account, keyPath: dir.keyPath, certPath: certPath,
                                                  knownHosts: knownHosts, agentSocket: agent.socketPath,
@@ -150,7 +150,7 @@ public struct Connector: Sendable {
         }
 
         guard let pem = try backend.userKeyPEM() else {
-            throw ConnectError(message: "Khóa nằm trong phần cứng nhưng không có ssh-agent để ký.")
+            throw ConnectError(message: MacLocalization.text("mac.connect.hardware_no_agent"))
         }
         try dir.writeKey(pem)
         let args = try SSHCommand.args(.init(server: server, account: acc.account, keyPath: dir.keyPath, certPath: certPath,
@@ -165,7 +165,7 @@ public struct Connector: Sendable {
         let script = try dir.writeScript(SSHCommand.terminalScript(args: plan.args, title: "\(plan.principal) — SSHTrust"))
         do { try await launcher.open(script: script) } catch {
             try? FileManager.default.removeItem(at: script)
-            throw ConnectError(message: "Không mở được Terminal: \(error.localizedDescription)")
+            throw ConnectError(message: MacLocalization.text("mac.connect.terminal_open_failed", error.localizedDescription))
         }
         return plan
     }

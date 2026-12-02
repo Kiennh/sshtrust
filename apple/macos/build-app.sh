@@ -30,6 +30,9 @@ done
 # CLI Go: app chỉ là giao diện của sshtrust (cấu hình ~/.sshtrust dùng chung với dòng lệnh). Đặt ở Helpers/, KHÔNG ở MacOS/:
 # macOS không phân biệt hoa/thường nên MacOS/sshtrust sẽ đè lên MacOS/SSHTrust. sshtrust-se nằm cạnh để CLI tìm thấy.
 cp build/sshtrust-se "$APP/Contents/Helpers/sshtrust-se"
+# Bundle tài nguyên của Kit phải nằm cạnh binary phụ (Bundle.module tìm theo thư mục của executable).
+cp -R build/SSHTrustKit_SSHTrustKit.bundle "$APP/Contents/Helpers/"
+codesign --force --sign - "$APP/Contents/Helpers/SSHTrustKit_SSHTrustKit.bundle"
 (cd ../.. && CGO_ENABLED=0 go build -trimpath -o "apple/macos/$APP/Contents/Helpers/sshtrust" ./cmd/sshtrust)
 cp Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null

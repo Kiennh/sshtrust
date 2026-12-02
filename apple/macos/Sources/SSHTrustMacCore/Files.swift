@@ -111,7 +111,7 @@ public struct StateDir: Sendable {
     /// hàm ném lỗi nếu tên không hợp lệ.
     public func certPath(server: String, account: String) throws -> String {
         guard SSHCommand.isValidServerName(server), SSHCommand.isValidAccount(account) else {
-            throw SSHCommand.ValidationError(message: "tên server/account không hợp lệ")
+            throw SSHCommand.ValidationError(message: MacLocalization.text("mac.files.bad_name"))
         }
         return url.appendingPathComponent("certs/\(server)__\(account)-cert.pub").path
     }
@@ -138,7 +138,7 @@ public struct StateDir: Sendable {
         do {
             try FileIO.writeAtomic(Data((line + "\n").utf8), to: URL(fileURLWithPath: knownHostsPath), mode: 0o644)
         } catch {
-            throw ConnectError(message: "Không ghi được known_hosts: \(error.localizedDescription)")
+            throw ConnectError(message: MacLocalization.text("mac.files.known_hosts_write", error.localizedDescription))
         }
     }
 

@@ -137,7 +137,7 @@ public enum SSHCommand {
     public static func args(_ p: Params) throws -> [String] {
         try validate(p.server)
         guard isValidAccount(p.account) else {
-            throw ValidationError(message: "account không hợp lệ: \"\(clean(p.account))\"")
+            throw ValidationError(message: MacLocalization.text("mac.cmd.bad_account", clean(p.account)))
         }
         var a = [
             "-p", String(p.server.port),

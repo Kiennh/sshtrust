@@ -17,11 +17,13 @@ final class KeyStoreSelectionTests: XCTestCase {
     }
 
     func testEnrolledDeviceNeverSwitches() {
+        MacLocalization.$localeOverride.withValue(Locale(identifier: "vi")) {
         XCTAssertEqual(C(true, true, "dev-1", "software").protection, .software)
         XCTAssertEqual(C(true, true, "dev-1", "").protection, .software, "bản cũ chưa ghi loại khóa = phần mềm")
         XCTAssertTrue(C(true, true, "dev-1", "software").reason.contains("Quên thiết bị"))
         XCTAssertEqual(C(false, false, "dev-1", "secure_enclave").protection, .secureEnclave)
         XCTAssertEqual(C(true, true, "dev-1", "garbage").protection, .software)
+    }
     }
 
     func testSettingsRoundTripAndDefaults() {
@@ -54,6 +56,7 @@ final class KeyStoreSelectionTests: XCTestCase {
     }
 
     func testAttestationLineNeverPromisesProdUntilCAConfirms() {
+        MacLocalization.$localeOverride.withValue(Locale(identifier: "vi")) {
         let se = KeyStatus(protection: .secureEnclave, enrolled: true, reason: "")
         let sw = KeyStatus(protection: .software, enrolled: true, reason: "")
         for a: Bool? in [nil, false] {
@@ -65,6 +68,7 @@ final class KeyStoreSelectionTests: XCTestCase {
         XCTAssertTrue(ok.contains("đã ghi nhận") && ok.contains("grant và MFA"), ok)
         XCTAssertFalse(ok.contains("không vào prod"))
         for a: Bool? in [nil, false, true] { XCTAssertTrue(sw.attestationLine(attested: a).contains("không cấp server prod")) }
+    }
     }
 }
 

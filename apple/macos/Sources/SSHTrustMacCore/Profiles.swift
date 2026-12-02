@@ -76,13 +76,13 @@ public enum ProfileLayout {
         do {
             data = try Data(contentsOf: url)
         } catch {
-            throw ConnectError(message: "Không đọc được \(url.path): \(error.localizedDescription)")
+            throw ConnectError(message: MacLocalization.text("mac.profiles.read_failed", url.path, error.localizedDescription))
         }
         let file: ProfileFile
         do {
             file = try JSONDecoder().decode(ProfileFile.self, from: data)
         } catch {
-            throw ConnectError(message: "profiles.json hỏng, chạy `sshtrust ca list` để kiểm tra: \(error.localizedDescription)")
+            throw ConnectError(message: MacLocalization.text("mac.profiles.corrupt", error.localizedDescription))
         }
         try validate(file)
         return file
@@ -91,20 +91,20 @@ public enum ProfileLayout {
     /// Cùng luật với `profileFile.validate` của Go: phiên bản, tên (không trùng), địa chỉ CA, mặc định có trong danh sách.
     public static func validate(_ f: ProfileFile) throws {
         guard f.version == supportedVersion else {
-            throw ConnectError(message: "profiles.json phiên bản \(f.version) không được hỗ trợ (cần \(supportedVersion)); cập nhật app.")
+            throw ConnectError(message: MacLocalization.text("mac.profiles.version", Int(f.version), Int(supportedVersion)))
         }
         var names = Set<String>()
         for p in f.profiles {
             guard isValidName(p.name) else {
-                throw ConnectError(message: "tên CA \"\(SSHCommand.clean(p.name))\" không hợp lệ (chữ thường, số, '-'; tối đa 32 ký tự)")
+                throw ConnectError(message: MacLocalization.text("mac.profiles.bad_name", SSHCommand.clean(p.name)))
             }
             guard names.insert(p.name).inserted else {
-                throw ConnectError(message: "tên CA \"\(SSHCommand.clean(p.name))\" bị trùng trong profiles.json")
+                throw ConnectError(message: MacLocalization.text("mac.profiles.duplicate", SSHCommand.clean(p.name)))
             }
             try checkCAURL(p.caURL)
         }
         if let d = f.defaultName, !names.contains(d) {
-            throw ConnectError(message: "CA mặc định \"\(SSHCommand.clean(d))\" không có trong danh sách")
+            throw ConnectError(message: MacLocalization.text("mac.profiles.default_missing", SSHCommand.clean(d)))
         }
     }
 
@@ -150,7 +150,7 @@ public struct ProfileCommands: Sendable {
         do {
             return try JSONDecoder().decode([CAListRow].self, from: out)
         } catch {
-            throw ConnectError(message: "sshtrust trả về danh sách CA không đọc được: \(error.localizedDescription)")
+            throw ConnectError(message: MacLocalization.text("mac.profiles.list_unreadable", error.localizedDescription))
         }
     }
 

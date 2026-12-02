@@ -60,7 +60,7 @@ public struct ProcessCLIRunner: CLIRunner {
                 let outPipe = Pipe(), errPipe = Pipe()
                 p.standardOutput = outPipe; p.standardError = errPipe
                 do { try p.run() } catch {
-                    cont.resume(throwing: CLIRunError(message: "không chạy được \(exe): \(error.localizedDescription)"))
+                    cont.resume(throwing: CLIRunError(message: MacLocalization.text("mac.cli.run_failed", exe, error.localizedDescription)))
                     return
                 }
                 var outData = Data(), errData = Data()

@@ -97,6 +97,7 @@ final class SEHelperTests: XCTestCase {
     // MARK: Miền thông điệp theo role (L2)
 
     func testDeviceRoleSignsOnlyEnrollAndSignMessagesAndNeverTouchesKeyOtherwise() async {
+        await SEMessages.$languageOverride.withValue("vi") {
         for (msg, want) in [(enrollMsg, "SSHTrust: đăng ký thiết bị"), (signMsg, "SSHTrust: xin chứng chỉ")] {
             let st = FakeKeyStore()
             var got: SecureEnclaveKeyStore.AuthenticationReasons?
@@ -126,8 +127,10 @@ final class SEHelperTests: XCTestCase {
         }
         XCTAssertEqual(st.keyCalls, 0, "ngoài miền: không gọi Secure Enclave")
     }
+    }
 
     func testUserRoleSignsOnlyUserAuthForItsOwnCertificate() async throws {
+        try await SEMessages.$languageOverride.withValue("vi") {
         let st = FakeKeyStore()
         let cert = fakeCert(for: st.usr.publicKey)
         var got: SecureEnclaveKeyStore.AuthenticationReasons?
@@ -161,6 +164,7 @@ final class SEHelperTests: XCTestCase {
             XCTAssertEqual(r.exit, 1, name); XCTAssertTrue(r.stdout.isEmpty, name); XCTAssertFalse(r.stderr.isEmpty, name)
             XCTAssertEqual(s.keyCalls, calls, name)
         }
+    }
     }
 
     /// Vector PoP thật do Go sinh (`go test ./internal/api -run TestPoPVectors -update`) phải qua kiểm miền của role device.

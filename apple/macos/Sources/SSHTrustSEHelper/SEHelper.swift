@@ -31,9 +31,9 @@ public enum SEHelper {
         /// Lời giải thích hiện trong hộp xác thực.
         public var reason: String {
             switch self {
-            case .enroll: return "SSHTrust: đăng ký thiết bị"
-            case .certificate: return "SSHTrust: xin chứng chỉ"
-            case .userAuth: return "SSHTrust: đăng nhập SSH"
+            case .enroll: return SEMessages.text("se.reason.enroll")
+            case .certificate: return SEMessages.text("se.reason.certificate")
+            case .userAuth: return SEMessages.text("se.reason.user_auth")
             }
         }
 
@@ -75,7 +75,7 @@ public enum SEHelper {
 
     public enum Role: String { case device, user }
 
-    static let usage = "Cách dùng: sshtrust-se available | pubkey --dir D --role device|user | sign --dir D --role device|user | delete --dir D"
+    static var usage: String { SEMessages.text("se.usage") }
 
     /// Phân tích tham số chặt: không tham số lạ, không lặp, `--dir` phải là đường dẫn tuyệt đối.
     struct UsageError: Error { let message: String }
@@ -89,7 +89,7 @@ public enum SEHelper {
         case "pubkey": kind = .pubkey; need = ["--dir", "--role"]
         case "sign": kind = .sign; need = ["--dir", "--role"]
         case "delete": kind = .delete; need = ["--dir"]
-        default: return .failure(UsageError(message: "Lệnh không hợp lệ: \(sub.debugDescription). \(usage)"))
+        default: return .failure(UsageError(message: SEMessages.text("se.bad_command", sub.debugDescription, usage)))
         }
         var cmd = Command(kind: kind, dir: nil, role: nil)
         var i = 1
@@ -97,23 +97,23 @@ public enum SEHelper {
         while i < args.count {
             let flag = args[i]
             guard need.contains(flag), !seen.contains(flag), i + 1 < args.count else {
-                return .failure(UsageError(message: "Tham số không hợp lệ hoặc thiếu giá trị: \(flag.debugDescription). \(usage)"))
+                return .failure(UsageError(message: SEMessages.text("se.bad_flag", flag.debugDescription, usage)))
             }
             let v = args[i + 1]
             seen.insert(flag)
             switch flag {
             case "--dir":
                 guard v.hasPrefix("/"), !v.contains("\0"), v.utf8.count < 1024 else {
-                    return .failure(UsageError(message: "--dir phải là đường dẫn tuyệt đối."))
+                    return .failure(UsageError(message: SEMessages.text("se.dir_absolute")))
                 }
                 cmd.dir = URL(fileURLWithPath: v, isDirectory: true).standardizedFileURL
             default:
-                guard let r = Role(rawValue: v) else { return .failure(UsageError(message: "--role phải là device hoặc user.")) }
+                guard let r = Role(rawValue: v) else { return .failure(UsageError(message: SEMessages.text("se.role"))) }
                 cmd.role = r
             }
             i += 2
         }
-        if seen != need { return .failure(UsageError(message: "Thiếu tham số bắt buộc. \(usage)")) }
+        if seen != need { return .failure(UsageError(message: SEMessages.text("se.missing_arg", usage))) }
         return .success(cmd)
     }
 
@@ -154,13 +154,13 @@ public enum SEHelper {
         var signMessage = Data()
         if cmd.kind == .sign {
             // Đọc và kiểm miền TRƯỚC khi dựng kho khóa: thông điệp ngoài miền không bao giờ tới Secure Enclave.
-            do { signMessage = try readInput() } catch { return .fail(ExitCode.other, "Không đọc được thông điệp cần ký từ stdin.") }
-            guard !signMessage.isEmpty else { return .fail(ExitCode.other, "Thông điệp cần ký (stdin) đang rỗng.") }
-            guard signMessage.count <= maxInput else { return .fail(ExitCode.other, "Thông điệp cần ký quá lớn (tối đa 1 MiB).") }
+            do { signMessage = try readInput() } catch { return .fail(ExitCode.other, SEMessages.text("se.stdin_unreadable")) }
+            guard !signMessage.isEmpty else { return .fail(ExitCode.other, SEMessages.text("se.stdin_empty")) }
+            guard signMessage.count <= maxInput else { return .fail(ExitCode.other, SEMessages.text("se.stdin_too_large")) }
             guard let d = Domain.classify(signMessage, role: cmd.role!) else {
                 return .fail(ExitCode.other, cmd.role == .device
-                    ? "Thông điệp không phải EnrollMessage/SignMessage của SSHTrust nên khóa thiết bị từ chối ký."
-                    : "Thông điệp không phải yêu cầu xác thực SSH cho chứng chỉ ecdsa-sha2-nistp256 nên khóa từ chối ký (role user).")
+                    ? SEMessages.text("se.refuse_device")
+                    : SEMessages.text("se.refuse_user"))
             }
             domain = d
             if cmd.role == .device { reasons.device = d.reason } else { reasons.user = d.reason }
@@ -178,19 +178,19 @@ public enum SEHelper {
             case .sign:
                 let key = cmd.role == .device ? try store.deviceKey() : try store.userKey()
                 if case .userAuth(let point)? = domain, point != key.publicKey.x963 {
-                    return .fail(ExitCode.other, "Chứng chỉ trong yêu cầu không thuộc khóa của thiết bị này nên không ký.")
+                    return .fail(ExitCode.other, SEMessages.text("se.cert_not_device_key"))
                 }
                 let rs = try await key.sign(signMessage)
-                guard rs.count == 64 else { return .fail(ExitCode.other, "Chữ ký có độ dài bất thường.") }
+                guard rs.count == 64 else { return .fail(ExitCode.other, SEMessages.text("se.signature_length")) }
                 return .ok(rs.base64EncodedString() + "\n")
             }
         } catch let e as SecureEnclaveError {
-            return .fail(exitCode(for: e), e.errorDescription ?? "Lỗi Secure Enclave.")
+            return .fail(exitCode(for: e), e.errorDescription ?? SEMessages.text("se.error_secure_enclave"))
         } catch let e as FileStorageError {
-            return .fail(ExitCode.other, e.errorDescription ?? "Lỗi lưu khóa.")
+            return .fail(ExitCode.other, e.errorDescription ?? SEMessages.text("se.error_storage"))
         } catch {
             // Không in `error` thô: có thể chứa đường dẫn hoặc chi tiết nội bộ.
-            return .fail(ExitCode.other, "Lỗi không xác định khi thao tác với khóa.")
+            return .fail(ExitCode.other, SEMessages.text("se.error_unknown"))
         }
     }
 

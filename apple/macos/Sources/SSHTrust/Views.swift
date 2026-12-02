@@ -196,7 +196,7 @@ struct MenuView: View {
     @ViewBuilder var serverList: some View {
         TextField("Tìm server, địa chỉ hoặc account", text: $model.query).textFieldStyle(.roundedBorder)
         if rows.isEmpty {
-            Text(model.servers.isEmpty ? "Bạn chưa được cấp quyền server nào." : "Không có server khớp.")
+            Text(model.servers.isEmpty ? MacLocalization.text("mac.app.no_servers_granted") : MacLocalization.text("mac.app.no_match"))
                 .font(.callout).foregroundStyle(.secondary)
         } else {
             ScrollView {
@@ -206,7 +206,7 @@ struct MenuView: View {
             }.frame(maxHeight: 320)
         }
         HStack {
-            Text(model.lastFetch.map { "Cập nhật \($0.formatted(.relative(presentation: .named)))" } ?? "Chưa tải")
+            Text(model.lastFetch.map { MacLocalization.text("mac.app.last_fetch", $0.formatted(.relative(presentation: .named))) } ?? MacLocalization.text("mac.app.not_fetched"))
                 .font(.caption).foregroundStyle(.secondary)
             if model.rejectedServerCount > 0 {
                 Text("· \(model.rejectedServerCount) server bị bỏ (dữ liệu không an toàn)").font(.caption).foregroundStyle(.orange)
@@ -326,7 +326,7 @@ struct ServersTab: View {
                     if let b = model.busy { ProgressView().controlSize(.small).help(b) }
                 }
                 if rows.isEmpty {
-                    Text(model.servers.isEmpty ? "Bạn chưa được cấp quyền server nào." : "Không có server khớp.")
+                    Text(model.servers.isEmpty ? MacLocalization.text("mac.app.no_servers_granted") : MacLocalization.text("mac.app.no_match"))
                         .foregroundStyle(.secondary)
                     Spacer()
                 } else {
@@ -337,7 +337,7 @@ struct ServersTab: View {
                     }
                 }
                 HStack {
-                    Text(model.lastFetch.map { "Cập nhật \($0.formatted(.relative(presentation: .named)))" } ?? "Chưa tải")
+                    Text(model.lastFetch.map { MacLocalization.text("mac.app.last_fetch", $0.formatted(.relative(presentation: .named))) } ?? MacLocalization.text("mac.app.not_fetched"))
                         .font(.caption).foregroundStyle(.secondary)
                     if model.rejectedServerCount > 0 {
                         Text("· \(model.rejectedServerCount) server bị bỏ (dữ liệu không an toàn)").font(.caption).foregroundStyle(.orange)
@@ -359,7 +359,7 @@ struct StatusTab: View {
 
     /// Issuer/client_id do CLI lấy từ CA (chỉ đọc): hiện giá trị CLI đang dùng nếu đã biết.
     private var issuerLabel: String {
-        model.resolvedIssuer.map { "\($0) (từ CA)" } ?? "chưa lấy được từ CA"
+        model.resolvedIssuer.map { MacLocalization.text("mac.app.from_ca", $0) } ?? MacLocalization.text("mac.app.issuer_unknown")
     }
 
     var body: some View {
@@ -375,7 +375,7 @@ struct StatusTab: View {
                             LabeledContent("Giai đoạn", value: model.stage.title)
                             LabeledContent("CA", value: model.selectedProfile == nil ? "—" : model.settings.caURL)
                             LabeledContent("Keycloak", value: issuerLabel)
-                            if let cid = model.resolvedClientID { LabeledContent("Client ID", value: "\(cid) (từ CA)") }
+                            if let cid = model.resolvedClientID { LabeledContent("Client ID", value: MacLocalization.text("mac.app.from_ca", cid)) }
                             LabeledContent("Thiết bị", value: model.settings.deviceName.isEmpty ? "—" : model.settings.deviceName)
                             LabeledContent("Khóa", value: model.keyStatus.label)
                             Text(model.keyStatus.attestationLine(attested: model.currentDeviceAttested)).font(.caption).foregroundStyle(.secondary)
@@ -412,7 +412,7 @@ struct StatusTab: View {
                                 HStack {
                                     Text(SSHCommand.clean(c.principals.joined(separator: ", "))).font(.system(.body, design: .monospaced))
                                     Spacer()
-                                    Text(c.remaining().map { $0 > 0 ? "còn \(ServerLogic.humanDuration($0))" : "đã hết hạn" } ?? "không hết hạn")
+                                    Text(c.remaining().map { $0 > 0 ? MacLocalization.text("mac.app.remaining", ServerLogic.humanDuration($0)) : MacLocalization.text("mac.app.expired") } ?? MacLocalization.text("mac.app.no_expiry"))
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -456,7 +456,7 @@ struct AuditTab: View {
                 Text("Đăng nhập để xem nhật ký.").foregroundStyle(.secondary)
                 Spacer()
             } else if model.auditEvents.isEmpty {
-                Text(model.busy == nil ? "Chưa có sự kiện." : "Đang tải…").foregroundStyle(.secondary)
+                Text(model.busy == nil ? MacLocalization.text("mac.app.no_events") : MacLocalization.text("mac.app.loading")).foregroundStyle(.secondary)
                 Spacer()
             } else {
                 List {
@@ -513,8 +513,8 @@ struct SettingsTab: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(SSHCommand.clean(p.name)).font(.system(.body, design: .monospaced))
-                                if p.name == model.defaultProfile { tag("mặc định") }
-                                if p.name == model.selectedProfile { tag("đang chọn") }
+                                if p.name == model.defaultProfile { tag(MacLocalization.text("mac.app.tag_default")) }
+                                if p.name == model.selectedProfile { tag(MacLocalization.text("mac.app.tag_selected")) }
                             }
                             Text(SSHCommand.clean(p.caURL)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                         }
@@ -555,8 +555,7 @@ struct SettingsTab: View {
                     get: { model.settings.preferSecureEnclave },
                     set: { on in Task { await model.setPreferSecureEnclave(on) } }))
                 LabeledContent("Khóa của CA đang chọn", value: model.keyStatus.label)
-                Text("Dùng khóa trong chip nếu Mac có (Apple Silicon hoặc Intel có chip T2). Chỉ áp dụng cho lần đăng ký tiếp theo của mỗi CA: "
-                     + "thiết bị đã đăng ký giữ nguyên loại khóa cho tới khi \"Quên thiết bị\". \(model.keyStatus.reason)")
+                Text(MacLocalization.text("mac.app.keys_hint", model.keyStatus.reason))
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Khóa") }
 

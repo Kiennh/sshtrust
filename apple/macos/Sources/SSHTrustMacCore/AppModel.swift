@@ -499,7 +499,7 @@ public final class AppModel: ObservableObject {
     private func connectFailed(_ error: Error, server: ServerEntry) {
         if isLoginRequired(error) { return sessionExpired(server.profile, error) }
         if let e = error as? CAError, e.code == "step_up_required", server.server.accounts.contains(where: { $0.sensitive }) {
-            return fail(error, extra: " Đăng xuất rồi đăng nhập lại và hoàn tất MFA trong trình duyệt.", profile: server.profile)
+            return fail(error, extra: " " + MacLocalization.text("mac.mfa.relogin"), profile: server.profile)
         }
         fail(error, profile: server.profile)
     }

@@ -56,10 +56,11 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     /// stderr của CLI có dạng `lỗi: <thông điệp>`; chưa đăng nhập thì thành `CAError.loginRequired` để UI về màn đăng nhập.
     static func error(from stderr: String, code: Int32) -> Error {
         var m = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        if m.hasPrefix("lỗi:") { m = String(m.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
-        if m.isEmpty { m = "sshtrust kết thúc với mã \(code)" }
+        if let prefix = ["lỗi:", "error:"].first(where: { m.hasPrefix($0) }) { m = String(m.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces) }
+        if m.isEmpty { m = MacLocalization.text("mac.cli.exit_code", code) }
         let low = m.lowercased()
-        if low.contains("cần đăng nhập") || low.contains("sshtrust login") || low.contains("chưa đăng nhập") {
+        // Both languages: the CLI prints its own catalog in the language of the environment.
+        if ["cần đăng nhập", "chưa đăng nhập", "sign-in required", "not signed in", "sshtrust login"].contains(where: { low.contains($0) }) {
             return CAError.loginRequired(m)
         }
         return ConnectError(message: m)
@@ -89,7 +90,7 @@ public final class CLIBackend: Backend, @unchecked Sendable {
             setResolved(issuer: s.issuer.flatMap { $0.isEmpty ? nil : $0 },
                         clientID: s.clientID.flatMap { $0.isEmpty ? nil : $0 })
             return s
-        } catch { throw ConnectError(message: "sshtrust trả về dữ liệu trạng thái không đọc được: \(error.localizedDescription)") }
+        } catch { throw ConnectError(message: MacLocalization.text("mac.cli.status_unreadable", error.localizedDescription)) }
     }
 
     // MARK: Backend
@@ -111,7 +112,7 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     public func devices() async throws -> [DeviceResponse] {
         let s = try await status()
         // status --json không bao giờ hỏi đăng nhập: chưa đăng nhập thì báo để UI về màn đăng nhập.
-        guard s.loggedIn else { throw CAError.loginRequired("cần đăng nhập") }
+        guard s.loggedIn else { throw CAError.loginRequired("") }
         return s.devices
     }
 
@@ -132,11 +133,11 @@ public final class CLIBackend: Backend, @unchecked Sendable {
     public func deleteKeys() throws { try blocking { _ = try await self.run(["unenroll", "--yes", "--local"]) } }
 
     public func sign(deviceID: String, principal: String) async throws -> IssuedCert {
-        throw ConnectError(message: "Chứng chỉ do sshtrust cấp khi kết nối.")
+        throw ConnectError(message: MacLocalization.text("mac.backend.cert_managed"))
     }
-    public func userPublicKey() throws -> SSHPublicKey { throw ConnectError(message: "Khóa do sshtrust quản lý.") }
-    public func userKeyPEM() throws -> String? { throw ConnectError(message: "Khóa do sshtrust quản lý.") }
-    public func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: "Khóa do sshtrust quản lý.") }
+    public func userPublicKey() throws -> SSHPublicKey { throw ConnectError(message: MacLocalization.text("mac.backend.key_managed")) }
+    public func userKeyPEM() throws -> String? { throw ConnectError(message: MacLocalization.text("mac.backend.key_managed")) }
+    public func userSigningKey() throws -> any UserSigningKey { throw ConnectError(message: MacLocalization.text("mac.backend.key_managed")) }
 
     public func sshInvocation(server: String, account: String) -> [String]? {
         guard SSHCommand.isValidServerName(server), SSHCommand.isValidAccount(account) else { return nil }

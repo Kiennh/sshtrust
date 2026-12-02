@@ -77,12 +77,12 @@ public struct AppSettings: Equatable, Sendable {
         let t = caURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let u = URL(string: t), let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = u.host, !host.isEmpty, u.user == nil, u.password == nil else {
-            throw Invalid(message: "Địa chỉ CA phải là địa chỉ https hợp lệ, ví dụ https://ca.corp.example (không chứa user:pass)")
+            throw Invalid(message: MacLocalization.text("mac.settings.ca_https_required"))
         }
         // URL.host giữ ngoặc vuông cho IPv6 ("[::1]"): bỏ đi trước khi so.
         let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         if scheme == "http", !Self.plainHTTPHosts.contains(h) {
-            throw Invalid(message: "Địa chỉ CA dùng http không mã hóa tới \(host): chỉ cho phép http tới localhost, 127.0.0.1 hoặc ::1. Máy khác phải dùng https.")
+            throw Invalid(message: MacLocalization.text("mac.settings.ca_http_refused", MacLocalization.clean(host)))
         }
         return u
     }

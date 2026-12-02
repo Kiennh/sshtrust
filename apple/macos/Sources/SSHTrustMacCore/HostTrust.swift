@@ -9,7 +9,7 @@ public enum HostPatternRules {
     /// Giới hạn của MỘT mục trong danh sách (DNS 253 ký tự), không áp cho cả chuỗi.
     public static let maxItemBytes = 253
 
-    public static let rejectionMessage = "Mẫu host CA phải cụ thể (ví dụ *.corp.example), chỉ gồm ASCII in được không khoảng trắng, và không chỉ gồm ký tự đại diện như \"*\"."
+    public static var rejectionMessage: String { MacLocalization.text("mac.host.pattern_rejected") }
 
     /// Đủ cụ thể để xác minh host key bằng host certificate. Từ chối `*` trần, mẫu rỗng và mẫu chỉ có mục phủ định.
     public static func isAcceptable(_ pattern: String) -> Bool {
@@ -65,7 +65,7 @@ public enum HostPatternRules {
     /// Lý do từ chối một mẫu (thông điệp tiếng Việt), dùng cho cả trường hợp CA không công bố mẫu.
     public static func refusal(for pattern: String) -> String {
         if pattern.isEmpty {
-            return "CA không công bố host_pattern (host_allow chưa cấu hình), nên app không xác minh được host key; từ chối kết nối. Nhờ quản trị viên bật host_allow trên CA."
+            return MacLocalization.text("mac.host.no_pattern")
         }
         return rejectionMessage
     }
@@ -80,7 +80,7 @@ public enum KnownHostsLine {
             throw ConnectError(message: HostPatternRules.refusal(for: pattern))
         }
         guard let key = parseHostCA(hostCA) else {
-            throw ConnectError(message: "CA trả host CA không phải khóa ssh \(SSHPublicKey.keyType) hợp lệ; không ghi known_hosts, từ chối kết nối.")
+            throw ConnectError(message: MacLocalization.text("mac.host.bad_host_key", SSHPublicKey.keyType))
         }
         return "@cert-authority \(pattern) \(SSHPublicKey.keyType) \(key.blob.base64EncodedString())"
     }
@@ -106,10 +106,10 @@ public enum CADiscovery {
 
     public static func hostPattern(caBaseURL: URL, session: URLSession = CAClient.defaultSession()) async throws -> String {
         guard var comps = URLComponents(url: caBaseURL.appendingPathComponent("v1/client-config"), resolvingAgainstBaseURL: false) else {
-            throw ConnectError(message: "Địa chỉ CA không hợp lệ.")
+            throw ConnectError(message: MacLocalization.text("mac.host.ca_address_invalid"))
         }
         comps.queryItems = [URLQueryItem(name: "platform", value: "desktop")]
-        guard let url = comps.url else { throw ConnectError(message: "Địa chỉ CA không hợp lệ.") }
+        guard let url = comps.url else { throw ConnectError(message: MacLocalization.text("mac.host.ca_address_invalid")) }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -119,22 +119,22 @@ public enum CADiscovery {
         do {
             (data, http) = try await HTTPGuard.data(for: req, session: session, maxBytes: maxBodyBytes)
         } catch let e as HTTPGuardError {
-            throw ConnectError(message: "CA trả phản hồi không hợp lệ khi lấy host_pattern (\(e.message)); không kết nối.")
+            throw ConnectError(message: MacLocalization.text("mac.host.pattern_invalid_response", MacLocalization.clean(e.message)))
         } catch {
-            throw ConnectError(message: "Không kết nối được CA để lấy host_pattern (\(error.localizedDescription)); không kết nối.")
+            throw ConnectError(message: MacLocalization.text("mac.host.pattern_unreachable", error.localizedDescription))
         }
         if http.statusCode == 404 {
-            throw ConnectError(message: "CA không có /v1/client-config (CA cũ), nên app không biết host_pattern; không kết nối.")
+            throw ConnectError(message: MacLocalization.text("mac.host.no_client_config"))
         }
         guard http.statusCode == 200 else {
-            throw ConnectError(message: "CA trả HTTP \(http.statusCode) khi lấy host_pattern; thử lại sau.")
+            throw ConnectError(message: MacLocalization.text("mac.host.pattern_http", Int(http.statusCode)))
         }
         struct Body: Decodable {
             let hostPattern: String?
             enum CodingKeys: String, CodingKey { case hostPattern = "host_pattern" }
         }
         guard let body = try? JSONDecoder().decode(Body.self, from: data) else {
-            throw ConnectError(message: "cấu hình từ CA không đọc được; không kết nối.")
+            throw ConnectError(message: MacLocalization.text("mac.host.config_unreadable"))
         }
         return body.hostPattern ?? ""
     }

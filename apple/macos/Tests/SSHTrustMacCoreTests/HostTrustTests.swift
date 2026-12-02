@@ -120,8 +120,10 @@ final class CADiscoveryTests: XCTestCase {
     }
 
     func testOldCAGivesRefusal() async {
+        await MacLocalization.$localeOverride.withValue(Locale(identifier: "vi")) {
         ClientConfigStub.handler = { _ in (404, Data()) }
         do { _ = try await fetch(); XCTFail() } catch let e as ConnectError { XCTAssertTrue(e.message.contains("CA cũ")) } catch { XCTFail("\(error)") }
+    }
     }
 
     func testServerErrorAndGarbageAreRefused() async {
