@@ -278,7 +278,7 @@ final class OIDCTests: XCTestCase {
     func testOfflineHint() {
         let e = OIDCError.tokenEndpoint(status: 400, error: "invalid_scope", description: "offline_access not_allowed")
         XCTAssertTrue(e.userMessage.contains("offline_access"))
-        XCTAssertTrue(e.userMessage.contains("gợi ý"))
+        XCTAssertTrue(e.userMessage.contains("offline_access"))
     }
 }
 

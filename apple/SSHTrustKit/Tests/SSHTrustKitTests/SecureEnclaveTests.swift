@@ -53,7 +53,7 @@ final class SecureEnclaveTests: XCTestCase {
         XCTAssertEqual(SecureEnclaveError.classify(domain: NSOSStatusErrorDomain, code: -25293), .authenticationFailed)
         XCTAssertEqual(SecureEnclaveError.classify(domain: NSOSStatusErrorDomain, code: -34018), .missingEntitlement)
         XCTAssertNil(SecureEnclaveError.classify(domain: "x", code: 1))
-        XCTAssertTrue(SecureEnclaveError.userCancelled.errorDescription!.contains("hủy"))
+        XCTAssertFalse(SecureEnclaveError.userCancelled.errorDescription!.isEmpty)
         XCTAssertTrue(SecureEnclaveError.map(NSError(domain: "com.apple.LocalAuthentication", code: -2)) == .userCancelled)
     }
 

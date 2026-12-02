@@ -78,25 +78,25 @@ public enum SecureEnclaveError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unavailable:
-            return "Thiết bị này không có Secure Enclave (ví dụ iOS Simulator). Tắt \"Ưu tiên Secure Enclave\" trong Cài đặt để dùng khóa phần mềm."
+            return SSHTrustLocalization.text("error.secure_enclave.unavailable")
         case .userCancelled:
-            return "Bạn đã hủy xác thực sinh trắc học nên chưa ký được. Hãy thử lại và xác thực bằng Face ID/Touch ID."
+            return SSHTrustLocalization.text("error.secure_enclave.user_cancelled")
         case .authenticationFailed:
-            return "Xác thực sinh trắc học không thành công. Hãy thử lại."
+            return SSHTrustLocalization.text("error.secure_enclave.authentication_failed")
         case .biometryUnavailable:
-            return "Face ID/Touch ID chưa sẵn sàng (chưa đăng ký, bị khóa do thử sai nhiều lần, hoặc chưa đặt passcode). Kiểm tra trong Cài đặt iPhone rồi thử lại."
+            return SSHTrustLocalization.text("error.secure_enclave.biometry_unavailable")
         case .missingEntitlement:
-            return "App chưa được ký đúng nên không dùng được Secure Enclave/Keychain. Chạy app đã ký (Xcode, Personal Team) trên máy thật."
+            return SSHTrustLocalization.text("error.secure_enclave.missing_entitlement")
         case .keyInvalidated:
-            return "Khóa Secure Enclave không còn dùng được (đã đổi sinh trắc học/passcode hoặc dữ liệu hỏng). Vào Cài đặt, chọn \"Quên thiết bị\" rồi đăng ký lại."
-        case .creationFailed(let d):
-            return "Không tạo được khóa trong Secure Enclave (\(d)). Máy cần đặt passcode và đăng ký Face ID/Touch ID."
-        case .keychain(let s):
-            return "Keychain lỗi \(s) khi lưu khóa Secure Enclave."
-        case .storage(let d):
-            return "Không lưu/đọc được khóa Secure Enclave: \(d)"
-        case .other(let d):
-            return "Lỗi Secure Enclave: \(d)"
+            return SSHTrustLocalization.text("error.secure_enclave.key_invalidated")
+        case .creationFailed(let detail):
+            return SSHTrustLocalization.text("error.secure_enclave.creation_failed", SSHTrustLocalization.value(detail))
+        case .keychain(let status):
+            return SSHTrustLocalization.text("error.secure_enclave.keychain", status)
+        case .storage(let detail):
+            return SSHTrustLocalization.text("error.secure_enclave.storage", SSHTrustLocalization.value(detail))
+        case .other(let detail):
+            return SSHTrustLocalization.text("error.secure_enclave.other", SSHTrustLocalization.value(detail))
         }
     }
 
@@ -186,7 +186,7 @@ public final class SecureEnclaveKeyStore: KeyStore, @unchecked Sendable {
 
     public func deviceKey() throws -> any SigningKey { try loadOrCreate("device_se", reason: reasons.device) }
     /// Khóa SSH được chứng nhận CHÍNH LÀ khóa thiết bị (`device_se`): CA chỉ ưu đãi phần cứng cho chứng chỉ trên
-    /// đúng khóa thiết bị (`policy.HardwareBackedKey`, docs/keys.md mục 2.1 và 3). Không còn khóa `id_se` riêng;
+    /// đúng khóa thiết bị (`policy.HardwareBackedKey`, docs/vi/dev/keys.md mục 2.1 và 3). Không còn khóa `id_se` riêng;
     /// blob `id_se` của bản cũ chỉ bị xóa ở `deleteAll()`. Khác `deviceKey()` ở lời giải thích hộp xác thực
     /// (`reasons.user`, dùng khi ssh đăng nhập). Xuất PEM luôn nil. Khóa này ký hai miền thông điệp khác hẳn nhau
     /// (PoP và userauth); bên gọi ký (helper, agent) chịu trách nhiệm chỉ ký đúng miền.

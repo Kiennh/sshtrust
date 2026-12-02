@@ -29,9 +29,9 @@ public struct ServerListing: Sendable, Equatable {
     public init(servers: [MyServer], deviceUnrecognized: Bool = false) {
         self.servers = servers; self.deviceUnrecognized = deviceUnrecognized
     }
-    /// Cảnh báo tiếng Việt, giống CLI.
+    /// Warning shown when the CA does not recognize the requested device.
     public static func unrecognizedWarning(deviceID: String) -> String {
-        "CA không nhận thiết bị \(deviceID) (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; hãy đăng ký lại thiết bị."
+        SSHTrustLocalization.text("server.unrecognized_warning", SSHTrustLocalization.value(deviceID))
     }
 }
 
@@ -184,8 +184,10 @@ public struct CAClient: Sendable {
             throw CAError.network((error as? URLError)?.localizedDescription ?? error.localizedDescription)
         }
         guard (200..<300).contains(http.statusCode) else {
-            let msg = (try? JSONDecoder().decode(ErrorResponse.self, from: data.prefix(64 << 10)))?.error ?? ""
-            throw CAError.http(method: method, path: path, status: http.statusCode, message: msg)
+            let apiError = try? JSONDecoder().decode(ErrorResponse.self, from: data.prefix(64 << 10))
+            throw CAError.httpCode(method: method, path: path, status: http.statusCode,
+                                   message: apiError?.error ?? "", code: apiError?.code,
+                                   params: apiError?.params ?? [:])
         }
         return (data, http)
     }

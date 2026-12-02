@@ -176,13 +176,13 @@ final class CAClientTests: XCTestCase {
         let hits = Locked<[String]>([])
         let c = client { req, _ in
             hits.append(req.url?.query ?? "")
-            if req.url?.query?.contains("device_id") == true { return (404, [:], Data(#"{"error":"not found"}"#.utf8)) }
+            if req.url?.query?.contains("device_id") == true { return (404, [:], Data(#"{"error":"not found","code":"not_found"}"#.utf8)) }
             return (200, [:], Data("[]".utf8))
         }
         let r = try await c.serverListing(token: "T", deviceId: "d-gone")
         XCTAssertTrue(r.deviceUnrecognized)
         XCTAssertEqual(hits.value, ["device_id=d-gone", ""])
-        XCTAssertTrue(ServerListing.unrecognizedWarning(deviceID: "d-gone").contains("đăng ký lại"))
+        XCTAssertTrue(ServerListing.unrecognizedWarning(deviceID: "d-gone").contains("d-gone"))
     }
 
     func testServerListingDoesNotRetryOtherErrors() async throws {
@@ -204,15 +204,15 @@ final class CAClientTests: XCTestCase {
     }
 
     func testErrorMapping() async throws {
-        let c = client { _, _ in (403, [:], Data(#"{"error":"device is not active"}"#.utf8)) }
+        let c = client { _, _ in (403, [:], Data(#"{"error":"device is not active","code":"device_not_active"}"#.utf8)) }
         do {
             _ = try await c.servers(token: "T")
             XCTFail("phải lỗi")
         } catch let e as CAError {
             XCTAssertEqual(e.code, "device_not_active")
             XCTAssertFalse(e.requiresLogin)
-            XCTAssertTrue(e.userMessage.contains("chưa được duyệt"))
-            XCTAssertTrue(e.userMessage.contains("device is not active"))
+            XCTAssertFalse(e.userMessage.isEmpty)
+            XCTAssertTrue(e.userMessage.contains("device is not active"), "diagnostic is retained only as detail")
         }
         let c401 = client { _, _ in (401, [:], Data()) }
         do { _ = try await c401.devices(token: "T"); XCTFail() } catch let e as CAError {

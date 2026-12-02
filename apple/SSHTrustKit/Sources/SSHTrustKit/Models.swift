@@ -315,7 +315,11 @@ public struct AuditQuery: Equatable, Sendable {
     }
 }
 
-struct ErrorResponse: Codable { var error: String }
+struct ErrorResponse: Codable {
+    var error: String
+    var code: String?
+    var params: [String: String]?
+}
 
 /// Ngày RFC 3339 do Go sinh (có/không phần giây thập phân).
 enum APIDate {

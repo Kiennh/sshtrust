@@ -1,0 +1,282 @@
+{
+  "sourceLanguage" : "vi",
+  "strings" : {
+    "error.ca.detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : " (CA: %@)" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : " (CA: %@)" } }
+      }
+    },
+    "error.ca.network" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "cannot connect to the CA: %@\n  hint: check the network/VPN and CA address" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không kết nối được CA: %@\n  gợi ý: kiểm tra mạng/VPN và địa chỉ CA" } }
+      }
+    },
+    "error.ca.invalid_response" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA returned an invalid response: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA trả về dữ liệu không hợp lệ: %@" } }
+      }
+    },
+    "error.ca.login_required" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA rejected the login session (expired or invalid)%@\n  next: sign in again and retry" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA không chấp nhận phiên đăng nhập (hết hạn hoặc không hợp lệ)%@\n  bước tiếp: đăng nhập lại rồi thử lại" } }
+      }
+    },
+    "error.ca.device_not_active" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The device has not been approved or was revoked%@\n  next: wait for an administrator to approve it, or enroll it again if it was revoked" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "thiết bị chưa được duyệt hoặc đã bị thu hồi%@\n  bước tiếp: chờ quản trị viên duyệt, hoặc đăng ký lại thiết bị nếu đã bị thu hồi" } }
+      }
+    },
+    "error.ca.unknown_device" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA does not recognize this device%@\n  next: enroll the device" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA không biết thiết bị này%@\n  bước tiếp: đăng ký thiết bị (enroll)" } }
+      }
+    },
+    "error.ca.step_up_required" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This server requires multi-factor authentication (MFA)%@\n  next: sign in again and complete MFA" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "server này cần xác thực nhiều lớp (MFA)%@\n  bước tiếp: đăng nhập lại và hoàn tất bước MFA" } }
+      }
+    },
+    "error.ca.attestation_required" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA requires a hardware-attested device%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA yêu cầu thiết bị có chứng thực phần cứng%@" } }
+      }
+    },
+    "error.ca.device_other_user" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This device belongs to another user%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "thiết bị thuộc người dùng khác%@" } }
+      }
+    },
+    "error.ca.no_principals" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No suitable permission is available to issue a certificate%@\n  common causes: permission was not granted or expired; production servers do not issue for software-backed device keys" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không có quyền phù hợp để cấp chứng chỉ%@\n  nguyên nhân thường gặp: chưa được cấp quyền hoặc đã hết hạn; server prod không cấp cho thiết bị khóa phần mềm" } }
+      }
+    },
+    "error.ca.bad_proof" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA rejected the device proof of possession%@\n  hint: check the system clock (maximum drift ±2 minutes)" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA từ chối bằng chứng sở hữu khóa của thiết bị%@\n  gợi ý: kiểm tra đồng hồ máy (lệch tối đa ±2 phút)" } }
+      }
+    },
+    "error.ca.forbidden_admin" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Administrator permission is required%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "cần quyền quản trị%@" } }
+      }
+    },
+    "error.ca.forbidden" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA rejected the request%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA từ chối yêu cầu%@" } }
+      }
+    },
+    "error.ca.conflict_sign" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Access changed while issuing the certificate%@\n  next: retry" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "quyền truy cập vừa thay đổi trong lúc cấp chứng chỉ%@\n  bước tiếp: thử lại" } }
+      }
+    },
+    "error.ca.conflict" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Data conflict%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "xung đột dữ liệu%@" } }
+      }
+    },
+    "error.ca.not_found" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not found%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không tìm thấy%@" } }
+      }
+    },
+    "error.ca.bad_request" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invalid request%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "yêu cầu không hợp lệ%@" } }
+      }
+    },
+    "error.ca.server_error" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA encountered an error (HTTP %d)%@\n  next: retry later; contact an administrator if it persists" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA đang gặp lỗi (HTTP %d)%@\n  bước tiếp: thử lại sau, báo quản trị viên nếu lỗi kéo dài" } }
+      }
+    },
+    "error.ca.http" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d%@" } }
+      }
+    },
+    "error.ca.unknown_code" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA returned an error (%@)%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA trả về lỗi (%@)%@" } }
+      }
+    },
+    "error.oidc.login_required" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "%@" } }
+      }
+    },
+    "error.oidc.offline_hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "\\nHint: Keycloak did not grant offline_access to this user/client. Ask an administrator to grant the `offline_access` role, then sign in again." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "\\ngợi ý: Keycloak không cấp quyền offline_access cho người dùng/client này — nhờ quản trị viên gán role `offline_access` rồi đăng nhập lại." } }
+      }
+    },
+    "error.oidc.discovery" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not read OIDC configuration: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không đọc được cấu hình OIDC: %@" } }
+      }
+    },
+    "error.oidc.state_mismatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The login response does not match this session (state); sign in again" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "phản hồi đăng nhập không khớp phiên (state), hãy đăng nhập lại" } }
+      }
+    },
+    "error.oidc.missing_code" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The login response is missing an authorization code" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "phản hồi đăng nhập thiếu mã xác thực" } }
+      }
+    },
+    "error.oidc.provider" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak reported an error: %@%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak báo lỗi: %@%@" } }
+      }
+    },
+    "error.oidc.token_endpoint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Token exchange failed: %@%@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "đổi mã lấy token thất bại: %@%@" } }
+      }
+    },
+    "error.oidc.invalid_response" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invalid OIDC response: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "phản hồi OIDC không hợp lệ: %@" } }
+      }
+    },
+    "error.oidc.cancelled" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign-in was cancelled" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "đã hủy đăng nhập" } }
+      }
+    },
+    "logout.warning.revoke" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not revoke the refresh token: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không thu hồi được refresh token: %@" } }
+      }
+    },
+    "logout.warning.browser" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not end the browser session: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không đóng được phiên trình duyệt: %@" } }
+      }
+    },
+    "logout.warning.timeout" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Timed out while ending the browser session" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "quá thời gian chờ đóng phiên trình duyệt" } }
+      }
+    },
+    "logout.warning.no_endpoint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak did not publish an end_session_endpoint" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Keycloak không công bố end_session_endpoint" } }
+      }
+    },
+    "logout.warning.keycloak" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not contact Keycloak to sign out: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "không liên lạc được Keycloak để đăng xuất: %@" } }
+      }
+    },
+    "error.secure_enclave.unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This device has no Secure Enclave (for example, an iOS Simulator). Disable “Prefer Secure Enclave” in Settings to use a software key." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thiết bị này không có Secure Enclave (ví dụ iOS Simulator). Tắt \"Ưu tiên Secure Enclave\" trong Cài đặt để dùng khóa phần mềm." } }
+      }
+    },
+    "error.secure_enclave.user_cancelled" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Biometric authentication was cancelled, so signing did not complete. Try again with Face ID/Touch ID." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Bạn đã hủy xác thực sinh trắc học nên chưa ký được. Hãy thử lại và xác thực bằng Face ID/Touch ID." } }
+      }
+    },
+    "error.secure_enclave.authentication_failed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Biometric authentication failed. Try again." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xác thực sinh trắc học không thành công. Hãy thử lại." } }
+      }
+    },
+    "error.secure_enclave.biometry_unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Face ID/Touch ID is not ready. Check device settings and try again." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Face ID/Touch ID chưa sẵn sàng (chưa đăng ký, bị khóa do thử sai nhiều lần, hoặc chưa đặt passcode). Kiểm tra trong Cài đặt iPhone rồi thử lại." } }
+      }
+    },
+    "error.secure_enclave.missing_entitlement" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The app is not signed to use Secure Enclave/Keychain. Run a signed app on a real device." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "App chưa được ký đúng nên không dùng được Secure Enclave/Keychain. Chạy app đã ký (Xcode, Personal Team) trên máy thật." } }
+      }
+    },
+    "error.secure_enclave.key_invalidated" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The Secure Enclave key is no longer usable. Forget the device in Settings and enroll it again." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Khóa Secure Enclave không còn dùng được (đã đổi sinh trắc học/passcode hoặc dữ liệu hỏng). Vào Cài đặt, chọn \"Quên thiết bị\" rồi đăng ký lại." } }
+      }
+    },
+    "error.secure_enclave.creation_failed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not create a Secure Enclave key (%@). The device needs a passcode and Face ID/Touch ID." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không tạo được khóa trong Secure Enclave (%@). Máy cần đặt passcode và đăng ký Face ID/Touch ID." } }
+      }
+    },
+    "error.secure_enclave.keychain" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keychain error %d while storing the Secure Enclave key." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Keychain lỗi %d khi lưu khóa Secure Enclave." } }
+      }
+    },
+    "error.secure_enclave.storage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not save/read the Secure Enclave key: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không lưu/đọc được khóa Secure Enclave: %@" } }
+      }
+    },
+    "error.secure_enclave.other" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Secure Enclave error: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Lỗi Secure Enclave: %@" } }
+      }
+    },
+    "server.unrecognized_warning" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The CA does not recognize device %@ (deleted or not owned by this account) — listing only permissions for you/groups, excluding device-specific permissions; enroll the device again." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "CA không nhận thiết bị %@ (đã bị xóa hoặc không thuộc tài khoản này) — chỉ liệt kê quyền cấp cho bạn/nhóm, không gồm quyền cấp riêng cho thiết bị; hãy đăng ký lại thiết bị." } }
+      }
+    },
+    "error.oidc.http" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "HTTP %d" } } } },
+    "error.oidc.invalid_json" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Invalid JSON" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "JSON không hợp lệ" } } } },
+    "error.oidc.issuer_mismatch" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "OIDC issuer does not match the configured issuer (%@)" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "issuer OIDC không khớp issuer đã cấu hình (%@)" } } } },
+    "error.oidc.invalid_login_url" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not build the sign-in URL" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "không dựng được URL đăng nhập" } } } },
+    "error.oidc.refresh_missing" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The session expired and has no refresh token — sign in again" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "phiên hết hạn và không có refresh token — hãy đăng nhập lại" } } } },
+    "error.oidc.no_revocation_endpoint" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "OIDC discovery has no revocation endpoint" } }, "vi" : { "stringUnit" : { "state" : "translated", "value" : "discovery không có revocation_endpoint" } } } }
+  },
+  "version" : "1.0"
+}

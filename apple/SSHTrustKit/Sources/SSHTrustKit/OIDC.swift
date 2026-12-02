@@ -45,26 +45,34 @@ public enum OIDCError: Error, Equatable {
         }
     }
 
-    static let offlineHint = "\ngợi ý: Keycloak không cấp quyền offline_access cho người dùng/client này — nhờ quản trị viên gán role `offline_access` rồi đăng nhập lại."
-
     public var userMessage: String {
         switch self {
-        case .discovery(let m): return "không đọc được cấu hình OIDC: \(m)"
-        case .stateMismatch: return "phản hồi đăng nhập không khớp phiên (state), hãy đăng nhập lại"
-        case .missingCode: return "phản hồi đăng nhập thiếu mã xác thực"
-        case .provider(let m): return "Keycloak báo lỗi: \(m)" + Self.hint(m)
-        case .tokenEndpoint(_, let e, let d):
-            let m = d.isEmpty ? e : "\(e): \(d)"
-            return "đổi mã lấy token thất bại: \(m)" + Self.hint(m)
-        case .invalidResponse(let m): return "phản hồi OIDC không hợp lệ: \(m)"
-        case .loginRequired(let m): return m
-        case .cancelled: return "đã hủy đăng nhập"
+        case .discovery(let message):
+            return SSHTrustLocalization.text("error.oidc.discovery", SSHTrustLocalization.value(message))
+        case .stateMismatch:
+            return SSHTrustLocalization.text("error.oidc.state_mismatch")
+        case .missingCode:
+            return SSHTrustLocalization.text("error.oidc.missing_code")
+        case .provider(let message):
+            let clean = SSHTrustLocalization.value(message)
+            return SSHTrustLocalization.text("error.oidc.provider", clean, Self.hint(clean))
+        case .tokenEndpoint(_, let error, let description):
+            let message = description.isEmpty ? error : "\(error): \(description)"
+            let clean = SSHTrustLocalization.value(message)
+            return SSHTrustLocalization.text("error.oidc.token_endpoint", clean, Self.hint(clean))
+        case .invalidResponse(let message):
+            return SSHTrustLocalization.text("error.oidc.invalid_response", SSHTrustLocalization.value(message))
+        case .loginRequired(let message):
+            return SSHTrustLocalization.text("error.oidc.login_required", SSHTrustLocalization.value(message))
+        case .cancelled:
+            return SSHTrustLocalization.text("error.oidc.cancelled")
         }
     }
 
-    private static func hint(_ m: String) -> String {
-        let l = m.lowercased()
-        return (l.contains("offline") || l.contains("not_allowed")) ? offlineHint : ""
+    private static func hint(_ message: String) -> String {
+        let lowercased = message.lowercased()
+        return (lowercased.contains("offline") || lowercased.contains("not_allowed"))
+            ? SSHTrustLocalization.text("error.oidc.offline_hint") : ""
     }
 }
 
@@ -144,14 +152,14 @@ public struct OIDCFlow: Sendable {
     public func discover() async throws -> OIDCDiscovery {
         let url = config.issuer.appendingPathComponent(".well-known/openid-configuration")
         let (data, resp) = try await fetch(URLRequest(url: url), wrap: { OIDCError.discovery($0) })
-        guard resp.statusCode == 200 else { throw OIDCError.discovery("HTTP \(resp.statusCode)") }
+        guard resp.statusCode == 200 else { throw OIDCError.discovery(SSHTrustLocalization.text("error.oidc.http", resp.statusCode)) }
         guard let d = try? JSONDecoder().decode(OIDCDiscovery.self, from: data) else {
-            throw OIDCError.discovery("JSON không hợp lệ")
+            throw OIDCError.discovery(SSHTrustLocalization.text("error.oidc.invalid_json"))
         }
         // Issuer trong tài liệu phải trùng cấu hình (chống nhầm provider).
         func norm(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
         guard norm(d.issuer) == norm(config.issuer.absoluteString) else {
-            throw OIDCError.discovery("issuer không khớp (\(d.issuer))")
+            throw OIDCError.discovery(SSHTrustLocalization.text("error.oidc.issuer_mismatch", SSHTrustLocalization.value(d.issuer)))
         }
         return d
     }
@@ -178,7 +186,7 @@ public struct OIDCFlow: Sendable {
         if let prompt { q.append(.init(name: "prompt", value: prompt)) }
         if let acrValues { q.append(.init(name: "acr_values", value: acrValues)) }
         c.queryItems = q
-        guard let url = c.url else { throw OIDCError.invalidResponse("không dựng được URL đăng nhập") }
+        guard let url = c.url else { throw OIDCError.invalidResponse(SSHTrustLocalization.text("error.oidc.invalid_login_url")) }
         return AuthorizationRequest(url: url, state: state, codeVerifier: verifier)
     }
 
@@ -208,7 +216,7 @@ public struct OIDCFlow: Sendable {
 
     public func refresh(_ token: TokenSet, discovery: OIDCDiscovery) async throws -> TokenSet {
         guard let rt = token.refreshToken, !rt.isEmpty else {
-            throw OIDCError.loginRequired("phiên hết hạn và không có refresh token — hãy đăng nhập lại")
+            throw OIDCError.loginRequired(SSHTrustLocalization.text("error.oidc.refresh_missing"))
         }
         return try await tokenRequest(discovery.tokenEndpoint, [
             "grant_type": "refresh_token", "refresh_token": rt, "client_id": config.clientID,
@@ -242,7 +250,7 @@ public struct OIDCFlow: Sendable {
     /// RFC 7009: thu hồi refresh token. Keycloak trả 200 kể cả khi token đã hết hạn; mọi trạng thái khác là lỗi.
     public func revoke(refreshToken: String, discovery: OIDCDiscovery) async throws {
         guard let endpoint = discovery.revocationEndpoint else {
-            throw OIDCError.invalidResponse("discovery không có revocation_endpoint")
+            throw OIDCError.invalidResponse(SSHTrustLocalization.text("error.oidc.no_revocation_endpoint"))
         }
         let req = Self.formRequest(endpoint, [
             "client_id": config.clientID, "token": refreshToken, "token_type_hint": "refresh_token",
@@ -364,7 +372,9 @@ public actor OIDCClient {
                 let disc = try await discovery()
                 if let rt = tok.refreshToken, !rt.isEmpty {
                     do { try await flow.revoke(refreshToken: rt, discovery: disc); out.revoked = true }
-                    catch { out.warnings.append("không thu hồi được refresh token: \(Self.brief(error))") }
+                    catch {
+                        out.warnings.append(SSHTrustLocalization.text("logout.warning.revoke", Self.brief(error)))
+                    }
                 }
                 if let browser {
                     if let url = flow.endSessionURL(discovery: disc, idToken: tok.idToken) {
@@ -374,15 +384,17 @@ public actor OIDCClient {
                         case .failure(let e as OIDCError) where e == .cancelled:
                             // Người dùng đóng cửa sổ: Keycloak thường đã kết thúc phiên trước khi redirect, coi là thành công.
                             out.browserSessionEnded = true
-                        case .failure(let e): out.warnings.append("không đóng được phiên trình duyệt: \(Self.brief(e))")
-                        case nil: out.warnings.append("quá thời gian chờ đóng phiên trình duyệt")
+                        case .failure(let e):
+                            out.warnings.append(SSHTrustLocalization.text("logout.warning.browser", Self.brief(e)))
+                        case nil:
+                            out.warnings.append(SSHTrustLocalization.text("logout.warning.timeout"))
                         }
                     } else {
-                        out.warnings.append("Keycloak không công bố end_session_endpoint")
+                        out.warnings.append(SSHTrustLocalization.text("logout.warning.no_endpoint"))
                     }
                 }
             } catch {
-                out.warnings.append("không liên lạc được Keycloak để đăng xuất: \(Self.brief(error))")
+                out.warnings.append(SSHTrustLocalization.text("logout.warning.keycloak", Self.brief(error)))
             }
         }
         try store.delete()
