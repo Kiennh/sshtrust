@@ -1,8 +1,8 @@
 ## 5. Luồng admin portal, app Apple/mobile và phần kế hoạch
 
-Phạm vi mục này: `web/admin` (admin portal), `apple/` (SSHTrustKit, app macOS, app iOS), `mobile/*`, và các phần chưa cài (gateway, agent client, Telegram). Ghi chú ký hiệu trong sơ đồ: đường dẫn có tham số viết `:id` (thay cho `{id}` trong openapi) vì Mermaid không cho dấu ngoặc nhọn trong nhãn. Mã trạng thái, tên endpoint, tên trường giữ nguyên tiếng Anh.
+Phạm vi mục này: `web/admin` (admin portal), `apple/` (SSHTrustKit, app macOS, app iOS), `mobile/*`, và các phần chưa cài (gateway, workload access). Ghi chú ký hiệu trong sơ đồ: đường dẫn có tham số viết `:id` (thay cho `{id}` trong openapi) vì Mermaid không cho dấu ngoặc nhọn trong nhãn. Mã trạng thái, tên endpoint, tên trường giữ nguyên tiếng Anh.
 
-Quy ước participant dùng chung: U = người dùng/quản trị viên, ADM = admin portal (trình duyệt), APP = app Apple, C = client CLI, KC = Keycloak, CA = CA server, DB = registry PostgreSQL, V = Vault, N = node agent, S = sshd, GW = gateway (dự kiến). Riêng mục 5.21 thêm `TG` (Telegram), không nằm trong bảng chung.
+Quy ước participant dùng chung: U = người dùng/quản trị viên, ADM = admin portal (trình duyệt), APP = app Apple, C = client CLI, KC = Keycloak, CA = CA server, DB = registry PostgreSQL, V = Vault, N = node agent, S = sshd, GW = gateway (dự kiến).
 
 ### 5.0 Bản đồ thành phần và ranh giới tin cậy
 
@@ -910,95 +910,51 @@ Nhánh lỗi và luật an toàn (theo tài liệu, chưa kiểm bằng mã):
 
 ---
 
-### 5.20 Agent client: cấp quyền vĩnh viễn và theo yêu cầu (DỰ KIẾN, CHƯA CÀI)
+### 5.20 Workload (runner CI/CD, agent AI): đăng ký, phê duyệt và chứng chỉ ngắn hạn (DỰ KIẾN, CHƯA CÀI)
 
-Trạng thái: `docs/vi/dev/plans/agent-clients.md` là kế hoạch ("chưa triển khai", khảo sát trên commit `499d17c`). Kiểm bằng grep toàn repo: chỉ có tài liệu này, một dòng ở `docs/vi/dev/keys.md` (mục 3, tham chiếu kế hoạch) và commit tài liệu `7d6f995`; KHÔNG có migration `agent_clients`, `access_requests`, `internal/telegram`, route `/v1/agent/*`, `/v1/admin/agents`, `/v1/admin/access-requests`, hay lệnh `sshtrust agent`. Luồng dưới đây là DỰ KIẾN theo mục 5 và 6 của kế hoạch.
+Trạng thái: `docs/vi/dev/plans/agent-clients.md` là kế hoạch ("chưa triển khai", viết lại 2026-12-11 trên commit `edda513`). Kiểm bằng grep: KHÔNG có migration `workloads`/`exec_profiles`/`workload_access`, `internal/policy/workload.go`, mục `workload:` trong `internal/config`, route `/v1/workload/*` hay `/v1/admin/workloads`, `ForceCommand` trong `internal/ca`, lệnh `sshtrust workload`, trang portal Workloads. Luồng dưới đây là DỰ KIẾN theo mục 4 và 5 của kế hoạch.
 
-Điểm vào (dự kiến): `sshtrust agent request|status|cert|ssh` (client credentials của service account), portal trang Agents và hàng đợi Access requests.
-
-```mermaid
-sequenceDiagram
-  participant C as Agent client - DỰ KIẾN
-  participant KC as Keycloak
-  participant CA as CA server
-  participant DB as Registry
-  participant ADM as Admin portal
-  participant U as Quản trị viên
-  C->>KC: client credentials, token service account của agent
-  C->>CA: POST /v1/agent/access-requests server, account, reason, seconds
-  CA->>CA: agentOnly - agent active, env trong allowed_envs, giới hạn pending
-  CA->>DB: Tạo access_request pending, audit
-  CA-->>C: 201 pending
-  C->>CA: GET /v1/agent/access-requests/:id?wait=25
-  U->>ADM: Mở hàng đợi Access requests
-  ADM->>CA: GET /v1/admin/access-requests?status=pending
-  U->>ADM: Duyệt once hoặc window, đăng nhập mới theo 5.2
-  ADM->>CA: POST /v1/admin/access-requests/:id/approve mode, seconds
-  CA->>DB: Một giao dịch - pending thành approved, tạo grant agent, audit
-  CA-->>C: approved
-  C->>CA: POST /v1/agent/ssh/sign kèm PoP SignMessage
-  CA->>DB: Nếu once - ClaimSingleUse trước khi ký
-  CA-->>C: Cert ngắn hạn, KeyID service-account-client@device
-  Note over CA,DB: ssh.login đã xác minh khớp serial thì request consumed và thu hồi serial
-```
-
-Mã nguồn: `docs/vi/dev/plans/agent-clients.md` (chưa có mã). Bằng chứng chưa cài: `migrations/` dừng ở `0018_servers_address.sql`; `internal/` không có `telegram`.
-
-Nhánh lỗi và luật an toàn (theo kế hoạch):
-
-- Chặn chéo danh tính: token agent không dùng được route node hoặc host; token node không dùng route agent (K2).
-- Agent không nhận principal từ nhóm Keycloak; chỉ từ grant `subject_type=agent`.
-- Principal nhạy cảm (prod, root) thay bước MFA bằng phê duyệt của admin qua portal (đăng nhập mới); duyệt Telegram không áp cho principal nhạy cảm (K4).
-- Khóa phần mềm: mặc định không vào prod, cờ `allow_software_key` theo agent (O2 còn mở).
-- Hạn chế đã ghi: `once` không cắt phiên đã mở, phụ thuộc độ trễ ship event của node.
-- Câu hỏi mở O1 đến O5 chưa quyết định (agent vào prod, `allow_software_key`, ghim `service_account_sub`, `approvers`, kênh thông báo khác).
-- Số hiệu migration trong kế hoạch (`0006_agent_clients.sql`) đã lỗi thời: `0006` đã là `install_sessions`, số trống tiếp theo là `0019`. Mô tả `grants_subject_type_check IN ('user','group')` (K3) cũng đã cũ: hiện có `role`, `device`, `everyone` (migrations 0008, 0014, 0015).
-
----
-
-### 5.21 Duyệt qua Telegram (DỰ KIẾN, CHƯA CÀI)
-
-Trạng thái: chưa cài, cùng kế hoạch với 5.20 (mục 7 của `docs/vi/dev/plans/agent-clients.md`). `TG` là participant bổ sung ngoài bảng alias chung.
-
-Điểm vào (dự kiến): nút "Liên kết Telegram" trên portal, rồi DM từ bot khi có access request.
+Điểm vào (dự kiến): `sshtrust workload enroll|status|ssh` chạy trong job CI hoặc trên server của agent; portal trang Workloads và Exec profiles.
 
 ```mermaid
 sequenceDiagram
-  participant U as Quản trị viên
-  participant ADM as Admin portal
-  participant TG as Telegram bot - DỰ KIẾN
+  participant J as Job CI hoặc agent - DỰ KIẾN
+  participant IDP as Nền tảng CI hoặc Keycloak
   participant CA as CA server
   participant DB as Registry
-  U->>ADM: Bấm Liên kết Telegram, đăng nhập mới theo 5.2
-  ADM->>CA: POST /v1/admin/telegram/link-code
-  CA->>DB: Lưu sha256 của mã, hạn 5 phút
-  CA-->>ADM: Mã dùng một lần
-  U->>TG: Gửi /link mã cho bot trong DM
-  TG->>CA: Update qua poll getUpdates hoặc webhook
-  CA->>DB: Gắn from.id với username admin của mã
-  Note over CA,TG: Có access request pending cho env dev hoặc staging
-  CA->>TG: DM từng approver, nút 1 lần, 15 phút, 1 giờ, Từ chối
-  U->>TG: Bấm nút
-  TG->>CA: callback_data gồm request_id và nonce
-  CA->>CA: Kiểm from.id, danh sách approvers, request pending, env cho phép, account không nhạy cảm
-  alt hợp lệ
-    CA->>DB: Gọi cùng hàm duyệt của portal, một giao dịch
-    CA->>TG: Sửa tin nhắn thành trạng thái cuối
-  else prod, root hoặc nhạy cảm
-    CA->>TG: Trả lời hãy duyệt trên portal kèm link, không cấp gì
-  end
+  participant ADM as Admin portal
+  participant U as Admin 1 và admin 2
+  participant S as sshd + node
+  J->>IDP: Xin token OIDC, aud sshtrust-ca
+  J->>CA: POST /v1/workload/enroll tên, owner, yêu cầu quyền (lời khai) + Bearer token
+  CA->>CA: Xác minh issuer, chữ ký, aud, tuổi iat, require_claims
+  CA->>DB: workloads pending kèm seen_claims đã xác minh, mục quyền pending, sensitive do CA tính
+  U->>ADM: Mở Workloads, xem khối đã xác minh và khối lời khai
+  ADM->>CA: POST /v1/admin/workloads/:id/access/:aid/approve narrow, note
+  CA->>DB: Giao dịch - phiếu approve kèm digest, đủ phiếu thì approved + approved_digest, audit
+  Note over U,DB: Một admin duyệt là đủ (mặc định), phiếu ghi rõ ai duyệt; mục nhạy cảm cần ghi chú giải thích
+  J->>J: Sinh khóa P-256 tạm, ký WorkloadSignMessage
+  J->>CA: POST /v1/workload/ssh/sign access, servers, khóa công khai, proof + Bearer token
+  CA->>DB: Kiểm workload active, mục approved, digest khớp, phân giải server, RecordCert owner workload:id
+  CA->>DB: Kiểm lại sau RecordCert, audit cert.issue via workload
+  CA-->>J: Chứng chỉ vài phút kèm force-command profile@version và source-address
+  J->>S: ssh qua ssh-agent riêng, host cert tin qua Host CA
+  S->>S: sshtrust-node exec ép profile, execve không shell
+  S->>CA: ssh.login đã xác minh theo serial và key_id
 ```
 
-Mã nguồn: `docs/vi/dev/plans/agent-clients.md` mục 3 (bảng `admin_telegram`, `telegram_link_codes`, `telegram_notifications`, `telegram_state`), mục 7 (luồng, cấu hình). Không có mã.
+Mã nguồn: `docs/vi/dev/plans/agent-clients.md` (chưa có mã). Bằng chứng chưa cài: `migrations/` dừng ở `0018_servers_address.sql`; `internal/ca` chỉ có `SourceAddress`, chưa có `force-command`; `internal/server` không có `workloadSign`.
 
 Nhánh lỗi và luật an toàn (theo kế hoạch):
 
-- `telegram.approvers` kiểm lại mỗi lần bấm vì CA không có token admin để hỏi Keycloak; gỡ khỏi danh sách hoặc `DELETE /v1/admin/telegram` là thu hồi ngay; liên kết hết hạn sau `telegram.link_ttl` (mặc định 30 ngày).
-- `callback_data` chỉ chứa `request_id` + `nonce` lưu DB; webhook bảo vệ bằng `X-Telegram-Bot-Api-Secret-Token`, so sánh hằng thời gian; poller chọn một replica bằng advisory lock PostgreSQL.
-- Nội dung `reason` là dữ liệu không tin cậy: escape, cắt độ dài, đặt trong khối code.
-- Gửi Telegram lỗi: request vẫn `pending` và duyệt được trên portal; audit lỗi thì không cấp (rollback giao dịch).
-- Telegram không gọi được Keycloak Admin API (không có token admin).
-- Mất tài khoản Telegram của approver là mất lớp duyệt; giảm nhẹ bằng `approve_envs`, `max_window`, không áp cho nhạy cảm.
+- Token phải qua `require_claims` của issuer đa tenant (vd GitHub `repository_owner`) trước khi tạo hồ sơ chờ; `sub` GitHub chứa `:pull_request` bị từ chối.
+- Danh tính (issuer, `sub`, claim) là dữ liệu đã xác minh; tên, mô tả, owner, lý do là lời khai không tin cậy (escape, cắt độ dài).
+- `sensitive` do CA tính (server prod, root, mẫu nhạy cảm); mục nhạy cảm chỉ nhắm `server` tường minh, bắt buộc profile cố định, ghim workflow, ghi chú giải thích, và cần `workload.sensitive_approvals` (mặc định 1) phiếu; `source_cidrs` tùy chọn (portal cảnh báo nếu thiếu). Phiếu ghi tên admin, digest; tự duyệt đánh dấu `self_approved`.
+- Khi duyệt chỉ được thu hẹp; phiếu lưu digest nội dung đã xem; đổi nội dung thì phiếu cũ vô hiệu; `approved_digest` được tính lại lúc ký.
+- Mục không nhạy cảm không bao giờ cấp principal nhạy cảm, tính tại lúc ký (server đổi sang prod thì principal bị loại).
+- Profile lệnh bất biến theo phiên bản; sửa = phiên bản mới = duyệt lại. Node ép profile bằng `execve` không shell.
+- Token workload chỉ dùng được ở route workload (K2); luật kind `keycloak` không được trỏ vào client đang là node, host, admin.
+- Không có "một lần" nghiêm ngặt; thu hồi qua tạm ngưng workload hoặc thu hồi mục quyền (KRL). Runner IP động vẫn có mục nhạy cảm nhưng chứng chỉ không khóa theo IP.
 
 ---
 
@@ -1012,9 +968,9 @@ Các điểm sau đã đối chiếu mã với tài liệu trong repo (không s�
 4. `apple/README.md` mục "Việc tiếp theo": ghi App iOS "Còn: terminal nhúng (SwiftNIO SSH + SwiftTerm)", nhưng `apple/ios/SSHTrustTerminal` (`SSHClientSession`, `HostKeyVerifier`, `KeyBridge`) và `apple/ios/README.md` đã có terminal nhúng. Mục "Cấu trúc" của `apple/README.md` cũng chưa liệt kê `BoundTokenStore.swift`, `HTTPGuard.swift`, `CryptoKitSigningKey.swift`, `EphemeralKey.swift`, `UserAuthRequest.swift`.
 5. Step-up MFA ở client Swift: commit `621f0b1` và API 0.15.0 làm CLI Go đọc `required_acr` và gửi `acr_values` (`cmd/sshtrust/main.go`, `internal/agent/login.go`). Mã Swift thì không: `ClientDiscovery` (iOS) chỉ có `issuer`, `client_id`, `host_pattern`; `LiveBackend.login()` gọi `oidc.login(browser:)` không truyền `acrValues`, dù `OIDCClient.login` có tham số. App macOS mặc định đi qua CLI nên được hưởng; app iOS và đường `LiveBackend` của macOS thì không. `apple/README.md` và `apple/ios/README.md` không nhắc việc này.
 6. `docs/vi/dev/plans/multi-ca.md` viết như kế hoạch, nhưng đã cài cho CLI (`cmd/sshtrust/cmd_ca.go`, `profiles.go`), macOS (`Profiles.swift`) và iOS (`CAHub.swift`, `CAProfile.swift`); xem các commit `e315866`, `391a2b2`, `e3e8871`, `f700ec5`.
-7. `docs/vi/dev/plans/agent-clients.md`: số migration `0006_agent_clients.sql` đã trùng (`0006_install_sessions.sql`; số trống tiếp theo `0019`); K3 mô tả CHECK `('user','group')` đã cũ (nay có `role`, `device`, `everyone`); K12 liệt kê trang portal "Servers, Grants, Users, Devices, Certs, Audit" thiếu Nhóm server và Host cert.
+7. `docs/vi/dev/plans/agent-clients.md`: các sai lệch cũ (số migration `0006`, CHECK `grants`, danh sách trang portal) không còn sau khi kế hoạch được viết lại ngày 2026-12-11 (không dùng bảng mới ở bản đầu; số migration trống tiếp theo vẫn là `0019`).
 8. `gateway/README.md` đúng với mã (chưa có mã), nhưng `internal/ca/vault.go` đã có `UserCertRequest.SourceAddress`; chỉ thiếu luật gán trong `internal/policy`. Tài liệu chưa nhắc phần plumbing này.
-9. `docs/vi/dev/plans/agent-clients.md` và portal: `useDangerous` dùng `features.reauth_max_age_seconds` từ `GET /v1/admin/features`; header `WWW-Authenticate` của CA (RFC 9470) có gửi nhưng portal chỉ đọc `code` trong body; tài liệu nói "WWW-Authenticate challenge" nên cần hiểu là phía CA gửi, phía portal không dùng.
+9. Portal: `useDangerous` dùng `features.reauth_max_age_seconds` từ `GET /v1/admin/features`; header `WWW-Authenticate` của CA (RFC 9470) có gửi nhưng portal chỉ đọc `code` trong body; tài liệu nói "WWW-Authenticate challenge" nên cần hiểu là phía CA gửi, phía portal không dùng.
 
 ---
 
@@ -1067,7 +1023,6 @@ Ghi chú: portal chỉ gọi 25 đường dẫn `/v1/admin/*` (cộng `POST /v1/
 | Admin portal: đăng nhập PKCE, client riêng | Đã cài | `web/admin/src/auth/AuthProvider.tsx`, `web/admin/src/config.ts` |
 | Admin portal: token nâng quyền (popup), retry `reauth_required` | Đã cài | `web/admin/src/lib/elevated.ts`, `reauthFlow.ts`, `useDangerous.tsx`, `src/api/client.ts` |
 | Admin portal: 10 trang (Servers, Server, Nhóm server x2, Quyền, Người dùng x2, Thiết bị, Chứng chỉ, Host cert, Audit) | Đã cài | `web/admin/src/pages/*.tsx`, `web/admin/src/App.tsx` |
-| Admin portal: trang Agents, hàng đợi Access requests, liên kết Telegram | Chưa cài | không có trong `web/admin/src/pages`; kế hoạch ở `docs/vi/dev/plans/agent-clients.md` |
 | SSHTrustKit (Swift package): OIDC PKCE, CAClient, PoP, KeyStore (phần mềm, Secure Enclave), TokenStore, SSHCertificate | Đã cài | `apple/SSHTrustKit/Sources/SSHTrustKit/*.swift`, test `apple/SSHTrustKit/Tests` |
 | PoP khớp test vector Go | Đã cài, đã kiểm | `apple/SSHTrustKit/Tests/SSHTrustKitTests/PoPVectorTests.swift`, `Resources/pop_vectors.json` giống `internal/api/testdata/pop_vectors.json` |
 | App iOS (SwiftUI): đăng nhập, enroll, server, xin cert, nhật ký, cài đặt | Đã cài (chỉ nội bộ, chưa chạy thử trên iPhone thật) | `apple/ios/Sources/SSHTrust`, `apple/ios/SSHTrustiOSCore` |
@@ -1087,5 +1042,4 @@ Ghi chú: portal chỉ gọi 25 đường dẫn `/v1/admin/*` (cộng `POST /v1/
 | `mobile/android` | Chưa cài (chỉ tài liệu thiết kế, không có mã) | `mobile/android/README.md` |
 | Gateway ghi phiên | Chưa cài (chỉ README) | `gateway/README.md`, `gateway/` không có file mã |
 | Luật policy `source-address` cho principal `prod-*` | Chưa cài (plumbing một phần ở `UserCertRequest.SourceAddress`) | `internal/ca/vault.go`; không có trong `internal/policy` |
-| Agent client (vĩnh viễn, theo yêu cầu) | Chưa cài | `docs/vi/dev/plans/agent-clients.md`; `migrations/` dừng ở `0018_servers_address.sql`; grep toàn repo không có mã `agent_clients`, `access_requests` |
-| Duyệt qua Telegram | Chưa cài | cùng kế hoạch; không có `internal/telegram`, không có migration |
+| Workload access (runner CI/CD, agent AI): đăng ký, duyệt, profile lệnh | Chưa cài | `docs/vi/dev/plans/agent-clients.md`; không có `internal/policy/workload.go`, route `/v1/workload/*`, `/v1/admin/workloads`, `ForceCommand` trong `internal/ca`; `migrations/` dừng ở `0018_servers_address.sql` |

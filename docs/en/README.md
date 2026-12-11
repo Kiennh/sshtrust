@@ -37,7 +37,7 @@ Documentation is organised by audience. Vietnamese is the source language; this 
 | [dev/keys.md](dev/keys.md) | Key types, attestation, `prod` rules (reference) |
 | [dev/access.md](dev/access.md) | Grants by server group, tag and `everyone` |
 | [flows](../vi/dev/flows/README.md) (Vietnamese) | Data-flow diagrams (client, CA, node, portal) |
-| [plans](../vi/dev/plans/) (Vietnamese) | Plans: [multi-CA](../vi/dev/plans/multi-ca.md), [agent clients](../vi/dev/plans/agent-clients.md), [vi/en i18n](../vi/dev/plans/i18n.md) |
+| [plans](../vi/dev/plans/) (Vietnamese) | Plans: [multi-CA](../vi/dev/plans/multi-ca.md), [workload access for CI/agents](../vi/dev/plans/agent-clients.md), [vi/en i18n](../vi/dev/plans/i18n.md) |
 | [`../i18n-glossary.md`](../i18n-glossary.md) | vi/en glossary |
 
 ## Writing conventions

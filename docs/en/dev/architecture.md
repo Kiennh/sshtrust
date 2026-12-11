@@ -68,6 +68,6 @@ Note: the documents under `flows/` and `plans/` are available in Vietnamese only
 | [keys.md](keys.md) | Key types, attestation, `prod` rules (source-of-truth document) |
 | [access.md](access.md) | Granting access by server group, tag, `everyone` |
 | [flows/ (Vietnamese)](../../vi/dev/flows/README.md) | Data flow diagrams for the whole system (Vietnamese only) |
-| [plans/ (Vietnamese)](../../vi/dev/plans/) | Plans (Vietnamese only): [multiple CAs (Vietnamese)](../../vi/dev/plans/multi-ca.md), [client agent (Vietnamese)](../../vi/dev/plans/agent-clients.md), [bilingual (Vietnamese)](../../vi/dev/plans/i18n.md) |
+| [plans/ (Vietnamese)](../../vi/dev/plans/) | Plans (Vietnamese only): [multiple CAs (Vietnamese)](../../vi/dev/plans/multi-ca.md), [workload access for CI/agents (Vietnamese)](../../vi/dev/plans/agent-clients.md), [bilingual (Vietnamese)](../../vi/dev/plans/i18n.md) |
 | [`../../i18n-glossary.md`](../../i18n-glossary.md) | The vi/en glossary used by every translation catalog |
 | [`deploy/README-node.md`](../../../deploy/README-node.md), [`deploy/README-prod.md` (Vietnamese)](../../../deploy/README-prod.md), [`deploy/README-tunnel.md` (Vietnamese)](../../../deploy/README-tunnel.md), [`deploy/vault/README.md` (Vietnamese)](../../../deploy/vault/README.md) | Operating nodes, production, tunnel, Vault |

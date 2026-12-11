@@ -1,228 +1,290 @@
-# Kế hoạch: Agent client + cấp quyền SSH (vĩnh viễn / theo yêu cầu) + duyệt qua Telegram
+# Kế hoạch: SSH cho agent tự động và runner CI/CD (workload access)
 
-Trạng thái: **kế hoạch, chưa triển khai** (khảo sát ngày 2026-11-27, trên commit `499d17c`).
+Trạng thái: **thiết kế đã chốt (O1–O5 ở mục 11), chưa triển khai** (viết lại ngày 2026-12-11 trên commit `edda513`, chỉnh lần 2 cùng ngày: đăng ký + phê duyệt + lệnh được phép + luật trong DB/portal; chốt O2–O4 theo phản hồi của chủ dự án: một admin duyệt là đủ, cần ghi rõ ai duyệt; bản đầu dùng bảng `agent_clients`, hàng đợi duyệt và Telegram, xem `git log -- docs/vi/dev/plans/agent-clients.md`).
 Người thực hiện: lead điều phối các agent trong `.claude/agents/` theo CLAUDE.md; agent ghi mã không tự commit, lead giao `committer` qua khối "Yêu cầu commit".
 
-## 1. Mục tiêu
+## 1. Mục tiêu và nguyên tắc
 
-Agent client là chương trình do AI agent điều khiển, chạy trên một server, và cần SSH sang server khác.
+Hai loại **workload** cần SSH sang server khác để chạy lệnh, không có người ngồi trước máy: runner CI/CD (build, triển khai) và agent AI chạy trên server/container.
 
-1. **Vĩnh viễn (standing):** admin cấp sẵn quyền, không hết hạn. Mỗi lần agent chạy vẫn xin chứng chỉ ngắn hạn, nên vẫn có log "khi nào chạy" (`cert.issue` + `ssh.login`).
-2. **Theo yêu cầu (just-in-time):** agent xin quyền kèm lý do; admin duyệt **một lần** (`once`) hoặc **một khoảng thời gian** (`window`), hoặc từ chối.
-3. **Duyệt qua Telegram:** admin nhận tin nhắn riêng và bấm nút; cùng logic CA với duyệt trên portal, có giới hạn chặt hơn (mục 7).
+1. **Danh tính là token ngắn hạn, không phải bí mật dài hạn.** Token OIDC của nền tảng (GitHub, GitLab, Kubernetes) hoặc token service account Keycloak. Khóa SSH là khóa P-256 tạm trong bộ nhớ cho mỗi lần chạy; "thiết bị" ở đây là **workload** (một pipeline, một agent), không phải một khóa.
+2. **Đăng ký một lần, có người phê duyệt, có hạn xem lại.** Workload mới ở trạng thái `pending` cho tới khi admin duyệt trên portal. Danh tính được CA xác minh từ token (không tin lời khai).
+3. **Quyền cụ thể đến từng lệnh.** Mỗi mục quyền = server + account + **profile lệnh** (bất biến, có phiên bản) + TTL + IP nguồn. Chứng chỉ mang `force-command` và `source-address` nên sshd tự ép.
+4. **Một admin duyệt là đủ, nhưng phải biết rõ ai duyệt:** mọi mục quyền (kể cả prod, `root`) cần ít nhất 1 admin duyệt, đăng nhập mới. Mỗi phiếu ghi tên admin, nội dung đã xem (băm) và ghi chú; mục nhạy cảm thêm giải thích bắt buộc. Việc bấm duyệt là xác nhận đã hiểu rủi ro. Tổ chức muốn chặt hơn đặt `workload.sensitive_approvals: 2` (mục 5.1).
+5. **Luật và profile nằm trong DB, sửa trên portal**; chỉ danh sách issuer tin cậy và các trần an toàn nằm trong YAML (không ai thêm được nguồn tin cậy từ portal).
+6. **Truy vết đầy đủ:** mọi quyết định duyệt, ai duyệt, nội dung đã duyệt (băm), và mỗi lần cấp chứng chỉ truy được về một lần chạy CI.
 
-Ngoài phạm vi: gateway ghi phiên (giai đoạn 4), cắt phiên đang mở, push thay cho poll phía agent.
+Đã bỏ so với bản trước: Telegram, hàng đợi `access_requests`/`once`/`window` riêng, client Keycloak do CA tạo cho từng agent, đăng ký khóa thiết bị và PoP thiết bị cho workload, sửa bảng `grants`. JIT được thay bằng mục quyền có hạn (`expires_at`) mà workload tự xin thêm và admin duyệt (mục 4.4).
 
-## 2. Kết quả khảo sát (những điều quyết định thiết kế)
+Ngoài phạm vi: gateway ghi phiên (GĐ 4 của dự án), cắt phiên đang mở, thông báo đẩy ra ngoài portal (portal hiện số mục chờ duyệt; thêm kênh sau nếu cần), `once` nghiêm ngặt (thay bằng TTL ngắn + `force-command`).
+
+## 2. Kết quả khảo sát (khóa thiết kế)
 
 | # | Phát hiện | Hệ quả |
 | --- | --- | --- |
-| K1 | `/v1/ssh/sign` bọc bởi `s.human` (`policy.CheckHumanIdentity` từ chối service account); thiết bị phải có `OwnerSub == id.Subject` (`policy.DecideAccess`). | Cần route riêng cho agent; tách thân handler `sign` thành hàm dùng chung, giữ nguyên `recheckIssuance` và audit fail-closed. |
-| K2 | `policy.IsServiceAccount` nhận **mọi** client credentials; `CheckNodeIdentity` và `hostSign` chỉ dựa vào đó cộng ánh xạ `node_client`/`policy.hosts`. | Phải chặn chéo: token agent không dùng được route node/host, token node không dùng được route agent. Dựa vào bảng `agent_clients` (azp + sub), không dựa vào tên. |
-| K3 | `grants.subject_type` có CHECK `IN ('user','group')`; `AccessFor(username, roles)` khớp theo username. | Migration đổi CHECK, thêm subject `agent`; khớp theo **tên agent đã đăng ký** (ánh xạ từ azp), không khớp `preferred_username` để người đặt username trùng không hưởng quyền của agent. |
-| K4 | Principal nhạy cảm (prod, `root`, mẫu `Sensitive`) bắt buộc `RequiredACR` (MFA). Token service account không có MFA. | Nếu không xử lý, agent không bao giờ vào được prod/root. Quy tắc mới trong `internal/policy`: với danh tính agent, bước MFA được thay bằng **phê duyệt của admin đã qua đăng nhập mới** (grant do portal tạo qua `s.fresh`, hoặc request duyệt qua portal). Quyền duyệt qua Telegram không được áp cho principal nhạy cảm. |
-| K5 | Prod/`SoftwareKeyDenied` từ chối khóa phần mềm. Agent trên server thường là khóa phần mềm. | Mặc định agent không vào prod trừ khi khóa có attestation (TPM). Có cờ `allow_software_key` theo agent, chỉ admin đặt, có audit. Quyết định mở O2. |
-| K6 | Mọi route admin đi qua `s.admin` (token từ client của admin portal) và các thao tác nguy hiểm qua `s.fresh` (`reauth.go`, `AdminReauthOps`, test `TestReauthRequiredForEveryDangerousOp`). Tạo grant là thao tác nguy hiểm. | Duyệt request trên portal = `opApproveAccessRequest` (thêm vào danh sách + test). Telegram không có đăng nhập mới, nên là đường riêng với giới hạn riêng. |
-| K7 | CA gọi Keycloak Admin API bằng **token của chính admin** (không có service account của CA); `keycloakadmin.CreateNodeClient` tạo client + secret. | Tạo client Keycloak cho agent theo đúng mẫu (`CreateAgentClient`), cần `keycloak.admin_api`, qua `s.fresh`, secret chỉ hiện một lần. Telegram **không** gọi được Keycloak Admin API (không có token admin). |
-| K8 | Node báo `ssh.login`; CA đã xác minh serial + key_id + CA fingerprint + principal (`nodeEvents`, `Verified`). | Điểm gắn cho "một lần": sự kiện login đã xác minh khớp serial của chứng chỉ single-use thì CA thu hồi serial và đóng grant. |
-| K9 | `openapi_test.go` yêu cầu mọi `mux.Handle` trong `server.go` có trong `api/openapi.yaml`. | Mỗi route mới (kể cả webhook Telegram) phải có trong openapi cùng commit. |
-| K10 | Rate limit nằm trong bộ nhớ từng replica (`ratelimit.go`); CA phải stateless, nhiều replica. | Poller Telegram phải chọn một replica (advisory lock PostgreSQL) hoặc dùng webhook; mọi trạng thái (offset, message id, mã liên kết) nằm trong DB. |
-| K11 | `CLAUDE.md` không liệt kê `internal/keycloakadmin`, `internal/node`, `internal/keycloakadmin/kctest` trong vùng sở hữu của agent nào. | Lead cập nhật bảng sở hữu: `internal/keycloakadmin` và package mới `internal/telegram` thuộc `ca-backend`. |
-| K12 | Portal chỉ gọi endpoint có trong `openapi.yaml`; trang hiện có: Servers, Grants, Users, Devices, Certs, Audit. CLI desktop chỉ có luồng người dùng (OIDC). | Portal thêm trang Agents, hàng đợi Access requests, liên kết Telegram. CLI thêm nhóm lệnh `sshtrust agent …` dùng client credentials. |
+| K1 | `/v1/ssh/sign` bọc `s.human` và đòi thiết bị đã duyệt với `OwnerSub == sub`; `authn` chỉ có một verifier Keycloak. | Route workload riêng, middleware xác thực nhiều issuer riêng; không đụng `sign` hiện có. |
+| K2 | `policy.IsServiceAccount` nhận mọi client credentials; node/host chỉ dựa vào ánh xạ `node_client`/`policy.hosts`. | Token workload chỉ có hiệu lực ở route workload. Workload kind `keycloak` không được trỏ vào client đang là node, host, admin hay client người dùng (kiểm lúc đăng ký, lúc duyệt và lúc ký). Test chéo bắt buộc. |
+| K3 | `internal/ca` có `UserCertRequest.SourceAddress` (local và Vault, có xác minh `critical_options` sau khi Vault ký), **chưa có `force-command`**, chưa luật nào gán `source-address`. | Thêm `ForceCommand` ở cả hai bộ ký và phần xác minh Vault; role Vault cho phép `force-command,source-address`. Là phần cài `source-address` mà gateway cũng cần. |
+| K4 | Principal nhạy cảm (prod, `root`, mẫu `policy.sensitive`) đòi step-up MFA và khóa phần cứng; workload không có cả hai. | Không vá bằng "grant giả MFA". Thay bằng admin duyệt có danh tính ghi lại + ràng buộc bù trên mục quyền (mục 5). |
+| K5 | `nodeEvents` xác minh `ssh.login` bằng tra serial + `key_id` trong `issued_certs`; `issued_certs.device_id` là TEXT NOT NULL, không còn khóa ngoại (migration 0011). | Chứng chỉ workload ghi vào `issued_certs` như cũ: log đăng nhập đã xác minh và KRL chạy nguyên. |
+| K6 | Node lấy principal từ `GET /v1/node/principals`: mọi account của server đều có `<server>:<account>`, không phụ thuộc grant. | Node không đổi phần principal; quyền nằm ở việc CA có ký principal đó. Node chỉ cần thêm đồng bộ profile lệnh (mục 7). |
+| K7 | Thao tác nguy hiểm đi qua `s.fresh` (`reauth.go`, `AdminReauthOps`, `TestReauthRequiredForEveryDangerousOp`); `openapi_test.go` đòi mọi route có trong `openapi.yaml`; đổi định dạng PoP = tăng hậu tố `-v1`; rate limit theo replica. | Mỗi `op*` mới vào danh sách + test; mỗi route vào openapi cùng commit; thông điệp PoP mới có test vector; trần giới hạn là theo replica. |
+| K8 | Grant hiện có đã có mục tiêu `server`/`server_group`/`tag` (`TargetType`), phân giải lúc ký. CA gọi Keycloak Admin API bằng token của chính admin (`keycloak.admin_api`). | Mục quyền workload dùng lại các kiểu mục tiêu này, nhưng mục nhạy cảm chỉ cho `server` tường minh (mục 5). Kiểm `owner` là người dùng có thật qua tra cứu thư mục khi `admin_api` bật. |
+| K9 | `CLAUDE.md` chưa gán `internal/keycloakadmin`, `internal/node` cho agent nào; số migration trống tiếp theo là `0019`. | Lead cập nhật bảng sở hữu ở GĐ 0; migration mới là `0019_workloads.sql`. |
 
-## 3. Mô hình dữ liệu (migration `0006_agent_clients.sql`, chỉ thêm file mới)
+## 3. Mô hình dữ liệu (migration `0019_workloads.sql`, chỉ thêm file mới)
 
 ```sql
-CREATE TABLE agent_clients (
-    id                  TEXT PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
-    name                TEXT NOT NULL UNIQUE CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,40}$'),
-    description         TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
-    keycloak_client     TEXT NOT NULL UNIQUE,          -- azp của service account
-    service_account_sub TEXT NOT NULL DEFAULT '',      -- ghim sub (xem O3)
-    owner               TEXT NOT NULL,                 -- admin chịu trách nhiệm
-    status              TEXT NOT NULL CHECK (status IN ('active','disabled')),
-    allowed_envs        TEXT[] NOT NULL DEFAULT '{dev,staging}',  -- env được phép xin quyền
-    allow_software_key  BOOLEAN NOT NULL DEFAULT false,
-    created_by          TEXT NOT NULL,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE workloads (
+    id            TEXT PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+    name          TEXT NOT NULL UNIQUE CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,40}$'),
+    kind          TEXT NOT NULL CHECK (kind IN ('ci','agent')),
+    description   TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),   -- lời khai, không tin cậy
+    owner         TEXT NOT NULL DEFAULT '',          -- preferred_username của người chịu trách nhiệm
+    issuer        TEXT NOT NULL,                     -- tên issuer trong cấu hình
+    subject       TEXT NOT NULL,                     -- `sub` đã xác minh, khớp chính xác
+    claims        JSONB NOT NULL DEFAULT '{}',       -- claim ghim thêm, khớp chính xác
+    seen_claims   JSONB NOT NULL DEFAULT '{}',       -- ảnh chụp claim đã xác minh lúc đăng ký (danh sách trắng, đã làm sạch)
+    source_cidrs  TEXT[] NOT NULL DEFAULT '{}',
+    status        TEXT NOT NULL CHECK (status IN ('pending','active','suspended','rejected')),
+    origin        TEXT NOT NULL CHECK (origin IN ('self','admin')),
+    created_by    TEXT NOT NULL DEFAULT '',          -- admin tạo (origin admin) hoặc ''
+    review_due    TIMESTAMPTZ,                       -- hết hạn thì phải duyệt lại
+    last_seen_at  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (issuer, subject)
 );
 
--- grants: thêm subject 'agent' và cờ dùng một lần
-ALTER TABLE grants DROP CONSTRAINT grants_subject_type_check;   -- tên thật kiểm tra trong DB khi viết migration
-ALTER TABLE grants ADD CONSTRAINT grants_subject_type_check CHECK (subject_type IN ('user','group','agent'));
-ALTER TABLE grants ADD COLUMN single_use BOOLEAN NOT NULL DEFAULT false,
-                   ADD COLUMN used_at    TIMESTAMPTZ,
-                   ADD COLUMN request_id TEXT;                  -- grant sinh từ access request
+CREATE TABLE exec_profiles (             -- bất biến: sửa = phiên bản mới
+    name         TEXT NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,40}$'),
+    version      INTEGER NOT NULL CHECK (version >= 1),
+    description  TEXT NOT NULL DEFAULT '',
+    argv         JSONB,                  -- ["/usr/local/bin/deploy","{service}","{version}"]; NULL = shell
+    params       JSONB NOT NULL DEFAULT '{}',    -- {"service":{"enum":["web","api"]},"version":{"regex":"^v[0-9.]+$"}}
+    pty          BOOLEAN NOT NULL DEFAULT false,
+    max_runtime  INTEGER NOT NULL CHECK (max_runtime BETWEEN 1 AND 3600),
+    created_by   TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (name, version)
+);
 
-CREATE TABLE access_requests (
-    id               TEXT PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
-    agent_id         TEXT NOT NULL REFERENCES agent_clients(id) ON DELETE CASCADE,
-    server_id        TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
-    account          TEXT NOT NULL,
-    reason           TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),
-    requested_secs   INTEGER NOT NULL CHECK (requested_secs BETWEEN 60 AND 86400),
-    status           TEXT NOT NULL CHECK (status IN ('pending','approved','denied','expired','cancelled','consumed','revoked')),
-    mode             TEXT CHECK (mode IN ('once','window')),
-    approved_secs    INTEGER,
-    decided_by       TEXT NOT NULL DEFAULT '',
-    decided_via      TEXT NOT NULL DEFAULT '' CHECK (decided_via IN ('','portal','telegram')),
-    decided_at       TIMESTAMPTZ,
-    grant_id         TEXT,
-    pending_until    TIMESTAMPTZ NOT NULL,                      -- hạn chờ duyệt
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE workload_access (           -- mục quyền
+    id             TEXT PRIMARY KEY CHECK (id ~ '^[0-9a-f]{32}$'),
+    workload_id    TEXT NOT NULL REFERENCES workloads(id) ON DELETE CASCADE,
+    name           TEXT NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,40}$'),
+    target_type    TEXT NOT NULL CHECK (target_type IN ('server','server_group','tag')),
+    server_id      TEXT, group_id TEXT, tag TEXT,           -- như grants; mục nhạy cảm chỉ 'server'
+    account        TEXT NOT NULL,
+    profile        TEXT,                                    -- NULL = shell tự do (chỉ dev/staging, không root)
+    profile_version INTEGER,
+    ttl_secs       INTEGER NOT NULL CHECK (ttl_secs BETWEEN 60 AND 900),
+    source_cidrs   TEXT[] NOT NULL DEFAULT '{}',            -- bổ sung cho workloads.source_cidrs (giao)
+    sensitive      BOOLEAN NOT NULL,                        -- do CA tính khi tạo, không do người gọi khai
+    expires_at     TIMESTAMPTZ,                             -- NULL = đến hạn xem lại của workload (JIT = đặt hạn)
+    reason         TEXT NOT NULL DEFAULT '' CHECK (length(reason) <= 500),   -- lời khai, không tin cậy
+    status         TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','revoked')),
+    approved_digest TEXT NOT NULL DEFAULT '',               -- sha256 nội dung đã duyệt (mục 5.3)
+    requested_by   TEXT NOT NULL,                           -- 'workload' hoặc username admin
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (workload_id, name)
 );
--- mỗi (agent, server, account) tối đa một yêu cầu đang chờ
-CREATE UNIQUE INDEX access_requests_pending_uniq ON access_requests (agent_id, server_id, account) WHERE status = 'pending';
-CREATE INDEX access_requests_status_idx ON access_requests (status, created_at DESC);
 
--- Telegram
-CREATE TABLE admin_telegram (
-    username         TEXT PRIMARY KEY,
-    telegram_user_id BIGINT NOT NULL UNIQUE,
-    linked_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE workload_approvals (
+    access_id   TEXT NOT NULL REFERENCES workload_access(id) ON DELETE CASCADE,
+    admin_sub   TEXT NOT NULL,
+    admin_name  TEXT NOT NULL,
+    decision    TEXT NOT NULL CHECK (decision IN ('approve','reject')),
+    note        TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 500),
+    digest      TEXT NOT NULL,                              -- nội dung admin đã nhìn thấy
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (access_id, admin_sub)                      -- mỗi admin một phiếu
 );
-CREATE TABLE telegram_link_codes (
-    code_hash  TEXT PRIMARY KEY,                 -- sha256, không lưu mã thô
-    username   TEXT NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL
-);
-CREATE TABLE telegram_notifications (
-    request_id TEXT NOT NULL REFERENCES access_requests(id) ON DELETE CASCADE,
-    chat_id    BIGINT NOT NULL,
-    message_id BIGINT NOT NULL,
-    nonce      TEXT NOT NULL,                    -- trong callback_data
-    PRIMARY KEY (request_id, chat_id)
-);
-CREATE TABLE telegram_state (id BOOLEAN PRIMARY KEY DEFAULT true CHECK (id), update_offset BIGINT NOT NULL DEFAULT 0);
 ```
 
-Quy tắc store (cả `memory.go` và `postgres_*.go`, cùng bộ test `store_test.go`):
-- `AccessFor`: thêm tham số/đường cho agent (khớp `subject_type='agent'` và `subject = tên agent`); grant `single_use` đã `used_at` bị loại.
-- `ClaimSingleUse(grantID, now)`: `UPDATE grants SET used_at = $now WHERE id = $1 AND single_use AND used_at IS NULL`, trả `ErrAlreadyUsed` nếu 0 dòng. Gọi **trước** khi ký (fail-closed: ký lỗi sau khi claim thì request coi như đã dùng, agent xin lại).
-- Duyệt request là một transaction: `pending → approved` có điều kiện trạng thái (`WHERE status='pending' AND pending_until > now`), tạo grant, ghi audit. Hai admin duyệt cùng lúc thì chỉ một thắng.
-- Vô hiệu hóa/xóa agent, xóa server/account, xóa grant: thu hồi chứng chỉ còn sống của agent trong cùng transaction (mở rộng `DeleteGrant`, `RevokeCertsForOwner`).
+Quy tắc store (`memory.go` và `postgres_*.go`, cùng bộ `store_test.go`):
+- Duyệt là một giao dịch: đếm phiếu `approve` khác nhau, đủ `required` thì `pending → approved` có điều kiện trạng thái, ghi `approved_digest` và audit. Hai admin bấm cùng lúc thì không vượt/thiếu phiếu.
+- Một phiếu `reject` từ bất kỳ admin hợp lệ chuyển mục sang `rejected`.
+- Tạm ngưng, thu hồi, xóa workload/mục quyền/server/account: thu hồi chứng chỉ còn sống của workload (`RevokeCertsForOwner("workload:"+id)`) trong cùng giao dịch.
+- Profile đã được mục quyền tham chiếu thì không xóa được; phiên bản không sửa được.
 
-## 4. Chính sách (`internal/policy`, mọi thay đổi có test)
+## 4. Luồng đăng ký, phê duyệt, sử dụng
 
-1. Kiểu danh tính `Actor`: `human` | `agent`. `DecideAccess` nhận thêm thông tin agent (tên, `allow_software_key`, `allowed_envs`).
-2. Agent chỉ nhận principal từ grant `agent` (không nhận principal từ nhóm Keycloak/claim `ssh_principals`).
-3. Bước MFA (`RequiredACR`) với agent: bỏ qua **chỉ khi** mọi principal nhạy cảm đến từ grant có dấu "đã duyệt bởi admin qua portal" (grant tạo bằng `s.fresh` hoặc request duyệt qua portal). Duyệt Telegram không bao giờ tạo grant loại này cho principal nhạy cảm.
-4. TTL: `min(DefaultTTL, SensitiveTTL nếu nhạy cảm, SoftwareKeyTTL nếu khóa mềm, hạn grant, policy.agent_max_ttl)`. Grant `once`: TTL chứng chỉ ≤ `policy.agent_once_ttl` (mặc định 5 phút).
-5. Khóa phần mềm: theo K5 (`allow_software_key` mặc định false; prod luôn cần attestation).
-6. Agent `disabled` hoặc env ngoài `allowed_envs`: từ chối, audit `cert.deny` với lý do.
-7. Chặn chéo K2: hàm `CheckAgentIdentity(id, agentRegistry)` và sửa `CheckNodeIdentity`/`hostSign` từ chối azp thuộc `agent_clients`.
+### 4.1. Đăng ký workload mới (hai cách)
 
-Cấu hình mới trong `policy:`: `agent_max_ttl`, `agent_once_ttl`, `agent_max_window` (trần admin được chọn, mặc định 8h), `agent_request_pending_ttl` (mặc định 10 phút), `agent_max_pending_per_agent` (mặc định 5).
+**A. Workload tự đăng ký** (agent hoặc pipeline lần đầu chạy):
+1. `sshtrust workload enroll --name web-deploy --kind ci --owner kien --request "server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='...'"` lấy token và gọi `POST /v1/workload/enroll`.
+2. CA xác minh token: issuer trong cấu hình, chữ ký, `aud`, `exp`, tuổi `iat`, và `require_claims` của issuer (ví dụ GitHub: `repository_owner = evgcorp`; bắt buộc để token của repo bên ngoài không tạo được hồ sơ chờ). `sub` và các claim danh sách trắng được ghi vào `seen_claims` là **đã xác minh**; `name`, `description`, `owner`, `reason` là **lời khai**.
+3. CA tạo `workloads.status=pending` (nếu `(issuer, sub)` đã có thì trả hồ sơ cũ) và các mục quyền `pending`. CA tự tính `sensitive` từ server/account/profile, bỏ qua mọi cờ do client gửi. Trần `workload.max_pending` và rate limit theo issuer; hồ sơ `pending` quá `pending_ttl` (7 ngày) bị dọn.
+4. Workload chưa thể xin chứng chỉ. `sshtrust workload status` (`GET /v1/workload/me`) cho biết `pending/active` và trạng thái từng mục quyền.
 
-## 5. API (chủ hợp đồng: `ca-backend`; `internal/api/types.go` + `api/openapi.yaml`)
+**B. Admin đăng ký trước** (nhập tay danh tính biết trước, ví dụ `sub` GitHub): portal Workloads → "Đăng ký workload": chọn issuer, `sub`, claim ghim, `owner`, loại. Hồ sơ vẫn `pending` cho tới khi có phiếu duyệt. Người tạo ghi vào `created_by`; nếu chính người đó duyệt thì phiếu và audit đánh dấu `self_approved` (hiện rõ trên portal), cùng tinh thần R5-02 ở `keys.md`.
 
-Phía agent (token service account của agent đã đăng ký, middleware mới `s.agentOnly`; nhận biết bằng azp + sub trong `agent_clients`):
+### 4.2. Ai phê duyệt
+
+| Loại mục quyền | Số phiếu `approve` (khác nhau) | Điều kiện người duyệt |
+| --- | --- | --- |
+| Không nhạy cảm (dev/staging, account thường, có profile hoặc shell dev) | 1 | admin (nhóm `admin_group`, token client portal), đăng nhập mới (`opApproveWorkloadAccess`) |
+| Nhạy cảm (server `prod`, `root`, khớp `policy.sensitive`) | `workload.sensitive_approvals` (mặc định **1**; đặt 2 trở lên nếu tổ chức muốn) | như trên, **và** ghi chú giải thích ≥ 10 ký tự; phiếu hiển thị tên admin, giờ, digest. Admin duyệt hồ sơ do chính mình tạo hoặc là `owner` thì đánh dấu `self_approved` |
+
+Danh tính người duyệt là yêu cầu cốt lõi: `workload_approvals` lưu `admin_sub` + `admin_name`; audit `workload.access.approve` nêu ai, lúc nào, `n/N` phiếu, `self_approved`; chứng chỉ phát sinh sau đó truy ngược được tới mục quyền và phiếu duyệt (`cert.issue` mang `access`, `approved_digest`). Khi `sensitive_approvals ≥ 2`, các phiếu phải từ admin khác nhau và không ai trong số đó là `self_approved`.
+
+Duyệt hồ sơ workload (danh tính) và duyệt mục quyền là hai bước riêng: mục quyền chỉ hiệu lực khi workload `active`; workload `active` khi có ít nhất một mục quyền được duyệt đủ phiếu lần đầu. Admin **chỉ được thu hẹp** khi duyệt (bớt server, giảm TTL, thêm `expires_at`, siết CIDR, chọn profile hẹp hơn), không mở rộng; sau khi thu hẹp, các phiếu đã có tính lại theo nội dung mới (`digest` khác thì phiếu cũ không còn giá trị).
+
+### 4.3. Thông tin phê duyệt (portal hiển thị để admin quyết định)
+
+Màn hình duyệt chia hai khối tách bạch:
+
+- **Đã xác minh bởi CA:** issuer, `sub`, claim ghim và ảnh chụp claim (repository, `job_workflow_ref`, `ref`, `run_id`…), thời điểm thấy gần nhất, IP nguồn của lần gọi đăng ký.
+- **Lời khai của workload (không tin cậy, đã escape, cắt độ dài, đặt trong khối code, bidi/điều khiển bị loại):** tên, mô tả, `owner` khai, `reason`.
+
+Cộng với: danh sách server sẽ được chạm (kèm env, đánh dấu prod/root), account, **nội dung chính xác của profile** (argv, tham số, regex, thời gian chạy tối đa, pty), TTL, CIDR, `expires_at`, cờ nhạy cảm và lý do cờ, các phiếu đã có (ai, lúc nào, ghi chú), các workload khác cùng `owner` hoặc cùng `sub`, cảnh báo nếu `sub` khớp tập "yếu" (ví dụ thiếu ghim workflow cho mục nhạy cảm).
+
+Trước khi bấm duyệt, portal tóm tắt rủi ro bằng lời ("workload này sẽ chạy `<profile>` bằng account `<account>` trên `<server>` trong `<ttl>`"; mục nhạy cảm thêm "không có IP nguồn" nếu `source_cidrs` rỗng). Bấm duyệt là xác nhận đã hiểu. Ghi nhận khi duyệt: `workload_approvals` (admin, quyết định, ghi chú ≥ 10 ký tự cho mục nhạy cảm, `digest`), audit `workload.access.approve|reject` với `n/N` phiếu, `self_approved`, `via=portal`.
+
+### 4.4. Chạy lệnh nào, và xin thêm quyền (JIT)
+
+- Lệnh nào: **chỉ** profile gắn trong mục quyền. Chứng chỉ có `force-command = sshtrust-node exec <profile>@<version>`; node đọc `SSH_ORIGINAL_COMMAND` (các token cách nhau bằng khoảng trắng, chỉ ký tự `[A-Za-z0-9._:/@=,+-]`), đối chiếu `params` theo thứ tự, chạy `execve` không qua shell. Ngoài profile thì sshd/node từ chối.
+- Shell tự do (`profile` NULL, pty): chỉ dev/staging, không `root`, và bị đánh dấu rủi ro cao trên màn hình duyệt.
+- Sửa profile = phiên bản mới (`opCreateExecProfileVersion`, đăng nhập mới). Mục quyền ghim `profile_version`; chuyển sang phiên bản mới là một lần duyệt mới (cùng số phiếu theo độ nhạy cảm), nên sửa profile không bao giờ âm thầm đổi thứ workload đã được phép chạy.
+- JIT: workload gọi lại `enroll` với `--request` mới (hoặc admin thêm mục) → mục `pending` với `expires_at` do admin đặt lúc duyệt (ví dụ 2 giờ). Hết hạn thì mục tự đóng; chứng chỉ đã cấp sống tối đa TTL.
+- Đến `review_due` (mặc định 90 ngày, `workload.review_days`) workload tự về `pending` để owner/admin xem lại.
+
+### 4.5. Dùng hằng ngày
+
+`sshtrust workload ssh --access web-deploy-staging web-stg-1 -- web v1.2.3`: token → khóa tạm → `POST /v1/workload/ssh/sign` → ssh-agent riêng → ssh với host cert tin qua Host CA. Mỗi lần ký ghi audit `cert.issue` (`via=workload`, workload, mục quyền, claim đã xác minh của lần chạy, server, profile, vân tay khóa).
+
+## 5. Chính sách (`internal/policy/workload.go`, mọi thay đổi có test)
+
+### 5.1. Cấu hình YAML (trần an toàn, không sửa được từ portal)
+
+```yaml
+workload:
+  enabled: false
+  max_ttl: 15m
+  max_token_age: 10m
+  max_servers: 20
+  sensitive_approvals: 1          # mặc định 1: một admin duyệt, có ghi danh tính; 2+ nếu cần chặt hơn
+  review_days: 90
+  max_pending: 50
+  pending_ttl: 168h
+  requests_per_minute: 30        # mỗi workload, mỗi replica
+  issuers:
+    - name: github
+      kind: github               # github | gitlab | kubernetes | oidc | keycloak
+      issuer: https://token.actions.githubusercontent.com
+      audience: sshtrust-ca
+      require_claims: { repository_owner: evgcorp }   # bắt buộc với issuer đa tenant
+    - name: agents
+      kind: keycloak             # dùng keycloak.issuer; token phải là service account
+      audience: sshtrust-ca
+```
+
+Kiểm tra nạp (sai là CA không khởi động): `issuer` là URL `https`, chỉ RS256/ES256, mỗi issuer verifier riêng; `kind` đa tenant (`github`, `gitlab`, `oidc`) bắt buộc `require_claims` không rỗng; `kind: github` cấm `sub` chứa `:pull_request` (áp ở đăng ký, duyệt và ký); `sensitive_approvals ≥ 1` (không WARN khi bằng 1: đã chốt ở O4); không thuật ngữ đại diện trong `sub` (`*?[`).
+
+### 5.2. Quyết định cấp chứng chỉ
+
+`DecideWorkload(cfg, tokenClaims, workload, access, servers, profile, now)`:
+1. Workload `active`, chưa quá `review_due`; `(issuer, sub)` và `claims` ghim khớp chính xác (chuỗi; kiểu mảng/số không khớp); `require_claims` của issuer thỏa.
+2. Mục quyền `approved`, chưa quá `expires_at`, `approved_digest` khớp băm tính lại từ nội dung hiện tại (DB bị sửa tay thì từ chối); `profile@version` còn tồn tại.
+3. Mỗi server yêu cầu thuộc mục tiêu (phân giải lúc ký) và có `account`. **Mục không nhạy cảm không bao giờ cấp principal nhạy cảm, tính tại lúc ký** (server đổi env sang prod, tag mở rộng sang prod: principal đó bị loại, không cần ai nhớ gỡ).
+4. Mục nhạy cảm: chỉ mục tiêu `server` tường minh, bắt buộc có profile (không shell), claim ghim có `job_workflow_ref` hoặc tương đương; thiếu thì không thể duyệt (và nếu bằng cách nào đó lọt vào DB thì ký từ chối `workload_access_too_weak`). `source_cidrs` **không bắt buộc** (O3): rỗng thì chứng chỉ không có `source-address`, portal cảnh báo khi duyệt; khuyến nghị đặt khi runner có IP cố định. TTL ≤ `policy.sensitive_ttl`.
+5. TTL = `min(ttl_secs, workload.max_ttl, hạn mục, hạn xem lại)`; `source-address` = CIDR giao nhau; extension chỉ `permit-pty` khi profile có pty; không agent/port/X11 forwarding, không `permit-user-rc`.
+6. Sau `RecordCert`, kiểm lại bằng một lần đọc mới (cùng mẫu `recheckIssuance`): nếu workload/mục vừa bị tạm ngưng, thu hồi hay đổi thì thu hồi serial vừa ký và trả `access_changed`. Lỗi ghi audit thì thu hồi serial, không trả chứng chỉ (fail-closed).
+
+### 5.3. `approved_digest`
+
+`sha256` của biểu diễn chuẩn (canonical JSON) gồm: workload id, issuer, subject, claim ghim, mục tiêu đã phân giải sơ bộ (loại + id), account, profile@version và nội dung profile, TTL, CIDR, `sensitive`, `expires_at`. Mỗi phiếu lưu digest mà admin đã xem; duyệt đủ khi đủ phiếu có **cùng** digest với nội dung hiện tại.
+
+## 6. API (chủ hợp đồng: `ca-backend`; `internal/api/types.go` + `api/openapi.yaml`)
+
+Phía workload (middleware `s.workloadAuth`, token nền tảng/Keycloak; không qua `s.auth`/`s.human`):
 
 | Route | Mô tả |
 | --- | --- |
-| `POST /v1/agent/devices` | enroll khóa ECDSA P-256 bằng PoP `EnrollMessage` (không đổi định dạng); thiết bị `pending` cho tới khi admin duyệt (dùng lại `approve`), chủ thiết bị = sub của agent |
-| `POST /v1/agent/ssh/sign` | giống `/v1/ssh/sign` (PoP `SignMessage`), đi qua logic chung; KeyID `<preferred_username>@<device-id>` |
-| `GET /v1/agent/servers` | server (trong `allowed_envs`) agent có quyền hiện tại và server có thể xin; không lộ server ngoài phạm vi |
-| `POST /v1/agent/access-requests` | `{server, account, reason, seconds}` → 201 `pending`; trùng yêu cầu đang chờ thì trả yêu cầu cũ |
-| `GET /v1/agent/access-requests/{id}` | trạng thái; hỗ trợ `?wait=25` (long-poll) để giảm poll |
-| `POST /v1/agent/access-requests/{id}/cancel` | hủy yêu cầu đang chờ |
+| `POST /v1/workload/enroll` | đăng ký hoặc xin thêm quyền (mục 4.1, 4.4); không cấp gì |
+| `GET /v1/workload/me` | trạng thái workload và các mục quyền (poll) |
+| `POST /v1/workload/ssh/sign` | `{access, servers[], ssh_public_key, timestamp, proof}` → `{certificate, serial, principals, valid_until, user_ca, host_ca}` |
 
-Phía admin (`s.admin`; thao tác nguy hiểm qua `s.fresh`):
+Phía admin (`s.admin`; nguy hiểm qua `s.fresh`):
 
 | Route | Reauth |
 | --- | --- |
-| `GET/POST /v1/admin/agents`, `GET/PUT/DELETE /v1/admin/agents/{id}` | tạo có `provision_keycloak_client` → `opProvisionAgentClient`; xóa → `opDeleteAgent` |
-| `POST /v1/admin/agents/{id}/disable` | không (thu hồi không bị làm chậm) |
-| `POST /v1/admin/agents/{id}/rotate-secret` | `opRotateAgentSecret` |
-| `GET /v1/admin/access-requests?status=&agent=&server=` | không |
-| `POST /v1/admin/access-requests/{id}/approve` `{mode: once|window, seconds}` | `opApproveAccessRequest` |
-| `POST /v1/admin/access-requests/{id}/deny` `{note}` | không |
-| `POST /v1/admin/grants` | chấp nhận `subject_type: agent` (đã là `opCreateGrant`) |
-| `POST /v1/admin/telegram/link-code`, `GET /v1/admin/telegram`, `DELETE /v1/admin/telegram` | link-code → `opLinkTelegram` (cần đăng nhập mới) |
+| `GET /v1/admin/workloads?status=&kind=&owner=`, `GET /v1/admin/workloads/{id}` | không |
+| `POST /v1/admin/workloads` (đăng ký trước) | `opCreateWorkload` |
+| `PUT /v1/admin/workloads/{id}` (đổi mô tả/owner/CIDR; đổi issuer/sub/claim ghim đưa về `pending`) | `opUpdateWorkloadBinding` khi đổi danh tính, ngược lại không |
+| `POST /v1/admin/workloads/{id}/suspend`, `/revoke-certs` | không (cắt nhanh, thu hồi chứng chỉ còn hạn vào KRL) |
+| `POST /v1/admin/workloads/{id}/resume`, `DELETE /v1/admin/workloads/{id}` | `opResumeWorkload`, `opDeleteWorkload` |
+| `POST /v1/admin/workloads/{id}/access` (thêm mục, `pending`) | `opCreateWorkloadAccess` |
+| `POST /v1/admin/workloads/{id}/access/{aid}/approve` `{narrow:{…}, note}` | `opApproveWorkloadAccess` |
+| `POST /v1/admin/workloads/{id}/access/{aid}/reject` `{note}`, `DELETE …/access/{aid}` (thu hồi) | không |
+| `GET /v1/admin/exec-profiles`, `GET /v1/admin/exec-profiles/{name}` | không |
+| `POST /v1/admin/exec-profiles/{name}/versions` | `opCreateExecProfileVersion` |
 
-Telegram (chỉ khi `mode: webhook`): `POST /v1/telegram/webhook`, không qua `s.auth`; bảo vệ bằng header `X-Telegram-Bot-Api-Secret-Token` so sánh hằng thời gian.
+Phía node: `GET /v1/node/exec-profiles` (token node, `NodeOwnsServer`): chỉ các `profile@version` mà mục quyền `approved` nhắm tới server của node đó.
 
-Audit action mới: `agent.create|update|disable|delete|rotate_secret`, `access_request.create|approve|deny|expire|cancel|consume`, `telegram.link|unlink`. Duyệt ghi `detail.via` (`portal`|`telegram`) và `telegram_user_id`. Thêm lọc theo agent ở `GET /v1/admin/audit` nếu cột `username` chưa đủ (KeyID agent là `service-account-<client>@<device>`, nên lọc theo `user` đã dùng được).
+Proof-of-possession: `WorkloadSignMessage(timestamp, access, servers sắp xếp, fingerprint khóa)` với tiền tố `sshtrust-workload-sign-v1`, ký bằng chính khóa tạm sắp được chứng nhận; thêm vào `internal/api/testdata/pop_vectors.json`. `EnrollMessage` và `SignMessage` không đổi.
 
-Cập nhật `AdminReauthOps` + bảng chú thích trong `reauth.go` + `TestReauthRequiredForEveryDangerousOp` cho mỗi `op*` mới.
+Chứng chỉ: principal `<server>:<account>` mỗi server; `KeyID = wl-<workload>@<fp16>` (`<fp16>` = 16 hex đầu SHA-256 khóa tạm, giữ dạng `<tên>@<mã>` mà log sshd và `nodeEvents` dựa vào); `issued_certs.owner_sub = workload:<id>`, `device_id = <fp16>`.
 
-## 6. Luồng chi tiết
+Audit mới: `workload.enroll|create|update|suspend|resume|delete|revoke_certs`, `workload.access.create|approve|reject|revoke|expire`, `exec_profile.create`; `cert.issue`/`cert.deny` mang `via=workload`. Claim ghi vào audit và `seen_claims` lấy từ danh sách trắng (`repository`, `run_id`, `job_workflow_ref`, `ref`, `sha`, `actor`, `pipeline_id`), làm sạch (điều khiển, bidi, độ dài) vì nhiều giá trị (tên nhánh) do người ngoài đặt.
 
-**Standing:** admin tạo agent (portal, Keycloak client provision hoặc nhập client có sẵn) → agent enroll thiết bị → admin duyệt thiết bị → admin tạo grant `agent` (không hạn) → mỗi lần chạy agent gọi `agent/ssh/sign`, nhận chứng chỉ ngắn hạn → `ssh` → node báo `ssh.login` (đã xác minh) → admin xem Audit theo agent/server.
+## 7. Client, node, portal
 
-**JIT:** agent gọi `access-requests` → CA kiểm tra (agent active, env cho phép, account có thật, giới hạn pending, rate limit) → `pending` + gửi thông báo (portal hiện ngay, Telegram nếu bật) → admin duyệt:
-- `window`: tạo grant `agent` có `expires_at = now + approved_secs`, request `approved`; agent poll thấy `approved` rồi gọi `sign`.
-- `once`: tạo grant `single_use` với `expires_at = now + agent_once_ttl`; `sign` đầu tiên `ClaimSingleUse` thành công mới ký; sau đó, `ssh.login` đã xác minh khớp serial → request `consumed`, grant đóng, serial thu hồi. Nếu không ai login, grant tự hết hạn → `expired` (job dọn dẹp định kỳ cùng chu kỳ `RunAuditRetention`).
-- Không ai duyệt trong `pending_until` → `expired` + sửa tin Telegram.
-- Giới hạn của `once`: node ship event có trễ, phiên đã mở không bị cắt; đây là chấp nhận được và ghi trong tài liệu (muốn chặt hơn cần gateway, giai đoạn 4).
+- **`desktop-client`** (`cmd/sshtrust`, `internal/agent`): `sshtrust workload enroll|status|ssh|cert`. Nguồn token tự nhận biết: GitHub (`ACTIONS_ID_TOKEN_*`, `audience=sshtrust-ca`), GitLab (`SSHTRUST_ID_TOKEN`), file (Kubernetes projected token), Keycloak client credentials (secret từ file 0600, không dùng chung kho với token người dùng). Thứ tự khuyến nghị: token nền tảng > Keycloak `private_key_jwt` > client secret. Khóa tạm trong bộ nhớ, ssh-agent riêng (socket tạm 0700, cùng mẫu Secure Enclave ở `keys.md` mục 2.1), `ForwardAgent=no`, `BatchMode=yes`, `StrictHostKeyChecking=yes` với known_hosts dựng từ Host CA. Đầu ra `--json` và mã thoát ổn định (đang chờ duyệt, bị từ chối, hết hạn, token lỗi, ssh lỗi) để agent AI tự xử lý. Chỉ HTTPS, không cờ bỏ qua TLS.
+- **`node-devops`** (`cmd/sshtrust-node`, `deploy/`): `sshtrust-node exec <profile>@<version>` (đọc profile từ `/etc/sshtrust/exec.d/`, đồng bộ qua `GET /v1/node/exec-profiles` cùng vòng đồng bộ principal; từ chối nếu thiếu profile hoặc phiên bản; `execve` không shell; giới hạn `max_runtime`; một dòng JSON vào journald với profile, argv, mã thoát, thời lượng để đối chiếu dòng `Accepted publickey ... ID wl-...@... (serial N)` của sshd). Account tự động (`deploy`, `ops`) là account riêng, sudo tối thiểu, không shell tương tác. Vault: role cho phép `force-command,source-address`. Realm dev: client service account cho agent; `configs/ca.dev.yaml` có issuer mẫu; mẫu workflow GitHub/GitLab; runbook (tạm ngưng workload, thu hồi, xoay secret agent).
+- **`admin-portal`** (`web/admin`): trang **Workloads** (danh sách, huy hiệu số mục chờ duyệt, chi tiết hai khối đã xác minh / lời khai, phiếu duyệt, thu hẹp khi duyệt, tạm ngưng/thu hồi chứng chỉ, chứng chỉ gần đây qua `GET /v1/admin/certs`) và trang **Exec profiles** (xem, tạo phiên bản mới, xem mục quyền đang dùng). Chỉ gọi endpoint có trong openapi; mọi thao tác nguy hiểm đi qua `useDangerous`.
 
-## 7. Telegram
+## 8. Giới hạn đã biết
 
-- **Liên kết:** admin vào portal, bấm "Liên kết Telegram" (cần đăng nhập mới) → mã dùng một lần 5 phút (lưu `sha256`) → gửi `/link <mã>` cho bot trong DM → CA gắn `from.id` với username Keycloak của admin đang đăng nhập portal. Không tin tên hiển thị/username Telegram.
-- **Danh sách cho phép trong cấu hình:** `telegram.approvers: [username…]` kiểm tra lại **mỗi lần bấm**, vì CA không có token admin để hỏi Keycloak xem còn thuộc `admin_group` hay không (K7). Gỡ khỏi danh sách hoặc `DELETE /v1/admin/telegram` là cách thu hồi ngay; liên kết tự hết hạn sau `telegram.link_ttl` (mặc định 30 ngày) và Keycloak event listener (`revokeUser`) cũng gỡ liên kết.
-- **Tin nhắn:** DM từng approver; hiển thị agent, server, account, env, lý do (không tin cậy: escape, cắt độ dài, đặt trong khối code), thời lượng xin, hạn duyệt; nút `1 lần`, `15 phút`, `1 giờ`, `Từ chối` (chỉ các mức ≤ min(`telegram.max_window`, thời lượng xin)).
-- **Callback:** `callback_data` chỉ chứa `request_id` + `nonce` lưu trong DB; kiểm tra `from.id` ↔ `admin_telegram` ↔ `approvers`, request `pending` và chưa hết hạn, env thuộc `telegram.approve_envs` (mặc định `dev,staging`), account không nhạy cảm, rồi gọi **cùng hàm duyệt** của portal (một transaction). Ngoài điều kiện: trả "hãy duyệt trên portal" kèm link, không cấp gì.
-- **Hoàn tất:** sửa tin nhắn của mọi admin thành trạng thái cuối ("✅ Đã duyệt bởi … (1 lần)", "⛔ Từ chối", "⌛ Hết hạn"); bấm lại nút cũ chỉ báo "đã xử lý".
-- **Chế độ chạy:** `poll` (mặc định, hợp với tunnel hiện tại): chỉ replica giữ `pg_try_advisory_lock` chạy `getUpdates`, `update_offset` lưu DB; `webhook`: route ở mục 5.
-- **Bí mật:** `bot_token_env`, `webhook_secret_env` qua biến môi trường (`expandEnv` hiện chỉ cho phép ${VAR} ở các trường allow-list: thêm trường mới vào danh sách); không ghi log, không vào repo/`.env` thật.
-- **Fail-closed:** gửi Telegram lỗi thì request vẫn `pending` và duyệt được trên portal; duyệt xong mà ghi audit lỗi thì không cấp (rollback transaction).
+- **Không có "một lần" nghiêm ngặt.** Chứng chỉ dùng được nhiều kết nối trong TTL (≤ 15 phút). Giảm nhẹ: khóa chỉ ở bộ nhớ job, `force-command`, `source-address`, thu hồi qua KRL. Chặt hơn cần gateway.
+- **Runner IP động** (runner do GitHub/GitLab cung cấp) không đặt được `source_cidrs`; vẫn được mục nhạy cảm (O3) nhưng chứng chỉ không bị khóa theo IP, chỉ còn `force-command`, TTL ngắn, ghim workflow và thu hồi. Nên dùng runner tự dựng hoặc IP ra cố định cho prod khi có thể.
+- **Agent AI bị chiếm quyền (prompt injection)** chỉ làm được trong mục quyền đã duyệt; nó có thể *xin thêm* quyền với `reason` thuyết phục, nhưng hồ sơ `pending` không cấp gì, lý do hiển thị như dữ liệu không tin cậy, và mục nhạy cảm cần ghi chú giải thích và được ghi danh tính người duyệt (2 admin nếu tổ chức đặt `sensitive_approvals: 2`).
+- **Mệt mỏi duyệt:** nhiều mục chờ có thể khiến admin bấm nhanh. Giảm nhẹ: thu hẹp-chỉ, digest buộc xem đúng nội dung, trần `max_pending`, `review_due`.
+- Rate limit theo replica; đua giữa ký và thu hồi được đóng bằng kiểm lại sau `RecordCert` (mục 5.2.6).
+- Kênh thông báo: chỉ portal; không có đẩy ra ngoài ở bản này.
 
-```yaml
-telegram:
-  enabled: false
-  mode: poll                       # poll | webhook
-  bot_token_env: TELEGRAM_BOT_TOKEN
-  webhook_secret_env: TELEGRAM_WEBHOOK_SECRET
-  approvers: [kien]                # username Keycloak được phép duyệt qua Telegram
-  approve_envs: [dev, staging]     # prod/root/nhạy cảm luôn chuyển sang portal
-  max_window: 1h
-  link_ttl: 720h
-```
+## 9. Giai đoạn và phân việc
 
-## 8. Các giai đoạn và phân việc
-
-Nguyên tắc: hai agent ghi mã không chạy song song trên cùng thư mục; `ca-backend` đóng băng hợp đồng API trước khi `desktop-client` và `admin-portal` bắt đầu. Mỗi giai đoạn kết thúc bằng `make lint test` xanh (web: `npm run lint && npm test && npm run build`) và "Yêu cầu commit" riêng cho từng nhóm; sửa lỗi là commit riêng.
+Nguyên tắc: hai agent ghi mã không chạy song song trên cùng thư mục; `ca-backend` đóng băng hợp đồng API trước khi `desktop-client`, `admin-portal`, `node-devops` bắt đầu. Mỗi giai đoạn kết thúc bằng `make lint test` xanh (web: `npm run lint && npm test && npm run build`) và "Yêu cầu commit" riêng; sửa lỗi là commit riêng.
 
 | GĐ | Agent | Việc | Hoàn thành khi |
 | --- | --- | --- | --- |
-| 0 | lead | Chốt các câu hỏi mở (mục 10); cập nhật bảng sở hữu trong CLAUDE.md (K11); commit tài liệu này | O1–O5 có quyết định |
-| 1 | `ca-backend` (opus) | Migration 0006; registry (interface + memory + postgres); policy (mục 4) + config `policy.agent_*`; types.go + openapi.yaml cho toàn bộ route mục 5 (đóng băng hợp đồng) | policy/registry có test; `TestOpenAPICoversRoutes` pass |
-| 1t | `test-engineer` (haiku) | Test bảng hành vi từ chối: agent disabled, env ngoài phạm vi, token node dùng route agent và ngược lại, đua duyệt/thu hồi, single-use dùng hai lần, grant hết hạn giữa chừng | test đỏ lộ bug mã bảo mật → trả `ca-backend` |
-| 2 | `ca-backend` | Handler: `agentOnly`, enroll/sign (tách logic chung với `sign`), access-requests, admin agents/access-requests, `CreateAgentClient` ở `keycloakadmin`, hook `consumed` trong `nodeEvents`, job hết hạn, rate limit (`agent_requests_per_minute`), `op*` mới vào `reauth.go` | e2e CA↔agent↔sshd trong `internal/agent` hoặc `server` test pass |
-| 2r | `security-reviewer` (opus, chỉ đọc) | Rà K2/K3/K4, replay, single-use, đua, lộ secret, injection qua `reason` | không còn phát hiện mức cao; sửa lỗi = commit riêng |
-| 3 | `ca-backend` | `internal/telegram` (client Bot API, poll + advisory lock, webhook, callback), liên kết, config `telegram:`, `expandEnv` | fake Telegram server test: hai admin bấm đồng thời, callback giả, người không thuộc `approvers`, hết hạn, prod → portal |
-| 3r | `security-reviewer` | Rà Telegram: nonce, `from.id`, secret header, vòng đời liên kết, thông tin trong tin nhắn | như trên |
-| 4a | `desktop-client` (sonnet) | `sshtrust agent enroll|request|status|cert|ssh` (client credentials từ `SSHTRUST_AGENT_CLIENT_ID/SECRET` hoặc file 0600, không lưu secret chung với token người), chờ duyệt có timeout, tự nạp chứng chỉ vào ssh-agent, gợi ý bash/zsh completion | test CLI + `internal/agent` pass; không đổi `EnrollMessage`/`SignMessage` |
-| 4b | `admin-portal` (sonnet) | Trang Agents (tạo, vô hiệu, xoay secret hiển thị một lần), hàng đợi Access requests (duyệt/từ chối, chọn mode+thời lượng, hiển thị `via`), `GrantForm` thêm subject `agent`, liên kết Telegram, lọc Audit theo agent | `npm run lint && npm test && npm run build` xanh; chỉ gọi endpoint có trong openapi |
-| 5 | `node-devops` (sonnet) | Realm dev: client `sshtrust-agent-dev` (service account, audience `sshtrust-ca`, không Standard/Direct Grant) và `configs/ca.dev.yaml`; `.env.example` thêm biến Telegram; deploy README + runbook (xoay secret, thu hồi agent, khôi phục khi Telegram lỗi); CI nếu cần | chạy được demo dev end-to-end |
-| 6 | `ops-runner` + lead | Chạy `make lint test`, đo coverage package mới; cập nhật README gốc (mục dùng cho agent) | tất cả xanh |
-| 7 | `security-reviewer` | Rà toàn bộ trước khi bật cho môi trường thật | báo cáo sạch |
+| 0 | lead | CLAUDE.md (bảng sở hữu K9, ghi chú `KeyID` workload); commit tài liệu (O1–O5 đã chốt ở mục 11) | tài liệu đã commit |
+| 1 | `ca-backend` (opus) | Migration `0019`; registry (interface + memory + postgres + `store_test.go`); `ca.UserCertRequest.ForceCommand` (local, Vault, xác minh sau ký); `authn` nhiều issuer + `require_claims`; `config` `workload:`; `policy/workload.go` (+ digest); `types.go` + `openapi.yaml` (đóng băng) | policy/registry/ca có test; `TestOpenAPICoversRoutes` pass |
+| 1t | `test-engineer` (haiku) | Bảng hành vi từ chối (mục 10) | test đỏ lộ bug mã bảo mật → trả `ca-backend` |
+| 2 | `ca-backend` | Handler workload + admin + `node/exec-profiles`, `workloadAuth`, kiểm lại sau `RecordCert`, `op*` mới vào `reauth.go` + `TestReauthRequiredForEveryDangerousOp`, rate limit, dọn `pending`/hết hạn, e2e CA ↔ client ↔ sshd (`force-command` + `source-address`) | e2e pass |
+| 2r | `security-reviewer` (opus, chỉ đọc) | K2/K4, confused deputy giữa issuer, `require_claims`, phiếu/digest/đua duyệt, tự duyệt, bypass `force-command`, nhiễm bẩn audit/portal | không còn mức cao |
+| 3a ∥ 3b ∥ 3c | `desktop-client`, `admin-portal`, `node-devops` (sonnet) | Mục 7 (khác thư mục) | test/lint xanh; demo dev end-to-end |
+| 4 | `ops-runner` + lead | `make lint test`, coverage; `docs/vi/admin/workload-access.md` (+ `en`); README gốc | tất cả xanh |
+| 5 | `security-reviewer` | Rà toàn bộ trước khi bật mục nhạy cảm | báo cáo sạch |
 
-Thứ tự phụ thuộc: 0 → 1 → (1t song song với đọc code của 2 nhưng không cùng thư mục: `1t` chỉ `_test.go`, chạy sau khi `ca-backend` dừng) → 2 → 2r → 3 → 3r → (4a ∥ 4b ∥ 5, khác thư mục) → 6 → 7.
+## 10. Ma trận kiểm thử bắt buộc
 
-## 9. Ma trận kiểm thử bắt buộc
+- **Token/issuer:** sai `iss`/`aud`, hết hạn, `nbf` tương lai, `iat` quá cũ, `alg=none`, nhầm HS/RS, thiếu `sub`, issuer lạ, xoay JWKS; token GitHub của repo ngoài tổ chức bị `require_claims` chặn **trước** khi tạo hồ sơ chờ; `sub` `:pull_request` bị từ chối ở đăng ký, duyệt và ký.
+- **Đăng ký:** trùng `(issuer, sub)`; vượt `max_pending`; client gửi `sensitive:false` cho server prod vẫn bị tính nhạy cảm; lời khai chứa markdown/HTML/bidi/điều khiển/quá dài; `owner` không tồn tại.
+- **Duyệt:** tự duyệt (người tạo/owner/người yêu cầu); cùng admin bấm hai lần; hai admin đồng thời; đủ phiếu nhưng digest khác (admin A duyệt bản cũ, nội dung đổi); thu hẹp được, mở rộng bị từ chối; reject chặn; duyệt sau `pending_ttl`; mục nhạy cảm với `sensitive_approvals=1` (mặc định) cần ghi chú ≥ 10 ký tự và phiếu ghi đúng admin; tự duyệt đánh dấu `self_approved`; với `sensitive_approvals=2` thì tự duyệt không được tính và hai phiếu phải khác admin.
+- **Chính sách:** mục không nhạy cảm + server đổi sang prod → principal bị loại; tag mở rộng sang prod; mục nhạy cảm dùng tag/group bị từ chối; không profile ở prod/root; mục nhạy cảm không `source_cidrs` vẫn cấp được (chứng chỉ không có `source-address`); `approved_digest` bị sửa tay trong DB → từ chối; `review_due` và `expires_at` qua hạn; TTL = min các trần.
+- **Profile/lệnh:** profile bất biến; mục ghim `profile_version`; node chỉ nhận profile của server mình; `exec` từ chối ký tự lạ, thừa/thiếu tham số, regex/enum sai, không qua shell, vượt `max_runtime`.
+- **Chứng chỉ (local và Vault):** đúng `force-command`, `source-address` (giao CIDR), extension đúng tập; Vault trả sai tùy chọn thì CA từ chối.
+- **Chéo danh tính:** token người, node, admin, host, workload × mọi route; client của workload `keycloak` trùng `node_client` bị từ chối lúc đăng ký, duyệt và ký.
+- **PoP:** khóa khác, `timestamp` cũ, đổi `access`/`servers` sau khi ký, test vector.
+- **Thu hồi/đua:** tạm ngưng, thu hồi mục, xóa server/account → serial còn hạn vào KRL (Memory và Postgres); thu hồi đúng lúc đang ký → serial vừa ký bị thu hồi; audit lỗi → không trả chứng chỉ.
+- **Reauth:** mọi `op*` mới có trong `AdminReauthOps` và `TestReauthRequiredForEveryDangerousOp`.
+- **Rate limit:** theo workload và theo issuer cho `enroll`.
 
-- Policy: agent không nhận principal nhóm/claim; thiếu grant → `ErrNoPrincipals`; nhạy cảm không có phê duyệt portal → `ErrStepUp`; khóa mềm + prod → từ chối; TTL = min của các trần; grant `once` TTL ≤ `agent_once_ttl`.
-- Chéo danh tính: token người ↔ route agent; token node ↔ route agent; token agent ↔ `hosts/sign`, `node/*`, `/v1/ssh/sign`, `/v1/admin/*`.
-- Trạng thái request: mọi chuyển trạng thái hợp lệ và không hợp lệ; hai duyệt đồng thời; duyệt sau hết hạn; hủy sau duyệt.
-- Single-use: hai `sign` đồng thời chỉ một thành công; `ssh.login` đã xác minh → serial thu hồi + `consumed`; login không xác minh không đóng grant.
-- Thu hồi: disable agent, xóa grant/server/account → chứng chỉ còn sống lên KRL cùng transaction (cả Memory và Postgres).
-- Telegram: xem GĐ 3; thêm replay `callback_data`, nonce sai, message cũ, offset sau khi restart.
-- Audit: mỗi bước có sự kiện; ghi audit lỗi → không cấp (fail-closed).
-- `reason`: ký tự điều khiển, markdown/HTML, quá dài, Unicode đảo chiều.
+## 11. Quyết định đã chốt
 
-## 10. Câu hỏi mở (cần quyết định ở GĐ 0)
+- **O1.** Mục nhạy cảm (prod/root): cài đủ ở bản đầu nhưng chỉ bật sau GĐ 5 (rà soát bảo mật toàn bộ). Theo đề xuất mặc định, chưa có phản hồi riêng; đổi được bằng một dòng ở đây trước GĐ 1.
+- **O2.** Khóa phần mềm vào prod chỉ qua mục quyền nhạy cảm. **Một admin duyệt là đủ**; điều bắt buộc là biết rõ ai là người duyệt từng hành động (phiếu có tên, giờ, digest, ghi chú; audit; truy ngược từ chứng chỉ). Tổ chức cần chặt hơn tự đặt `sensitive_approvals: 2`.
+- **O3.** Không bắt buộc runner tự dựng hay IP ra cố định cho prod; `source_cidrs` là tùy chọn (khuyến nghị) và portal cảnh báo khi duyệt mục nhạy cảm thiếu nó.
+- **O4.** `sensitive_approvals` mặc định **1**, không WARN lúc khởi động: việc admin bấm duyệt là xác nhận đã hiểu rủi ro (portal tóm tắt rủi ro ngay trước nút duyệt).
+- **O5.** Luật và profile trong DB + portal; issuer và trần an toàn ở YAML.
 
-- **O1.** Agent vào prod/root: cho phép (qua grant do portal tạo, cần attestation) hay cấm hẳn ở giai đoạn đầu? Đề xuất: cho phép chỉ qua portal + attestation.
-- **O2.** `allow_software_key` theo agent: giữ cờ này hay luôn bắt buộc TPM cho prod? Đề xuất: giữ cờ, mặc định false, chỉ áp cho dev/staging.
-- **O3.** Ghim `service_account_sub`: lấy từ Keycloak khi provision (cần xem `CreateNodeClient` có trả được sub không) hay ghim ở lần enroll đầu (rủi ro TOFU)? Đề xuất: ghim khi provision; nhập tay thì bắt admin dán sub.
-- **O4.** Telegram: danh sách `approvers` trong cấu hình có đủ làm lớp kiểm soát thứ hai không, hay cần thêm xác nhận bằng nhóm Keycloak lúc liên kết? Đề xuất: giữ như mục 7.
-- **O5.** Có cần thông báo ngoài Telegram (email/webhook chung) không? Đề xuất: không làm ở giai đoạn này, chỉ để interface `Notifier` để thêm sau.
+## 12. Rủi ro đã biết
 
-## 11. Rủi ro đã biết
-
-- `once` không cắt phiên đã mở và phụ thuộc độ trễ ship event của node.
-- Telegram là kênh ngoài hệ thống Keycloak: mất tài khoản Telegram của approver = mất lớp duyệt; giảm nhẹ bằng `approve_envs`, `max_window`, không áp cho nhạy cảm, và gỡ nhanh qua cấu hình.
-- Rate limit theo replica (K10): trần thật có thể gấp N lần; chấp nhận như phần còn lại của CA, chặn thêm ở proxy.
-- Agent bị chiếm quyền điều khiển (prompt injection) có thể xin quyền với `reason` thuyết phục: admin luôn thấy `reason` là dữ liệu không tin cậy, có trần thời lượng và env.
+- Token OIDC của job lộ trong log: giới hạn bởi `aud` riêng, `require_claims`, tuổi `iat`, TTL ngắn, `source-address`, `force-command`.
+- Một admin bị chiếm quyền (hoặc một admin duyệt sai) cấp được cả mục nhạy cảm với cấu hình mặc định `sensitive_approvals: 1`. Giảm nhẹ: đăng nhập mới (`s.fresh`), ghi chú bắt buộc, phiếu có danh tính + digest, audit đầy đủ, ràng buộc bù (profile cố định, ghim workflow, TTL ngắn, thu hồi nhanh); muốn hai người thì đặt 2.
+- `force-command` chỉ an toàn bằng profile: profile cho đối số tự do tương đương shell từ xa. Portal cảnh báo regex quá rộng (`.*`) khi tạo phiên bản.
+- Node là nơi ép profile: node bị chiếm có thể bỏ qua profile (nhưng đó đã là mất server).
+- Kênh phê duyệt chỉ là portal: mất tài khoản admin = mất lớp duyệt, giảm nhẹ bằng MFA/đăng nhập mới của admin, hoặc `sensitive_approvals: 2`.

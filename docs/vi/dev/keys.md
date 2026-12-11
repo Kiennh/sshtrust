@@ -118,7 +118,7 @@ Mặc định chứng chỉ có `permit-pty`, `permit-agent-forwarding`, `permit
 
 - **dev / staging:** tiện cho phát triển; TTL ngắn, không vào prod.
 - **Chế độ tương thích Termius/JuiceSSH** (mặc định tắt): xuất khóa + chứng chỉ sang ứng dụng SSH khác. Vì khóa ra khỏi thiết bị nên luôn là khóa phần mềm, CA giới hạn TTL và loại principal `prod-*`. Bị vô hiệu khi thiết bị dùng Secure Enclave (kể cả macOS).
-- **Agent trên server** (kế hoạch, `docs/vi/dev/plans/agent-clients.md`, K5): mặc định không vào prod trừ khi khóa có attestation (TPM); cờ `allow_software_key` theo agent, mặc định tắt, chỉ admin đặt, có audit.
+- **Runner CI/CD và agent AI** (kế hoạch, `docs/vi/dev/plans/agent-clients.md`, K4): khóa tạm trong bộ nhớ cho từng lần chạy, chứng chỉ vài phút, luôn là khóa phần mềm. Vào prod chỉ qua mục quyền nhạy cảm: admin duyệt (một người là đủ, ghi rõ ai duyệt; cấu hình được 2), profile lệnh cố định (`force-command`), ghim workflow, `source-address` nếu có IP cố định; luật "khóa phần cứng cho prod" của người không áp cho loại này.
 - **App Apple khi chưa có Apple Developer account:** dùng khóa phần mềm trong Keychain (`AfterFirstUnlockThisDeviceOnly`, không đồng bộ iCloud); chỉ dùng nội bộ.
 
 ## 5. Trạng thái hiện tại và hệ quả

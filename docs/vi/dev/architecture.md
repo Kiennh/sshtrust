@@ -66,6 +66,6 @@ Sơ đồ luồng chi tiết từng thao tác: [flows/](flows/README.md).
 | [keys.md](keys.md) | Loại khóa, attestation, luật `prod` (tài liệu gốc) |
 | [access.md](access.md) | Cấp quyền theo nhóm server, tag, `everyone` |
 | [flows/](flows/README.md) | Sơ đồ luồng dữ liệu của toàn hệ thống |
-| [plans/](plans/) | Kế hoạch: [nhiều CA](plans/multi-ca.md), [agent client](plans/agent-clients.md), [song ngữ](plans/i18n.md) |
+| [plans/](plans/) | Kế hoạch: [nhiều CA](plans/multi-ca.md), [workload access cho CI/agent](plans/agent-clients.md), [song ngữ](plans/i18n.md) |
 | [`../../i18n-glossary.md`](../../i18n-glossary.md) | Bảng thuật ngữ vi/en dùng cho mọi catalog dịch |
 | [`deploy/README-node.md`](../../../deploy/README-node.md), [`deploy/README-prod.md`](../../../deploy/README-prod.md), [`deploy/README-tunnel.md`](../../../deploy/README-tunnel.md), [`deploy/vault/README.md`](../../../deploy/vault/README.md) | Vận hành node, production, tunnel, Vault |

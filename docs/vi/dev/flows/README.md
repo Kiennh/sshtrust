@@ -9,7 +9,7 @@ Tài liệu tra cứu mọi luồng hiện có của hệ thống, vẽ bằng M
 | [client.md](client.md) | CLI `sshtrust`: đăng nhập, enroll, xin cert, ssh/connect, known_hosts, KRL, nhiều CA | 32 (mục 2.x) |
 | [ca.md](ca.md) | CA server: mọi route, policy, Vault, thu hồi, admin, khởi động | 35 (mục 3.x) |
 | [node.md](node.md) | `sshtrust-node`, cài node, Vault/Keycloak, compose, topology | 26 (mục 4.x) |
-| [portal.md](portal.md) | Admin portal, app Apple, bản đồ thành phần, gateway/agent/Telegram dự kiến | 22 (mục 5.x) |
+| [portal.md](portal.md) | Admin portal, app Apple, bản đồ thành phần, gateway và workload access dự kiến | 22 (mục 5.x) |
 
 - Mỗi luồng có: mục đích, điểm vào, sơ đồ, `Mã nguồn:` (file:hàm) và `Nhánh lỗi và luật an toàn:`.
 - Cuối mỗi tệp có **bảng tra cứu** (route, lệnh, file trạng thái, cờ node, container, trạng thái thành phần). Xem Phụ lục B.
@@ -31,7 +31,7 @@ Tài liệu tra cứu mọi luồng hiện có của hệ thống, vẽ bằng M
 | N | Node agent `sshtrust-node` |
 | S | Server SSH (sshd) |
 | SH, OP | Script `install.sh`, người vận hành (chỉ trong ca.md, node.md) |
-| GW, TG | Gateway, Telegram (DỰ KIẾN, chỉ trong portal.md) |
+| GW | Gateway (DỰ KIẾN, chỉ trong portal.md) |
 
 ## Phụ lục A. Tra cứu theo tình huống
 
@@ -55,7 +55,7 @@ Tài liệu tra cứu mọi luồng hiện có của hệ thống, vẽ bằng M
 | Triển khai prod, Vault, Keycloak, tunnel | [node 4.18](node.md) đến [4.26](node.md) |
 | App iOS, macOS | [portal 5.12](portal.md) đến [5.16](portal.md) |
 | Nhiều CA trên một client | [client 2.1](client.md) đến [2.6](client.md), [portal 5.18](portal.md) |
-| Gateway, agent client, Telegram | [portal 5.19](portal.md) đến [5.21](portal.md) (DỰ KIẾN) |
+| Gateway, workload access (runner CI/CD, agent AI) | [portal 5.19](portal.md) và [5.20](portal.md) (DỰ KIẾN) |
 
 ## Phụ lục B. Bảng tra cứu theo từng tệp
 
@@ -97,7 +97,7 @@ Ghi nhận khi rà soát; chưa sửa tài liệu gốc hay mã. Mục đánh d�
 5. `docs/vi/dev/keys.md` 2.1: "CLI luôn thêm `ForwardAgent=no`" chỉ đúng với đường Secure Enclave; đường khóa phần mềm không thêm (CA đã bỏ `permit-agent-forwarding` cho principal nhạy cảm nên không phải lỗ hổng).
 6. `docs/vi/dev/keys.md` mục 9: nên nêu rõ KRL Host CA phía client là **fail-open có chủ đích** (không tải được và chưa có bản nào thì chạy ssh không `RevokedHostKeys`, chỉ cảnh báo), khác Host CA và known_hosts là fail-closed.
 7. `docs/vi/dev/plans/multi-ca.md`: viết như kế hoạch nhưng đã cài (CLI, macOS, iOS); và "`SSHTRUST_CA_URL` chưa có thì tạo profile" sai (`resolveSelector` báo lỗi kèm gợi ý `ca add`).
-8. `docs/vi/dev/plans/agent-clients.md`: migration `0006_agent_clients` trùng số với `0006_install_sessions` (số trống tiếp theo `0019`); K3 (CHECK `('user','group')` của grants) đã cũ vì nay có `role`, `device`, `everyone`; K12 thiếu trang Nhóm server và Host cert.
+8. `docs/vi/dev/plans/agent-clients.md`: các sai lệch cũ (số migration, CHECK `grants`, danh sách trang portal) đã hết khi kế hoạch được viết lại ngày 2026-12-11.
 9. `web/admin/README.md` thiếu trang `/host-allow` (menu "Host cert"); `apple/README.md` "Việc tiếp theo" ghi iOS thiếu terminal nhúng nhưng `apple/ios/SSHTrustTerminal` đã có.
 10. `api/openapi.yaml`: route `/i/{token}` với method khác GET trả 405 mà không được mô tả; mô tả 400 của `POST /v1/hosts/sign` chưa nêu các trường hợp 403 (proof sai, quá 16 hostnames) (chưa xác nhận).
 11. Portal chỉ đọc `code` trong body JSON, không đọc header `WWW-Authenticate` (RFC 9470) mà CA có gửi.
@@ -114,7 +114,7 @@ Ghi nhận khi rà soát; chưa sửa tài liệu gốc hay mã. Mục đánh d�
 | Hạng mục | Ghi chú |
 | --- | --- |
 | Gateway ghi phiên prod | `gateway/` chỉ có README; chưa ép `source-address` (xem C.1.8). Điều kiện chặn trước khi mở prod |
-| Agent client JIT và Telegram | Chỉ có kế hoạch `docs/vi/dev/plans/agent-clients.md`; không có migration, route `/v1/agent/*`, lệnh `sshtrust agent` |
+| Workload access (runner CI/CD, agent AI) | Chỉ có kế hoạch `docs/vi/dev/plans/agent-clients.md`; không có migration `workloads`, route `/v1/workload/*`, lệnh `sshtrust workload`, `force-command` trong `internal/ca` |
 | Khóa TPM 2.0, Pageant, libsecret | Client chỉ có khóa phần mềm và Secure Enclave (macOS); `key_protection=tpm` rơi vào `brokenKeyStore` |
 | Attestation thật (App Attest, TPM quote) | Chỉ có xác nhận thủ công của admin (`docs/vi/dev/keys.md` mục 3.1) |
 | Listener Keycloak gọi `user revoke` | Thu hồi người dùng hiện chỉ do admin gọi |
@@ -256,5 +256,4 @@ Ghi nhận khi rà soát; chưa sửa tài liệu gốc hay mã. Mục đánh d�
 - [5.17 Tin cậy host trên các client: Host CA, @cert-authority và KRL](portal.md#517-tin-cậy-host-trên-các-client-host-ca-cert-authority-và-krl)
 - [5.18 Nhiều CA (profile) trên một client](portal.md#518-nhiều-ca-profile-trên-một-client)
 - [5.19 Gateway ghi phiên cho prod (DỰ KIẾN, CHƯA CÀI)](portal.md#519-gateway-ghi-phiên-cho-prod-dự-kiến-chưa-cài)
-- [5.20 Agent client: cấp quyền vĩnh viễn và theo yêu cầu (DỰ KIẾN, CHƯA CÀI)](portal.md#520-agent-client-cấp-quyền-vĩnh-viễn-và-theo-yêu-cầu-dự-kiến-chưa-cài)
-- [5.21 Duyệt qua Telegram (DỰ KIẾN, CHƯA CÀI)](portal.md#521-duyệt-qua-telegram-dự-kiến-chưa-cài)
+- [5.20 Workload (runner CI/CD, agent AI): đăng ký, phê duyệt và chứng chỉ ngắn hạn (DỰ KIẾN, CHƯA CÀI)](portal.md#520-workload-runner-cicd-agent-ai-đăng-ký-phê-duyệt-và-chứng-chỉ-ngắn-hạn-dự-kiến-chưa-cài)

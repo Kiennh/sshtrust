@@ -55,7 +55,7 @@ Opening `prod` depends on the two items marked **[prod blocker]**: today nobody 
 
 **Planned**
 - Android app (Keystore/StrongBox, Key Attestation).
-- Agent clients: automated programs requesting SSH access, standing or on demand, approved through Telegram.
+- Workload access: CI/CD runners and AI agents register once and are approved by admins in the portal; they then get minutes-long SSH certificates from their platform OIDC token, limited to approved command profiles (`force-command`, `source-address`), with no long-lived secrets.
 - macOS app: admin screen, notarization; Termius/JuiceSSH compatibility mode on macOS.
 - FIDO2 security keys.
 

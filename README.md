@@ -55,7 +55,7 @@ Việc mở `prod` phụ thuộc hai hạng mục đánh dấu **[chặn prod]**
 
 **Kế hoạch**
 - App Android (Keystore/StrongBox, Key Attestation).
-- Agent client: chương trình tự động xin quyền SSH, cấp vĩnh viễn hoặc theo yêu cầu, duyệt qua Telegram.
+- Workload access: runner CI/CD và agent AI đăng ký một lần, admin duyệt trên portal; sau đó xin chứng chỉ SSH vài phút bằng token OIDC của nền tảng, chỉ chạy được profile lệnh đã duyệt (`force-command`, `source-address`), không giữ bí mật dài hạn.
 - App macOS: màn quản trị, notarize; chế độ tương thích Termius/JuiceSSH trên macOS.
 - Khóa bảo mật FIDO2.
 

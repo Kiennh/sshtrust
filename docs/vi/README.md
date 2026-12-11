@@ -35,7 +35,7 @@ Tài liệu chia theo đối tượng đọc. Tiếng Việt là bản gốc; b�
 | [dev/keys.md](dev/keys.md) | Loại khóa, attestation, luật `prod` (tài liệu gốc) |
 | [dev/access.md](dev/access.md) | Cấp quyền theo nhóm server, tag, `everyone` |
 | [dev/flows/](dev/flows/README.md) | Sơ đồ luồng dữ liệu (client, CA, node, portal) |
-| [dev/plans/](dev/plans/) | Kế hoạch: [nhiều CA](dev/plans/multi-ca.md), [agent client](dev/plans/agent-clients.md), [song ngữ vi/en](dev/plans/i18n.md) |
+| [dev/plans/](dev/plans/) | Kế hoạch: [nhiều CA](dev/plans/multi-ca.md), [workload access cho CI/agent](dev/plans/agent-clients.md), [song ngữ vi/en](dev/plans/i18n.md) |
 | [`apple/README.md`](../../apple/README.md), [`apple/ios/README.md`](../../apple/ios/README.md) | Swift package, app macOS, app iOS |
 | [`gateway/README.md`](../../gateway/README.md) | SSH gateway ghi phiên (chưa cài đặt) |
 | [`../i18n-glossary.md`](../i18n-glossary.md) | Bảng thuật ngữ vi/en |
