@@ -109,3 +109,68 @@ func TestPostgresServerRecheckWaitsForMutation(t *testing.T) {
 		})
 	}
 }
+
+// M2: PostgreSQL only. A tag removal or account removal in flight holds the
+// exclusive per-server advisory lock and deletes child rows (server_tags,
+// server_accounts), not the servers row. The re-check must wait for it and
+// then see the new tags/accounts; before the fix it returned the old ones at
+// once, so a workload certificate issued on the old coverage was handed out.
+func TestPostgresServerRecheckWaitsForTagAndAccountChange(t *testing.T) {
+	for _, mode := range []string{"tag", "account"} {
+		t.Run(mode, func(t *testing.T) {
+			pg, ok := stores(t)["postgres"]
+			if !ok {
+				t.Skip("PostgreSQL store not available")
+			}
+			s := pg.(*PostgresStore)
+			ctx := context.Background()
+			sv := mustServer(t, s, 1, "db1", "node-db1")
+			if _, err := s.SetServerTags(ctx, sv.ID, []string{"prod-web"}, true, t0); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := s.db.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if mode == "tag" {
+				err = lockTagsTx(ctx, tx)
+			}
+			if err == nil {
+				err = lockServerTx(ctx, tx, sv.ID, false)
+			}
+			if err == nil {
+				if mode == "tag" {
+					_, err = tx.Exec(ctx, `DELETE FROM server_tags WHERE server_id=$1`, sv.ID)
+				} else {
+					_, err = tx.Exec(ctx, `DELETE FROM server_accounts WHERE server_id=$1`, sv.ID)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan *Server, 1)
+			errc := make(chan error, 1)
+			go func() {
+				got, err := s.GetServerForRecheck(ctx, sv.ID)
+				errc <- err
+				done <- got
+			}()
+			select {
+			case <-errc:
+				t.Fatal("re-check read did not wait for the change in flight")
+			case <-time.After(300 * time.Millisecond):
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-errc; err != nil {
+				t.Fatal(err)
+			}
+			got := <-done
+			if (mode == "tag" && len(got.Tags) != 0) || (mode == "account" && len(got.Accounts) != 0) {
+				t.Fatalf("re-check saw the old state: tags %v accounts %v", got.Tags, got.Accounts)
+			}
+		})
+	}
+}

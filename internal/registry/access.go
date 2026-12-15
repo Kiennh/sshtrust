@@ -373,6 +373,10 @@ type AccessStore interface {
 	// READ COMMITTED would return the old row), while a change that starts
 	// after the read sweeps a cert recorded before it. The lock lasts for the
 	// statement only (autocommit): callers hold no other lock while calling.
+	// It also takes the per-server advisory lock shared (the lock that group
+	// membership, tag, account and delete mutations hold exclusively) and
+	// reads in a new statement, so tag/group/account changes in flight are
+	// seen too (M2).
 	// ErrNotFound if the server is gone.
 	GetServerForRecheck(ctx context.Context, id string) (*Server, error)
 	ListServers(ctx context.Context) ([]*Server, error) // ordered by name

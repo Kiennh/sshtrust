@@ -148,11 +148,24 @@ func (p *PostgresStore) GetServer(ctx context.Context, id string) (*Server, erro
 	return scanServer(p.db.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1`, id))
 }
 
-// GetServerForRecheck: see AccessStore.GetServerForRecheck. FOR SHARE locks
-// the servers row only (the correlated subselects of serverCols read other
-// tables without locking).
+// GetServerForRecheck: see AccessStore.GetServerForRecheck. It takes the
+// per-server advisory lock SHARED (the lock that every mutation taking access
+// away from the server holds exclusively: group membership, tags, accounts,
+// delete) and reads the row in a NEW statement, so the snapshot postdates the
+// lock: a mutation either is visible here or commits later and revokes the
+// recorded certificate itself (M2; same protocol as AccessForRecheck). The
+// serverCols subselects read tags, groups and accounts in that statement.
 func (p *PostgresStore) GetServerForRecheck(ctx context.Context, id string) (*Server, error) {
-	return scanServer(p.db.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1 FOR SHARE OF s`, id))
+	var out *Server
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if err := lockServerTx(ctx, tx, id, true); err != nil {
+			return err
+		}
+		var err error
+		out, err = scanServer(tx.QueryRow(ctx, `SELECT `+serverCols+` FROM servers s WHERE s.id=$1 FOR SHARE OF s`, id))
+		return err
+	})
+	return out, err
 }
 
 func (p *PostgresStore) ListServers(ctx context.Context) ([]*Server, error) {
