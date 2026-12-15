@@ -52,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -128,6 +129,9 @@ type app struct {
 	warnedEnv    bool // the retired variables were already reported
 	// hostKRL keeps the Host CA KRL (RevokedHostKeys) of this ca_url.
 	hostKRL *agent.HostKRLStore
+	// wlHTTP is the HTTP client of the workload commands (nil: the default);
+	// tests set it to trust a test CA.
+	wlHTTP *http.Client
 
 	// Several CAs (see profiles.go). name is the profile ("" when the app has
 	// none, as in the tests); home is the state root holding profiles.json and
@@ -470,8 +474,8 @@ func reportCommand(out, errw io.Writer, p *agent.Parsed, err error) int {
 // pure groups (which only print help). No such group exists at the moment, so
 // every resolved command has a handler.
 func hasHandler(path []string) bool {
-	if len(path) == 1 && path[0] == "ca" {
-		return false // `sshtrust ca` alone prints the help of its subcommands
+	if len(path) == 1 && (path[0] == "ca" || path[0] == "workload") {
+		return false // `sshtrust ca` and `sshtrust workload` alone print the help of their subcommands
 	}
 	return len(path) > 0
 }
@@ -533,6 +537,8 @@ func (a *app) dispatch(ctx context.Context, path []string, p *agent.Parsed) erro
 	case "__refresh":
 		a.refreshAll()
 		return nil
+	case "workload enroll", "workload status", "workload ssh", "workload cert":
+		return a.cmdWorkload(ctx, path[1], p)
 	}
 	return fmt.Errorf(i18n.T("cli.not_installed"), strings.Join(path, " "))
 }

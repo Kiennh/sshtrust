@@ -80,6 +80,7 @@ func commandTree() *agent.CmdSpec {
 		{Name: "__complete", Hidden: true, Variadic: true, Args: []agent.ArgKind{agent.ArgFree}},
 		{Name: "__refresh", Hidden: true},
 		caGroup,
+		workloadGroupSpec(),
 	}}
 	for i := range root.Subs {
 		if caScoped[root.Subs[i].Name] {
@@ -88,6 +89,56 @@ func commandTree() *agent.CmdSpec {
 	}
 	return root
 }
+
+// workloadGroup is `sshtrust workload ...` (cmd_workload.go). Every leaf takes
+// --ca and --source; the texts are in the workload catalog of internal/agent.
+// The texts are read when the tree is built, after the language is set.
+func workloadGroupSpec() agent.CmdSpec {
+	return agent.CmdSpec{Name: "workload", Desc: agent.WorkloadText("cmd.workload.desc"),
+		Long: agent.WorkloadText("cmd.workload.long"),
+		Subs: []agent.CmdSpec{
+			{Name: "enroll", Desc: agent.WorkloadText("cmd.workload.enroll.desc"),
+				Long: agent.WorkloadText("cmd.workload.enroll.long"),
+				Flags: []agent.FlagSpec{
+					{Name: "name", Desc: agent.WorkloadText("wl.flag.name"), Takes: true, Meta: "NAME"},
+					{Name: "kind", Desc: agent.WorkloadText("wl.flag.kind"), Takes: true, Meta: "ci|agent", Enum: []string{"ci", "agent"}},
+					{Name: "owner", Desc: agent.WorkloadText("wl.flag.owner"), Takes: true, Meta: "USER"},
+					{Name: "description", Desc: agent.WorkloadText("wl.flag.description"), Takes: true, Meta: "TEXT"},
+					{Name: "request", Desc: agent.WorkloadText("wl.flag.request"), Takes: true, Meta: "KEY=VALUE...", Multi: true},
+					workloadSourceFlag, workloadJSONFlag, caFlag,
+				}},
+			{Name: "status", Desc: agent.WorkloadText("cmd.workload.status.desc"),
+				Flags: []agent.FlagSpec{
+					{Name: "access", Desc: agent.WorkloadText("wl.flag.access"), Takes: true, Meta: "NAME"},
+					workloadSourceFlag, workloadJSONFlag, caFlag,
+				}},
+			{Name: "ssh", Desc: agent.WorkloadText("cmd.workload.ssh.desc"),
+				Usage: "--access NAME [--host H] [--port N] SERVER [-- command...]",
+				Long:  agent.WorkloadText("cmd.workload.ssh.long"),
+				Args:  []agent.ArgKind{agent.ArgFree},
+				Flags: []agent.FlagSpec{
+					{Name: "access", Desc: agent.WorkloadText("wl.flag.access"), Takes: true, Meta: "NAME"},
+					{Name: "host", Desc: agent.WorkloadText("wl.flag.host"), Takes: true, Meta: "HOST"},
+					{Name: "port", Desc: agent.WorkloadText("wl.flag.port"), Takes: true, Meta: "N"},
+					{Name: "tty", Desc: agent.WorkloadText("wl.flag.tty")},
+					workloadSourceFlag, workloadJSONFlag, caFlag,
+				}},
+			{Name: "cert", Desc: agent.WorkloadText("cmd.workload.cert.desc"),
+				Usage: "--access NAME SERVER",
+				Long:  agent.WorkloadText("cmd.workload.cert.long"),
+				Args:  []agent.ArgKind{agent.ArgFree},
+				Flags: []agent.FlagSpec{
+					{Name: "access", Desc: agent.WorkloadText("wl.flag.access"), Takes: true, Meta: "NAME"},
+					workloadSourceFlag, workloadJSONFlag, caFlag,
+				}},
+		}}
+}
+
+var (
+	workloadSourceFlag = agent.FlagSpec{Name: "source", Desc: agent.WorkloadText("wl.flag.source"), Takes: true, Meta: "auto|github|gitlab|file|keycloak",
+		Enum: []string{"auto", "github", "gitlab", "file", "keycloak"}}
+	workloadJSONFlag = agent.FlagSpec{Name: "json", Desc: agent.WorkloadText("wl.flag.json")}
+)
 
 // caFlag selects the CA a command acts on (profiles.go, cmd_ca.go).
 var caFlag = agent.FlagSpec{Name: "ca", Desc: i18n.T("flag.ca"), Takes: true, Meta: "NAME|URL"}
