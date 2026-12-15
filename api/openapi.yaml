@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.18.2
+  version: 0.18.3
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -2378,7 +2378,7 @@ paths:
         Điều kiện: workload active và chưa quá hạn xem lại; token khớp danh tính; mục quyền đã duyệt, chưa hết hạn, digest tính lại
         bằng approved_digest, profile còn; mỗi server nằm trong đích và có account; mục không nhạy cảm không bao giờ nhận principal
         nhạy cảm (server vừa thành prod bị bỏ khỏi chứng chỉ, ghi audit). Chứng chỉ: xem mô tả chung (force-command, source-address,
-        chỉ permit-pty khi cần). Lỗi: workload_not_active, workload_identity_mismatch, workload_access_not_found,
+        chỉ permit-pty khi cần, và không bao giờ cho mục nhạy cảm). Lỗi: workload_not_active, workload_identity_mismatch, workload_access_not_found,
         workload_access_not_approved, workload_access_too_weak, workload_server_not_covered, too_many_principals, proof_invalid,
         proof_clock_skew, invalid_public_key, key_type_not_allowed.
       security: [{ workloadToken: [] }]

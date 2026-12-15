@@ -83,3 +83,21 @@ func TestWorkloadEnrollRefusesInvisibleCharactersInSub(t *testing.T) {
 		t.Fatalf("created %d workloads", len(list))
 	}
 }
+
+// W5-M3: a profile with a terminal can be interactive, so a sensitive entry
+// (prod) may not use it; a non-sensitive entry still may.
+func TestWorkloadEnrollRefusesPTYProfileOnSensitiveEntry(t *testing.T) {
+	f := newWLFx(t)
+	f.must(http.StatusOK, "POST", "/v1/admin/exec-profiles/deploy-tty/versions", "admin",
+		api.ExecProfileRequest{Argv: []string{"/usr/local/bin/deploy"}, MaxRuntime: 60, PTY: true})
+	rec := f.do("POST", "/v1/workload/enroll", "gh-main", enrollReq("w-prod",
+		api.WorkloadAccessRequest{Name: "p", Server: "web-prod-1", Account: "deploy", Profile: "deploy-tty"}))
+	if rec.Code != http.StatusBadRequest || errCode(t, rec) != api.ErrCodeAccessRequestInvalid {
+		t.Fatalf("sensitive pty entry: %d %s", rec.Code, rec.Body)
+	}
+	f2 := newWLFx(t)
+	f2.must(http.StatusOK, "POST", "/v1/admin/exec-profiles/deploy-tty/versions", "admin",
+		api.ExecProfileRequest{Argv: []string{"/usr/local/bin/deploy"}, MaxRuntime: 60, PTY: true})
+	f2.must(http.StatusOK, "POST", "/v1/workload/enroll", "gh-main", enrollReq("w-stg",
+		api.WorkloadAccessRequest{Name: "s", Server: "web-stg-1", Account: "deploy", Profile: "deploy-tty"}))
+}

@@ -257,7 +257,7 @@ var (
 	// after approval (digest) or its profile is gone.
 	ErrAccessNotApproved = errors.New("policy: mục quyền chưa được duyệt, đã hết hạn, đã bị đổi sau khi duyệt, hoặc profile không còn")
 	// ErrAccessTooWeak: a sensitive entry lacks what the policy demands.
-	ErrAccessTooWeak = errors.New("policy: mục quyền nhạy cảm thiếu điều kiện bắt buộc (server tường minh, profile cố định, ghim workflow, TTL ngắn)")
+	ErrAccessTooWeak = errors.New("policy: mục quyền nhạy cảm thiếu điều kiện bắt buộc (server tường minh, profile cố định không terminal, ghim workflow, TTL ngắn)")
 	// ErrServerNotCovered: a requested server is outside the entry or no
 	// principal can be given for it.
 	ErrServerNotCovered = errors.New("policy: server yêu cầu không thuộc mục quyền, không có account này, hoặc là principal nhạy cảm của mục không nhạy cảm")
@@ -409,6 +409,20 @@ func (c *Config) CheckWorkloadAccessShape(wc *WorkloadConfig, w *registry.Worklo
 		return ErrWorkloadIdentity
 	}
 	if pin := workflowPinClaim(is.Kind); pin != "" && w.Claims[pin] == "" {
+		return ErrAccessTooWeak
+	}
+	return nil
+}
+
+// CheckSensitiveProfile applies the profile rules of a sensitive entry: a
+// fixed argv (an empty argv is a shell) and no terminal (W5-M3: a command with
+// a pty can be interactive, so permit-pty is never granted to a sensitive
+// entry). Non-sensitive entries have no rule here.
+func CheckSensitiveProfile(a *registry.WorkloadAccess, prof *registry.ExecProfile) error {
+	if !a.Sensitive {
+		return nil
+	}
+	if prof == nil || len(prof.Argv) == 0 || prof.PTY {
 		return ErrAccessTooWeak
 	}
 	return nil
@@ -733,8 +747,9 @@ func DecideWorkload(wc *WorkloadConfig, pol *Config, in WorkloadInput) (*Workloa
 	}
 	// A profile with no argv is an interactive shell: on a sensitive entry that
 	// would be the free shell the shape rule forbids, under another name.
-	if a.Sensitive && (in.Profile == nil || len(in.Profile.Argv) == 0) {
-		return nil, ErrAccessTooWeak
+	// A pty profile is refused too (W5-M3): permit-pty never reaches a sensitive entry.
+	if err := CheckSensitiveProfile(a, in.Profile); err != nil {
+		return nil, err
 	}
 	// 3. servers and principals.
 	if len(in.Servers) == 0 {
@@ -786,7 +801,7 @@ func DecideWorkload(wc *WorkloadConfig, pol *Config, in WorkloadInput) (*Workloa
 		d.Extensions["permit-pty"] = "" // a free shell needs a terminal
 	} else {
 		d.ForceCommand = api.WorkloadForceCommand(in.Profile.Name, in.Profile.Version)
-		if in.Profile.PTY {
+		if in.Profile.PTY && !a.Sensitive {
 			d.Extensions["permit-pty"] = ""
 		}
 	}

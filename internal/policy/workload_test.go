@@ -402,7 +402,8 @@ func TestDecideWorkloadSensitiveShape(t *testing.T) {
 		"group target": func(f *wlFix) {
 			f.in.Access.TargetType, f.in.Access.ServerID, f.in.Access.GroupID = registry.TargetServerGroup, "", "g1"
 		},
-		"shell": func(f *wlFix) { f.in.Access.Profile, f.in.Access.ProfileVersion, f.in.Profile = "", 0, nil },
+		"shell":       func(f *wlFix) { f.in.Access.Profile, f.in.Access.ProfileVersion, f.in.Profile = "", 0, nil },
+		"pty profile": func(f *wlFix) { p := *f.in.Profile; p.PTY = true; f.in.Profile = &p },
 		"workflow not pinned": func(f *wlFix) {
 			delete(f.in.Workload.Claims, "job_workflow_ref")
 		},
@@ -967,5 +968,47 @@ func TestMatchPinnedClaimsAndInvisibleCharacters(t *testing.T) {
 	}
 	if err := wc.CheckWorkloadBinding("github", sub, map[string]string{"job_workflow_ref": "a/b.yml@main"}, "", nil); err != nil {
 		t.Errorf("plain value refused: %v", err)
+	}
+}
+
+// W5-M3: permit-pty is never granted to a sensitive entry; a pty profile still
+// works for a non-sensitive one.
+func TestDecideWorkloadPTYOnlyForNonSensitive(t *testing.T) {
+	f := newWL(t)
+	p := *f.in.Profile
+	p.PTY = true
+	f.in.Profile = &p
+	f.reseal()
+	if d, err := f.decide(); err != nil {
+		t.Fatalf("non-sensitive pty: %v", err)
+	} else if _, ok := d.Extensions["permit-pty"]; !ok {
+		t.Fatalf("non-sensitive pty profile lost permit-pty: %v", d.Extensions)
+	}
+	f = sensitiveFix(t)
+	p = *f.in.Profile
+	p.PTY = true
+	f.in.Profile = &p
+	f.reseal() // a hand-edited row with a consistent digest is still refused
+	if d, err := f.decide(); !errors.Is(err, ErrAccessTooWeak) || d != nil {
+		t.Fatalf("sensitive pty: %v %+v", err, d)
+	}
+}
+
+func TestCheckSensitiveProfile(t *testing.T) {
+	sens := &registry.WorkloadAccess{Sensitive: true}
+	for name, tc := range map[string]struct {
+		a    *registry.WorkloadAccess
+		p    *registry.ExecProfile
+		weak bool
+	}{
+		"sensitive nil profile": {sens, nil, true},
+		"sensitive shell":       {sens, &registry.ExecProfile{}, true},
+		"sensitive pty":         {sens, &registry.ExecProfile{Argv: []string{"/bin/true"}, PTY: true}, true},
+		"sensitive fixed":       {sens, &registry.ExecProfile{Argv: []string{"/bin/true"}}, false},
+		"plain pty":             {&registry.WorkloadAccess{}, &registry.ExecProfile{Argv: []string{"/bin/true"}, PTY: true}, false},
+	} {
+		if err := CheckSensitiveProfile(tc.a, tc.p); errors.Is(err, ErrAccessTooWeak) != tc.weak {
+			t.Errorf("%s: err %v, weak want %v", name, err, tc.weak)
+		}
 	}
 }

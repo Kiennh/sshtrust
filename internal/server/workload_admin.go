@@ -633,8 +633,8 @@ func (s *Server) adminApproveWorkloadAccess(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if narrowed.Sensitive && (nprof == nil || len(nprof.Argv) == 0) {
-		writeErrCause(w, http.StatusForbidden, policy.ErrAccessTooWeak)
+	if err := policy.CheckSensitiveProfile(narrowed, nprof); err != nil {
+		writeErrCause(w, http.StatusForbidden, err)
 		return
 	}
 	sub, name := s.adminActor(r)

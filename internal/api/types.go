@@ -1286,8 +1286,8 @@ const (
 	// profile is gone. Params: status.
 	ErrCodeWorkloadAccessNotApproved = "workload_access_not_approved"
 	// ErrCodeWorkloadAccessTooWeak (HTTP 403): a sensitive entry lacks what
-	// the policy demands (explicit server, fixed profile, pinned workflow,
-	// short TTL).
+	// the policy demands (explicit server, fixed profile without a terminal
+	// (pty), pinned workflow, short TTL).
 	ErrCodeWorkloadAccessTooWeak = "workload_access_too_weak"
 	// ErrCodeWorkloadServerNotCovered (HTTP 403): a requested server is not in
 	// the entry's target, lacks the account, or is sensitive for a

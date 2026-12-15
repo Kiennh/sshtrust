@@ -481,9 +481,10 @@ func (s *Server) buildAccess(ctx context.Context, wl *registry.Workload, world *
 	if err := s.Policy.CheckWorkloadAccessShape(wc, wl, a); err != nil {
 		return nil, wlCause(http.StatusForbidden, err)
 	}
-	// A profile without argv is a shell: not for a sensitive entry.
-	if a.Sensitive && (prof == nil || len(prof.Argv) == 0) {
-		return nil, wlCause(http.StatusForbidden, policy.ErrAccessTooWeak)
+	// A profile without argv is a shell, and a pty profile can be interactive
+	// (W5-M3): neither for a sensitive entry.
+	if err := policy.CheckSensitiveProfile(a, prof); err != nil {
+		return nil, wlCause(http.StatusForbidden, err)
 	}
 	return a, nil
 }
