@@ -83,8 +83,11 @@ với `VAULT_TOKEN=<token có quyền>` trong môi trường host (`read -rs`), 
   của CA, không có X11); `max_ttl` = 8h khớp `policy.default_ttl`; `allow_user_key_ids` bắt buộc vì CA đặt `KeyID`
   (`<username>@<device-id>`, sshd log dựa vào định dạng này). Vault không ràng buộc được key id theo mẫu.
   `allowed_users "*"` còn lại vì principal có cả dạng `<server>:<account>` lẫn tên nhóm trần; kiểm soát principal nằm ở policy CA.
-- `allowed_critical_options: source-address` được giữ có chủ đích: CA hiện không gửi critical option nào, nhưng theo tài liệu
-  Vault giá trị rỗng nghĩa là cho phép mọi critical option. Khi nâng Vault, kiểm lại hành vi này.
+- `allowed_critical_options: source-address,force-command`: chứng chỉ workload (profil lệnh + IP nguồn, xem
+  `docs/vi/dev/plans/agent-clients.md`) mang hai critical option này; CA gửi đúng chúng và từ chối chứng chỉ có tập khác yêu cầu.
+  Giá trị rỗng nghĩa là Vault cho phép mọi critical option, nên KHÔNG để rỗng. Khi nâng Vault, kiểm lại hành vi này.
+- `default_extensions: {}` (L8 của rà soát): Vault không tự thêm extension. Mặc định `permit-pty` làm chứng chỉ khác tập
+  CA đã yêu cầu, và CA sẽ từ chối. Workload không có PTY, nên extension đúng là tập CA gửi, không phải tập mặc định của Vault.
 - `sshtrust-host`: `max_ttl` = 720h khớp mặc định `host_ttl`. Thu hẹp thêm theo hostname thật: liệt kê FQDN đúng trong
   `allowed_domains` và đặt `allow_subdomains=false` (chỉ khi mọi `policy.hosts`/`host_allow` là tên chính xác; mẫu glob cần `allow_subdomains`).
 

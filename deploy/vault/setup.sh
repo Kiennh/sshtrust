@@ -12,9 +12,11 @@
 #     giới hạn được key id theo mẫu (phần biến đổi là tên người dùng và device id), nên không ràng buộc ở đây.
 #   - user: allowed_users "*" vẫn cần: principal gồm cả tên nhóm trần (vd "prod-admin" từ /ssh/prod-admin)
 #     lẫn "<server>:<account>", nên không liệt kê được bằng mẫu đơn giản. Kiểm soát principal nằm ở CA (policy).
-#   - user: allowed_critical_options giữ "source-address" (hiện CA không gửi critical option nào). KHÔNG xóa
-#     dòng này: theo tài liệu Vault, giá trị rỗng nghĩa là cho phép MỌI critical option (cần kiểm trên phiên
-#     bản Vault đang dùng).
+#   - user: allowed_critical_options = "source-address,force-command": chứng chỉ workload (plan agent-clients mục 3)
+#     mang source-address và force-command (profil lệnh của sshtrust-node exec). KHÔNG xóa dòng này: theo tài liệu
+#     Vault, giá trị rỗng nghĩa là cho phép MỌI critical option (cần kiểm trên phiên bản Vault đang dùng).
+#   - user: default_extensions RỖNG (L8 của rà soát): Vault không tự thêm extension. Nếu có mặc định (vd permit-pty),
+#     chứng chỉ ký ra sẽ khác tập extension CA đã yêu cầu và CA từ chối nó (internal/ca/vault.go so khớp extensions).
 #   - user: max_ttl = 8h = policy.default_ttl của configs/ca.prod.example.yaml (TTL tối đa CA có thể xin).
 #     Nâng policy.default_ttl thì phải nâng max_ttl cùng lúc: Vault giới hạn TTL yêu cầu theo max_ttl.
 #   - host: max_ttl = 720h = policy.DefaultHostTTL. Nâng policy.host_ttl trên 720h thì nâng max_ttl cùng lúc.
@@ -35,8 +37,8 @@ vault write ssh-user/roles/sshtrust-user - <<JSON
   "allowed_users": "*",
   "allow_user_key_ids": true,
   "allowed_extensions": "permit-pty,permit-agent-forwarding,permit-port-forwarding",
-  "allowed_critical_options": "source-address",
-  "default_extensions": {"permit-pty": ""},
+  "allowed_critical_options": "source-address,force-command",
+  "default_extensions": {},
   "ttl": "8h",
   "max_ttl": "8h",
   "algorithm_signer": "default"
