@@ -159,7 +159,7 @@ Trước khi bấm duyệt, portal tóm tắt rủi ro bằng lời ("workload n
 
 ### 4.4. Chạy lệnh nào, và xin thêm quyền (JIT)
 
-- Lệnh nào: **chỉ** profile gắn trong mục quyền. Chứng chỉ có `force-command = sshtrust-node exec <profile>@<version>`; node đọc `SSH_ORIGINAL_COMMAND` (các token cách nhau bằng khoảng trắng, chỉ ký tự `[A-Za-z0-9._:/@=,+-]`), đối chiếu `params` theo thứ tự, chạy `execve` không qua shell. Ngoài profile thì sshd/node từ chối.
+- Lệnh nào: **chỉ** profile gắn trong mục quyền. Chứng chỉ có `force-command = /usr/local/bin/sshtrust-node exec <profile>@<version>` (đường dẫn tuyệt đối, `api.NodeBinaryPath`); node đọc `SSH_ORIGINAL_COMMAND` (các token cách nhau bằng khoảng trắng, chỉ ký tự `[A-Za-z0-9._:/@=,+-]`), đối chiếu `params` theo thứ tự, chạy `execve` không qua shell. Ngoài profile thì sshd/node từ chối.
 - Shell tự do (`profile` NULL, pty): chỉ dev/staging, không `root`, và bị đánh dấu rủi ro cao trên màn hình duyệt.
 - Sửa profile = phiên bản mới (`opCreateExecProfileVersion`, đăng nhập mới). Mục quyền ghim `profile_version`; chuyển sang phiên bản mới là một lần duyệt mới (cùng số phiếu theo độ nhạy cảm), nên sửa profile không bao giờ âm thầm đổi thứ workload đã được phép chạy.
 - JIT: workload gọi lại `enroll` với `--request` mới (hoặc admin thêm mục) → mục `pending` với `expires_at` do admin đặt lúc duyệt (ví dụ 2 giờ). Hết hạn thì mục tự đóng; chứng chỉ đã cấp sống tối đa TTL.
@@ -203,8 +203,8 @@ Kiểm tra nạp (sai là CA không khởi động): `issuer` là URL `https`, c
 1. Workload `active`, chưa quá `review_due`; `(issuer, sub)` và `claims` ghim khớp chính xác (chuỗi; kiểu mảng/số không khớp); `require_claims` của issuer thỏa.
 2. Mục quyền `approved`, chưa quá `expires_at`, `approved_digest` khớp băm tính lại từ nội dung hiện tại (DB bị sửa tay thì từ chối); `profile@version` còn tồn tại.
 3. Mỗi server yêu cầu thuộc mục tiêu (phân giải lúc ký) và có `account`. **Mục không nhạy cảm không bao giờ cấp principal nhạy cảm, tính tại lúc ký** (server đổi env sang prod, tag mở rộng sang prod: principal đó bị loại, không cần ai nhớ gỡ).
-4. Mục nhạy cảm: chỉ mục tiêu `server` tường minh, bắt buộc có profile (không shell), claim ghim có `job_workflow_ref` hoặc tương đương; thiếu thì không thể duyệt (và nếu bằng cách nào đó lọt vào DB thì ký từ chối `workload_access_too_weak`). `source_cidrs` **không bắt buộc** (O3): rỗng thì chứng chỉ không có `source-address`, portal cảnh báo khi duyệt; khuyến nghị đặt khi runner có IP cố định. TTL ≤ `policy.sensitive_ttl`.
-5. TTL = `min(ttl_secs, workload.max_ttl, hạn mục, hạn xem lại)`; `source-address` = CIDR giao nhau; extension chỉ `permit-pty` khi profile có pty; không agent/port/X11 forwarding, không `permit-user-rc`.
+4. Mục nhạy cảm: chỉ mục tiêu `server` tường minh, bắt buộc có profile (không shell) và profile **không pty** (W5-M3: lệnh có terminal có thể tương tác; từ chối ở tạo/enroll, duyệt và ký, không bao giờ cấp `permit-pty` cho mục nhạy cảm kể cả DB bị sửa tay; phiên bản profile có pty vẫn dùng được cho mục không nhạy cảm), claim ghim có `job_workflow_ref` hoặc tương đương; thiếu thì không thể duyệt (và nếu bằng cách nào đó lọt vào DB thì ký từ chối `workload_access_too_weak`). `source_cidrs` **không bắt buộc** (O3): rỗng thì chứng chỉ không có `source-address`, portal cảnh báo khi duyệt; khuyến nghị đặt khi runner có IP cố định. TTL ≤ `policy.sensitive_ttl`.
+5. TTL = `min(ttl_secs, workload.max_ttl, hạn mục, hạn xem lại)`; `source-address` = CIDR giao nhau; extension chỉ `permit-pty` khi profile có pty và mục không nhạy cảm; không agent/port/X11 forwarding, không `permit-user-rc`.
 6. Sau `RecordCert`, kiểm lại bằng một lần đọc mới (cùng mẫu `recheckIssuance`): nếu workload/mục vừa bị tạm ngưng, thu hồi hay đổi thì thu hồi serial vừa ký và trả `access_changed`. Lỗi ghi audit thì thu hồi serial, không trả chứng chỉ (fail-closed).
 
 ### 5.3. `approved_digest`

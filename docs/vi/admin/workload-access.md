@@ -50,9 +50,11 @@ Vault: role ký user phải cho phép `force-command,source-address` và có `de
 
 Mục quyền chỉ cho chạy một **profile** (`/v1/admin/exec-profiles`): `argv` cố định với placeholder `{param}`, tham số có `enum` hoặc `regex` (neo toàn chuỗi), `max_runtime`. Profile bất biến: sửa = phiên bản mới, và mục quyền ghim `profile_version` nên chuyển sang phiên bản mới là một lần duyệt mới. Regex quá rộng (`.*`) tương đương shell từ xa; portal cảnh báo. Node từ chối giá trị tham số bắt đầu bằng `-`.
 
-Trên server: `sshtrust-node exec <profile>@<version>` đọc `/etc/sshtrust/exec.d/` (node tự đồng bộ từ CA, chỉ profile của server đó), chạy `execve` không shell, giới hạn `max_runtime`, ghi một dòng JSON vào journald. Dòng này đối chiếu được với `Accepted publickey ... ID wl-<tên>@<fp16> (serial N)` của sshd.
+Trên server: `sshtrust-node exec <profile>@<version>` đọc `/etc/sshtrust/exec.d/` (node tự đồng bộ từ CA, chỉ profile của server đó), chạy `execve` không shell, giới hạn `max_runtime`, ghi JSON vào journald: một dòng `outcome=start` TRƯỚC khi chạy (không ghi được thì lệnh không chạy) và một dòng kết thúc (`ran`, `interrupted` khi node nhận SIGHUP/SIGINT/SIGTERM, hoặc từ chối). Bộ lọc log phải chấp nhận cả `start` và `interrupted`. Dòng này đối chiếu được với `Accepted publickey ... ID wl-<tên>@<fp16> (serial N)` của sshd.
 
-**Cảnh báo:** `ForceCommand` trong `sshd_config` (kể cả trong khối `Match`) ghi đè `force-command` của chứng chỉ. Kiểm bằng `sshtrust-node check-sshd` (daemon cũng cảnh báo khi khởi động; chỉ phát hiện, không chặn). Tài khoản `deploy`/`ops` tạo bằng `deploy/workload/setup-accounts.sh`.
+**Cảnh báo:** `ForceCommand` trong `sshd_config` (kể cả trong khối `Match`) ghi đè `force-command` của chứng chỉ. Kiểm bằng `sshtrust-node check-sshd` (daemon cũng cảnh báo khi khởi động; chỉ phát hiện, không chặn). `check-sshd [-accounts deploy,ops]` đọc `Include` theo `/etc/ssh`, dùng `sshd -T` khi chạy được, và cảnh báo thêm `PermitUserRC yes`, `PermitUserEnvironment yes`, `AcceptEnv` ngoài `LANG`/`LC_*` (installer đặt `PermitUserRC no`). Tài khoản `deploy`/`ops` tạo bằng `deploy/workload/setup-accounts.sh`.
+
+**pty:** chỉ profile khai `pty: true` mới được cấp `permit-pty`; node từ chối terminal nếu profile không khai pty. Lệnh có terminal có thể tương tác nên CA không cho pty ở mục nhạy cảm. `force-command` trong chứng chỉ là `/usr/local/bin/sshtrust-node exec <profile>@<version>` (đường dẫn tuyệt đối; chứng chỉ cấp trước đó giữ dạng cũ tới khi hết hạn).
 
 ## 5. Phía workload
 
