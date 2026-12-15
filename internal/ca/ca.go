@@ -27,7 +27,7 @@ type UserCertRequest struct {
 	// ForceCommand: optional critical option force-command; sshd runs it
 	// instead of whatever the client asked for (the original request stays in
 	// SSH_ORIGINAL_COMMAND). Workload certificates carry
-	// "sshtrust-node exec <profile>@<version>".
+	// "/usr/local/bin/sshtrust-node exec <profile>@<version>".
 	ForceCommand string
 	Extensions   map[string]string // permit-pty, permit-port-forwarding, ...
 }

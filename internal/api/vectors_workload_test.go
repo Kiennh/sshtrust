@@ -98,7 +98,7 @@ func TestWorkloadKeyIDAndFingerprint(t *testing.T) {
 	if got := api.WorkloadKeyID("web-deploy", pub); got != "wl-web-deploy@"+fp {
 		t.Fatalf("key id %q", got)
 	}
-	if got := api.WorkloadForceCommand("deploy-web", 3); got != "sshtrust-node exec deploy-web@3" {
+	if got := api.WorkloadForceCommand("deploy-web", 3); got != "/usr/local/bin/sshtrust-node exec deploy-web@3" {
 		t.Fatalf("force command %q", got)
 	}
 }

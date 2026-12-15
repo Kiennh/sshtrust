@@ -91,7 +91,7 @@ func TestDecideWorkloadHappyPath(t *testing.T) {
 	if len(d.Principals) != 1 || d.Principals[0] != "web-stg-1:deploy" || d.Servers[0] != "web-stg-1" || d.TTL != 5*time.Minute {
 		t.Fatalf("decision %+v", d)
 	}
-	if d.ForceCommand != "sshtrust-node exec deploy-web@2" {
+	if d.ForceCommand != "/usr/local/bin/sshtrust-node exec deploy-web@2" {
 		t.Fatalf("force-command %q", d.ForceCommand)
 	}
 	if d.Extensions == nil || len(d.Extensions) != 0 {
@@ -790,6 +790,10 @@ func TestValidWorkloadSubject(t *testing.T) {
 		{authn.IssuerGitHub, "a b", false},
 		{authn.IssuerGitHub, "a\nb", false},
 		{authn.IssuerGitHub, strings.Repeat("a", 513), false},
+		{authn.IssuerGitHub, "repo:evgcorp/app\u202e:ref:refs/heads/main", false}, // bidi override (Cf)
+		{authn.IssuerGitHub, "repo:evgcorp/app\u200b:ref:refs/heads/main", false}, // zero-width space (Cf)
+		{authn.IssuerGitHub, "repo:evgcorp/app\u2028x", false},                    // line separator (Zl)
+		{authn.IssuerGitHub, "repo:evgcorp/app\xff", false},                       // invalid UTF-8
 		{authn.IssuerKubernetes, "system:serviceaccount:ci:runner", true},
 		{authn.IssuerKubernetes, "x:pull_request", true}, // only GitHub has that rule
 		{authn.IssuerKeycloak, "8f0c1a52-1111-4a2b-9c3d-000000000001", true},

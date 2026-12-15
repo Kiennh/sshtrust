@@ -1576,7 +1576,7 @@ type WorkloadSignRequest struct {
 // WorkloadSignResponse is the 200 body of POST /v1/workload/ssh/sign. The
 // certificate has principals "<server>:<account>", KeyID
 // "wl-<workload>@<fp16>" (fp16 = first 16 hex chars of the SHA-256 of the key
-// blob), critical options force-command ("sshtrust-node exec
+// blob), critical options force-command ("/usr/local/bin/sshtrust-node exec
 // <profile>@<version>", absent for a shell entry) and source-address (when
 // CIDRs apply), and permit-pty only for pty profiles.
 type WorkloadSignResponse struct {
@@ -1676,10 +1676,15 @@ type NodeExecProfilesResponse struct {
 	Profiles []ExecProfileResponse `json:"profiles"`
 }
 
+// NodeBinaryPath is where the node installer (deploy/install-node.sh) and the
+// systemd unit put sshtrust-node. The force-command uses it as an absolute
+// path so sshd does not search the session PATH for the binary (W5-L-c).
+const NodeBinaryPath = "/usr/local/bin/sshtrust-node"
+
 // WorkloadForceCommand returns the force-command of a certificate for profile
 // name at version: what sshd runs instead of the client's command.
 func WorkloadForceCommand(profile string, version int) string {
-	return "sshtrust-node exec " + profile + "@" + strconv.Itoa(version)
+	return NodeBinaryPath + " exec " + profile + "@" + strconv.Itoa(version)
 }
 
 // WorkloadKeyIDPrefix opens the KeyID of every workload certificate and is

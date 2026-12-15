@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.18.1
+  version: 0.18.2
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -180,7 +180,7 @@ info:
     nội dung admin nhìn thấy TRƯỚC khi thu hẹp (`narrow`); chỉ được thu hẹp, không mở rộng.
 
     *Chứng chỉ workload* (`POST /v1/workload/ssh/sign`): principal `<server>:<account>`, KeyID `wl-<workload>@<fp16>`
-    (fp16 = 16 hex đầu của SHA-256 blob khóa), critical option `force-command` = `sshtrust-node exec <profile>@<version>`
+    (fp16 = 16 hex đầu của SHA-256 blob khóa), critical option `force-command` = `/usr/local/bin/sshtrust-node exec <profile>@<version>` (đường dẫn tuyệt đối của binary node)
     (vắng với mục shell) và `source-address` (giao của CIDR workload và CIDR mục; hai bên cùng có mà rỗng giao thì từ
     chối), extension chỉ `permit-pty` cho profile pty hoặc mục shell, TTL = min(ttl mục, workload.max_ttl, hạn mục, hạn
     xem lại, sensitive_ttl nếu nhạy cảm). Khóa ECDSA P-256 tạm thời. Proof-of-possession: chuỗi ký

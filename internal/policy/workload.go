@@ -273,11 +273,13 @@ var (
 // ---- identity of a workload ----
 
 // ValidWorkloadSubject checks a subject an administrator or the CA is about to
-// register: non-empty, bounded, no wildcard (matching is exact), no control
-// characters, and not forbidden for the issuer kind (GitHub pull_request).
+// register: non-empty, bounded, no wildcard (matching is exact), no control, format
+// (bidi, zero-width) or invalid UTF-8 characters (L-b), and not forbidden for the issuer kind (GitHub pull_request).
 func ValidWorkloadSubject(kind, sub string) error {
 	if sub == "" || len(sub) > 512 || !utf8.ValidString(sub) || strings.ContainsAny(sub, "*?[") ||
-		strings.IndexFunc(sub, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		strings.IndexFunc(sub, func(r rune) bool {
+			return unicode.IsControl(r) || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+		}) >= 0 {
 		return ErrWorkloadSubject
 	}
 	if err := authn.CheckWorkloadSubject(kind, sub); err != nil {

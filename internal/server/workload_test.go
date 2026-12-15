@@ -335,7 +335,7 @@ func TestWorkloadApprovalActivatesAndSignIssuesTheRestrictedCertificate(t *testi
 		!slices.Equal(resp.Principals, cert.ValidPrincipals) || cert.CertType != ssh.UserCert {
 		t.Fatalf("certificate: key id %q principals %v", cert.KeyId, cert.ValidPrincipals)
 	}
-	if cert.CriticalOptions["force-command"] != "sshtrust-node exec deploy-web@1" || cert.CriticalOptions["source-address"] != "10.0.0.0/8,192.0.2.0/24" {
+	if cert.CriticalOptions["force-command"] != "/usr/local/bin/sshtrust-node exec deploy-web@1" || cert.CriticalOptions["source-address"] != "10.0.0.0/8,192.0.2.0/24" {
 		t.Fatalf("critical options: %v", cert.CriticalOptions)
 	}
 	if len(cert.Extensions) != 0 {
