@@ -699,6 +699,11 @@ func DecideWorkload(wc *WorkloadConfig, pol *Config, in WorkloadInput) (*Workloa
 	if err := pol.CheckWorkloadAccessShape(wc, w, a); err != nil {
 		return nil, err
 	}
+	// A profile with no argv is an interactive shell: on a sensitive entry that
+	// would be the free shell the shape rule forbids, under another name.
+	if a.Sensitive && (in.Profile == nil || len(in.Profile.Argv) == 0) {
+		return nil, ErrAccessTooWeak
+	}
 	// 3. servers and principals.
 	if len(in.Servers) == 0 {
 		return nil, ErrServerNotCovered
