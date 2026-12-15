@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -121,6 +122,14 @@ type CA struct {
 
 	Policy policy.Config `yaml:"policy"`
 
+	// Workload: SSH for CI runners and AI agents (docs/vi/dev/plans/agent-clients.md).
+	// Holds only the trusted token issuers and the safety ceilings; access
+	// entries and exec profiles live in the database and are edited by
+	// administrators in the portal. Disabled by default. There is no option
+	// to approve anything automatically, and unknown keys in this block are
+	// refused so a mistyped or invented one cannot pass silently.
+	Workload policy.WorkloadConfig `yaml:"workload"`
+
 	// CORSOrigins: exact browser origins (scheme://host[:port]) allowed to call
 	// the API, e.g. the admin portal. Empty = CORS disabled. No wildcards.
 	CORSOrigins []string `yaml:"cors_origins"`
@@ -215,6 +224,9 @@ func Load(path string) (*CA, error) {
 	if err := rejectRemovedKeys(b); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := strictWorkloadKeys(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if err := c.expandEnv(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -228,6 +240,7 @@ func Load(path string) (*CA, error) {
 		c.Keycloak.ClientID = DefaultClientID
 	}
 	c.Policy.Defaults()
+	c.Workload.Defaults()
 	if c.AdminReauthMaxAge == 0 {
 		c.AdminReauthMaxAge = DefaultAdminReauthMaxAge
 	}
@@ -431,6 +444,38 @@ func rejectRemovedKeys(b []byte) error {
 		"Xóa %s khỏi file cấu hình, đặt keycloak.admin_api: true, rồi trên Keycloak cấp cho nhóm admin (admin_group) các role của client realm-management: "+
 		"manage-clients (tự tạo/xóa/xoay client node) và view-users (tra cứu người dùng); sau đó có thể xóa các client service account cũ (provisioner/directory) và file secret của chúng",
 		strings.Join(found, ", "), strings.Join(found, ", "))
+}
+
+// strictWorkloadKeys decodes the `workload:` block with unknown keys refused
+// (the rest of the file is read leniently, as before). A typo such as
+// `sensitive_approval: 2` would otherwise silently leave the default in
+// force, and an invented key like `auto_approve` must never look accepted.
+func strictWorkloadKeys(b []byte) error {
+	var probe struct {
+		Workload yaml.Node `yaml:"workload"`
+	}
+	if err := yaml.Unmarshal(b, &probe); err != nil || probe.Workload.Kind == 0 {
+		return nil // shape errors are reported by the main parse
+	}
+	raw, err := yaml.Marshal(&probe.Workload)
+	if err != nil {
+		return nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var w policy.WorkloadConfig
+	if err := dec.Decode(&w); err != nil {
+		return fmt.Errorf("workload: %w (khóa không tồn tại hoặc sai kiểu; không có tùy chọn tự duyệt)", err)
+	}
+	return nil
+}
+
+// validateWorkload fills keycloak issuers and checks the workload block. Its
+// issuers use https only (also enforced by Validate in policy) and every kind
+// that serves several organisations needs require_claims.
+func (c *CA) validateWorkload() error {
+	c.Workload.FillKeycloak(c.Keycloak.Issuer)
+	return c.Workload.Validate(c.Keycloak.Issuer)
 }
 
 // adminClientRe: Keycloak clientId shape (same as node clients).
@@ -718,6 +763,9 @@ func (c *CA) Validate() error {
 		return err
 	}
 	if err := c.validateAdminAPI(); err != nil {
+		return err
+	}
+	if err := c.validateWorkload(); err != nil {
 		return err
 	}
 	if err := c.validateClientID(); err != nil {
