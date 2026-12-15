@@ -148,9 +148,16 @@ func (v *VaultIssuer) IssueUser(ctx context.Context, r UserCertRequest) (*ssh.Ce
 	}
 	want := certExpect{key: r.PublicKey, certType: ssh.UserCert, keyID: r.KeyID, principals: r.Principals,
 		ttl: r.TTL, ca: v.userCA, extensions: ext}
-	if r.SourceAddress != "" {
-		body["critical_options"] = map[string]string{"source-address": r.SourceAddress}
-		want.criticalOptions = map[string]string{"source-address": r.SourceAddress}
+	crit, err := criticalOptions(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(crit) > 0 {
+		// The role must list every key in allowed_critical_options
+		// (source-address,force-command); verifyCert below refuses a
+		// certificate whose critical options differ from these.
+		body["critical_options"] = crit
+		want.criticalOptions = crit
 	}
 	return v.sign(ctx, v.UserMount, v.UserRole, body, want)
 }

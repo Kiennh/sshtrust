@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -22,8 +23,38 @@ type UserCertRequest struct {
 	KeyID         string // "<username>@<device-id>" — shows up in sshd logs
 	Principals    []string
 	TTL           time.Duration
-	SourceAddress string            // optional critical option, comma-separated CIDRs
-	Extensions    map[string]string // permit-pty, permit-port-forwarding, ...
+	SourceAddress string // optional critical option, comma-separated CIDRs
+	// ForceCommand: optional critical option force-command; sshd runs it
+	// instead of whatever the client asked for (the original request stays in
+	// SSH_ORIGINAL_COMMAND). Workload certificates carry
+	// "sshtrust-node exec <profile>@<version>".
+	ForceCommand string
+	Extensions   map[string]string // permit-pty, permit-port-forwarding, ...
+}
+
+// MaxForceCommandLen bounds UserCertRequest.ForceCommand.
+const MaxForceCommandLen = 512
+
+// criticalOptions returns the critical options of r (never nil) and refuses a
+// force-command no signer may embed: empty-after-set cannot happen (empty
+// means "none"), control characters would let a value smuggle a second line
+// into sshd logs and tools, and an unbounded value is an easy way to bloat a
+// certificate.
+func criticalOptions(r UserCertRequest) (map[string]string, error) {
+	crit := map[string]string{}
+	if r.SourceAddress != "" {
+		crit["source-address"] = r.SourceAddress
+	}
+	if r.ForceCommand != "" {
+		if len(r.ForceCommand) > MaxForceCommandLen {
+			return nil, fmt.Errorf("ca: force-command dài quá %d byte", MaxForceCommandLen)
+		}
+		if strings.IndexFunc(r.ForceCommand, unicode.IsControl) >= 0 || !utf8.ValidString(r.ForceCommand) {
+			return nil, errors.New("ca: force-command chứa ký tự điều khiển hoặc UTF-8 không hợp lệ")
+		}
+		crit["force-command"] = r.ForceCommand
+	}
+	return crit, nil
 }
 
 // HostCertRequest describes a host certificate to issue.
@@ -151,9 +182,9 @@ func (l *LocalIssuer) IssueUser(_ context.Context, r UserCertRequest) (*ssh.Cert
 	if ext == nil {
 		ext = DefaultUserExtensions()
 	}
-	crit := map[string]string{}
-	if r.SourceAddress != "" {
-		crit["source-address"] = r.SourceAddress
+	crit, err := criticalOptions(r)
+	if err != nil {
+		return nil, err
 	}
 	cert := &ssh.Certificate{
 		Key:             r.PublicKey,
