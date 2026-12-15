@@ -39,6 +39,18 @@ var errorCodes = []struct {
 	{ErrServiceAccountToken, api.ErrCodeServiceAccountToken},
 	{ErrNodeClientHostRule, api.ErrCodeNodeClientHostRule},
 	{ErrEveryoneSensitive, api.ErrCodeEveryoneSensitive},
+	// Workload access (workload.go).
+	{ErrWorkloadNotActive, api.ErrCodeWorkloadNotActive},
+	{ErrWorkloadIdentity, api.ErrCodeWorkloadIdentityMismatch},
+	{ErrWorkloadClaim, api.ErrCodeWorkloadClaimRequired},
+	{ErrWorkloadSubject, api.ErrCodeWorkloadSubjectForbidden},
+	{ErrWorkloadClientReserved, api.ErrCodeWorkloadClientReserved},
+	{ErrAccessNotApproved, api.ErrCodeWorkloadAccessNotApproved},
+	{ErrAccessTooWeak, api.ErrCodeWorkloadAccessTooWeak},
+	{ErrServerNotCovered, api.ErrCodeWorkloadServerNotCovered},
+	{ErrWorkloadTooManyServers, api.ErrCodeTooManyPrincipals},
+	{ErrNarrowWidens, api.ErrCodeApprovalNarrowingRefused},
+	{ErrApprovalNote, api.ErrCodeApprovalNoteRequired},
 }
 
 // ErrorCode returns the api.ErrCode* of a policy refusal (err or any error it
