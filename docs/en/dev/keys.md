@@ -120,7 +120,7 @@ By default a certificate has `permit-pty`, `permit-agent-forwarding`, `permit-po
 
 - **dev / staging:** convenient for development; short TTL, no access to prod.
 - **Termius/JuiceSSH compatibility mode** (off by default): exports the key + certificate to another SSH application. Because the key leaves the device, it is always a software key; the CA limits the TTL and excludes `prod-*` principals. Disabled when the device uses Secure Enclave (including macOS).
-- **Agent on the server** (planned, `docs/vi/dev/plans/agent-clients.md` (Vietnamese only), K5): no access to prod by default unless the key has attestation (TPM); the `allow_software_key` flag per agent, off by default, set only by an admin, with audit.
+- **CI/CD runners and AI agents** (planned, `docs/vi/dev/plans/agent-clients.md` (Vietnamese only), K4): an ephemeral in-memory key per run, a certificate valid for minutes, always a software key. Access to prod only through a sensitive access entry: admin approval (one admin is enough, with the approver clearly recorded; configurable to 2), a fixed command profile (`force-command`), a pinned workflow, and `source-address` when the egress IP is fixed. The "hardware key for prod" rule for people does not apply to this kind.
 - **Apple app without an Apple Developer account:** uses a software key in the Keychain (`AfterFirstUnlockThisDeviceOnly`, not synced to iCloud); internal use only.
 
 ## 5. Current state and consequences
