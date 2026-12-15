@@ -1358,6 +1358,8 @@ AuthorizedPrincipalsFile /etc/ssh/sshtrust/principals/%u
 RevokedKeys /etc/ssh/sshtrust/revoked.krl
 PubkeyAuthentication yes
 LogLevel VERBOSE
+# ~/.ssh/rc runs before a forced command (workload access): off.
+PermitUserRC no
 EOF
     if [ "$HC_DIRECTIVES" = 1 ]; then
       printf '%s\n' "# Host certificate (P-256) issued by the CA; sshtrust-node renews it and reloads sshd."
@@ -1804,9 +1806,10 @@ MSG
     else
       printf '  ✔ principals: %s tài khoản đã nhận%s\n' "$PR_TOTAL" "$([ -n "$PR_NAMES" ] && echo " (có tài khoản Unix: $PR_NAMES)")"
     fi
-    # Workload access: một ForceCommand trong sshd (toàn cục hoặc khối Match) ghi đè force-command của chứng chỉ workload.
+    # Workload access: check-sshd tìm thiết lập sshd làm yếu cô lập workload: ForceCommand (ghi đè force-command
+    # của chứng chỉ), PermitUserRC/PermitUserEnvironment yes, AcceptEnv ngoài LANG/LC_*. Không đọc được cấu hình cũng báo.
     if ! "$BIN" check-sshd -config "$SSHD_CONFIG" >/dev/null 2>&1; then
-      printf '  ! sshd có ForceCommand (hoặc không đọc được cấu hình): nó có thể ghi đè profil lệnh của workload. Xem: %s check-sshd -config %s\n' "$BIN" "$SSHD_CONFIG"
+      printf '  ! sshd có thiết lập làm yếu cô lập workload (hoặc không đọc được cấu hình). Xem: %s check-sshd -config %s\n' "$BIN" "$SSHD_CONFIG"
     fi
     if [ "$INLINE" = 1 ]; then printf '  i sshd cũ không có Include: cấu hình nằm trong khối "# BEGIN sshtrust" ở đầu %s\n' "$SSHD_CONFIG"; fi
     case $HC_STATE in

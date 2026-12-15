@@ -1,7 +1,8 @@
 #!/bin/sh
 # E2E thật (chạy tay, cần Docker và `make dev-keys`): OpenSSH thật + `sshtrust-node exec` + ssh client có chứng chỉ
 # ký bằng khóa CA dev. Kiểm: force-command, source-address, luật tham số (enum, regex, thừa/thiếu, ký tự lạ, không
-# shell), max_runtime, quyền sở hữu profil, ForceCommand ghi đè (và check-sshd báo), dòng audit khớp dòng đăng nhập sshd.
+# shell), max_runtime, quyền sở hữu profil, ForceCommand ghi đè (và check-sshd báo), dòng audit khớp dòng đăng nhập sshd,
+# profil pty: client ngắt giữa chừng thì lệnh dừng, không còn tiến trình con, audit có dòng start và dòng kết thúc.
 # KHÔNG bao phủ: CA (cấp chứng chỉ từ token workload), Keycloak, node đồng bộ profil từ CA (có test ở internal/node).
 #   sh deploy/workload/e2e.sh        # in từng ca, mã thoát 0 khi tất cả đạt
 set -eu
@@ -21,9 +22,10 @@ SRV_IP=10.77.0.10
 CLIENT_CIDR=$SUBNET
 OTHER_CIDR=10.88.0.0/24
 KEYID=wl-e2e-test@0123456789abcdef
+CNAME=sshtrust-e2e-tty-$ID
 
 cleanup() {
-  docker rm -f "$SRV" >/dev/null 2>&1 || true
+  docker rm -f "$CNAME" "$SRV" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker image rm -f "$IMG" >/dev/null 2>&1 || true
   rm -rf "$WORK"
@@ -58,14 +60,17 @@ done
 C=$WORK/client
 mkdir -p "$C"
 ssh-keygen -q -t ecdsa -b 256 -N '' -C e2e -f "$C/id"
-sign() { # sign <out-name> <force-command> <source-address>
+sign() { # sign <out-name> <force-command> <source-address> [extra ssh-keygen options, e.g. -O permit-pty]
   ssh-keygen -q -s "$CA_KEY" -I "$KEYID" -n sshd-1:deploy \
-    -O "force-command=$2" -O "source-address=$3" -V -5m:+15m "$C/id.pub"
+    -O "force-command=$2" -O "source-address=$3" ${4:-} -V -5m:+15m "$C/id.pub"
   mv "$C/id-cert.pub" "$C/$1"
 }
 sign certA "sshtrust-node exec deploy-web@1" "$CLIENT_CIDR"
 sign certOther "sshtrust-node exec deploy-web@1" "$OTHER_CIDR"
 sign certSleep "sshtrust-node exec sleeper@1" "$CLIENT_CIDR"
+# Como CA: permit-pty only when the profile declares pty.
+sign certPty "sshtrust-node exec ttysleep@1" "$CLIENT_CIDR" "-O permit-pty"
+sign certHead "sshtrust-node exec ttyhead@1" "$CLIENT_CIDR" "-O permit-pty"
 
 # run_client <cert> [remote words...]: sshd gets the words as one command line, as ssh joins them.
 run_client() {
@@ -104,6 +109,50 @@ start=$(date +%s)
 rc=0; out=$(run_client certSleep 30) || rc=$?
 elapsed=$(( $(date +%s) - start ))
 if [ "$rc" = 137 ] && [ "$elapsed" -lt 15 ]; then ok "max_runtime 2s kills the process group (exit 137, ${elapsed}s)"; else bad "max_runtime rc=$rc elapsed=${elapsed}s out=$out"; fi
+
+# Profil pty: ssh -tt, the client is killed mid-run. sshd hangs up the terminal: the sleep must end (no leftover
+# process), and the audit has the start line and an end line for the run.
+docker run -d --name "$CNAME" --network "$NET" --entrypoint ssh -v "$C:/c:ro" "$IMG" \
+  -tt -i /c/id -o CertificateFile=/c/certPty -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 \
+  "deploy@$SRV_IP" 25 >/dev/null
+running() { docker exec "$SRV" sh -c 'ps -o args | grep -q "^/bin/sleep 25$"'; }
+i=0
+until running; do
+  i=$((i + 1)); [ "$i" -lt 20 ] || break
+  sleep 0.5
+done
+if running; then
+  docker kill "$CNAME" >/dev/null 2>&1 || true
+  i=0
+  while running && [ "$i" -lt 20 ]; do i=$((i + 1)); sleep 0.5; done
+  if running; then bad "pty: the command outlived the client (sleep 25 still running)"; else ok "pty: client gone, the command ended with the terminal (no leftover process)"; fi
+else
+  bad "pty: the command did not start on the server"
+fi
+docker exec "$SRV" cat /var/log/messages >"$WORK/tty.log"
+tty_lines=$(grep -F '"profile":"ttysleep"' "$WORK/tty.log" || true)
+if printf '%s\n' "$tty_lines" | grep -q '"outcome":"start"' && \
+   printf '%s\n' "$tty_lines" | grep -Eq '"outcome":"(ran|interrupted)"'; then
+  ok "pty: audit has the start line and the end line of the run"
+else
+  bad "pty: audit lines missing: $tty_lines"
+fi
+docker rm -f "$CNAME" >/dev/null 2>&1 || true
+
+# Terminal reading: head -n 1 reads one line from the pty and exits. A child that is not in the terminal's
+# foreground gets SIGTTIN when it reads and stops until max_runtime (20 s here), so the run must end well before that.
+start=$(date +%s)
+rc=0; out=$(printf 'hello\n' | docker run --rm -i --network "$NET" --entrypoint ssh -v "$C:/c:ro" "$IMG" \
+  -tt -i /c/id -o CertificateFile=/c/certHead -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 \
+  "deploy@$SRV_IP" 2>&1) || rc=$?
+elapsed=$(( $(date +%s) - start ))
+if [ "$elapsed" -lt 15 ] && printf '%s' "$out" | grep -q 'hello'; then
+  ok "pty: the command reads the terminal (foreground), one line in, exit ${rc} (${elapsed}s)"
+else
+  bad "pty: reading the terminal rc=$rc elapsed=${elapsed}s out=$out"
+fi
 
 docker exec -u root "$SRV" chown deploy /etc/sshtrust/exec.d/deploy-web@1.json
 expect_refused "profile file not owned by root is refused" certA "not owned by root" web v1.2.3

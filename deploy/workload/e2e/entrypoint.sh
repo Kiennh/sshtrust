@@ -20,6 +20,12 @@ JSON
 cat > /etc/sshtrust/exec.d/sleeper@1.json <<'JSON'
 {"name":"sleeper","version":1,"argv":["/bin/sleep","{secs}"],"params":{"secs":{"regex":"^[0-9]+$"}},"pty":false,"max_runtime_seconds":2}
 JSON
+cat > /etc/sshtrust/exec.d/ttysleep@1.json <<'JSON'
+{"name":"ttysleep","version":1,"argv":["/bin/sleep","{secs}"],"params":{"secs":{"regex":"^[0-9]+$"}},"pty":true,"max_runtime_seconds":30}
+JSON
+cat > /etc/sshtrust/exec.d/ttyhead@1.json <<'JSON'
+{"name":"ttyhead","version":1,"argv":["/usr/bin/head","-n","1"],"params":{},"pty":true,"max_runtime_seconds":20}
+JSON
 chmod 0644 /etc/sshtrust/exec.d/*.json
 
 cat > /etc/ssh/sshd_config <<'CONF'
@@ -32,6 +38,7 @@ AuthorizedKeysFile none
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
+PermitUserRC no
 LogLevel VERBOSE
 Subsystem sftp internal-sftp
 CONF
