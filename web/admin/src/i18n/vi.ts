@@ -88,6 +88,10 @@ export const vi = {
     },
     untrusted: {
       truncated: 'Đã cắt bớt, chỉ hiển thị {{max}} ký tự đầu.',
+      hiddenBadge: 'Đã ẩn ký tự: {{codes}}',
+      hiddenTitle: 'Giá trị gốc chứa ký tự điều khiển hoặc ký tự ẩn ({{codes}}), đã bị loại khỏi hiển thị. Chuỗi hiển thị có thể khác dữ liệu do CA/IdP lưu; kiểm tra kỹ trước khi duyệt.',
+      bidiBadge: 'Có ký tự đổi chiều',
+      bidiTitle: 'Giá trị gốc có ký tự đổi chiều (bidi). Thứ tự chữ hiển thị có thể bị đảo, nên không khớp với chuỗi thật.',
     },
     risk: {
       profile: 'Workload này sẽ chạy profile {{profile}} bằng account {{account}} trên {{target}}, TTL {{ttl}} giây.',

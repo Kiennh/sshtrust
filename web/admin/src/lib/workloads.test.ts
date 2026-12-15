@@ -3,6 +3,8 @@ import type { ExecProfile, WorkloadAccess } from '../api/types';
 import {
   broadRegexReasons,
   buildAccessRequest,
+  hasBidiControl,
+  hiddenCodePoints,
   buildCreateRequest,
   buildExecRequest,
   buildNarrowing,
@@ -42,6 +44,37 @@ const access = (over: Partial<WorkloadAccess> = {}): WorkloadAccess =>
     created_at: '2026-12-15T00:00:00Z',
     ...over,
   }) as WorkloadAccess;
+
+describe('ký tự ẩn/bidi trong claim và subject: hiddenCodePoints, hasBidiControl', () => {
+  it('liệt kê mã U+XXXX của U+202E, zero-width và điều khiển, không lặp', () => {
+    expect(hiddenCodePoints('repo:acme\u202Egnp.evil')).toEqual(['U+202E']);
+    expect(hiddenCodePoints('alice\u200Bbob\u200B')).toEqual(['U+200B']);
+    expect(hiddenCodePoints('a\u001b[2Jb\u0007')).toEqual(['U+001B', 'U+0007']);
+    expect(hiddenCodePoints('ab\uD800c')).toEqual(['U+D800']);
+  });
+
+  it('chuỗi sạch và giá trị không phải chuỗi không có mã nào', () => {
+    expect(hiddenCodePoints('repo:acme/app:ref:refs/heads/main')).toEqual([]);
+    expect(hiddenCodePoints('người dùng tiếng Việt')).toEqual([]);
+    expect(hiddenCodePoints(undefined)).toEqual([]);
+    expect(hiddenCodePoints(42)).toEqual([]);
+  });
+
+  it('nhận diện ký tự đổi chiều (bidi) khác với zero-width thường', () => {
+    expect(hasBidiControl('ok\u202Egnp')).toBe(true);
+    expect(hasBidiControl('\u2067x\u2069')).toBe(true);
+    expect(hasBidiControl('\u200Fx')).toBe(true);
+    expect(hasBidiControl('alice\u200Bbob')).toBe(false);
+    expect(hasBidiControl('plain')).toBe(false);
+    expect(hasBidiControl(undefined)).toBe(false);
+  });
+
+  it('untrustedView loại U+202E khỏi văn bản hiển thị, còn hiddenCodePoints báo đã loại', () => {
+    const hostile = 'repo:acme/app\u202Egnp.evil';
+    expect(untrustedView(hostile).text).not.toMatch(/[\u202A-\u202E]/);
+    expect(hiddenCodePoints(hostile)).toEqual(['U+202E']);
+  });
+});
 
 describe('lời khai không tin cậy: untrustedView', () => {
   it('bỏ ký tự điều khiển và xuống dòng (không còn ESC, CR, LF)', () => {

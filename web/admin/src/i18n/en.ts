@@ -90,6 +90,10 @@ export const en = {
     },
     untrusted: {
       truncated: 'Truncated: showing the first {{max}} characters.',
+      hiddenBadge: 'Hidden characters removed: {{codes}}',
+      hiddenTitle: 'The original value contained control or hidden characters ({{codes}}), which were removed from display. The displayed string may differ from the value stored by the CA/IdP; check carefully before approving.',
+      bidiBadge: 'Bidi characters',
+      bidiTitle: 'The original value contains bidirectional (bidi) control characters. The displayed character order may be reversed and does not match the real string.',
     },
     risk: {
       profile: 'This workload will run profile {{profile}} as account {{account}} on {{target}}, TTL {{ttl}} seconds.',

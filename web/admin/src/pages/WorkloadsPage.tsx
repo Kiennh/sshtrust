@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { CreateWorkloadDialog } from '../components/WorkloadDialogs';
-import { WorkloadFeatureGate, WorkloadStatusBadge } from '../components/WorkloadParts';
+import { VerifiedValue, WorkloadFeatureGate, WorkloadStatusBadge } from '../components/WorkloadParts';
 import { Badge, Empty, ErrorBox, Field, FilterCard, Icon, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
-import { fmtTime, shorten } from '../lib/format';
+import { fmtTime } from '../lib/format';
 import type { WorkloadKind, WorkloadStatus } from '../api/types';
 import { LIST_LIMIT, pendingTotal, untrustedView } from '../lib/workloads';
 import { useAsync } from '../lib/useAsync';
@@ -133,12 +133,12 @@ function WorkloadsList() {
                     <td>
                       <Link to={`/workloads/${encodeURIComponent(w.id)}`}>{untrustedView(w.name, 80).text}</Link>
                       <div className="text-secondary small">
-                        <code title={w.subject}>{shorten(w.subject, 40)}</code>
+                        <VerifiedValue value={w.subject} max={40} />
                       </div>
                     </td>
                     <td>{t(`workloads.kind.${w.kind}`)}</td>
                     <td>
-                      <code>{w.issuer}</code>
+                      <VerifiedValue value={w.issuer} />
                     </td>
                     <td>
                       <WorkloadStatusBadge status={w.status} />

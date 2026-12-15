@@ -48,6 +48,28 @@ export function hasControlOrHidden(text: string): boolean {
   return CONTROL_OR_HIDDEN.test(text);
 }
 
+const HIDDEN_ALL = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
+/** Ký tự đổi chiều hiển thị (bidi): LRM, RLM, ALM, LRE..RLO, LRI..PDI. Đây là loại có thể làm chữ hiển thị khác thứ tự thật. */
+const BIDI_CONTROL = /[؜‎‏‪-‮⁦-⁩]/u;
+
+/**
+ * Mã các ký tự ẩn/điều khiển/vùng riêng/thay thế bị `untrustedView` loại khỏi một giá trị, dạng `U+XXXX`, không lặp.
+ * Dùng để cảnh báo admin: chuỗi hiển thị có thể khác chuỗi CA/IdP thực sự lưu. Trả [] nếu không có gì bị loại.
+ */
+export function hiddenCodePoints(value: unknown): string[] {
+  if (typeof value !== 'string') return [];
+  const found = new Set<string>();
+  for (const m of value.matchAll(HIDDEN_ALL)) {
+    found.add(`U+${m[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`);
+  }
+  return [...found];
+}
+
+/** Giá trị có ký tự đổi chiều (bidi override/isolate/mark) hay không: cảnh báo riêng vì dễ đánh lừa thị giác nhất. */
+export function hasBidiControl(value: unknown): boolean {
+  return typeof value === 'string' && BIDI_CONTROL.test(value);
+}
+
 export function nameProblem(name: string): 'required' | 'pattern' | null {
   if (name.trim() === '') return 'required';
   return NAME_PATTERN.test(name.trim()) ? null : 'pattern';

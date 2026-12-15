@@ -9,13 +9,14 @@ import {
   SensitiveBadge,
   targetText,
   UntrustedBlock,
+  VerifiedValue,
   WorkloadFeatureGate,
   WorkloadStatusBadge,
 } from '../components/WorkloadParts';
 import { Alert, Badge, Crumbs, DataItem, Datagrid, Empty, ErrorBox, Loading, PageHeader, TABLE_CLASS, TableWrap } from '../components/ui';
 import type { CertRecord, WorkloadAccess } from '../api/types';
 import { fmtTime } from '../lib/format';
-import { canDecide, canResume, canRevokeAccess, canSuspend, shortDigest, untrustedView } from '../lib/workloads';
+import { canDecide, canResume, canRevokeAccess, canSuspend, SUBJECT_MAX_CHARS, shortDigest, untrustedView } from '../lib/workloads';
 import { useAsync } from '../lib/useAsync';
 
 export function WorkloadDetailPage() {
@@ -104,10 +105,10 @@ function WorkloadDetail() {
           <p className="text-secondary small mb-3">{t('workloads.detail.verifiedHint')}</p>
           <Datagrid>
             <DataItem title={t('workloads.detail.issuer')}>
-              <code>{w.issuer}</code>
+              <VerifiedValue value={w.issuer} />
             </DataItem>
             <DataItem title={t('workloads.detail.subject')}>
-              <code>{w.subject}</code>
+              <VerifiedValue value={w.subject} max={SUBJECT_MAX_CHARS} />
             </DataItem>
             <DataItem title={t('workloads.detail.kind')}>{t(`workloads.kind.${w.kind}`)}</DataItem>
             <DataItem title={t('workloads.detail.origin')}>{t(`workloads.origin.${w.origin}`)}</DataItem>
@@ -128,13 +129,13 @@ function WorkloadDetail() {
               </DataItem>
             )}
             <DataItem title={t('workloads.detail.createdBy')}>
-              {w.created_by ?? '-'} / {fmtTime(w.created_at)}
+              {w.created_by !== undefined ? <VerifiedValue value={w.created_by} /> : '-'} / {fmtTime(w.created_at)}
             </DataItem>
             {w.related && w.related.length > 0 && (
               <DataItem title={t('workloads.detail.related')}>
                 {w.related.map((r, i) => (
                   <div key={`${i}-${r}`}>
-                    <code>{untrustedView(r, 80).text}</code>
+                    <VerifiedValue value={r} max={80} />
                   </div>
                 ))}
               </DataItem>
@@ -378,7 +379,7 @@ function KeyValues({ values, empty }: { values: Record<string, string>; empty: s
     <div>
       {entries.map(([k, v]) => (
         <div key={k}>
-          <code>{untrustedView(k, 80).text}</code> = <code>{untrustedView(v, 200).text}</code>
+          <VerifiedValue value={k} max={80} /> = <VerifiedValue value={v} max={200} />
         </div>
       ))}
     </div>
