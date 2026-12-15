@@ -18,6 +18,7 @@ Tài liệu chia theo đối tượng đọc. Tiếng Việt là bản gốc; b�
 | Tài liệu | Nội dung |
 | --- | --- |
 | [admin/access-management.md](admin/access-management.md) | Server, account, grant, môi trường `dev/staging/prod`, duyệt thiết bị, tự tạo client Keycloak cho node, log truy cập |
+| [admin/workload-access.md](admin/workload-access.md) | Workload (runner CI/CD, agent AI): đăng ký, duyệt mục quyền, profile lệnh, vận hành |
 | [`web/admin/README.md`](../../web/admin/README.md) | Từng màn hình của admin portal |
 | [`deploy/README-node.md`](../../deploy/README-node.md) | Cài và vận hành `sshtrust-node`, host certificate, Keycloak Admin API |
 | [`deploy/README-prod.md`](../../deploy/README-prod.md) | Production: build, reverse proxy, firewall, nâng cấp, giám sát |

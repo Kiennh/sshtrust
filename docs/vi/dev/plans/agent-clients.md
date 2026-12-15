@@ -1,6 +1,6 @@
 # Kế hoạch: SSH cho agent tự động và runner CI/CD (workload access)
 
-Trạng thái: **thiết kế đã chốt (O1–O5 ở mục 11), chưa triển khai** (viết lại ngày 2026-12-11 trên commit `edda513`, chỉnh lần 2 cùng ngày: đăng ký + phê duyệt + lệnh được phép + luật trong DB/portal; chốt O2–O4 theo phản hồi của chủ dự án: một admin duyệt là đủ, cần ghi rõ ai duyệt; bản đầu dùng bảng `agent_clients`, hàng đợi duyệt và Telegram, xem `git log -- docs/vi/dev/plans/agent-clients.md`).
+Trạng thái: **đã triển khai GĐ 0–3 (2026-12-15), còn GĐ 4 (tài liệu) và GĐ 5 (rà soát bảo mật toàn bộ trước khi bật mục nhạy cảm); thiết kế chốt O1–O5 ở mục 11** (viết lại ngày 2026-12-11 trên commit `edda513`, chỉnh lần 2 cùng ngày: đăng ký + phê duyệt + lệnh được phép + luật trong DB/portal; chốt O2–O4 theo phản hồi của chủ dự án: một admin duyệt là đủ, cần ghi rõ ai duyệt; bản đầu dùng bảng `agent_clients`, hàng đợi duyệt và Telegram, xem `git log -- docs/vi/dev/plans/agent-clients.md`).
 Người thực hiện: lead điều phối các agent trong `.claude/agents/` theo CLAUDE.md; agent ghi mã không tự commit, lead giao `committer` qua khối "Yêu cầu commit".
 
 ## 1. Mục tiêu và nguyên tắc

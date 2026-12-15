@@ -912,7 +912,7 @@ Nhánh lỗi và luật an toàn (theo tài liệu, chưa kiểm bằng mã):
 
 ### 5.20 Workload (runner CI/CD, agent AI): đăng ký, phê duyệt và chứng chỉ ngắn hạn (DỰ KIẾN, CHƯA CÀI)
 
-Trạng thái: `docs/vi/dev/plans/agent-clients.md` là kế hoạch ("chưa triển khai", viết lại 2026-12-11 trên commit `edda513`). Kiểm bằng grep: KHÔNG có migration `workloads`/`exec_profiles`/`workload_access`, `internal/policy/workload.go`, mục `workload:` trong `internal/config`, route `/v1/workload/*` hay `/v1/admin/workloads`, `ForceCommand` trong `internal/ca`, lệnh `sshtrust workload`, trang portal Workloads. Luồng dưới đây là DỰ KIẾN theo mục 4 và 5 của kế hoạch.
+Trạng thái: đã cài GĐ 1–3 (migration `0019_workloads.sql`, `internal/policy/workload.go`, mục `workload:` trong `internal/config`, route `/v1/workload/*` và `/v1/admin/workloads`, `ForceCommand` trong `internal/ca`, `sshtrust workload`, `sshtrust-node exec`, trang portal Workloads và Exec profiles); thiết kế ở `docs/vi/dev/plans/agent-clients.md`, vận hành ở `docs/vi/admin/workload-access.md`. Mục nhạy cảm (prod/root) chỉ bật sau rà soát bảo mật toàn bộ (GĐ 5). Suspend, revoke-certs và reject không cần đăng nhập mới; danh sách workload mới có `limit`, chưa có cursor.
 
 Điểm vào (dự kiến): `sshtrust workload enroll|status|ssh` chạy trong job CI hoặc trên server của agent; portal trang Workloads và Exec profiles.
 
@@ -943,7 +943,7 @@ sequenceDiagram
   S->>CA: ssh.login đã xác minh theo serial và key_id
 ```
 
-Mã nguồn: `docs/vi/dev/plans/agent-clients.md` (chưa có mã). Bằng chứng chưa cài: `migrations/` dừng ở `0018_servers_address.sql`; `internal/ca` chỉ có `SourceAddress`, chưa có `force-command`; `internal/server` không có `workloadSign`.
+Mã nguồn: `internal/server/workload*.go`, `internal/policy/workload.go`, `internal/authn/workload.go`, `internal/registry/*workload*.go`, `internal/agent/workload*.go`, `cmd/sshtrust/cmd_workload.go`, `internal/node/exec*.go`, `web/admin/src/pages/Workload*.tsx`. Chưa kiểm e2e đầy đủ CA ↔ client ↔ sshd (`make workload-e2e` mới kiểm sshd + node với chứng chỉ ký bằng khóa dev).
 
 Nhánh lỗi và luật an toàn (theo kế hoạch):
 
@@ -1043,4 +1043,4 @@ Ghi chú: portal chỉ gọi 25 đường dẫn `/v1/admin/*` (cộng `POST /v1/
 | `mobile/android` | Chưa cài (chỉ tài liệu thiết kế, không có mã) | `mobile/android/README.md` |
 | Gateway ghi phiên | Chưa cài (chỉ README) | `gateway/README.md`, `gateway/` không có file mã |
 | Luật policy `source-address` cho principal `prod-*` | Chưa cài (plumbing một phần ở `UserCertRequest.SourceAddress`) | `internal/ca/vault.go`; không có trong `internal/policy` |
-| Workload access (runner CI/CD, agent AI): đăng ký, duyệt, profile lệnh | Chưa cài | `docs/vi/dev/plans/agent-clients.md`; không có `internal/policy/workload.go`, route `/v1/workload/*`, `/v1/admin/workloads`, `ForceCommand` trong `internal/ca`; `migrations/` dừng ở `0018_servers_address.sql` |
+| Workload access (runner CI/CD, agent AI): đăng ký, duyệt, profile lệnh | Đã cài (mục nhạy cảm chưa bật cho tới GĐ 5) | `docs/vi/dev/plans/agent-clients.md`; `internal/server/workload*.go`, `internal/policy/workload.go`, `migrations/0019_workloads.sql` |

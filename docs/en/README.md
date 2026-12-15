@@ -20,6 +20,7 @@ Documentation is organised by audience. Vietnamese is the source language; this 
 | Document | Contents |
 | --- | --- |
 | [admin/access-management.md](admin/access-management.md) | Servers, accounts, grants, `dev/staging/prod` environments, approving devices, provisioning node clients in Keycloak, access log |
+| [admin/workload-access.md](admin/workload-access.md) | Workloads (CI/CD runners, AI agents): enrollment, approving grants, command profiles, operations |
 | [`web/admin/README.md`](../../web/admin/README.md) (Vietnamese) | Each admin portal screen |
 | [`deploy/README-node.md`](../../deploy/README-node.md) (Vietnamese) | Installing and running `sshtrust-node`, host certificates, Keycloak Admin API |
 | [`deploy/README-prod.md`](../../deploy/README-prod.md) (Vietnamese) | Production: build, reverse proxy, firewall, upgrades, monitoring |
