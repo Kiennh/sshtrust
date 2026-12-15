@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean clients-localkeycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate prod-sync
+.PHONY: all build test lint clients node-dist check-install dev-keys up up-real real-config migrate test-tunnel down clean clients-localkeycloak-up keycloak-down keycloak-logs prod-check prod-build prod-push prod-up prod-migrate prod-sync workload-e2e
 
 all: test build
 
@@ -42,8 +42,17 @@ check-install:
 	sh deploy/image_dist_test.sh
 	# Bản sao của mẫu CA prod trong deploy/prod phải giống hệt configs/ (không có script sinh nó): lệch thì sửa bằng cp.
 	cmp -s configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml || { echo "deploy/prod/ca.prod.example.yaml lệch configs/ca.prod.example.yaml: cp configs/ca.prod.example.yaml deploy/prod/ca.prod.example.yaml"; exit 1; }
+	# Workload access (docs/vi/dev/plans/agent-clients.md): tài khoản deploy/ops (root) và e2e (chạy tay, make workload-e2e).
+	sh -n deploy/workload/setup-accounts.sh
+	sh -n deploy/workload/e2e.sh
+	sh -n deploy/workload/e2e/entrypoint.sh
 	# R5-06: test vector PoP phải giống nhau giữa Go và Swift (SSHTrustKit), lệch thì make lint đỏ (sửa bằng cp từ internal/api/testdata).
 	cmp -s internal/api/testdata/pop_vectors.json apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources/pop_vectors.json || { echo "pop_vectors.json lệch giữa internal/api/testdata và apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources: cp internal/api/testdata/pop_vectors.json apple/SSHTrustKit/Tests/SSHTrustKitTests/Resources/pop_vectors.json"; exit 1; }
+
+# E2E workload (chạy tay, cần Docker và `make dev-keys`): sshd OpenSSH thật + sshtrust-node exec + ssh client có chứng chỉ
+# ký bằng khóa CA dev, kiểm force-command, source-address, luật tham số, max_runtime, audit. Không chạy trong `make test`.
+workload-e2e:
+	sh deploy/workload/e2e.sh
 
 # Client CLI cho 5 mục tiêu desktop, build trong Docker (không cần Go trên máy host).
 # Chạy root trong container để dùng named volume làm cache, rồi chown bin/ về user host.

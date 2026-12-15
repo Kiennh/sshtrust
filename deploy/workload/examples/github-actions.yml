@@ -1,0 +1,30 @@
+# MẪU, không đặt trong .github/workflows của repo này (sẽ chạy). Copy vào repo cần triển khai và chỉnh placeholder.
+# Không có secret nào trong file: GitHub cấp token OIDC cho job (aud=sshtrust-ca); CA xác minh repo/workflow/ref.
+name: deploy-web-staging
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write        # cho phép job xin token OIDC
+  contents: read
+jobs:
+  deploy:
+    runs-on: [self-hosted, linux]   # runner IP cố định: đặt source_cidrs khi duyệt mục quyền
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cài CLI sshtrust
+        env:
+          SSHTRUST_CA: https://sshtrust.example.internal    # placeholder: URL CA của bạn
+        run: |
+          # Tải đúng binary sshtrust cho runner (từ /dl/ của CA hoặc kho nội bộ); kiểm SHA256 trước khi chạy.
+          sudo install -m 0755 ./sshtrust /usr/local/bin/sshtrust
+      - name: Đăng ký (lần đầu) hoặc xin thêm quyền, rồi chạy profile
+        env:
+          SSHTRUST_CA: https://sshtrust.example.internal    # placeholder
+        run: |
+          # Lần đầu: hồ sơ ở trạng thái pending, lệnh dưới thoát với mã "đang chờ duyệt" (xem --json).
+          # Sau khi admin duyệt trên portal, chạy lại job.
+          sshtrust workload enroll --name web-deploy --kind ci --owner ops-lead \
+            --description "deploy web staging" \
+            --request "server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='release ${GITHUB_RUN_ID}'"
+          sshtrust workload ssh --access web-deploy-staging web-stg-1 -- web v1.2.3

@@ -1,0 +1,7 @@
+# Example for /etc/sudoers.d/sshtrust-ops (copy, then: chmod 0440 and visudo -cf FILE).
+# ops is for read-only checks run through an exec profile, not for changes. Give only the fixed commands.
+#
+# Example for profile ops-status@1 (argv: /usr/bin/systemctl status {unit}, unit in nginx|api):
+#   ops ALL=(root) NOPASSWD: /usr/bin/systemctl status nginx, /usr/bin/systemctl status api
+#
+# No shell, no editors, no "*" argument patterns, no package managers.

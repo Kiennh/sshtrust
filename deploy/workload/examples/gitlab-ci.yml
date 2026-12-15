@@ -1,0 +1,20 @@
+# MẪU cho .gitlab-ci.yml của project cần triển khai (không chạy trong repo này). Không có secret trong file.
+# GitLab cấp ID token qua id_tokens; CLI đọc SSHTRUST_ID_TOKEN (nguồn gitlab).
+deploy-web-staging:
+  image: alpine:3.20
+  stage: deploy
+  id_tokens:
+    SSHTRUST_ID_TOKEN:
+      aud: sshtrust-ca
+  variables:
+    SSHTRUST_CA: https://sshtrust.example.internal    # placeholder: URL CA của bạn
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+  before_script:
+    - apk add --no-cache ca-certificates
+    - install -m 0755 ./sshtrust /usr/local/bin/sshtrust   # binary đã kiểm SHA256
+  script:
+    # Lệnh dưới thoát mã "đang chờ duyệt" cho tới khi admin duyệt mục quyền; chạy lại job sau khi duyệt.
+    - sshtrust workload enroll --name web-deploy --kind ci --owner ops-lead --description "deploy web staging" --request "server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='pipeline $CI_PIPELINE_ID'"
+    - sshtrust workload ssh --access web-deploy-staging web-stg-1 -- web v1.2.3
