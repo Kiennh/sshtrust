@@ -8,13 +8,17 @@ deploy-web-staging:
       aud: sshtrust-ca
   variables:
     SSHTRUST_CA: https://sshtrust.example.internal    # placeholder: URL CA của bạn
+    SSHTRUST_SHA256: ""                                 # đặt SHA256 của binary sshtrust trong CI/CD variables (không phải secret)
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       when: manual
   before_script:
     - apk add --no-cache ca-certificates
-    - install -m 0755 ./sshtrust /usr/local/bin/sshtrust   # binary đã kiểm SHA256
+    # binary đã tải vào ./sshtrust; kiểm SHA256 trước khi cài
+    - echo "$SSHTRUST_SHA256  ./sshtrust" | sha256sum -c -
+    - install -m 0755 ./sshtrust /usr/local/bin/sshtrust
   script:
+    # name= là tên mục quyền (access); --access bên dưới phải dùng đúng tên đó.
     # Lệnh dưới thoát mã "đang chờ duyệt" cho tới khi admin duyệt mục quyền; chạy lại job sau khi duyệt.
-    - sshtrust workload enroll --name web-deploy --kind ci --owner ops-lead --description "deploy web staging" --request "server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='pipeline $CI_PIPELINE_ID'"
+    - sshtrust workload enroll --name web-deploy --kind ci --owner ops-lead --description "deploy web staging" --request "name=web-deploy-staging server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='pipeline $CI_PIPELINE_ID'"
     - sshtrust workload ssh --access web-deploy-staging web-stg-1 -- web v1.2.3

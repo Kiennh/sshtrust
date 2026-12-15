@@ -11,12 +11,16 @@ jobs:
     runs-on: [self-hosted, linux]   # runner IP cố định: đặt source_cidrs khi duyệt mục quyền
     environment: staging
     steps:
-      - uses: actions/checkout@v4
+      # Ghim theo commit SHA (actions/checkout v4.2.2). Khi nâng cấp, đổi cả SHA lẫn chú thích phiên bản.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
       - name: Cài CLI sshtrust
         env:
           SSHTRUST_CA: https://sshtrust.example.internal    # placeholder: URL CA của bạn
+          SSHTRUST_SHA256: ${{ vars.SSHTRUST_SHA256 }}      # SHA256 của binary, đặt trong Variables của repo (không phải secret)
         run: |
-          # Tải đúng binary sshtrust cho runner (từ /dl/ của CA hoặc kho nội bộ); kiểm SHA256 trước khi chạy.
+          # Tải đúng binary sshtrust cho runner (từ /dl/ của CA hoặc kho nội bộ) vào ./sshtrust trước bước này.
+          # Kiểm SHA256 trước khi cài: sai thì job dừng ở đây.
+          echo "${SSHTRUST_SHA256}  ./sshtrust" | sha256sum -c -
           sudo install -m 0755 ./sshtrust /usr/local/bin/sshtrust
       - name: Đăng ký (lần đầu) hoặc xin thêm quyền, rồi chạy profile
         env:
@@ -24,7 +28,8 @@ jobs:
         run: |
           # Lần đầu: hồ sơ ở trạng thái pending, lệnh dưới thoát với mã "đang chờ duyệt" (xem --json).
           # Sau khi admin duyệt trên portal, chạy lại job.
+          # name= là tên mục quyền (access); --access bên dưới phải dùng đúng tên đó.
           sshtrust workload enroll --name web-deploy --kind ci --owner ops-lead \
             --description "deploy web staging" \
-            --request "server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='release ${GITHUB_RUN_ID}'"
+            --request "name=web-deploy-staging server=web-stg-1 account=deploy profile=deploy-web ttl=5m reason='release ${GITHUB_RUN_ID}'"
           sshtrust workload ssh --access web-deploy-staging web-stg-1 -- web v1.2.3

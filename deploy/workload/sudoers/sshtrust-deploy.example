@@ -1,12 +1,19 @@
 # Example for /etc/sudoers.d/sshtrust-deploy (copy, then: chmod 0440 and visudo -cf FILE).
-# The deploy account gets root only for the exact commands its exec profiles run, and no shell.
+# The deploy account gets root only for the exact command its exec profile runs, and no shell.
 #
-# sudo matches arguments as shell-style globs, not as regular expressions: a profile parameter that reaches
-# an argument pattern is only as safe as that pattern. Never write "*" for all arguments, never grant a shell
-# (/bin/sh, /bin/bash, env, find -exec, editors). Write one line per profile argv, with fixed arguments where you can.
-#
-# Example for profile deploy-web@1 (argv: /usr/local/bin/deploy-web {service} {version}, service in web|api):
+# The profile argv must put sudo in front, with -n (never prompt), and the sudoers line must match the
+# arguments exactly. Example for profile deploy-web@1, the profile as the CA stores it:
+#   argv:   ["/usr/bin/sudo", "-n", "/usr/local/bin/deploy-web", "{service}", "{version}"]
+#   params: service = enum web|api, version = regex ^v[0-9.]+$
+# sudoers line (sudo matches the arguments as one string: "web v1.2.3"):
 #   deploy ALL=(root) NOPASSWD: /usr/local/bin/deploy-web web v[0-9]*.[0-9]*.[0-9]*
+#
+# Note on "*": in sudoers a pattern matches shell-style, and "*" also matches spaces. The node never sends a
+# value with a space (one token per parameter, exactly the declared count), so sudo sees only the arguments
+# the profile names. This line is the second layer, not the first: if a profile ever allows more arguments,
+# a "*" would let them through. Prefer the narrowest pattern the version format allows, and never write "*"
+# alone. Never grant a shell (/bin/sh, /bin/bash, env, find -exec), an editor or a package manager.
+#
 # Commented out on purpose: replace the paths with your own and keep the argument patterns narrow.
 #
 # deploy ALL=(root) NOPASSWD: /usr/local/bin/deploy-web web v[0-9]*.[0-9]*.[0-9]*

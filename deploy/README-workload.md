@@ -13,9 +13,21 @@ duyệt. Chứng chỉ mang:
 - principal `<server>:<account>`, `KeyID = wl-<workload>@<fp16>`.
 
 `sshtrust-node exec` đọc profile từ `/etc/sshtrust/exec.d/<profile>@<version>.json` (root sở hữu, không ghi cho người khác),
-kiểm tham số theo profile, chạy argv bằng `execve` (không qua shell) và ghi **một dòng JSON vào journald**
-(`event`, `outcome`, `user`, `client` = "ip port", `profile`, `argv`, `exit_code`, `duration_ms`). `client` khớp dòng
+kiểm tham số theo profile, rồi chạy argv bằng `execve` (không qua shell). Mỗi lệnh ghi các dòng JSON vào journald
+(`event`, `outcome`, `user`, `client` = "ip port", `profile`, `argv`, `exit_code`, `duration_ms`):
+
+- dòng `outcome: "start"` ghi **trước** `execve`. Không ghi được dòng này thì lệnh **không chạy**;
+- dòng kết thúc: `ran` (có `exit_code`), `timeout` (hết `max_runtime_seconds`), `interrupted` (node nhận SIGHUP/SIGTERM/SIGINT),
+  `failed` (không khởi động được argv), hoặc `refused` (từ chối trước khi chạy, không có dòng start).
+
+Một dòng `start` không có dòng kết thúc nghĩa là node đã chết giữa lúc lệnh chạy. `client` khớp dòng
 `Accepted publickey for <account> from <ip> port <port> ... ID wl-...` của sshd, nên hai dòng đối chiếu được với nhau.
+
+**Terminal (`pty`).** Terminal chỉ được cấp khi profile khai `pty: true` (CA cũng chỉ đặt `permit-pty` trong trường hợp đó).
+Profile không khai pty mà có terminal thì node từ chối. Khi có terminal, lệnh được đưa vào foreground của terminal (để đọc được
+stdin, không bị SIGTTIN), và khi client ngắt, node nhận SIGHUP, giết cả nhóm tiến trình rồi ghi dòng kết thúc. Nếu node bị giết
+bằng SIGKILL, kernel (Linux, `Pdeathsig`) giết lệnh con theo. Giới hạn: tiến trình cháu đã tách nhóm riêng của chính nó thì không
+được giết theo. **Khuyến nghị: mục nhạy cảm (prod, root) đừng cho `pty`**, vì lệnh có terminal là lệnh có thể tương tác.
 
 ## 2. Cài đặt trên server
 
@@ -34,8 +46,10 @@ kiểm tham số theo profile, chạy argv bằng `execve` (không qua shell) v�
   nhập vào tài khoản bị khóa, kể cả bằng chứng chỉ ("account is locked"). `setup-accounts.sh` đã đặt `*`.
 - Không thuộc `sudo`, `wheel`, `admin`: script từ chối chạy nếu có.
 - Quyền sudo **tối thiểu**, một file mỗi tài khoản: `/etc/sudoers.d/sshtrust-deploy`, `/etc/sudoers.d/sshtrust-ops`
-  (mẫu trong `deploy/workload/sudoers/`). Sudo khớp đối số theo glob, không theo regex: không bao giờ cấp `*` cho đối số,
-  không cấp shell, `env`, `find -exec`, trình soạn thảo, trình quản lý gói. Kiểm bằng `visudo -cf <file>`.
+  (mẫu trong `deploy/workload/sudoers/`). Argv của profile phải bắt đầu bằng `/usr/bin/sudo -n <lệnh> ...`, và dòng sudoers khớp
+  đúng phần đối số sau lệnh. Sudo khớp đối số theo glob, không theo regex, và `*` khớp cả khoảng trắng: không cấp `*` cho đối số,
+  không cấp shell, `env`, `find -exec`, trình soạn thảo, trình quản lý gói. `systemctl` luôn có `--no-pager` (không có thì pager
+  `less` có thể chạy `!sh`). Kiểm bằng `visudo -cf <file>`.
 - Chỉ cấp những lệnh mà profile thực sự chạy. Thêm profile mới = thêm dòng sudo mới, do admin làm.
 
 ## 4. ForceCommand trong sshd phá force-command của chứng chỉ
@@ -43,7 +57,14 @@ kiểm tham số theo profile, chạy argv bằng `execve` (không qua shell) v�
 Một `ForceCommand` trong `sshd_config` (toàn cục hoặc khối `Match`, kể cả trong `Include`) **ghi đè** force-command của chứng chỉ:
 sshd chạy lệnh cấu hình thay vì profile. Đã kiểm trong e2e (`deploy/workload/e2e.sh`: lệnh cấu hình `overridden` thay cho profile).
 
-- `sshtrust-node check-sshd [-config /etc/ssh/sshd_config]`: liệt kê từng `ForceCommand` (file, dòng, khối). Thoát 0 nếu không có, 1 nếu có, 2 nếu không đọc được cấu hình.
+Cũng làm yếu cô lập workload: `PermitUserRC yes` (chạy `~/.ssh/rc` của tài khoản trước lệnh), `PermitUserEnvironment yes`
+(biến môi trường từ file của tài khoản), và `AcceptEnv` ngoài `LANG`/`LC_*` (client đặt được biến trong môi trường profile).
+Installer đặt `PermitUserRC no` trong drop-in; `deploy/sshd/sshtrust.conf` cũng có.
+
+- `sshtrust-node check-sshd [-config /etc/ssh/sshd_config] [-accounts deploy,ops]`: liệt kê từng thiết lập trên. Thoát 0 nếu sạch,
+  1 nếu còn thiết lập, 2 nếu không đọc được cấu hình. Nếu `sshd -T` chạy được (cần host key), giá trị hiệu lực cho từng tài khoản
+  được lấy từ `sshd -T -C user=...`, gồm cả giá trị mặc định; nếu không, chỉ đọc văn bản và có dòng `NOTE` nói rõ điều đó.
+  Dòng `include` tương đối được đọc từ `/etc/ssh`, như sshd làm; khối `Match` trong file được include chỉ có hiệu lực trong file đó.
 - Khi `sshtrust-node` khởi động, nó ghi cảnh báo (`ForceCommand in sshd configuration overrides workload force-command`) vào log.
 - Installer in dòng `!` trong bước kiểm cuối nếu `check-sshd` không sạch.
 
@@ -71,8 +92,10 @@ Role `sshtrust-user` (`deploy/vault/setup.sh`) phải có:
 
 ## 7. Mẫu workflow
 
-- `deploy/workload/examples/github-actions.yml`: job GitHub với `id-token: write`, không secret trong file.
-- `deploy/workload/examples/gitlab-ci.yml`: job GitLab với `id_tokens` (`aud: sshtrust-ca`), CLI đọc `SSHTRUST_ID_TOKEN`.
+- `deploy/workload/examples/github-actions.yml`: job GitHub với `id-token: write`, không secret trong file. `actions/checkout`
+  ghim theo commit SHA; binary sshtrust được kiểm SHA256 (biến `SSHTRUST_SHA256`) trước khi cài.
+- `deploy/workload/examples/gitlab-ci.yml`: job GitLab với `id_tokens` (`aud: sshtrust-ca`), CLI đọc `SSHTRUST_ID_TOKEN`, cùng kiểm SHA256.
+- Mục quyền trong `--request` phải có `name=`, và `workload ssh --access` dùng đúng tên đó.
 
 Các file này là mẫu, **không** nằm trong `.github/workflows` của repo này (chúng sẽ chạy). Thay `SSHTRUST_CA` và tên server/account.
 Lần đầu, `workload enroll` tạo hồ sơ `pending`: lệnh thoát với mã "đang chờ duyệt" cho tới khi admin duyệt trên portal.
@@ -86,8 +109,8 @@ Lần đầu, `workload enroll` tạo hồ sơ `pending`: lệnh thoát với m�
 | Thu hồi một mục quyền | `DELETE /v1/admin/workloads/{id}/access/{aid}` | Mục quyền đóng. Chứng chỉ không ghi mục quyền nên lệnh này thu hồi **mọi** chứng chỉ còn hạn của workload, không chỉ của mục này. |
 | Gỡ một profile khỏi server | Không sửa profile: admin thu hồi mục quyền dùng nó | Node xóa file khi CA không còn liệt kê profile (đồng bộ cùng vòng principals). |
 | Xoay secret của agent (dev/prod) | Keycloak: client `sshtrust-agent-*` → Credentials → Regenerate secret; cập nhật file secret ở CI/máy agent; xóa secret cũ khỏi kho | Token đã cấp sống tối đa 300 s (access.token.lifespan). Tạm ngưng workload trước nếu nghi ngờ bị lộ. |
-| Kiểm một lần chạy | `journalctl -t sshtrust-node \| grep sshtrust-node.exec` và `journalctl -u ssh \| grep "Accepted publickey for <account>"` | Ghép theo `client` ("ip port") và thời gian. `ID wl-...` nằm ở dòng sshd. |
-| Xác nhận không còn ForceCommand | `sshtrust-node check-sshd` | Thoát 1 nếu có; sửa theo mục 4. |
+| Kiểm một lần chạy | `journalctl -t sshtrust-node \| grep sshtrust-node.exec` và `journalctl -u ssh \| grep "Accepted publickey for <account>"` | Ghép theo `client` ("ip port") và thời gian. `ID wl-...` nằm ở dòng sshd. Dòng `start` không có dòng kết thúc: node chết giữa chừng. |
+| Xác nhận sshd không làm yếu cô lập | `sshtrust-node check-sshd` | Thoát 1 nếu còn thiết lập (ForceCommand, PermitUserRC/Environment yes, AcceptEnv ngoài LANG/LC_*); sửa theo mục 4. |
 
 Lưu ý khi tắt cả tính năng: đặt `workload.enabled: false` trên CA. Node sẽ xóa profile ở vòng đồng bộ kế tiếp; chứng chỉ
 đang sống vẫn hợp lệ tới hết TTL (≤ 15 phút), trừ khi đã thu hồi.
@@ -98,4 +121,5 @@ Lưu ý khi tắt cả tính năng: đặt `workload.enabled: false` trên CA. N
 - `make workload-e2e` (chạy tay, cần Docker và `make dev-keys`): sshd OpenSSH thật trong container, `sshtrust-node exec`,
   ssh client với chứng chỉ ký bằng khóa CA dev. Kiểm force-command, source-address, enum/regex/thừa/thiếu/ký tự lạ (không shell),
   `max_runtime`, file profile không thuộc root, ForceCommand ghi đè và `check-sshd`, và đối chiếu audit với dòng đăng nhập sshd.
+  Thêm: profile `pty` (`ssh -tt`): lệnh đọc được terminal, và client bị giết giữa chừng thì lệnh dừng, không còn tiến trình con, audit có dòng start và dòng kết thúc.
   **Không bao phủ** CA cấp chứng chỉ từ token workload, token Keycloak và node đồng bộ profile từ CA thật (các phần này có test ở `internal/server` và `internal/node`).

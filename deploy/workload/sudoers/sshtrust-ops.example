@@ -1,7 +1,14 @@
 # Example for /etc/sudoers.d/sshtrust-ops (copy, then: chmod 0440 and visudo -cf FILE).
 # ops is for read-only checks run through an exec profile, not for changes. Give only the fixed commands.
 #
-# Example for profile ops-status@1 (argv: /usr/bin/systemctl status {unit}, unit in nginx|api):
-#   ops ALL=(root) NOPASSWD: /usr/bin/systemctl status nginx, /usr/bin/systemctl status api
+# Example for profile ops-status@1, the profile as the CA stores it:
+#   argv:   ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--no-pager", "status", "{unit}"]
+#   params: unit = enum nginx|api
+# sudoers line (the arguments are matched as one string: "--no-pager status nginx"):
+#   ops ALL=(root) NOPASSWD: /usr/bin/systemctl --no-pager status nginx, /usr/bin/systemctl --no-pager status api
+#
+# --no-pager is required: without it systemctl starts a pager (less) when it has a terminal, and less can run a
+# shell with !sh. systemd before 247 has no safe default here, so always pass --no-pager and keep the pattern
+# to the fixed words above.
 #
 # No shell, no editors, no "*" argument patterns, no package managers.
