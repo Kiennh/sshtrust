@@ -49,6 +49,8 @@ Environment=SSHTRUST_CA_URL=https://sshtrust.evgcorp.net
 # Thư mục riêng cho file do node quản lý (sshd_config trỏ vào đây: deploy/sshd/sshtrust.conf).
 # '+' = chạy ngoài sandbox, tạo thư mục trước khi dựng namespace ProtectSystem.
 ExecStartPre=+/usr/bin/install -d -m 0755 /etc/ssh/sshtrust
+# Profil lệnh cho `sshtrust-node exec` (workload access): root sở hữu, người đăng nhập chỉ đọc.
+ExecStartPre=+/usr/bin/install -d -m 0755 /etc/sshtrust/exec.d
 ExecStart=/usr/local/bin/sshtrust-node
 Restart=always
 RestartSec=5
@@ -56,6 +58,8 @@ ProtectSystem=strict
 # Node chỉ ghi được vào thư mục này (user_ca.pub, revoked.krl, principals/, ship.state, ssh_host_ecdsa_key-cert.pub).
 # Đọc khóa host /etc/ssh/ssh_host_ecdsa_key và chạy "sshd -t"/"systemctl reload" vẫn được dưới ProtectSystem=strict.
 ReadWritePaths=/etc/ssh/sshtrust
+# Chỉ thư mục profil lệnh (exec.d) được ghi thêm; /etc/sshtrust còn lại vẫn chỉ đọc.
+ReadWritePaths=/etc/sshtrust/exec.d
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

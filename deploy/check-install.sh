@@ -6,11 +6,13 @@ cd "$(dirname "$0")"
 rc=0
 for line in \
   'ExecStartPre=+/usr/bin/install -d -m 0755 /etc/ssh/sshtrust' \
+  'ExecStartPre=+/usr/bin/install -d -m 0755 /etc/sshtrust/exec.d' \
   'ExecStart=/usr/local/bin/sshtrust-node' \
   'Restart=always' \
   'RestartSec=5' \
   'ProtectSystem=strict' \
   'ReadWritePaths=/etc/ssh/sshtrust' \
+  'ReadWritePaths=/etc/sshtrust/exec.d' \
   'NoNewPrivileges=true' \
   'PrivateTmp=true' \
   'ProtectHome=true' \

@@ -399,6 +399,7 @@ main() {
 Còn giữ lại (xóa tay nếu không cần nữa):
   - $HOST_KEY            (khóa host của sshd: KHÔNG bao giờ bị installer xóa; sshd không còn trình chứng chỉ host sau khi reload)
   - $ETC_SSHTRUST        (user_ca.pub, revoked.krl, principals/, ssh_host_ecdsa_key-cert.pub, trạng thái)
+  - /etc/sshtrust/exec.d (profil lệnh của workload access, nếu có)
   - $SECRET_DIR          (secret của node: $SECRET_DEFAULT)
   - $SSHD_BAK            (bản sao lưu sshd_config nếu installer đã sửa file đó)
   - dòng '$SSHD_INCLUDE_LINE' trong $SSHD_CONFIG (nếu installer chèn; vô hại)
@@ -859,6 +860,8 @@ EOF
       return 0
     fi
     install -d -m 0755 -o 0 -g 0 "$ETC_SSHTRUST"
+    # Profil lệnh của workload access: tạo trước để trial sync (ProtectSystem=strict) ghi được vào đó.
+    install -d -m 0755 -o 0 -g 0 /etc/sshtrust/exec.d
     # Keep the current file: restored by cleanup when the trial run fails.
     UCA_PATH=$ETC_SSHTRUST/user_ca.pub
     UCA_HAD=0
@@ -905,7 +908,7 @@ EOF
       for line in "${envs[@]}"; do sargs+=("--setenv=$line"); done
       ONCE_SANDBOX=1
       ${runner[@]+"${runner[@]}"} systemd-run --quiet --wait --pipe --collect \
-        -p PrivateTmp=yes -p ProtectHome=yes -p ProtectSystem=strict -p "ReadWritePaths=$ETC_SSHTRUST" -p NoNewPrivileges=yes -p RuntimeMaxSec=120 \
+        -p PrivateTmp=yes -p ProtectHome=yes -p ProtectSystem=strict -p "ReadWritePaths=$ETC_SSHTRUST" -p ReadWritePaths=/etc/sshtrust/exec.d -p NoNewPrivileges=yes -p RuntimeMaxSec=120 \
         "${sargs[@]}" "$BIN" -once >"$log" 2>&1
     else
       env -i PATH="$PATH" "${envs[@]}" ${runner[@]+"${runner[@]}"} "$BIN" -once >"$log" 2>&1
@@ -1602,11 +1605,13 @@ Wants=network-online.target
 # Written by install-node.sh. Non-secret settings live in sshtrust-node.service.d/10-config.conf.
 # The client secret lives in a file (root:root 0600); never put it in this unit or on a command line.
 ExecStartPre=+/usr/bin/install -d -m 0755 /etc/ssh/sshtrust
+ExecStartPre=+/usr/bin/install -d -m 0755 /etc/sshtrust/exec.d
 ExecStart=/usr/local/bin/sshtrust-node
 Restart=always
 RestartSec=5
 ProtectSystem=strict
 ReadWritePaths=/etc/ssh/sshtrust
+ReadWritePaths=/etc/sshtrust/exec.d
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
@@ -1798,6 +1803,10 @@ MSG
       printf '  ! principals: chưa có tài khoản nào được cấp quyền cho server này\n'
     else
       printf '  ✔ principals: %s tài khoản đã nhận%s\n' "$PR_TOTAL" "$([ -n "$PR_NAMES" ] && echo " (có tài khoản Unix: $PR_NAMES)")"
+    fi
+    # Workload access: một ForceCommand trong sshd (toàn cục hoặc khối Match) ghi đè force-command của chứng chỉ workload.
+    if ! "$BIN" check-sshd -config "$SSHD_CONFIG" >/dev/null 2>&1; then
+      printf '  ! sshd có ForceCommand (hoặc không đọc được cấu hình): nó có thể ghi đè profil lệnh của workload. Xem: %s check-sshd -config %s\n' "$BIN" "$SSHD_CONFIG"
     fi
     if [ "$INLINE" = 1 ]; then printf '  i sshd cũ không có Include: cấu hình nằm trong khối "# BEGIN sshtrust" ở đầu %s\n' "$SSHD_CONFIG"; fi
     case $HC_STATE in
