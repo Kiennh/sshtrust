@@ -4,10 +4,13 @@ package api
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -340,6 +343,13 @@ type FeaturesResponse struct {
 	// Empty = that path is off. While non-empty, POST/PUT /v1/admin/servers
 	// refuse (400) a server with a node_client whose hostname is outside it.
 	HostAllow []string `json:"host_allow"`
+	// WorkloadAccess (0.18.0; CA older than 0.18.0 does not send it => false):
+	// workload.enabled. false: /v1/workload/* and /v1/admin/workloads* answer
+	// 404 workload_disabled and the portal hides the Workloads pages.
+	WorkloadAccess bool `json:"workload_access"`
+	// WorkloadSensitiveApprovals: workload.sensitive_approvals (>= 1), the
+	// approvals a sensitive access entry needs; 0 when WorkloadAccess is false.
+	WorkloadSensitiveApprovals int `json:"workload_sensitive_approvals"`
 }
 
 // ---- admin: host_allow (0.8.0) ----
@@ -797,6 +807,26 @@ const (
 	ActionServerTags              = "server.tags"
 )
 
+// Workload audit actions (0.18.0). target_type "workload" (target_id =
+// workload ID), "workload_access" (target_id = entry ID) or "exec_profile"
+// (target_id = "<name>@<version>"). cert.issue / cert.deny of a workload carry
+// detail.via = "workload".
+const (
+	ActionWorkloadEnroll        = "workload.enroll"
+	ActionWorkloadCreate        = "workload.create"
+	ActionWorkloadUpdate        = "workload.update"
+	ActionWorkloadSuspend       = "workload.suspend"
+	ActionWorkloadResume        = "workload.resume"
+	ActionWorkloadDelete        = "workload.delete"
+	ActionWorkloadRevokeCerts   = "workload.revoke_certs"
+	ActionWorkloadAccessCreate  = "workload.access.create"
+	ActionWorkloadAccessApprove = "workload.access.approve"
+	ActionWorkloadAccessReject  = "workload.access.reject"
+	ActionWorkloadAccessRevoke  = "workload.access.revoke"
+	ActionWorkloadAccessExpire  = "workload.access.expire"
+	ActionExecProfileCreate     = "exec_profile.create"
+)
+
 // Audit limits.
 const (
 	AuditDefaultLimit  = 50
@@ -1208,6 +1238,78 @@ const (
 	// install script template has no place for the node data.
 	ErrCodeInstallTemplateInvalid = "install_template_invalid"
 
+	// Workload access (API 0.18.0, docs/vi/dev/plans/agent-clients.md). Messages
+	// shown to people are Vietnamese; clients translate by code. None of these
+	// is ever sent by a human endpoint.
+	// ErrCodeWorkloadDisabled (HTTP 404): workload.enabled is false.
+	ErrCodeWorkloadDisabled = "workload_disabled"
+	// ErrCodeWorkloadNotFound (HTTP 404): no such workload.
+	ErrCodeWorkloadNotFound = "workload_not_found"
+	// ErrCodeWorkloadExists (HTTP 409): the workload name is taken.
+	ErrCodeWorkloadExists = "workload_exists"
+	// ErrCodeWorkloadNotActive (HTTP 403): the workload is pending, suspended
+	// or rejected, or its review is overdue (review_due). Params: status.
+	ErrCodeWorkloadNotActive = "workload_not_active"
+	// ErrCodeWorkloadIdentityMismatch (HTTP 403): the token's issuer, sub or a
+	// pinned claim differs from the workload's registered identity.
+	ErrCodeWorkloadIdentityMismatch = "workload_identity_mismatch"
+	// ErrCodeWorkloadTokenTooOld (HTTP 401): the token's iat is older than
+	// workload.max_token_age (or missing / in the future).
+	ErrCodeWorkloadTokenTooOld = "workload_token_too_old"
+	// ErrCodeWorkloadIssuerUnavailable (HTTP 503): the token issuer could not
+	// be reached for discovery; retry later.
+	ErrCodeWorkloadIssuerUnavailable = "workload_issuer_unavailable"
+	// ErrCodeWorkloadClaimRequired (HTTP 403): a claim the issuer requires
+	// (require_claims) is missing or different, e.g. a repository of another
+	// organisation. Params: claim.
+	ErrCodeWorkloadClaimRequired = "workload_claim_required"
+	// ErrCodeWorkloadSubjectForbidden (HTTP 403): the sub is not allowed for
+	// the issuer kind (GitHub pull_request subjects).
+	ErrCodeWorkloadSubjectForbidden = "workload_subject_forbidden"
+	// ErrCodeWorkloadClientReserved (HTTP 403): a keycloak-issuer workload
+	// points at a Keycloak client that is a node, host, admin or user client.
+	ErrCodeWorkloadClientReserved = "workload_client_reserved"
+	// ErrCodeWorkloadTooManyPending (HTTP 429): workload.max_pending reached.
+	ErrCodeWorkloadTooManyPending = "workload_too_many_pending"
+	// ErrCodeWorkloadAccessNotFound (HTTP 404): no such access entry (of that
+	// workload).
+	ErrCodeWorkloadAccessNotFound = "workload_access_not_found"
+	// ErrCodeWorkloadAccessNotApproved (HTTP 403): the entry is not approved,
+	// has expired, was changed after approval (approved_digest) or its
+	// profile is gone. Params: status.
+	ErrCodeWorkloadAccessNotApproved = "workload_access_not_approved"
+	// ErrCodeWorkloadAccessTooWeak (HTTP 403): a sensitive entry lacks what
+	// the policy demands (explicit server, fixed profile, pinned workflow,
+	// short TTL).
+	ErrCodeWorkloadAccessTooWeak = "workload_access_too_weak"
+	// ErrCodeWorkloadServerNotCovered (HTTP 403): a requested server is not in
+	// the entry's target, lacks the account, or is sensitive for a
+	// non-sensitive entry (that principal is dropped; none remained). Params:
+	// server.
+	ErrCodeWorkloadServerNotCovered = "workload_server_not_covered"
+	// ErrCodeWorkloadStatusConflict (HTTP 409): the workload or entry is not
+	// in a status the operation applies to (already decided, rejected...).
+	// Params: status.
+	ErrCodeWorkloadStatusConflict = "workload_status_conflict"
+	// ErrCodeExecProfileNotFound (HTTP 400 when referenced by a request, 404
+	// on the profile endpoints).
+	ErrCodeExecProfileNotFound = "exec_profile_not_found"
+	// ErrCodeExecProfileInUse (HTTP 409): an access entry references the
+	// profile version.
+	ErrCodeExecProfileInUse = "exec_profile_in_use"
+	// ErrCodeApprovalDigestMismatch (HTTP 409): the digest in an approval is
+	// not that of the current content; reload and review it again.
+	ErrCodeApprovalDigestMismatch = "approval_digest_mismatch"
+	// ErrCodeApprovalAlreadyVoted (HTTP 409): this administrator already
+	// approved this exact content.
+	ErrCodeApprovalAlreadyVoted = "approval_already_voted"
+	// ErrCodeApprovalNoteRequired (HTTP 400): a sensitive entry needs a note of
+	// at least WorkloadApprovalNoteMin characters. Params: min.
+	ErrCodeApprovalNoteRequired = "approval_note_required"
+	// ErrCodeApprovalNarrowingRefused (HTTP 400): the requested narrowing
+	// widens the entry (only narrowing is allowed at approval).
+	ErrCodeApprovalNarrowingRefused = "approval_narrowing_refused"
+
 	// Generic status codes cover legacy writeErr call sites while clients
 	// migrate to more specific codes. They are deliberately stable and
 	// map one-to-one to the HTTP status used by the response.
@@ -1265,6 +1367,324 @@ var ErrorCodes = []string{
 	ErrCodeNodeClientRotateFailed, ErrCodeNodeClientNotManaged, ErrCodeNodeClientMissing,
 	ErrCodePublicURLMissing, ErrCodeInstallNotScriptSafe, ErrCodeInstallSecretUnsafe,
 	ErrCodeInstallTemplateInvalid,
+	// 0.18.0
+	ErrCodeWorkloadDisabled, ErrCodeWorkloadNotFound, ErrCodeWorkloadExists, ErrCodeWorkloadNotActive,
+	ErrCodeWorkloadIdentityMismatch, ErrCodeWorkloadTokenTooOld, ErrCodeWorkloadIssuerUnavailable,
+	ErrCodeWorkloadClaimRequired, ErrCodeWorkloadSubjectForbidden, ErrCodeWorkloadClientReserved,
+	ErrCodeWorkloadTooManyPending, ErrCodeWorkloadAccessNotFound, ErrCodeWorkloadAccessNotApproved,
+	ErrCodeWorkloadAccessTooWeak, ErrCodeWorkloadServerNotCovered, ErrCodeWorkloadStatusConflict,
+	ErrCodeExecProfileNotFound, ErrCodeExecProfileInUse, ErrCodeApprovalDigestMismatch,
+	ErrCodeApprovalAlreadyVoted, ErrCodeApprovalNoteRequired, ErrCodeApprovalNarrowingRefused,
+}
+
+// ======== Workload access: runners and agents (API 0.18.0, see api/openapi.yaml) ========
+//
+// Trust zones (docs/vi/dev/plans/agent-clients.md section 1): the workload
+// endpoints take a platform token and are the REQUEST zone (anything the
+// workload says is untrusted data); the admin endpoints take human tokens only
+// and are the DECISION zone; the CA decides with fixed rules. Nothing here
+// carries a "sensitive" flag a caller can set: the CA computes it.
+
+// Workload limits.
+const (
+	// WorkloadApprovalNoteMin is the minimum note (characters, after
+	// trimming) for approving a sensitive access entry.
+	WorkloadApprovalNoteMin = 10
+	// WorkloadMaxRequests caps the access requests of one enroll call.
+	WorkloadMaxRequests = 10
+	// WorkloadTTLMinSeconds / WorkloadTTLMaxSeconds bound a requested TTL
+	// (workload.max_ttl may lower the maximum).
+	WorkloadTTLMinSeconds = 60
+	WorkloadTTLMaxSeconds = 900
+)
+
+// Workload kinds, statuses and origins.
+const (
+	WorkloadKindCI    = "ci"
+	WorkloadKindAgent = "agent"
+
+	WorkloadStatusPending   = "pending"
+	WorkloadStatusActive    = "active"
+	WorkloadStatusSuspended = "suspended"
+	WorkloadStatusRejected  = "rejected"
+
+	WorkloadOriginSelf  = "self"
+	WorkloadOriginAdmin = "admin"
+
+	AccessStatusPending  = "pending"
+	AccessStatusApproved = "approved"
+	AccessStatusRejected = "rejected"
+	AccessStatusRevoked  = "revoked"
+
+	ApprovalDecisionApprove = "approve"
+	ApprovalDecisionReject  = "reject"
+)
+
+// WorkloadNameRe is the format of workload, access entry and exec profile names.
+var WorkloadNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
+
+// WorkloadAccessRequest asks for one access entry (POST /v1/workload/enroll,
+// POST /v1/admin/workloads/{id}/access). Exactly one target: Server (name),
+// ServerGroup (name) or Tag. Every field is a claim of the requester, not a
+// fact. There is deliberately no field for sensitivity or approval.
+type WorkloadAccessRequest struct {
+	Name        string `json:"name"`                   // entry name, WorkloadNameRe, unique per workload
+	Server      string `json:"server,omitempty"`       // server name
+	ServerGroup string `json:"server_group,omitempty"` // server group name
+	Tag         string `json:"tag,omitempty"`
+	Account     string `json:"account"`
+	// Profile / ProfileVersion: the command profile; ProfileVersion 0 = the
+	// newest version at request time (the entry pins the number). Empty
+	// Profile = free shell (non-sensitive entries only; sensitive ones need a
+	// profile and are refused otherwise when approved).
+	Profile        string   `json:"profile,omitempty"`
+	ProfileVersion int      `json:"profile_version,omitempty"`
+	TTLSeconds     int      `json:"ttl_seconds,omitempty"` // default 300
+	SourceCIDRs    []string `json:"source_cidrs,omitempty"`
+	// ExpiresInSeconds asks for a time-limited (JIT) entry; the administrator
+	// sets the real expires_at when approving.
+	ExpiresInSeconds int    `json:"expires_in_seconds,omitempty"`
+	Reason           string `json:"reason,omitempty"` // untrusted, max 500
+}
+
+// WorkloadEnrollRequest is the body of POST /v1/workload/enroll. Issuer,
+// subject and claims come from the VERIFIED token, never from the body.
+// Name, Description and Owner are claims of the workload.
+type WorkloadEnrollRequest struct {
+	Name        string                  `json:"name"`
+	Kind        string                  `json:"kind"` // ci | agent
+	Description string                  `json:"description,omitempty"`
+	Owner       string                  `json:"owner,omitempty"` // claimed username
+	Requests    []WorkloadAccessRequest `json:"requests,omitempty"`
+}
+
+// WorkloadCreateRequest is the body of POST /v1/admin/workloads (an
+// administrator registers a workload in advance) and PUT
+// /v1/admin/workloads/{id} (replaces the mutable fields; changing issuer,
+// subject or claims puts the workload back to pending and revokes its certs).
+type WorkloadCreateRequest struct {
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind"`
+	Description string            `json:"description,omitempty"`
+	Owner       string            `json:"owner,omitempty"`
+	Issuer      string            `json:"issuer"`           // issuer name in workload.issuers
+	Subject     string            `json:"subject"`          // exact sub; no wildcards
+	Claims      map[string]string `json:"claims,omitempty"` // pinned claims, exact string match
+	SourceCIDRs []string          `json:"source_cidrs,omitempty"`
+}
+
+// WorkloadApprovalResponse is one administrator's decision on an entry.
+type WorkloadApprovalResponse struct {
+	AdminSub     string    `json:"admin_sub"`
+	AdminName    string    `json:"admin_name"`
+	Decision     string    `json:"decision"` // approve | reject
+	Note         string    `json:"note,omitempty"`
+	Digest       string    `json:"digest"` // content the administrator saw
+	SelfApproved bool      `json:"self_approved"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// WorkloadAccessResponse is one access entry. Reason is the requester's
+// claim; everything else is the CA's record.
+type WorkloadAccessResponse struct {
+	ID             string      `json:"id"`
+	Name           string      `json:"name"`
+	TargetType     string      `json:"target_type"` // server | server_group | tag
+	ServerID       string      `json:"server_id,omitempty"`
+	ServerGroupID  string      `json:"server_group_id,omitempty"`
+	Tag            string      `json:"tag,omitempty"`
+	Servers        []ServerRef `json:"servers"` // servers the target covers now (that have the account)
+	Account        string      `json:"account"`
+	Profile        string      `json:"profile,omitempty"`
+	ProfileVersion int         `json:"profile_version,omitempty"`
+	TTLSeconds     int         `json:"ttl_seconds"`
+	SourceCIDRs    []string    `json:"source_cidrs"`
+	Sensitive      bool        `json:"sensitive"`
+	// SensitiveReasons: why the CA computed Sensitive (prod server, root
+	// account, policy.sensitive pattern).
+	SensitiveReasons []string   `json:"sensitive_reasons,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	Reason           string     `json:"reason,omitempty"` // UNTRUSTED
+	Status           string     `json:"status"`           // pending | approved | rejected | revoked
+	// ApprovedDigest: digest of the content that was approved; "" until
+	// approved. Digest: the digest of the current content, the value an
+	// approval must send back (admin endpoints only).
+	ApprovedDigest string `json:"approved_digest,omitempty"`
+	Digest         string `json:"digest,omitempty"`
+	// RequiredApprovals: approvals this entry needs (1, or
+	// workload.sensitive_approvals when Sensitive).
+	RequiredApprovals int    `json:"required_approvals"`
+	RequestedBy       string `json:"requested_by"` // "workload" or an admin username
+	// Warnings: CA-generated hints for the approving administrator (no source
+	// CIDR on a sensitive entry, weak workflow pin, broad regex in the profile).
+	Warnings  []string                   `json:"warnings,omitempty"`
+	Approvals []WorkloadApprovalResponse `json:"approvals,omitempty"` // admin endpoints
+	CreatedAt time.Time                  `json:"created_at"`
+}
+
+// WorkloadResponse is a workload. Verified by the CA: Issuer, Subject, Claims,
+// SeenClaims. Claimed by the workload (untrusted, shown escaped): Name,
+// Description, Owner and every entry's Reason.
+type WorkloadResponse struct {
+	ID          string                   `json:"id"`
+	Name        string                   `json:"name"`
+	Kind        string                   `json:"kind"`
+	Description string                   `json:"description,omitempty"`
+	Owner       string                   `json:"owner,omitempty"`
+	Issuer      string                   `json:"issuer"`
+	Subject     string                   `json:"subject"`
+	Claims      map[string]string        `json:"claims"`
+	SeenClaims  map[string]string        `json:"seen_claims"`
+	SourceCIDRs []string                 `json:"source_cidrs"`
+	Status      string                   `json:"status"` // pending | active | suspended | rejected
+	Origin      string                   `json:"origin"` // self | admin
+	CreatedBy   string                   `json:"created_by,omitempty"`
+	ReviewDue   *time.Time               `json:"review_due,omitempty"`
+	LastSeenAt  *time.Time               `json:"last_seen_at,omitempty"`
+	CreatedAt   time.Time                `json:"created_at"`
+	UpdatedAt   time.Time                `json:"updated_at"`
+	Access      []WorkloadAccessResponse `json:"access"`
+	// Admin detail only: other workloads with the same owner or subject, and
+	// IP of the last enroll call.
+	Related  []string `json:"related,omitempty"`
+	EnrollIP string   `json:"enroll_ip,omitempty"`
+	// PendingAccess: entries awaiting a decision (list view badge).
+	PendingAccess int `json:"pending_access"`
+}
+
+// WorkloadSignRequest is the body of POST /v1/workload/ssh/sign. Access names
+// one approved entry of the calling workload; Servers are server names the
+// entry covers. Proof is the signature of the key being certified over
+// WorkloadSignMessage.
+type WorkloadSignRequest struct {
+	Access       string   `json:"access"`
+	Servers      []string `json:"servers"`
+	SSHPublicKey string   `json:"ssh_public_key"` // ephemeral ecdsa-sha2-nistp256 key
+	Timestamp    int64    `json:"timestamp"`
+	Proof        string   `json:"proof"`
+}
+
+// WorkloadSignResponse is the 200 body of POST /v1/workload/ssh/sign. The
+// certificate has principals "<server>:<account>", KeyID
+// "wl-<workload>@<fp16>" (fp16 = first 16 hex chars of the SHA-256 of the key
+// blob), critical options force-command ("sshtrust-node exec
+// <profile>@<version>", absent for a shell entry) and source-address (when
+// CIDRs apply), and permit-pty only for pty profiles.
+type WorkloadSignResponse struct {
+	Certificate string    `json:"certificate"`
+	Serial      uint64    `json:"serial,string"`
+	Principals  []string  `json:"principals"`
+	ValidUntil  time.Time `json:"valid_until"`
+	UserCA      string    `json:"user_ca"`
+	HostCA      string    `json:"host_ca,omitempty"`
+}
+
+// WorkloadNarrowing is what an administrator may change while approving:
+// only narrower. Absent fields keep the entry's value.
+type WorkloadNarrowing struct {
+	TTLSeconds  *int       `json:"ttl_seconds,omitempty"`  // lower
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`   // earlier (or set when unset)
+	SourceCIDRs []string   `json:"source_cidrs,omitempty"` // inside the current CIDRs (or any when none)
+	Server      string     `json:"server,omitempty"`       // group/tag entry -> one covered server (name)
+	// Profile / ProfileVersion: a free-shell entry may be narrowed to a profile.
+	Profile        string `json:"profile,omitempty"`
+	ProfileVersion int    `json:"profile_version,omitempty"`
+}
+
+// WorkloadApproveRequest is the body of
+// POST /v1/admin/workloads/{id}/access/{aid}/approve. Digest is the Digest of
+// the entry as the administrator saw it (before Narrow); a mismatch is 409
+// approval_digest_mismatch. Note is required (WorkloadApprovalNoteMin
+// characters) for sensitive entries.
+type WorkloadApproveRequest struct {
+	Digest string             `json:"digest"`
+	Note   string             `json:"note,omitempty"`
+	Narrow *WorkloadNarrowing `json:"narrow,omitempty"`
+}
+
+// WorkloadRejectRequest is the body of .../access/{aid}/reject.
+type WorkloadRejectRequest struct {
+	Note string `json:"note,omitempty"`
+}
+
+// WorkloadApproveResponse is the 200 body of approve and reject.
+type WorkloadApproveResponse struct {
+	Access WorkloadAccessResponse `json:"access"`
+	// Votes / Required: approvals counted for the current content / needed.
+	Votes    int  `json:"votes"`
+	Required int  `json:"required"`
+	Approved bool `json:"approved"` // this call approved the entry
+	// WorkloadActivated: this approval activated a pending workload.
+	WorkloadActivated bool `json:"workload_activated"`
+	SelfApproved      bool `json:"self_approved"`
+}
+
+// WorkloadDeleteResponse is the 200 body of DELETE /v1/admin/workloads/{id}
+// and of the entry DELETE: what the deletion revoked.
+type WorkloadDeleteResponse struct {
+	RevokedCerts int64 `json:"revoked_certs"`
+}
+
+// ExecParam constrains one parameter of an exec profile: exactly one of Enum
+// or Regex (anchored by the node; the CA refuses invalid regexes).
+type ExecParam struct {
+	Enum  []string `json:"enum,omitempty"`
+	Regex string   `json:"regex,omitempty"`
+}
+
+// ExecProfileRequest is the body of POST /v1/admin/exec-profiles/{name}/versions:
+// a new immutable version (the CA assigns the number). Argv nil = interactive
+// shell. Placeholders "{param}" in Argv are replaced by the validated
+// parameters, one argv element each; the node never uses a shell.
+type ExecProfileRequest struct {
+	Description string               `json:"description,omitempty"`
+	Argv        []string             `json:"argv"`
+	Params      map[string]ExecParam `json:"params,omitempty"`
+	PTY         bool                 `json:"pty,omitempty"`
+	MaxRuntime  int                  `json:"max_runtime_seconds"` // 1..3600
+}
+
+// ExecProfileResponse is one profile version.
+type ExecProfileResponse struct {
+	Name        string               `json:"name"`
+	Version     int                  `json:"version"`
+	Description string               `json:"description,omitempty"`
+	Argv        []string             `json:"argv"`
+	Params      map[string]ExecParam `json:"params"`
+	PTY         bool                 `json:"pty"`
+	MaxRuntime  int                  `json:"max_runtime_seconds"`
+	CreatedBy   string               `json:"created_by"`
+	CreatedAt   time.Time            `json:"created_at"`
+	// Warnings: hints such as an over-broad regex ('.*').
+	Warnings []string `json:"warnings,omitempty"`
+	// UsedBy: access entries (workload/entry names) pointing at this version.
+	UsedBy []string `json:"used_by,omitempty"`
+}
+
+// NodeExecProfilesResponse is GET /v1/node/exec-profiles: the profile versions
+// that approved entries target on the servers of the calling node.
+type NodeExecProfilesResponse struct {
+	Profiles []ExecProfileResponse `json:"profiles"`
+}
+
+// WorkloadForceCommand returns the force-command of a certificate for profile
+// name at version: what sshd runs instead of the client's command.
+func WorkloadForceCommand(profile string, version int) string {
+	return "sshtrust-node exec " + profile + "@" + strconv.Itoa(version)
+}
+
+// WorkloadKeyID is the KeyID of a workload certificate:
+// "wl-<workload>@<fp16>" keeps the "<name>@<code>" shape sshd logs and the
+// node's login verification rely on.
+func WorkloadKeyID(workload string, pub ssh.PublicKey) string {
+	return "wl-" + workload + "@" + WorkloadKeyFP16(pub)
+}
+
+// WorkloadKeyFP16 is the first 16 hex characters of the SHA-256 of the key's
+// wire form: issued_certs.device_id of a workload certificate.
+func WorkloadKeyFP16(pub ssh.PublicKey) string {
+	h := sha256.Sum256(pub.Marshal())
+	return hex.EncodeToString(h[:8])
 }
 
 // MaxClockSkew bounds how old a proof timestamp may be.
@@ -1278,6 +1698,18 @@ func EnrollMessage(ts int64, devicePub ssh.PublicKey) []byte {
 func SignMessage(ts int64, deviceID string, sshPub ssh.PublicKey) []byte {
 	return []byte("sshtrust-sign-v1\n" + strconv.FormatInt(ts, 10) + "\n" + deviceID + "\n" +
 		base64.StdEncoding.EncodeToString(sshPub.Marshal()))
+}
+
+// WorkloadSignMessage is what the ephemeral key signs for
+// POST /v1/workload/ssh/sign: the access entry name, the requested server
+// names (sorted bytewise and joined by ',', so order never matters) and the
+// SHA-256 fingerprint ("SHA256:...") of the key being certified. Changing the
+// access or servers after signing, or using another key, breaks the proof.
+func WorkloadSignMessage(ts int64, access string, servers []string, sshPub ssh.PublicKey) []byte {
+	sorted := slices.Clone(servers)
+	slices.Sort(sorted)
+	return []byte("sshtrust-workload-sign-v1\n" + strconv.FormatInt(ts, 10) + "\n" + access + "\n" +
+		strings.Join(sorted, ",") + "\n" + ssh.FingerprintSHA256(sshPub))
 }
 
 // HostSignMessage is what the host key signs for POST /v1/hosts/sign.

@@ -37,11 +37,17 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 	if len(routes) < 25 {
 		t.Fatalf("found only %d routes in server.go", len(routes))
 	}
-	documented := map[string]bool{}
+	// documented: every operation; planned: those marked x-sshtrust-status: planned
+	// (contract frozen ahead of the handlers, e.g. workload access in 0.18.0).
+	documented, planned := map[string]bool{}, map[string]bool{}
 	for path, ops := range doc.Paths {
-		for method := range ops {
-			if method != "parameters" {
-				documented[method+" "+path] = true
+		for method, op := range ops {
+			if method == "parameters" {
+				continue
+			}
+			documented[method+" "+path] = true
+			if m, ok := op.(map[string]any); ok && m["x-sshtrust-status"] == "planned" {
+				planned[method+" "+path] = true
 			}
 		}
 	}
@@ -49,9 +55,12 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		if !documented[r] {
 			t.Errorf("route %q missing from openapi.yaml", r)
 		}
+		if planned[r] {
+			t.Errorf("route %q is served but openapi.yaml still marks it x-sshtrust-status: planned", r)
+		}
 	}
 	for r := range documented {
-		if !routes[r] {
+		if !routes[r] && !planned[r] {
 			t.Errorf("openapi.yaml documents %q but Handler does not serve it", r)
 		}
 	}
@@ -196,7 +205,7 @@ func TestOpenAPIDocumentsHostAllowAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 0.8.0 introduced the contract; later versions keep it.
-	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" && v != "0.10.0" && v != "0.11.0" && v != "0.12.0" && v != "0.13.0" && v != "0.13.1" && v != "0.13.2" && v != "0.13.3" && v != "0.13.4" && v != "0.14.0" && v != "0.15.0" && v != "0.16.0" && v != "0.17.0" {
+	if v := doc.Info.Version; v != "0.8.0" && v != "0.9.0" && v != "0.10.0" && v != "0.11.0" && v != "0.12.0" && v != "0.13.0" && v != "0.13.1" && v != "0.13.2" && v != "0.13.3" && v != "0.13.4" && v != "0.14.0" && v != "0.15.0" && v != "0.16.0" && v != "0.17.0" && v != "0.18.0" {
 		t.Errorf("version %s", v)
 	}
 	sc := doc.Components.Schemas

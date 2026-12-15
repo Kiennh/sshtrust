@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.17.0
+  version: 0.18.0
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -162,6 +162,32 @@ info:
     (`keycloak.ios_client_id`; để trống = dùng `keycloak.client_id`). Từ 0.15.0 endpoint còn trả `required_acr`
     (policy.required_acr; vắng khi là "none") để client gửi `acr_values` lúc đăng nhập và Keycloak step-up MFA.
 
+    **Workload access (0.18.0, chưa có handler: các thao tác đánh dấu `x-sshtrust-status: planned`).** SSH cho runner CI/CD và agent AI.
+    Ba vùng tin cậy: (1) *vùng yêu cầu* `/v1/workload/*` nhận token của nền tảng (GitHub Actions, GitLab CI, Kubernetes,
+    OIDC khác hoặc service account Keycloak) và coi mọi thứ workload tự khai là dữ liệu không tin cậy; (2) *vùng quyết
+    định* `/v1/admin/workloads*`, `/v1/admin/exec-profiles*` chỉ nhận token admin người thật qua admin portal, thao tác
+    cấp quyền cần đăng nhập gần đây (reauth); token workload, service account và node nhận 403 ở mọi route admin; (3) *vùng
+    thực thi* gồm CA, policy, sshd và node, quyết định bằng luật cố định, không có đường tự duyệt. Danh tính workload
+    (issuer, sub, claim ghim) do CA lấy từ token đã xác minh, không bao giờ từ body. Cờ `sensitive` do CA tính (server
+    prod, account root, mẫu policy.sensitive), client không gửi được. Mục quyền nhạy cảm phải nhắm một server tường minh,
+    dùng profile lệnh cố định, ghim workflow và TTL ngắn; cần `workload.sensitive_approvals` admin duyệt (mặc định 1,
+    kèm ghi chú), từ 2 trở lên thì admin tự duyệt (người tạo, chủ hoặc người yêu cầu) không được tính.
+
+    *Digest duyệt.* `digest` của một mục quyền là hex SHA-256 của JSON chuẩn tắc gồm danh tính workload, mục quyền
+    (đích, account, TTL, CIDR, sensitive, expires_at) và nội dung chính xác của profile (argv, params, pty, thời gian
+    chạy tối đa). Phiếu duyệt mang digest admin đã thấy; chỉ phiếu cùng digest với nội dung hiện tại mới được tính, và
+    khi cấp chứng chỉ CA tính lại digest, khác `approved_digest` thì từ chối. `digest` trong body approve là digest của
+    nội dung admin nhìn thấy TRƯỚC khi thu hẹp (`narrow`); chỉ được thu hẹp, không mở rộng.
+
+    *Chứng chỉ workload* (`POST /v1/workload/ssh/sign`): principal `<server>:<account>`, KeyID `wl-<workload>@<fp16>`
+    (fp16 = 16 hex đầu của SHA-256 blob khóa), critical option `force-command` = `sshtrust-node exec <profile>@<version>`
+    (vắng với mục shell) và `source-address` (giao của CIDR workload và CIDR mục; hai bên cùng có mà rỗng giao thì từ
+    chối), extension chỉ `permit-pty` cho profile pty hoặc mục shell, TTL = min(ttl mục, workload.max_ttl, hạn mục, hạn
+    xem lại, sensitive_ttl nếu nhạy cảm). Khóa ECDSA P-256 tạm thời. Proof-of-possession: chuỗi ký
+    `sshtrust-workload-sign-v1\n<timestamp>\n<access>\n<tên server sắp xếp, nối bằng ,>\n<ssh.FingerprintSHA256(khóa)>`
+    (ECDSA P-256 SHA-256, chữ ký ASN.1 DER base64); vector kiểm thử: `internal/api/testdata/pop_vectors_workload.json`.
+    Tính năng bật bởi `workload.enabled`; tắt thì các route này trả 404 `workload_disabled` (`Features.workload_access`).
+
     **Lỗi xác thực chung.** 401 `thiếu bearer token` / `token không hợp lệ`; 403 `chỉ dành cho admin`
     (mọi endpoint `/v1/admin/*`), hoặc 403 token không do client admin portal / client nâng quyền cấp (luôn kiểm tra). Token service account (client_credentials, `preferred_username =
     service-account-<azp>`) chỉ dùng được ở `/v1/node/*` và `/v1/hosts/sign`; ở `/v1/admin/*`, `/v1/devices*`,
@@ -175,6 +201,15 @@ servers:
 components:
   securitySchemes:
     keycloak: { type: http, scheme: bearer, bearerFormat: JWT }
+    workloadToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        (0.18.0) Token OIDC do nền tảng cấp cho workload (GitHub Actions, GitLab CI, Kubernetes, OIDC khác hoặc service
+        account Keycloak), aud = audience của issuer trong workload.issuers. Chỉ RS256/ES256; iat không cũ hơn
+        workload.max_token_age; issuer phải nằm trong workload.issuers (iss lạ ⇒ 401). Token người dùng, node hay
+        service account Keycloak khác ⇒ 401/403.
     keycloakNode:
       type: http
       scheme: bearer
@@ -215,7 +250,13 @@ components:
                  keycloak_admin_api_disabled, keycloak_user_not_found, keycloak_user_disabled, keycloak_unavailable,
                  keycloak_token_rejected, keycloak_client_exists, node_client_create_failed, node_client_rotate_failed,
                  node_client_not_managed, node_client_missing, public_url_missing, install_not_script_safe,
-                 install_secret_unsafe, install_template_invalid]
+                 install_secret_unsafe, install_template_invalid, workload_disabled, workload_not_found,
+                 workload_exists, workload_not_active, workload_identity_mismatch, workload_token_too_old,
+                 workload_issuer_unavailable, workload_claim_required, workload_subject_forbidden,
+                 workload_client_reserved, workload_too_many_pending, workload_access_not_found,
+                 workload_access_not_approved, workload_access_too_weak, workload_server_not_covered,
+                 workload_status_conflict, exec_profile_not_found, exec_profile_in_use, approval_digest_mismatch,
+                 approval_already_voted, approval_note_required, approval_narrowing_refused]
           description: |
             Lý do máy đọc được, ổn định (snake_case). Client dịch theo code và chèn params; CA cũ (< 0.16) không gửi
             code thì dùng error; client gặp code lạ thì hiện error. HTTP status không đổi theo code. Từ 0.17.0 mọi
@@ -556,6 +597,15 @@ components:
             keycloak.admin_api bật (cùng cờ với node_client_provisioning): GET /v1/admin/directory/users dùng được,
             và POST /v1/admin/grants (subject_type=user) chỉ nhận username có thật và đang bật trên Keycloak (admin cần
             realm-management/view-users). false ⇒ portal giữ ô nhập username tự do (CA chỉ kiểm tra định dạng).
+        workload_access:
+          type: boolean
+          description: >-
+            (0.18.0; CA cũ không trả ⇒ false) workload.enabled. false ⇒ /v1/workload/* và /v1/admin/workloads* trả 404
+            workload_disabled và portal ẩn trang Workloads.
+        workload_sensitive_approvals:
+          type: integer
+          description: >-
+            (0.18.0) workload.sensitive_approvals (>= 1): số admin cần duyệt một mục quyền nhạy cảm; 0 khi workload_access = false.
         reauth_max_age_seconds:
           type: integer
           description: >-
@@ -1022,11 +1072,14 @@ components:
                  install_session.create, install_session.consume, node_client.rotate_secret, device.attest, device.unattest,
                  device.attest_revoked_policy, device.delete, host_allow.add, host_allow.remove,
                  server_group.create, server_group.update, server_group.delete, server_group.add_members,
-                 server_group.remove_member, server.tags]
+                 server_group.remove_member, server.tags, workload.enroll, workload.create, workload.update,
+                 workload.suspend, workload.resume, workload.delete, workload.revoke_certs, workload.access.create,
+                 workload.access.approve, workload.access.reject, workload.access.revoke, workload.access.expire,
+                 exec_profile.create]
         result: { type: string, enum: [ok, denied, error] }
         actor_sub: { type: string, description: "Người/service account thực hiện; với node event là service account của node" }
         actor_username: { type: string }
-        target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login, host_allow, server_group] }
+        target_type: { type: string, enum: [device, cert, host_cert, server, grant, user, login, host_allow, server_group, workload, workload_access, exec_profile] }
         target_id: { type: string, description: "id thiết bị/server/grant, serial cert, sub user" }
         user: { type: string, description: "Username bị ảnh hưởng. Node event: chỉ điền khi verified (giá trị node khai nằm ở detail.claimed_user)" }
         user_sub: { type: string, description: "Sub bị ảnh hưởng, chỉ khi CA chắc chắn (node event: chỉ khi verified)" }
@@ -1138,6 +1191,222 @@ components:
             properties:
               index: { type: integer }
               error: { type: string }
+    WorkloadAccessRequest:
+      type: object
+      additionalProperties: false
+      required: [name, account]
+      description: >
+        Yêu cầu một mục quyền. Đúng một đích: server (tên), server_group (tên) hoặc tag. Mọi trường là lời khai của bên yêu
+        cầu, không phải sự thật. Cố ý KHÔNG có trường nào về sensitive hay duyệt.
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$", description: "duy nhất trong workload" }
+        server: { type: string }
+        server_group: { type: string }
+        tag: { type: string }
+        account: { type: string, pattern: "^[a-z_][a-z0-9_-]{0,31}$" }
+        profile: { type: string, description: "Tên profile lệnh; rỗng = shell tự do (chỉ mục không nhạy cảm)" }
+        profile_version: { type: integer, minimum: 0, description: "0 = bản mới nhất lúc yêu cầu; mục ghim số này" }
+        ttl_seconds: { type: integer, minimum: 60, maximum: 900, default: 300 }
+        source_cidrs: { type: array, maxItems: 20, items: { type: string } }
+        expires_in_seconds: { type: integer, minimum: 0, description: "Xin mục có hạn (JIT); hạn thật do admin đặt khi duyệt" }
+        reason: { type: string, maxLength: 500, description: "KHÔNG TIN CẬY: portal hiển thị dạng văn bản thuần" }
+    WorkloadEnrollRequest:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      description: Issuer, subject và claim lấy từ token đã xác minh, không từ body.
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$" }
+        kind: { type: string, enum: [ci, agent] }
+        description: { type: string, maxLength: 500 }
+        owner: { type: string, description: "username khai báo, không tin cậy" }
+        requests: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/WorkloadAccessRequest" } }
+    WorkloadCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, kind, issuer, subject]
+      description: >
+        Admin đăng ký workload trước (POST), hoặc thay trường sửa được (PUT). Đổi issuer, subject hay claim ghim ⇒ workload
+        về pending và thu hồi chứng chỉ của nó (cùng transaction).
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$" }
+        kind: { type: string, enum: [ci, agent] }
+        description: { type: string, maxLength: 500 }
+        owner: { type: string }
+        issuer: { type: string, description: "tên issuer trong workload.issuers" }
+        subject: { type: string, maxLength: 512, description: "sub chính xác; cấm ký tự đại diện * ? [; GitHub cấm sub chứa :pull_request" }
+        claims: { type: object, additionalProperties: { type: string }, description: "claim ghim, so khớp chuỗi chính xác" }
+        source_cidrs: { type: array, maxItems: 20, items: { type: string } }
+    WorkloadApprovalResponse:
+      type: object
+      required: [admin_sub, admin_name, decision, digest, self_approved, created_at]
+      properties:
+        admin_sub: { type: string }
+        admin_name: { type: string }
+        decision: { type: string, enum: [approve, reject] }
+        note: { type: string }
+        digest: { type: string, description: "nội dung admin đã thấy" }
+        self_approved: { type: boolean }
+        created_at: { type: string, format: date-time }
+    WorkloadAccessResponse:
+      type: object
+      required: [id, name, target_type, servers, account, ttl_seconds, source_cidrs, sensitive, status, required_approvals, requested_by, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        target_type: { type: string, enum: [server, server_group, tag] }
+        server_id: { type: string }
+        server_group_id: { type: string }
+        tag: { type: string }
+        servers: { type: array, items: { $ref: "#/components/schemas/ServerRef" }, description: "Server đích đang bao phủ (có account)" }
+        account: { type: string }
+        profile: { type: string }
+        profile_version: { type: integer }
+        ttl_seconds: { type: integer }
+        source_cidrs: { type: array, items: { type: string } }
+        sensitive: { type: boolean, description: "Do CA tính, không do client gửi" }
+        sensitive_reasons: { type: array, items: { type: string }, description: "root | prod:<server> | pattern:<principal>" }
+        expires_at: { type: string, format: date-time }
+        reason: { type: string, description: "KHÔNG TIN CẬY (lời khai của bên yêu cầu)" }
+        status: { type: string, enum: [pending, approved, rejected, revoked] }
+        approved_digest: { type: string, description: "Digest nội dung đã duyệt; rỗng tới khi duyệt" }
+        digest: { type: string, description: "Digest nội dung hiện tại: giá trị approve phải gửi lại (chỉ endpoint admin)" }
+        required_approvals: { type: integer, minimum: 1 }
+        requested_by: { type: string, description: "workload hoặc username admin" }
+        warnings: { type: array, items: { type: string }, description: "Gợi ý do CA sinh cho admin duyệt" }
+        approvals: { type: array, items: { $ref: "#/components/schemas/WorkloadApprovalResponse" } }
+        created_at: { type: string, format: date-time }
+    WorkloadResponse:
+      type: object
+      required: [id, name, kind, issuer, subject, claims, seen_claims, source_cidrs, status, origin, created_at, updated_at, access, pending_access]
+      description: >
+        CA xác minh: issuer, subject, claims, seen_claims. Workload tự khai (KHÔNG TIN CẬY, portal hiển thị dạng văn bản
+        thuần): name, description, owner và reason của từng mục.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [ci, agent] }
+        description: { type: string }
+        owner: { type: string }
+        issuer: { type: string }
+        subject: { type: string }
+        claims: { type: object, additionalProperties: { type: string } }
+        seen_claims: { type: object, additionalProperties: { type: string }, description: "Claim trong danh sách trắng thấy ở lần gần nhất, đã làm sạch" }
+        source_cidrs: { type: array, items: { type: string } }
+        status: { type: string, enum: [pending, active, suspended, rejected] }
+        origin: { type: string, enum: [self, admin] }
+        created_by: { type: string }
+        review_due: { type: string, format: date-time, description: "Quá hạn ⇒ không cấp chứng chỉ cho tới khi duyệt lại" }
+        last_seen_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        access: { type: array, items: { $ref: "#/components/schemas/WorkloadAccessResponse" } }
+        related: { type: array, items: { type: string }, description: "Chỉ chi tiết admin" }
+        enroll_ip: { type: string, description: "Chỉ chi tiết admin" }
+        pending_access: { type: integer }
+    WorkloadSignRequest:
+      type: object
+      additionalProperties: false
+      required: [access, servers, ssh_public_key, timestamp, proof]
+      properties:
+        access: { type: string, description: "tên mục quyền đã duyệt của workload gọi" }
+        servers: { type: array, minItems: 1, maxItems: 100, items: { type: string }, description: "tên server mà mục bao phủ" }
+        ssh_public_key: { type: string, description: "authorized_keys format, ecdsa-sha2-nistp256, khóa tạm thời" }
+        timestamp: { type: integer, format: int64, description: "unix giây, lệch tối đa 60 giây" }
+        proof:
+          type: string
+          description: >
+            base64 chữ ký ASN.1 DER ECDSA P-256 SHA-256 của khóa ssh_public_key trên
+            `sshtrust-workload-sign-v1\n<timestamp>\n<access>\n<tên server sắp xếp, nối bằng ,>\n<ssh.FingerprintSHA256(khóa)>`.
+    WorkloadSignResponse:
+      type: object
+      required: [certificate, serial, principals, valid_until, user_ca]
+      properties:
+        certificate: { type: string }
+        serial: { type: string, description: "uint64 dạng chuỗi" }
+        principals: { type: array, items: { type: string } }
+        valid_until: { type: string, format: date-time }
+        user_ca: { type: string }
+        host_ca: { type: string }
+    WorkloadNarrowing:
+      type: object
+      additionalProperties: false
+      description: Khi duyệt chỉ được thu hẹp; trường vắng giữ nguyên. Mở rộng ⇒ 400 approval_narrowing_refused.
+      properties:
+        ttl_seconds: { type: integer, minimum: 60, maximum: 900 }
+        expires_at: { type: string, format: date-time }
+        source_cidrs: { type: array, items: { type: string } }
+        server: { type: string, description: "mục nhóm/tag thu hẹp về một server nó bao phủ (tên)" }
+        profile: { type: string, description: "mục shell thu hẹp về một profile" }
+        profile_version: { type: integer, minimum: 1 }
+    WorkloadApproveRequest:
+      type: object
+      additionalProperties: false
+      required: [digest]
+      properties:
+        digest: { type: string, description: "Digest của mục như admin đã thấy (trước narrow); lệch ⇒ 409 approval_digest_mismatch" }
+        note: { type: string, maxLength: 500, description: "Bắt buộc (>= 10 ký tự có nghĩa) với mục nhạy cảm ⇒ 400 approval_note_required" }
+        narrow: { $ref: "#/components/schemas/WorkloadNarrowing" }
+    WorkloadRejectRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note: { type: string, maxLength: 500 }
+    WorkloadApproveResponse:
+      type: object
+      required: [access, votes, required, approved, workload_activated, self_approved]
+      properties:
+        access: { $ref: "#/components/schemas/WorkloadAccessResponse" }
+        votes: { type: integer, description: "phiếu được tính cho nội dung hiện tại" }
+        required: { type: integer }
+        approved: { type: boolean, description: "lần gọi này đã duyệt mục" }
+        workload_activated: { type: boolean }
+        self_approved: { type: boolean }
+    WorkloadDeleteResponse:
+      type: object
+      required: [revoked_certs]
+      properties:
+        revoked_certs: { type: integer, format: int64 }
+    ExecParam:
+      type: object
+      additionalProperties: false
+      description: Đúng một trong enum hoặc regex (node neo regex; CA từ chối regex không hợp lệ).
+      properties:
+        enum: { type: array, items: { type: string } }
+        regex: { type: string }
+    ExecProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [argv, max_runtime_seconds]
+      description: >
+        Một phiên bản profile bất biến mới (CA gán số). argv null = shell tương tác. `{param}` trong argv được thay bằng
+        tham số đã kiểm, mỗi phần tử một argv; node không bao giờ dùng shell.
+      properties:
+        description: { type: string, maxLength: 500 }
+        argv: { type: array, nullable: true, items: { type: string } }
+        params: { type: object, additionalProperties: { $ref: "#/components/schemas/ExecParam" } }
+        pty: { type: boolean }
+        max_runtime_seconds: { type: integer, minimum: 1, maximum: 3600 }
+    ExecProfileResponse:
+      type: object
+      required: [name, version, argv, params, pty, max_runtime_seconds, created_by, created_at]
+      properties:
+        name: { type: string }
+        version: { type: integer, minimum: 1 }
+        description: { type: string }
+        argv: { type: array, nullable: true, items: { type: string } }
+        params: { type: object, additionalProperties: { $ref: "#/components/schemas/ExecParam" } }
+        pty: { type: boolean }
+        max_runtime_seconds: { type: integer }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        warnings: { type: array, items: { type: string } }
+        used_by: { type: array, items: { type: string }, description: "<workload>/<mục> trỏ tới bản này" }
+    NodeExecProfilesResponse:
+      type: object
+      required: [profiles]
+      properties:
+        profiles: { type: array, items: { $ref: "#/components/schemas/ExecProfileResponse" } }
   parameters:
     PathID: { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" }, description: "Không đúng định dạng ⇒ 404" }
     Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
@@ -2059,5 +2328,296 @@ paths:
             application/json: { schema: { $ref: "#/components/schemas/AuditPage" } }
             text/csv: { schema: { type: string } }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/workload/enroll:
+    post:
+      summary: Workload tự đăng ký và xin mục quyền (0.18.0, planned)
+      description: >
+        Token nền tảng (workloadToken). CA lấy issuer, sub, claim từ token đã xác minh, tạo workload ở trạng thái pending
+        cùng các mục quyền pending; không có gì được cấp. Workload đã có thì thêm yêu cầu vào workload đó (khóa theo (issuer, sub)).
+        Chỉ admin người thật mới duyệt được. Lỗi: workload_exists, workload_too_many_pending, workload_claim_required,
+        workload_subject_forbidden, workload_client_reserved, workload_token_too_old, workload_issuer_unavailable (503).
+      x-sshtrust-status: planned
+      security: [{ workloadToken: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadEnrollRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/workload/me:
+    get:
+      summary: Workload xem hồ sơ và trạng thái các mục quyền của chính mình (0.18.0, planned)
+      description: >
+        Chỉ đọc; trả workload ứng với (issuer, sub) của token. Chưa đăng ký ⇒ 404 workload_not_found.
+        Không trả danh sách phiếu duyệt hay digest.
+      x-sshtrust-status: planned
+      security: [{ workloadToken: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/workload/ssh/sign:
+    post:
+      summary: Cấp chứng chỉ SSH ngắn hạn cho workload (0.18.0, planned)
+      description: >
+        Điều kiện: workload active và chưa quá hạn xem lại; token khớp danh tính; mục quyền đã duyệt, chưa hết hạn, digest tính lại
+        bằng approved_digest, profile còn; mỗi server nằm trong đích và có account; mục không nhạy cảm không bao giờ nhận principal
+        nhạy cảm (server vừa thành prod bị bỏ khỏi chứng chỉ, ghi audit). Chứng chỉ: xem mô tả chung (force-command, source-address,
+        chỉ permit-pty khi cần). Lỗi: workload_not_active, workload_identity_mismatch, workload_access_not_found,
+        workload_access_not_approved, workload_access_too_weak, workload_server_not_covered, too_many_principals, proof_invalid,
+        proof_clock_skew, invalid_public_key, key_type_not_allowed.
+      x-sshtrust-status: planned
+      security: [{ workloadToken: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadSignRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadSignResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/admin/workloads:
+    get:
+      summary: Danh sách workload (0.18.0, planned)
+      description: >
+        Lọc: status, kind, q (tên). Phân trang cursor/limit. Sắp theo created_at.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, required: [workloads], properties: { workloads: { type: array, items: { $ref: "#/components/schemas/WorkloadResponse" } }, next_cursor: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      summary: Admin đăng ký workload trước (0.18.0, planned)
+      description: >
+        Thao tác cấp quyền: cần đăng nhập gần đây. Workload tạo ở trạng thái pending, origin=admin; vẫn cần duyệt ít nhất một mục quyền mới active.
+        Admin tạo workload được ghi lại và không được tính là người duyệt khi sensitive_approvals >= 2.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadCreateRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    get:
+      summary: Chi tiết workload kèm mục quyền, phiếu duyệt và digest (0.18.0, planned)
+      description: >
+        Gồm digest nội dung hiện tại của từng mục để gửi lại khi duyệt.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      summary: Sửa workload (0.18.0, planned)
+      description: >
+        Đổi issuer, subject hay claim ghim ⇒ về pending, thu hồi chứng chỉ, các phiếu duyệt cũ mất hiệu lực (digest đổi). Cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadCreateRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      summary: Xóa workload và thu hồi chứng chỉ còn hạn (0.18.0, planned)
+      description: >
+        Cùng một transaction với việc xóa. Cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadDeleteResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/suspend:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    post:
+      summary: Tạm ngưng workload (0.18.0, planned)
+      description: >
+        Không cấp chứng chỉ mới và thu hồi chứng chỉ còn hạn (cùng transaction).
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, required: [workload, revoked_certs], properties: { workload: { $ref: "#/components/schemas/WorkloadResponse" }, revoked_certs: { type: integer, format: int64 } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/resume:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    post:
+      summary: Bỏ tạm ngưng (0.18.0, planned)
+      description: >
+        Về active nếu chưa quá hạn xem lại; cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/revoke-certs:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    post:
+      summary: Thu hồi mọi chứng chỉ còn hạn của workload (0.18.0, planned)
+      description: >
+        Không đổi trạng thái workload.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, required: [workload, revoked_certs], properties: { workload: { $ref: "#/components/schemas/WorkloadResponse" }, revoked_certs: { type: integer, format: int64 } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/access:
+    parameters: [{ $ref: "#/components/parameters/PathID" }]
+    post:
+      summary: Admin thêm mục quyền cho workload (0.18.0, planned)
+      description: >
+        Mục tạo ở trạng thái pending; sensitive do CA tính. Cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadAccessRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadAccessResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/access/{aid}/approve:
+    parameters:
+      - { $ref: "#/components/parameters/PathID" }
+      - { name: aid, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+    post:
+      summary: Duyệt mục quyền (0.18.0, planned)
+      description: >
+        Chỉ admin người thật; cần đăng nhập gần đây; không có đường tự duyệt. Ghi phiếu, đếm phiếu cùng digest và chuyển pending -> approved trong một
+        transaction (kèm kích hoạt workload pending và audit; audit lỗi ⇒ hoàn tác). narrow chỉ được thu hẹp. Lỗi: approval_digest_mismatch (409),
+        approval_already_voted (409), approval_note_required (400), approval_narrowing_refused (400), workload_access_too_weak (403),
+        workload_status_conflict (409).
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadApproveRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadApproveResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/access/{aid}/reject:
+    parameters:
+      - { $ref: "#/components/parameters/PathID" }
+      - { name: aid, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+    post:
+      summary: Từ chối mục quyền (0.18.0, planned)
+      description: >
+        Mục bị từ chối không được duyệt lại; workload gửi yêu cầu mới bằng tên khác. Cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadRejectRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadApproveResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/admin/workloads/{id}/access/{aid}:
+    parameters:
+      - { $ref: "#/components/parameters/PathID" }
+      - { name: aid, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+    delete:
+      summary: Thu hồi mục quyền (0.18.0, planned)
+      description: >
+        Thu hồi mọi chứng chỉ còn hạn của workload (chứng chỉ không ghi mục quyền nên không tách riêng được). Không cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadDeleteResponse" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/exec-profiles:
+    get:
+      summary: Danh sách profile lệnh, bản mới nhất mỗi tên (0.18.0, planned)
+      description: >
+        Chỉ đọc.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, required: [profiles], properties: { profiles: { type: array, items: { $ref: "#/components/schemas/ExecProfileResponse" } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+  /v1/admin/exec-profiles/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$" } }
+    get:
+      summary: Mọi phiên bản của một profile (0.18.0, planned)
+      description: >
+        Kèm used_by cho từng bản.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: object, required: [profiles], properties: { profiles: { type: array, items: { $ref: "#/components/schemas/ExecProfileResponse" } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/admin/exec-profiles/{name}/versions:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$" } }
+    post:
+      summary: Thêm phiên bản profile bất biến (0.18.0, planned)
+      description: >
+        Phiên bản đã tạo không sửa, không xóa khi còn mục quyền trỏ tới (409 exec_profile_in_use). Cần đăng nhập gần đây.
+      x-sshtrust-status: planned
+      security: [{ keycloak: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ExecProfileRequest" } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/ExecProfileResponse" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/node/exec-profiles:
+    get:
+      summary: Node lấy các profile lệnh mà mục quyền đã duyệt nhắm tới server của nó (0.18.0, planned)
+      description: >
+        Chỉ token service account của node (keycloakNode); token khác ⇒ 403. Chỉ trả phiên bản được mục đã duyệt ghim.
+      x-sshtrust-status: planned
+      security: [{ keycloakNode: [] }]
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/NodeExecProfilesResponse" } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }

@@ -1,0 +1,160 @@
+{
+  "format": "sshtrust-pop-vectors-v1",
+  "notice": "KHOA TEST, KHONG DUNG O NOI KHAC. Moi private key trong file nay chi dung cho test proof-of-possession. Sinh lai: go test ./internal/api -run TestPoPVectors -update",
+  "vectors": [
+    {
+      "name": "workload-sign-accept",
+      "kind": "workload_sign",
+      "expect": "accept",
+      "note": "WorkloadSignMessage: the ephemeral key signs access, sorted servers and its own fingerprint; servers are listed unsorted on purpose",
+      "now": 1767225630,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-accept-skew-edge",
+      "kind": "workload_sign",
+      "expect": "accept",
+      "note": "now = ts + MaxClockSkew exactly: still accepted",
+      "derived_from": "workload-sign-accept",
+      "now": 1767225720,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-reject-stale",
+      "kind": "workload_sign",
+      "expect": "reject",
+      "note": "now = ts + MaxClockSkew + 1s: rejected",
+      "derived_from": "workload-sign-accept",
+      "now": 1767225721,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-reject-future",
+      "kind": "workload_sign",
+      "expect": "reject",
+      "note": "ts is more than MaxClockSkew ahead of now: rejected",
+      "derived_from": "workload-sign-accept",
+      "now": 1767225479,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-reject-access-byte",
+      "kind": "workload_sign",
+      "expect": "reject",
+      "note": "access changed from web-deploy-staging to web-deploy-staginh (1 byte)",
+      "derived_from": "workload-sign-accept",
+      "mutated_offset": 54,
+      "now": 1767225630,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e680a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-reject-server-byte",
+      "kind": "workload_sign",
+      "expect": "reject",
+      "note": "a server changed from web-stg-1 to web-stg-2 (1 byte): a server swapped after signing",
+      "derived_from": "workload-sign-accept",
+      "mutated_offset": 64,
+      "now": 1767225630,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d322c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-reject-fingerprint-byte",
+      "kind": "workload_sign",
+      "expect": "reject",
+      "note": "one byte of the key fingerprint changed",
+      "derived_from": "workload-sign-accept",
+      "mutated_offset": 87,
+      "now": 1767225630,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425745684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    },
+    {
+      "name": "workload-sign-reject-wrong-key",
+      "kind": "workload_sign",
+      "expect": "reject",
+      "note": "same message and proof, verified with another key",
+      "derived_from": "workload-sign-accept",
+      "now": 1767225630,
+      "ts": 1767225600,
+      "access": "web-deploy-staging",
+      "servers": [
+        "web-stg-2",
+        "web-stg-1"
+      ],
+      "verify_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBjeKd9B1f04CG8eYTm4Su15p8Ja1wrpFb5617NpKlUHXiHEL8PGedB5ejO43tMXoyw91QFIEkFQqToj/NqJtg8=",
+      "subject_public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+O0+eUuBUZIrGqW4dtPY4jGmaPPIrsWQtZB533wd7lXAJLr2zpl3Fdyk5UOHs3yFzqIP/SYbaCTvyM0jHmDv8=",
+      "proof_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgLfqT8aADwCtC/c5a\n/GlROEZS/2oSWy7fTT0nMT7UnhahRANCAAQvjtPnlLgVGSKxqluHbT2OIxpmjzyK\n7FkLWQed98He5VwCS69s6ZdxXcpOVDh7N8hc6iD/0mG2gk78jNIx5g7/\n-----END PRIVATE KEY-----\n",
+      "message_hex": "73736874727573742d776f726b6c6f61642d7369676e2d76310a313736373232353630300a7765622d6465706c6f792d73746167696e670a7765622d7374672d312c7765622d7374672d320a5348413235363a694b425744684a4173513958592f61386e63506c6d4f57747139465865384b446e5a726e35307045626463",
+      "proof": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABJAAAAIBqCkL1ZHDhtHyhzNsWcIYQOLSTPuCh59IRxhyJPMntqAAAAIQD3njmDyV5PQe/KGguk+oHeDQviBkCdUNlFxZ1hiVBH/w=="
+    }
+  ]
+}

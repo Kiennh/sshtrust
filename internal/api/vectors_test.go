@@ -70,7 +70,7 @@ type vectorFile struct {
 //     field says "accept".
 type popVector struct {
 	Name   string `json:"name"`
-	Kind   string `json:"kind"`   // enroll | sign | host_sign
+	Kind   string `json:"kind"`   // enroll | sign | host_sign | workload_sign
 	Expect string `json:"expect"` // accept | reject
 	Note   string `json:"note,omitempty"`
 	// DerivedFrom names the vector whose message and proof this one reuses.
@@ -83,6 +83,10 @@ type popVector struct {
 
 	DeviceID  string   `json:"device_id,omitempty"` // sign only
 	Hostnames []string `json:"hostnames,omitempty"` // host_sign only
+	// workload_sign only (pop_vectors_workload.json): the access entry name and
+	// the server names exactly as the client lists them (the message sorts them).
+	Access  string   `json:"access,omitempty"`
+	Servers []string `json:"servers,omitempty"`
 
 	// VerifyPublicKey is the key given to VerifyProof, authorized_keys format.
 	VerifyPublicKey string `json:"verify_public_key"`
@@ -138,6 +142,8 @@ type popSpec struct {
 	now       int64
 	deviceID  string
 	hostnames []string
+	access    string   // workload_sign
+	servers   []string // workload_sign
 	verify    ssh.PublicKey
 	subject   ssh.PublicKey
 	signer    *ecdsa.PrivateKey
@@ -231,6 +237,8 @@ func popMessage(s popSpec) []byte {
 		return api.SignMessage(popVectorTS, s.deviceID, s.subject)
 	case "host_sign":
 		return api.HostSignMessage(popVectorTS, s.hostnames, s.verify)
+	case "workload_sign":
+		return api.WorkloadSignMessage(popVectorTS, s.access, s.servers, s.subject)
 	}
 	panic("unknown kind " + s.kind)
 }
@@ -239,10 +247,16 @@ func popMessage(s popSpec) []byte {
 // are copied from existing and never created.
 func buildPoPVectors(t testing.TB, existing map[string]string, sign bool) []popVector {
 	t.Helper()
+	return buildVectorsFor(t, popSpecs(t), existing, sign)
+}
+
+// buildVectorsFor is buildPoPVectors for an explicit spec list.
+func buildVectorsFor(t testing.TB, specs []popSpec, existing map[string]string, sign bool) []popVector {
+	t.Helper()
 	byName := map[string]popVector{}
 	var out []popVector
 
-	for _, s := range popSpecs(t) {
+	for _, s := range specs {
 		var v popVector
 		if s.derivedFrom == "" {
 			msg := popMessage(s)
@@ -266,6 +280,8 @@ func buildPoPVectors(t testing.TB, existing map[string]string, sign bool) []popV
 				TS:                 popVectorTS,
 				DeviceID:           s.deviceID,
 				Hostnames:          s.hostnames,
+				Access:             s.access,
+				Servers:            s.servers,
 				VerifyPublicKey:    authLine(s.verify),
 				ProofPrivateKeyPEM: popKeyPEM(t, s.signer),
 				MessageHex:         hex.EncodeToString(msg),
@@ -323,9 +339,9 @@ func withoutProof(v popVector) popVector {
 	return v
 }
 
-func loadPoPFile(t testing.TB) (vectorFile, bool) {
+func loadPoPFile(t testing.TB, path string) (vectorFile, bool) {
 	t.Helper()
-	raw, err := os.ReadFile(popVectorsPath)
+	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return vectorFile{}, false
 	}
@@ -334,22 +350,29 @@ func loadPoPFile(t testing.TB) (vectorFile, bool) {
 	}
 	var f vectorFile
 	if err := json.Unmarshal(raw, &f); err != nil {
-		t.Fatalf("%s: %v", popVectorsPath, err)
+		t.Fatalf("%s: %v", path, err)
 	}
 	return f, true
 }
 
 func TestPoPVectors(t *testing.T) {
+	checkVectorFile(t, popVectorsPath, popSpecs(t))
+}
+
+// checkVectorFile verifies (or, with -update, regenerates) one vector file
+// against its specs.
+func checkVectorFile(t *testing.T, path string, specs []popSpec) {
+	t.Helper()
 	existing := map[string]string{}
-	if f, ok := loadPoPFile(t); ok {
+	if f, ok := loadPoPFile(t, path); ok {
 		for _, v := range f.Vectors {
 			existing[v.Name] = v.Proof
 		}
 	} else if !*updatePoPVectors {
-		t.Fatalf("%s missing; run: go test ./internal/api -run TestPoPVectors -update", popVectorsPath)
+		t.Fatalf("%s missing; run: go test ./internal/api -run TestPoPVectors -update", path)
 	}
 
-	want := buildPoPVectors(t, existing, *updatePoPVectors)
+	want := buildVectorsFor(t, specs, existing, *updatePoPVectors)
 
 	if *updatePoPVectors {
 		doc := vectorFile{Format: popVectorsFormat, Notice: popVectorsNotice, Vectors: want}
@@ -357,18 +380,18 @@ func TestPoPVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(filepath.Dir(popVectorsPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(popVectorsPath, append(raw, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("wrote %s (%d vectors)", popVectorsPath, len(want))
+		t.Logf("wrote %s (%d vectors)", path, len(want))
 	}
 
-	got, ok := loadPoPFile(t)
+	got, ok := loadPoPFile(t, path)
 	if !ok {
-		t.Fatalf("%s not found", popVectorsPath)
+		t.Fatalf("%s not found", path)
 	}
 	if got.Format != popVectorsFormat {
 		t.Fatalf("format = %q, want %q", got.Format, popVectorsFormat)
