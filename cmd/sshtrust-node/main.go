@@ -3,6 +3,11 @@
 //
 // The sync logic lives in internal/node (validated downloads, atomic writes).
 //
+// Subcommands: `sshtrust-node exec <profile>@<version>` is the forced command of workload
+// certificates (it runs a profile from /etc/sshtrust/exec.d, never through a shell, and writes one
+// audit line to journald); `sshtrust-node check-sshd` lists ForceCommand directives that would
+// override those certificates. See deploy/README-workload.md.
+//
 // Optional, enabled by configuring the node's Keycloak service account
 // (client credentials): sync of AuthorizedPrincipalsFile content from
 // GET /v1/node/principals, and shipping of sshd login events to
@@ -31,6 +36,16 @@ import (
 var version = "dev"
 
 func main() {
+	// Subcommands come before the daemon flags: `exec` is the forced command of workload
+	// certificates, and check-sshd is run by hand or by the installer.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "exec":
+			os.Exit(execMain(os.Args[2:], openSyslogAudit, os.Stdin, os.Stdout, os.Stderr))
+		case "check-sshd":
+			os.Exit(checkSSHDMain(os.Args[2:], os.Stdout, os.Stderr))
+		}
+	}
 	caURL := flag.String("ca", os.Getenv("SSHTRUST_CA_URL"), "sshtrust-ca base URL (https; env SSHTRUST_CA_URL)")
 	dir := flag.String("dir", "/etc/ssh/sshtrust", "directory for the node's files; the defaults of -krl and -user-ca live here")
 	krlPath := flag.String("krl", "", "RevokedKeys path (default <dir>/revoked.krl; version state in <path>.state)")
@@ -63,6 +78,8 @@ func main() {
 		"command (argv, no shell) run after the certificate file changed so sshd re-reads HostCertificate; default 'systemctl reload <-journal-unit>', 'none' = never reload (env SSHTRUST_HOST_CERT_RELOAD_CMD)")
 	hostCheck := flag.String("host-cert-check-cmd", os.Getenv("SSHTRUST_HOST_CERT_CHECK_CMD"),
 		"command (argv, no shell) that must succeed before the reload; default 'sshd -t', 'none' = skip (env SSHTRUST_HOST_CERT_CHECK_CMD)")
+	execDir := flag.String("exec-dir", node.DefaultExecDir, "directory of exec profiles synced from GET /v1/node/exec-profiles (needs the client credentials); read by `sshtrust-node exec`")
+	sshdConfig := flag.String("sshd-config", "/etc/ssh/sshd_config", "sshd configuration checked at start for a ForceCommand that would override workload force-commands (warning only)")
 	flag.Parse()
 	if *principalsDir == "" {
 		*principalsDir = filepath.Join(*dir, "principals")
@@ -153,9 +170,12 @@ func main() {
 		os.Exit(2)
 	}
 	var ps *node.PrincipalsSyncer
+	var es *node.ExecProfilesSyncer
 	if ca != nil {
 		ps = &node.PrincipalsSyncer{CA: ca, Log: log, URL: strings.TrimRight(*caURL, "/") + "/v1/node/principals", Dir: *principalsDir, Server: *server}
+		es = &node.ExecProfilesSyncer{CA: ca, Log: log, URL: strings.TrimRight(*caURL, "/") + "/v1/node/exec-profiles", Dir: *execDir}
 	}
+	warnForceCommand(log, *sshdConfig)
 	var hc *node.HostCertRenewer
 	if *hostCert {
 		hc = newHostCertRenewer(log, ca, strings.TrimRight(*caURL, "/"), *server, *dir, *hostKey, *hostNames, *hostCertFile, *hostCAPin, *hostReload, *hostCheck, *journalUnit)
@@ -170,6 +190,13 @@ func main() {
 			if err := ps.Run(ctx); err != nil {
 				// Existing principals files stay as they are.
 				log.Error("principals sync failed", "err", err)
+				failed++
+			}
+		}
+		if es != nil {
+			// Same cycle as the principals; an outage keeps the profiles already on disk.
+			if err := es.Run(ctx); err != nil {
+				log.Error("exec profiles sync failed", "err", err)
 				failed++
 			}
 		}
