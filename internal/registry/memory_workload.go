@@ -226,6 +226,9 @@ func (m *MemoryStore) TransitionWorkloadStatus(_ context.Context, id string, fro
 		return 0, ErrWrongStatus
 	}
 	w.Status, w.UpdatedAt = to, now
+	if from == WorkloadPending && to == WorkloadSuspended {
+		w.ReviewDue = nil // L4: see the PostgreSQL implementation
+	}
 	if to == WorkloadActive {
 		return 0, nil
 	}
@@ -275,11 +278,22 @@ func (m *MemoryStore) ReviewOverdueWorkloads(_ context.Context, now time.Time) (
 	for _, w := range m.workloads {
 		if reviewOverdue(w, now) && w.ReviewDue != nil {
 			w.Status, w.UpdatedAt = WorkloadPending, now
+			m.demoteApprovedLocked(w.ID, "")
 			out = append(out, &WorkloadReview{Workload: cloneWorkload(w), RevokedCerts: m.revokeWorkloadCertsLocked(w.ID, now)})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Workload.ID < out[j].Workload.ID })
 	return out, nil
+}
+
+// demoteApprovedLocked returns the approved entries of a workload (except
+// keep) to pending and clears their digest (M1).
+func (m *MemoryStore) demoteApprovedLocked(workloadID, keep string) {
+	for _, a := range m.waccess {
+		if a.WorkloadID == workloadID && a.ID != keep && a.Status == AccessApproved {
+			a.Status, a.ApprovedDigest = AccessPending, ""
+		}
+	}
 }
 
 func (m *MemoryStore) ExpireWorkloadAccess(_ context.Context, now time.Time) ([]*WorkloadAccess, error) {
@@ -382,7 +396,11 @@ func (m *MemoryStore) DeleteExecProfile(_ context.Context, name string, version 
 
 // ---- access entries ----
 
-func (m *MemoryStore) CreateWorkloadAccess(_ context.Context, a *WorkloadAccess) error {
+func (m *MemoryStore) CreateWorkloadAccess(ctx context.Context, a *WorkloadAccess) error {
+	return m.CreateWorkloadAccessLimited(ctx, a, 0)
+}
+
+func (m *MemoryStore) CreateWorkloadAccessLimited(_ context.Context, a *WorkloadAccess, maxPending int) error {
 	if !validAccess(a) || a.Status != AccessPending || a.ApprovedDigest != "" {
 		return ErrInvalidAccess
 	}
@@ -412,6 +430,17 @@ func (m *MemoryStore) CreateWorkloadAccess(_ context.Context, a *WorkloadAccess)
 	for _, o := range m.waccess {
 		if o.WorkloadID == a.WorkloadID && o.Name == a.Name {
 			return ErrExists
+		}
+	}
+	if maxPending > 0 {
+		n := 0
+		for _, o := range m.waccess {
+			if o.WorkloadID == a.WorkloadID && o.Status == AccessPending {
+				n++
+			}
+		}
+		if n >= maxPending {
+			return ErrTooManyPending
 		}
 	}
 	cp := cloneAccess(a)
@@ -555,6 +584,7 @@ func (m *MemoryStore) ApproveWorkloadAccess(_ context.Context, req *ApproveReque
 			res.Workload.ReviewDue = &rd
 			res.Activated = true
 		} else if reviewOverdue(w, req.Now) {
+			m.demoteApprovedLocked(w.ID, a.ID)
 			res.Workload.UpdatedAt = req.Now
 			rd := req.ReviewDue
 			res.Workload.ReviewDue = &rd

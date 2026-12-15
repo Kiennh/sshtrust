@@ -327,7 +327,9 @@ type WorkloadStore interface {
 	// TransitionWorkloadStatus atomically moves the workload from -> to:
 	// ErrNotFound, or ErrWrongStatus (nothing changed) when it is not in
 	// from. Moving to anything but active revokes its live certs; moving to
-	// pending or active clears nothing else. Returns the revoked count.
+	// pending or active clears nothing else, except that pending -> suspended
+	// clears review_due (a resume must not skip the approval). Returns the
+	// revoked count.
 	TransitionWorkloadStatus(ctx context.Context, id string, from, to WorkloadStatus, now time.Time) (int64, error)
 	// TouchWorkload sets last_seen_at (no error when it is gone).
 	TouchWorkload(ctx context.Context, id string, at time.Time) error
@@ -367,6 +369,10 @@ type WorkloadStore interface {
 	// duplicate (workload, name), ErrInvalidAccess. Status must be pending
 	// and ApprovedDigest empty.
 	CreateWorkloadAccess(ctx context.Context, a *WorkloadAccess) error
+	// CreateWorkloadAccessLimited is CreateWorkloadAccess that also refuses
+	// with ErrTooManyPending when the workload already has maxPending (> 0)
+	// pending entries; the count and the insert are atomic (L6).
+	CreateWorkloadAccessLimited(ctx context.Context, a *WorkloadAccess, maxPending int) error
 	GetWorkloadAccess(ctx context.Context, id string) (*WorkloadAccess, error)
 	// GetWorkloadAccessForRecheck: see GetWorkloadForRecheck.
 	GetWorkloadAccessForRecheck(ctx context.Context, id string) (*WorkloadAccess, error)

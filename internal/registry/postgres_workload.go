@@ -265,6 +265,14 @@ func (p *PostgresStore) TransitionWorkloadStatus(ctx context.Context, id string,
 		if _, err := tx.Exec(ctx, `UPDATE workloads SET status=$2, updated_at=$3 WHERE id=$1`, id, to, now); err != nil {
 			return err
 		}
+		if from == WorkloadPending && to == WorkloadSuspended {
+			// A pending workload (rebound, or its review lapsed) was not approved
+			// as it stands: nothing it carries may let a resume skip the
+			// approval (L4).
+			if _, err := tx.Exec(ctx, `UPDATE workloads SET review_due=NULL WHERE id=$1`, id); err != nil {
+				return err
+			}
+		}
 		if to != WorkloadActive {
 			revoked, err = revokeWorkloadCertsTx(ctx, tx, id, now)
 		}
@@ -331,6 +339,12 @@ func (p *PostgresStore) ReviewOverdueWorkloads(ctx context.Context, now time.Tim
 			}
 			n, err := revokeWorkloadCertsTx(ctx, tx, id, now)
 			if err != nil {
+				return err
+			}
+			// Every approval was made under the lapsed review: the next approval
+			// must not silently reopen the old entries (M1).
+			if _, err = tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
+				WHERE workload_id=$1 AND status='approved'`, id); err != nil {
 				return err
 			}
 			w, err := scanWorkload(tx.QueryRow(ctx, `SELECT `+workloadCols+` FROM workloads WHERE id=$1`, id))
@@ -520,17 +534,43 @@ func scanAccessRow(row pgx.Row) (*WorkloadAccess, error) {
 }
 
 func (p *PostgresStore) CreateWorkloadAccess(ctx context.Context, a *WorkloadAccess) error {
+	return p.CreateWorkloadAccessLimited(ctx, a, 0)
+}
+
+// CreateWorkloadAccessLimited counts the pending entries and inserts under the
+// workload row lock, so concurrent requests cannot jointly pass the limit.
+func (p *PostgresStore) CreateWorkloadAccessLimited(ctx context.Context, a *WorkloadAccess, maxPending int) error {
 	if !validAccess(a) || a.Status != AccessPending || a.ApprovedDigest != "" {
 		return ErrInvalidAccess
 	}
-	_, err := p.db.Exec(ctx, `INSERT INTO workload_access
+	var dbErr error
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if maxPending > 0 {
+			if _, err := lockWorkloadTx(ctx, tx, a.WorkloadID); err != nil {
+				return err
+			}
+			var n int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM workload_access WHERE workload_id=$1 AND status='pending'`, a.WorkloadID).Scan(&n); err != nil {
+				return err
+			}
+			if n >= maxPending {
+				return ErrTooManyPending
+			}
+		}
+		// The INSERT error is classified after the rollback.
+		_, dbErr = tx.Exec(ctx, `INSERT INTO workload_access
 		(id, workload_id, name, target_type, server_id, group_id, tag, account, profile, profile_version, ttl_secs,
 		 source_cidrs, sensitive, expires_at, reason, status, approved_digest, requested_by, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'pending','',$16, COALESCE($17, now()))`,
-		a.ID, a.WorkloadID, a.Name, a.Target(), nullIfEmpty(a.ServerID), nullIfEmpty(a.GroupID), nullIfEmpty(a.Tag),
-		a.Account, nullIfEmpty(a.Profile), nullIfZero(a.ProfileVersion), a.TTLSecs, nonNilStrings(a.SourceCIDRs),
-		a.Sensitive, a.ExpiresAt, a.Reason, a.RequestedBy, nullTime(a.CreatedAt))
-	switch pgErrCode(err) {
+			a.ID, a.WorkloadID, a.Name, a.Target(), nullIfEmpty(a.ServerID), nullIfEmpty(a.GroupID), nullIfEmpty(a.Tag),
+			a.Account, nullIfEmpty(a.Profile), nullIfZero(a.ProfileVersion), a.TTLSecs, nonNilStrings(a.SourceCIDRs),
+			a.Sensitive, a.ExpiresAt, a.Reason, a.RequestedBy, nullTime(a.CreatedAt))
+		return dbErr
+	})
+	if err != nil && dbErr == nil {
+		return err
+	}
+	switch pgErrCode(dbErr) {
 	case pgUniqueViolation:
 		return ErrExists
 	case pgForeignKeyViolation:
@@ -538,7 +578,7 @@ func (p *PostgresStore) CreateWorkloadAccess(ctx context.Context, a *WorkloadAcc
 	case pgCheckViolation:
 		return ErrInvalidAccess
 	}
-	return err
+	return dbErr
 }
 
 func nullIfZero(n int) *int {
@@ -756,6 +796,12 @@ func (p *PostgresStore) ApproveWorkloadAccess(ctx context.Context, req *ApproveR
 					return err
 				}
 				if tag.RowsAffected() == 1 {
+					// The sweep has not run yet: the older approvals belong to the
+					// lapsed review and return to pending (M1).
+					if _, err := tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
+						WHERE workload_id=$1 AND status='approved' AND id<>$2`, w.ID, a.ID); err != nil {
+						return err
+					}
 					w.UpdatedAt = req.Now
 					rd := req.ReviewDue
 					w.ReviewDue = &rd
