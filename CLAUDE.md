@@ -4,7 +4,7 @@
 - Ngôn ngữ thông điệp người dùng và tài liệu: hỗ trợ `vi` + `en` theo `docs/i18n.md`; catalog gốc là tiếng Việt, mặc định runtime là `en`. Code, tên biến, comment kỹ thuật: tiếng Anh.
 - Tài liệu: `docs/{vi,en}/{user,admin,dev}` (mục lục `docs/README.md`). Tiếng Việt là bản gốc; đổi hành vi thì sửa bản `vi` trước rồi cập nhật bản `en` cùng đường dẫn. `README.md`/`README.en.md` chỉ giới thiệu tính năng và roadmap, không chứa chi tiết kỹ thuật.
 - Khóa thống nhất: ECDSA P-256 (`ecdsa-sha2-nistp256`) — Secure Enclave không hỗ trợ Ed25519. Các loại khóa, attestation, luật `prod`: `docs/vi/dev/keys.md` (tài liệu gốc; đổi hành vi thì sửa ở đó trước).
-- `KeyID` của chứng chỉ luôn là `<preferred_username>@<device-id>`; sshd log dựa vào định dạng này.
+- `KeyID` của chứng chỉ luôn là `<preferred_username>@<device-id>`; sshd log dựa vào định dạng này. Chứng chỉ workload (CI/agent AI) dùng `wl-<workload>@<fp16>` (cùng dạng `<tên>@<mã>`), xem `docs/vi/dev/plans/agent-clients.md`.
 - Mọi thay đổi chính sách cấp quyền nằm trong `internal/policy` và phải có test.
 - Không đưa khóa CA vào repo; dev dùng `make dev-keys` (thư mục `deploy/dev-secrets/` bị ignore).
 - Proof-of-possession: thông điệp ký định nghĩa trong `internal/api/types.go` (`EnrollMessage`, `SignMessage`); đổi định dạng = tăng hậu tố `-v1`.
@@ -16,11 +16,11 @@ Lead (phiên chính) điều phối; mỗi agent sở hữu một vùng thư m�
 
 | Agent | Model | Sở hữu | Ghi chú |
 | --- | --- | --- | --- |
-| `ca-backend` | opus | `internal/{ca,authn,policy,registry,server,api,config}`, `cmd/sshtrust-ca`, `migrations`, `api/openapi.yaml` | Chủ hợp đồng API; chỉ agent này sửa `internal/api/types.go` và `openapi.yaml` |
+| `ca-backend` | opus | `internal/{ca,authn,policy,registry,server,api,config,keycloakadmin}`, `cmd/sshtrust-ca`, `migrations`, `api/openapi.yaml` | Chủ hợp đồng API; chỉ agent này sửa `internal/api/types.go` và `openapi.yaml` |
 | `gateway-dev` | opus | `gateway` | Ghi phiên prod, fail-closed |
 | `security-reviewer` | opus | chỉ đọc | Rà soát sau thay đổi ở ca/policy/server/api/authn/agent |
 | `desktop-client` | sonnet | `cmd/sshtrust`, `internal/agent` | Windows/macOS/Linux, TPM, Secure Enclave |
-| `node-devops` | sonnet | `cmd/sshtrust-node`, `deploy`, `Dockerfile`, `Makefile`, `.github` | |
+| `node-devops` | sonnet | `cmd/sshtrust-node`, `internal/node`, `deploy`, `Dockerfile`, `Makefile`, `.github` | |
 | `admin-portal` | sonnet | `web/admin` | Chỉ gọi endpoint có trong `openapi.yaml` |
 | `mobile-dev` | sonnet | `apple/` (Swift package `SSHTrustKit`, app macOS), `mobile/ios`, `mobile/android` | Một nền tảng mỗi lượt; PoP phải khớp test vector `internal/api/testdata/pop_vectors.json`. Khóa phần mềm, chỉ dùng nội bộ (chưa có Apple Developer account) |
 | `test-engineer` | haiku | chỉ `*_test.go`, `testdata` | Không sửa mã production |
