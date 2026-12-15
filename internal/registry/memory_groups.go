@@ -125,6 +125,7 @@ func (m *MemoryStore) DeleteServerGroup(_ context.Context, id string, now time.T
 			s.GroupIDs = slices.Delete(s.GroupIDs, i, i+1)
 		}
 	}
+	m.dropWorkloadAccessLocked(func(a *WorkloadAccess) bool { return a.GroupID == id })
 	delete(m.groups, id)
 	return out, res, nil
 }

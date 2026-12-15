@@ -165,6 +165,7 @@ type Store interface {
 	InstallSessionStore
 	HostAllowStore
 	ServerGroupStore
+	WorkloadStore
 }
 
 // DeviceStore holds devices and the audit trail of issued certificates.

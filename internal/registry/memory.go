@@ -28,11 +28,18 @@ type MemoryStore struct {
 	// Server.GroupIDs of the stored servers; ServerGroup.ServerIDs is filled
 	// on read.
 	groups map[string]*ServerGroup
+	// Workload access (memory_workload.go).
+	workloads map[string]*Workload
+	profiles  map[profileKey]*ExecProfile
+	waccess   map[string]*WorkloadAccess
+	wvotes    map[string]map[string]*WorkloadApproval // access id -> admin sub -> vote
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{devices: map[string]*Device{}, servers: map[string]*Server{}, grants: map[string]*Grant{},
-		deleted: map[string]DeletedDevice{}, hostAllow: map[string]HostAllowEntry{}, groups: map[string]*ServerGroup{}}
+		deleted: map[string]DeletedDevice{}, hostAllow: map[string]HostAllowEntry{}, groups: map[string]*ServerGroup{},
+		workloads: map[string]*Workload{}, profiles: map[profileKey]*ExecProfile{}, waccess: map[string]*WorkloadAccess{},
+		wvotes: map[string]map[string]*WorkloadApproval{}}
 }
 
 // deviceIDTakenLocked reports why id cannot be used for a new device (nil
@@ -505,6 +512,9 @@ func (m *MemoryStore) UpdateServer(_ context.Context, s *Server, now time.Time, 
 		}
 	}
 	slices.Sort(res.DeletedGrants)
+	m.dropWorkloadAccessLocked(func(a *WorkloadAccess) bool {
+		return a.ServerID == s.ID && slices.Contains(res.RemovedAccounts, a.Account)
+	})
 	for _, a := range res.RevokedAccounts {
 		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(cur.Name, a), "", "", now)
 	}
@@ -530,6 +540,7 @@ func (m *MemoryStore) DeleteServer(_ context.Context, id string, now time.Time) 
 		}
 	}
 	slices.Sort(res.DeletedGrants)
+	m.dropWorkloadAccessLocked(func(a *WorkloadAccess) bool { return a.ServerID == id })
 	for _, a := range s.Accounts {
 		res.RevokedCerts += m.revokePrincipalLocked(serverPrincipal(s.Name, a), "", "", now)
 	}
