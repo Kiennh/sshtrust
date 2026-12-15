@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin"
 	"github.com/evgcorp/sshtrust/internal/policy"
 )
@@ -475,7 +476,18 @@ func strictWorkloadKeys(b []byte) error {
 // that serves several organisations needs require_claims.
 func (c *CA) validateWorkload() error {
 	c.Workload.FillKeycloak(c.Keycloak.Issuer)
-	return c.Workload.Validate(c.Keycloak.Issuer)
+	if err := c.Workload.Validate(c.Keycloak.Issuer); err != nil {
+		return err
+	}
+	// A workload token of kind keycloak is signed by the same realm as user
+	// tokens; the audience is what tells them apart (L1).
+	for _, is := range c.Workload.Issuers {
+		if is.Kind == authn.IssuerKeycloak && is.Audience == c.Keycloak.Audience {
+			return fmt.Errorf("workload.issuers[%s].audience không được trùng keycloak.audience (%s): "+
+				"token người dùng sẽ được nhận như token workload", is.Name, c.Keycloak.Audience)
+		}
+	}
+	return nil
 }
 
 // adminClientRe: Keycloak clientId shape (same as node clients).

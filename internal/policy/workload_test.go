@@ -935,3 +935,33 @@ func TestNoAutoApprovalKnobsInWorkloadConfig(t *testing.T) {
 		t.Fatal("SensitiveApprovals must stay a plain count")
 	}
 }
+
+// M3 and L2: the pinned-claim comparison and the refusal of invisible
+// characters in pinned values.
+func TestMatchPinnedClaimsAndInvisibleCharacters(t *testing.T) {
+	w := &registry.Workload{Claims: map[string]string{"job_workflow_ref": "a/b.yml@main"}}
+	tok := func(v any) *authn.WorkloadIdentity {
+		return &authn.WorkloadIdentity{Claims: map[string]any{"job_workflow_ref": v}}
+	}
+	if err := MatchPinnedClaims(w, tok("a/b.yml@main")); err != nil {
+		t.Fatalf("same claim: %v", err)
+	}
+	for name, got := range map[string]any{"other": "a/c.yml@main", "not a string": 5, "absent": nil} {
+		if err := MatchPinnedClaims(w, tok(got)); !errors.Is(err, ErrWorkloadIdentity) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := MatchPinnedClaims(w, &authn.WorkloadIdentity{Claims: map[string]any{}}); !errors.Is(err, ErrWorkloadIdentity) {
+		t.Errorf("missing claim: %v", err)
+	}
+	wc := &WorkloadConfig{Issuers: []WorkloadIssuerConfig{{Name: "github", Kind: authn.IssuerGitHub}}}
+	sub := "repo:evgcorp/app:ref:refs/heads/main"
+	for name, v := range map[string]string{"bidi": "a‮b", "zero width": "a​b", "control": "a\x07b", "bad utf8": "a\xffb"} {
+		if err := wc.CheckWorkloadBinding("github", sub, map[string]string{"job_workflow_ref": v}, "", nil); !errors.Is(err, ErrWorkloadIdentity) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := wc.CheckWorkloadBinding("github", sub, map[string]string{"job_workflow_ref": "a/b.yml@main"}, "", nil); err != nil {
+		t.Errorf("plain value refused: %v", err)
+	}
+}

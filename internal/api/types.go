@@ -1271,6 +1271,13 @@ const (
 	ErrCodeWorkloadClientReserved = "workload_client_reserved"
 	// ErrCodeWorkloadTooManyPending (HTTP 429): workload.max_pending reached.
 	ErrCodeWorkloadTooManyPending = "workload_too_many_pending"
+	// ErrCodeAccessRequestInvalid (HTTP 400): an access request of a workload
+	// (enroll) was refused for a reason that depends on the server inventory
+	// (unknown server, group or profile, account missing, entry too weak for
+	// what it covers). The reason is deliberately NOT given to the workload
+	// (it would let a pending workload probe the inventory); the audit log
+	// has it.
+	ErrCodeAccessRequestInvalid = "access_request_invalid"
 	// ErrCodeWorkloadAccessNotFound (HTTP 404): no such access entry (of that
 	// workload).
 	ErrCodeWorkloadAccessNotFound = "workload_access_not_found"
@@ -1375,6 +1382,8 @@ var ErrorCodes = []string{
 	ErrCodeWorkloadAccessTooWeak, ErrCodeWorkloadServerNotCovered, ErrCodeWorkloadStatusConflict,
 	ErrCodeExecProfileNotFound, ErrCodeExecProfileInUse, ErrCodeApprovalDigestMismatch,
 	ErrCodeApprovalAlreadyVoted, ErrCodeApprovalNoteRequired, ErrCodeApprovalNarrowingRefused,
+	// 0.18.1
+	ErrCodeAccessRequestInvalid,
 }
 
 // ======== Workload access: runners and agents (API 0.18.0, see api/openapi.yaml) ========
@@ -1673,11 +1682,16 @@ func WorkloadForceCommand(profile string, version int) string {
 	return "sshtrust-node exec " + profile + "@" + strconv.Itoa(version)
 }
 
+// WorkloadKeyIDPrefix opens the KeyID of every workload certificate and is
+// reserved: the CA refuses to sign for a user whose preferred_username starts
+// with it.
+const WorkloadKeyIDPrefix = "wl-"
+
 // WorkloadKeyID is the KeyID of a workload certificate:
 // "wl-<workload>@<fp16>" keeps the "<name>@<code>" shape sshd logs and the
 // node's login verification rely on.
 func WorkloadKeyID(workload string, pub ssh.PublicKey) string {
-	return "wl-" + workload + "@" + WorkloadKeyFP16(pub)
+	return WorkloadKeyIDPrefix + workload + "@" + WorkloadKeyFP16(pub)
 }
 
 // WorkloadKeyFP16 is the first 16 hex characters of the SHA-256 of the key's

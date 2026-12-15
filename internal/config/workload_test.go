@@ -16,7 +16,7 @@ const wlGoodBlock = `workload:
       require_claims: { repository_owner: evgcorp }
     - name: agents
       kind: keycloak
-      audience: sshtrust-ca
+      audience: sshtrust-agents
 `
 
 func TestLoadWorkloadBlock(t *testing.T) {
@@ -117,5 +117,13 @@ func TestValidateWorkloadOnBuiltConfig(t *testing.T) {
 	c.Workload.Issuers[0].RequireClaims = nil
 	if err := c.Validate(); err == nil {
 		t.Fatal("github issuer without require_claims accepted by Validate")
+	}
+}
+
+// L1: a keycloak workload issuer with the audience of user tokens is refused at load.
+func TestLoadWorkloadKeycloakAudienceEqualsUserAudience(t *testing.T) {
+	_, err := loadBody(t, strings.Replace(wlGoodBlock, "audience: sshtrust-agents", "audience: sshtrust-ca", 1))
+	if err == nil || !strings.Contains(err.Error(), "keycloak.audience") {
+		t.Fatalf("err = %v", err)
 	}
 }

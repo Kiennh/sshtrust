@@ -762,6 +762,14 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.Now()
+	// "wl-" is reserved for workload certificates (KeyID wl-<name>@<fp16>): a
+	// person named wl-x must not produce a KeyID that reads like a workload's
+	// in the sshd log (L3).
+	if strings.HasPrefix(id.PreferredUsername, api.WorkloadKeyIDPrefix) {
+		deny(d.ID, "username uses the prefix reserved for workloads", nil)
+		writeErrCode(w, http.StatusForbidden, api.ErrCodeForbidden, "tên đăng nhập bắt đầu bằng \"wl-\" được dành riêng cho workload; liên hệ admin để đổi")
+		return
+	}
 	// Device grants count only for d.ID, whose key just proved possession.
 	grants, err := s.Store.AccessFor(r.Context(), s.Policy.AccessSubjects(id, d.ID), now)
 	if err != nil {

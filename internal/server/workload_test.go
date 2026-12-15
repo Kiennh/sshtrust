@@ -75,6 +75,13 @@ func TestWorkloadEnrollComputesSensitiveIgnoringTheClient(t *testing.T) {
 		{"name": "root-stg", "server": "web-stg-1", "account": "ops", "profile": "deploy-web", "sensitive": false}, // pattern *:ops
 	}}
 	wl := f.enroll("gh-main", body)
+	// The workload itself must not learn the classification of a pending entry (M4).
+	for _, n := range []string{"prod", "root-stg"} {
+		if a := f.accessOf(wl, n); a.Sensitive || len(a.SensitiveReasons) != 0 || len(a.Servers) != 0 {
+			t.Fatalf("pending entry %s leaks the inventory to the workload: %+v", n, a)
+		}
+	}
+	wl = f.adminWorkload(wl.ID)
 	for _, n := range []string{"prod", "root-stg"} {
 		a := f.accessOf(wl, n)
 		if !a.Sensitive || a.Status != "pending" || a.RequestedBy != "workload" || a.RequiredApprovals != 1 || len(a.SensitiveReasons) == 0 {
@@ -88,8 +95,8 @@ func TestWorkloadEnrollComputesSensitiveIgnoringTheClient(t *testing.T) {
 	} {
 		f2 := newWLFx(t)
 		rec := f2.do("POST", "/v1/workload/enroll", "gh-main", enrollReq("w", rq))
-		want := http.StatusForbidden
-		if rec.Code != want {
+		// M4: the workload gets the generic code, never the reason.
+		if rec.Code != http.StatusBadRequest || errCode(t, rec) != api.ErrCodeAccessRequestInvalid {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
@@ -101,7 +108,7 @@ func TestWorkloadEnrollComputesSensitiveIgnoringTheClient(t *testing.T) {
 	grp := decode[api.ServerGroupResponse](t, f3.must(http.StatusCreated, "POST", "/v1/admin/server-groups", "admin",
 		api.ServerGroupRequest{Name: "mixed", ServerIDs: []string{f3.stg2.ID, f3.prod.ID}}))
 	rec := f3.do("POST", "/v1/workload/enroll", "gh-main", enrollReq("w", api.WorkloadAccessRequest{Name: "g", ServerGroup: grp.Name, Account: "deploy", Profile: "deploy-web"}))
-	if rec.Code != http.StatusForbidden || errCode(t, rec) != api.ErrCodeWorkloadAccessTooWeak {
+	if rec.Code != http.StatusBadRequest || errCode(t, rec) != api.ErrCodeAccessRequestInvalid {
 		t.Fatalf("sensitive group entry: %d %s", rec.Code, rec.Body)
 	}
 	// A sensitive entry needs the workflow pinned: a token without it cannot ask.
@@ -109,14 +116,14 @@ func TestWorkloadEnrollComputesSensitiveIgnoringTheClient(t *testing.T) {
 	f4.wlTok.ids["gh-nopin"] = f4.ghToken("repo:evgcorp/other:ref:refs/heads/main", "")
 	delete(f4.wlTok.ids["gh-nopin"].Claims, "job_workflow_ref")
 	rec = f4.do("POST", "/v1/workload/enroll", "gh-nopin", enrollReq("w2", api.WorkloadAccessRequest{Name: "p", Server: "web-prod-1", Account: "deploy", Profile: "deploy-web"}))
-	if rec.Code != http.StatusForbidden || errCode(t, rec) != api.ErrCodeWorkloadAccessTooWeak {
+	if rec.Code != http.StatusBadRequest || errCode(t, rec) != api.ErrCodeAccessRequestInvalid {
 		t.Fatalf("sensitive entry without a workflow pin: %d %s", rec.Code, rec.Body)
 	}
 	// A shell profile (no argv) does not satisfy "fixed profile" either.
 	f5 := newWLFx(t)
 	f5.must(http.StatusOK, "POST", "/v1/admin/exec-profiles/shellish/versions", "admin", api.ExecProfileRequest{MaxRuntime: 60, PTY: true})
 	rec = f5.do("POST", "/v1/workload/enroll", "gh-main", enrollReq("w", api.WorkloadAccessRequest{Name: "p", Server: "web-prod-1", Account: "deploy", Profile: "shellish"}))
-	if rec.Code != http.StatusForbidden || errCode(t, rec) != api.ErrCodeWorkloadAccessTooWeak {
+	if rec.Code != http.StatusBadRequest || errCode(t, rec) != api.ErrCodeAccessRequestInvalid {
 		t.Fatalf("sensitive entry with a shell profile: %d %s", rec.Code, rec.Body)
 	}
 }

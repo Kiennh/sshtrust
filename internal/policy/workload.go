@@ -303,6 +303,11 @@ func (c *WorkloadConfig) CheckWorkloadBinding(issuer, subject string, claims map
 		if k == "" || len(k) > 100 || len(v) > 1000 || slices.Contains(reservedClaimNames, k) {
 			return ErrWorkloadIdentity
 		}
+		// Refused, never cleaned: a cleaned value would no longer equal the
+		// token's claim (L2).
+		if hasInvisible(k) || hasInvisible(v) {
+			return ErrWorkloadIdentity
+		}
 	}
 	if is.Kind == authn.IssuerKeycloak {
 		if azp == "" {
@@ -310,6 +315,33 @@ func (c *WorkloadConfig) CheckWorkloadBinding(issuer, subject string, claims map
 		}
 		if _, bad := reserved[azp]; bad {
 			return ErrWorkloadClientReserved
+		}
+	}
+	return nil
+}
+
+// hasInvisible reports a control or format (Cf: bidi overrides, zero-width)
+// character, or invalid UTF-8: such a value looks like another one on the
+// approval screen.
+func hasInvisible(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchPinnedClaims is the exact comparison of the claims pinned on the
+// workload against a verified token (only a string equals a string). The
+// same rule gates enroll, me and signing (M3).
+func MatchPinnedClaims(w *registry.Workload, tok *authn.WorkloadIdentity) error {
+	for k, want := range w.Claims {
+		if got, ok := tok.StringClaim(k); !ok || got != want {
+			return ErrWorkloadIdentity
 		}
 	}
 	return nil
@@ -675,10 +707,8 @@ func DecideWorkload(wc *WorkloadConfig, pol *Config, in WorkloadInput) (*Workloa
 			return nil, ErrWorkloadClaim
 		}
 	}
-	for k, want := range w.Claims {
-		if got, ok := tok.StringClaim(k); !ok || got != want { // only a string equals a string
-			return nil, ErrWorkloadIdentity
-		}
+	if err := MatchPinnedClaims(w, tok); err != nil {
+		return nil, err
 	}
 	azp, _ := tok.StringClaim("azp")
 	if err := wc.CheckWorkloadBinding(w.Issuer, w.Subject, w.Claims, azp, in.Reserved); err != nil {

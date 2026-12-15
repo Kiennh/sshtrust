@@ -34,6 +34,10 @@ type Limits struct {
 	// WorkloadEnrollPerIssuerPerMinute: POST /v1/workload/enroll per token
 	// issuer, so one platform tenant cannot fill the pending queue (default 30).
 	WorkloadEnrollPerIssuerPerMinute int
+	// WorkloadEnrollFailPerMinute: enroll requests of one workload (issuer +
+	// sub) that ended in a refusal, per minute (default 5). Bounds probing of
+	// the server inventory through the enroll answers (M4).
+	WorkloadEnrollFailPerMinute int
 	// Node event budgets per node client, by kind, so that failed logins
 	// (attacker-driven: anyone can present a cert from a foreign CA) can
 	// never use up the budget of successful logins. Events over budget are
@@ -88,6 +92,7 @@ const (
 	defaultAuthFailedPerMinute  = 120
 	defaultWorkloadPerMinute    = 30
 	defaultWorkloadEnrollIssuer = 30
+	defaultWorkloadEnrollFail   = 5
 
 	// defaultMaxKeys caps the buckets held by one limiter. Authenticated
 	// limiters are keyed by Keycloak sub / node client, so real deployments
@@ -124,6 +129,7 @@ func (l *Limits) applyDefaults() {
 	set(&l.AuthFailedPerMinute, defaultAuthFailedPerMinute)
 	set(&l.WorkloadPerMinute, defaultWorkloadPerMinute)
 	set(&l.WorkloadEnrollPerIssuerPerMinute, defaultWorkloadEnrollIssuer)
+	set(&l.WorkloadEnrollFailPerMinute, defaultWorkloadEnrollFail)
 }
 
 // windowLimiter is a fixed-window counter per key, holding at most maxKeys
@@ -260,7 +266,7 @@ type limiters struct {
 	authLog, authLogAll *logGate
 	// workload: /v1/workload/*, keyed by issuer+sub; workloadEnrollIssuer:
 	// enroll, keyed by issuer name.
-	workload, workloadEnrollIssuer *windowLimiter
+	workload, workloadEnrollIssuer, workloadEnrollFail *windowLimiter
 	// node event budgets: [0] ssh.login, [1] ssh.login_failed
 	nodeMinute, nodeHour [2]*windowLimiter
 }
@@ -302,6 +308,7 @@ func newLimiters(l Limits) *limiters {
 		authLogAll:           newLogGate(authLogGlobal, authLogWindow, 1),
 		workload:             newWindowLimiter(l.WorkloadPerMinute, time.Minute),
 		workloadEnrollIssuer: newWindowLimiterCap(l.WorkloadEnrollPerIssuerPerMinute, time.Minute, 1000),
+		workloadEnrollFail:   newWindowLimiterCap(l.WorkloadEnrollFailPerMinute, time.Minute, 10000),
 		nodeMinute:           [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
 		nodeHour:             [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}

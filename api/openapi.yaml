@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SSHTrust CA API
-  version: 0.18.0
+  version: 0.18.1
   description: |
     Cấp chứng chỉ SSH ngắn hạn cho người dùng Keycloak trên thiết bị đã đăng ký.
     Endpoint có khóa dùng access token Keycloak (aud = sshtrust-ca).
@@ -256,7 +256,8 @@ components:
                  workload_client_reserved, workload_too_many_pending, workload_access_not_found,
                  workload_access_not_approved, workload_access_too_weak, workload_server_not_covered,
                  workload_status_conflict, exec_profile_not_found, exec_profile_in_use, approval_digest_mismatch,
-                 approval_already_voted, approval_note_required, approval_narrowing_refused]
+                 approval_already_voted, approval_note_required, approval_narrowing_refused,
+                 access_request_invalid]
           description: |
             Lý do máy đọc được, ổn định (snake_case). Client dịch theo code và chèn params; CA cũ (< 0.16) không gửi
             code thì dùng error; client gặp code lạ thì hiện error. HTTP status không đổi theo code. Từ 0.17.0 mọi
@@ -2341,7 +2342,11 @@ paths:
         Lời khai (`description`, `owner`, `reason`) được làm sạch (ký tự điều khiển, bidi, độ dài); `owner` chưa được tra Keycloak lúc này
         (không có token admin) mà tra lúc admin tạo/sửa/duyệt. Yêu cầu cùng tên và cùng nội dung được coi là gọi lại (idempotent); cùng tên khác nội dung ⇒ 409.
         Mục nhạy cảm không thể duyệt (không phải `server` tường minh, không profile hoặc profile shell, thiếu ghim workflow, TTL quá sensitive_ttl) bị từ chối ngay
-        với 403 workload_access_too_weak. Tối đa 20 mục `pending` mỗi workload. Giới hạn tốc độ theo workload (workload.requests_per_minute) và theo issuer. Lỗi: workload_exists, workload_too_many_pending, workload_claim_required,
+        bị từ chối ngay. **0.18.1:** một yêu cầu bị từ chối vì lý do phụ thuộc kho server (server/nhóm/profile không có, account không có trên server,
+        mục quá yếu cho thứ nó bao phủ) trả **400 `access_request_invalid`** chung, không nêu lý do (workload chưa được duyệt không được dò kho server hay biết server nào nhạy cảm; lý do nằm trong audit).
+        Với workload (không phải admin) mục chưa `approved` không có `servers`/`sensitive_reasons` và `sensitive` luôn false. Token phải khớp claim đã ghim của workload
+        (`job_workflow_ref`, `ci_config_ref_uri`, `azp`), nếu không 403 workload_identity_mismatch; giá trị claim có ký tự điều khiển/định dạng bị từ chối (không làm sạch).
+        Enroll bị từ chối có giới hạn tốc độ riêng (mặc định 5/phút/workload). Tối đa 20 mục `pending` mỗi workload (đếm nguyên tử). Giới hạn tốc độ theo workload (workload.requests_per_minute) và theo issuer. Lỗi: workload_exists, workload_too_many_pending, workload_claim_required,
         workload_subject_forbidden, workload_client_reserved, workload_token_too_old, workload_issuer_unavailable (503).
       security: [{ workloadToken: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadEnrollRequest" } } } }
@@ -2358,7 +2363,7 @@ paths:
       summary: Workload xem hồ sơ và trạng thái các mục quyền của chính mình (0.18.0)
       description: >
         Chỉ đọc; trả workload ứng với (issuer, sub) của token. Chưa đăng ký ⇒ 404 workload_not_found.
-        Không trả danh sách phiếu duyệt hay digest.
+        Không trả danh sách phiếu duyệt hay digest. Token phải khớp claim đã ghim, nếu không 403 workload_identity_mismatch (0.18.1).
       security: [{ workloadToken: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }

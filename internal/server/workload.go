@@ -540,8 +540,11 @@ func (s *Server) storeAccess(ctx context.Context, wl *registry.Workload, entries
 			"workload này đã có quá nhiều mục quyền đang chờ duyệt; hãy chờ admin xử lý", map[string]string{"max": strconv.Itoa(maxPendingAccessPerWorkload)})
 	}
 	for i, a := range fresh {
-		if err := s.Store.CreateWorkloadAccess(ctx, a); err != nil {
+		if err := s.Store.CreateWorkloadAccessLimited(ctx, a, maxPendingAccessPerWorkload); err != nil {
 			switch {
+			case errors.Is(err, registry.ErrTooManyPending):
+				return fresh[:i], wlRefuse(http.StatusTooManyRequests, api.ErrCodeWorkloadTooManyPending,
+					"workload này đã có quá nhiều mục quyền đang chờ duyệt; hãy chờ admin xử lý", map[string]string{"max": strconv.Itoa(maxPendingAccessPerWorkload)})
 			case errors.Is(err, registry.ErrExists):
 				return fresh[:i], wlRefuse(http.StatusConflict, api.ErrCodeConflict, "mục quyền "+a.Name+" vừa được tạo bởi yêu cầu khác", nil)
 			case errors.Is(err, registry.ErrNotFound):
@@ -622,9 +625,18 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	azp, _ := tok.StringClaim("azp")
-	if err := s.Workload.CheckWorkloadBinding(tok.Issuer, tok.Subject, nil, azp, reserved); err != nil {
+	// The claims about to be pinned are checked too: a value with control or
+	// format characters is refused, never cleaned (L2).
+	if err := s.Workload.CheckWorkloadBinding(tok.Issuer, tok.Subject, pinnedClaims(tok), azp, reserved); err != nil {
 		s.workloadRefused(r, tok, nil, err.Error(), nil)
 		writeErrCause(w, http.StatusForbidden, err)
+		return
+	}
+	// Failed enrolls are limited on their own: a refusal costs the CA a read
+	// of the inventory and is the only feedback a pending workload gets (M4).
+	failKey := tok.Issuer + ":" + tok.Subject
+	if !s.lim.workloadEnrollFail.hasRoom(failKey, now) {
+		s.rateLimited(w, s.lim.workloadEnrollFail, "workload.enroll.fail", failKey)
 		return
 	}
 	wl, err := s.Store.GetWorkloadByIdentity(ctx, tok.Issuer, tok.Subject)
@@ -662,6 +674,13 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	// The record found by sub must belong to THIS token: the same sub can carry
+	// another workflow or client than the one pinned (M3).
+	if err := policy.MatchPinnedClaims(wl, tok); err != nil {
+		s.workloadRefused(r, tok, wl, "pinned claims differ from the token", map[string]any{"claims": policy.SanitizeSeenClaims(tok.Claims)})
+		writeErrCause(w, http.StatusForbidden, err)
+		return
+	}
 	if wl.Status == registry.WorkloadSuspended || wl.Status == registry.WorkloadRejected {
 		s.workloadRefused(r, tok, wl, "workload "+string(wl.Status), nil)
 		writeErrParams(w, http.StatusForbidden, api.ErrCodeWorkloadNotActive, "workload đang bị tạm ngưng hoặc bị từ chối; liên hệ admin",
@@ -686,7 +705,8 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 			a, err := s.buildAccess(ctx, wl, world, rq, "workload", now)
 			if err != nil {
 				s.workloadRefused(r, tok, wl, "enroll request refused: "+err.Error(), map[string]any{"access": cleanClaimText(rq.Name, 64)})
-				s.writeWorkloadErr(w, err)
+				s.lim.workloadEnrollFail.allow(failKey, now)
+				s.writeWorkloadErr(w, workloadSafeErr(err))
 				return
 			}
 			entries = append(entries, a)
@@ -694,6 +714,7 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	fresh, err := s.storeAccess(ctx, wl, entries)
 	if err != nil {
+		s.lim.workloadEnrollFail.allow(failKey, now)
 		s.writeWorkloadErr(w, err)
 		return
 	}
@@ -707,6 +728,7 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 		ae := registry.AuditEvent{Action: api.ActionWorkloadAccessCreate, TargetType: "workload_access", TargetID: a.ID,
 			Detail: s.accessAuditDetail(wl, a, nil)}
 		ae.Detail["via"] = "workload"
+		ae.Detail["claims"] = policy.SanitizeSeenClaims(tok.Claims)
 		wlActor(&ae, tok, wl)
 		_ = s.audit(r, ae)
 	}
@@ -716,6 +738,21 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// workloadSafeErr is what a WORKLOAD may learn from a refused request: a
+// refusal that depends on the server inventory or classification (unknown
+// server, group or profile, account missing, entry too weak for what the
+// target covers) becomes one generic code, so a pending, unapproved workload
+// cannot map the inventory or learn which servers are sensitive (M4). Format
+// errors of its own input pass unchanged. The audit holds the real reason.
+func workloadSafeErr(err error) error {
+	var we *wlErr
+	if errors.As(err, &we) {
+		return wlRefuse(http.StatusBadRequest, api.ErrCodeAccessRequestInvalid,
+			"yêu cầu quyền không hợp lệ hoặc chưa được chấp nhận; liên hệ admin để biết lý do", nil)
+	}
+	return err
 }
 
 // accessAuditDetail is the audit detail describing an entry: only validated or
@@ -756,6 +793,11 @@ func (s *Server) workloadMe(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	if err := policy.MatchPinnedClaims(wl, tok); err != nil {
+		s.workloadRefused(r, tok, wl, "pinned claims differ from the token", map[string]any{"claims": policy.SanitizeSeenClaims(tok.Claims)})
+		writeErrCause(w, http.StatusForbidden, err)
+		return
+	}
 	resp, err := s.workloadResponse(r.Context(), wl, false)
 	if err != nil {
 		s.internal(w, err)
@@ -784,6 +826,13 @@ func (s *Server) accessResponse(wl *registry.Workload, a *registry.WorkloadAcces
 	if a.Sensitive {
 		out.RequiredApprovals = max(1, s.Workload.SensitiveApprovals)
 		_, out.SensitiveReasons = s.Policy.ClassifyWorkloadAccess(a.Account, covered)
+	}
+	if !admin && a.Status != registry.AccessApproved {
+		// An unapproved workload must not map the inventory: no covered
+		// servers, no classification (M4). An administrator approved the
+		// approved ones, so those are shown.
+		out.Servers, out.SensitiveReasons = []api.ServerRef{}, nil
+		out.Sensitive, out.RequiredApprovals = false, 1
 	}
 	if admin {
 		out.Digest = policy.ApprovedDigest(wl, a, prof)
