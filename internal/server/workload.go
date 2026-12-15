@@ -530,7 +530,7 @@ func (s *Server) storeAccess(ctx context.Context, wl *registry.Workload, entries
 			if (dup.Status == registry.AccessPending || dup.Status == registry.AccessApproved) && sameAccessContent(dup, a) {
 				continue
 			}
-			return fresh, wlRefuse(http.StatusConflict, api.ErrCodeConflict, "mục quyền "+a.Name+" đã tồn tại với nội dung hoặc trạng thái khác; đặt tên mới cho yêu cầu mới",
+			return nil, wlRefuse(http.StatusConflict, api.ErrCodeConflict, "mục quyền "+a.Name+" đã tồn tại với nội dung hoặc trạng thái khác; đặt tên mới cho yêu cầu mới",
 				map[string]string{"access": a.Name})
 		}
 		fresh = append(fresh, a)
@@ -713,7 +713,19 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fresh, err := s.storeAccess(ctx, wl, entries)
+	// Entries created before a later one failed exist: audit them either way (L-a).
+	auditFresh := func() {
+		for _, a := range fresh {
+			ae := registry.AuditEvent{Action: api.ActionWorkloadAccessCreate, TargetType: "workload_access", TargetID: a.ID,
+				Detail: s.accessAuditDetail(wl, a, nil)}
+			ae.Detail["via"] = "workload"
+			ae.Detail["claims"] = policy.SanitizeSeenClaims(tok.Claims)
+			wlActor(&ae, tok, wl)
+			_ = s.audit(r, ae)
+		}
+	}
 	if err != nil {
+		auditFresh()
 		s.lim.workloadEnrollFail.allow(failKey, now)
 		s.writeWorkloadErr(w, err)
 		return
@@ -724,14 +736,7 @@ func (s *Server) workloadEnroll(w http.ResponseWriter, r *http.Request) {
 			"owner_claimed": owner, "claims": policy.SanitizeSeenClaims(tok.Claims), "requests": len(req.Requests), "new_entries": len(fresh)}}
 	wlActor(&ev, tok, wl)
 	_ = s.audit(r, ev)
-	for _, a := range fresh {
-		ae := registry.AuditEvent{Action: api.ActionWorkloadAccessCreate, TargetType: "workload_access", TargetID: a.ID,
-			Detail: s.accessAuditDetail(wl, a, nil)}
-		ae.Detail["via"] = "workload"
-		ae.Detail["claims"] = policy.SanitizeSeenClaims(tok.Claims)
-		wlActor(&ae, tok, wl)
-		_ = s.audit(r, ae)
-	}
+	auditFresh()
 	resp, err := s.workloadResponse(ctx, wl, false)
 	if err != nil {
 		s.internal(w, err)
@@ -1001,16 +1006,7 @@ func (s *Server) workloadSign(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	in, err := s.workloadInput(ctx, tok, wl, entry, req.Servers, now)
 	if err != nil {
-		if errors.Is(err, registry.ErrNotFound) {
-			err = nil
-		}
-		if err != nil {
-			s.internal(w, err)
-			return
-		}
-		// A requested server does not exist: same answer as one outside the entry.
-		deny(policy.ErrServerNotCovered.Error(), nil)
-		writeErrCause(w, http.StatusForbidden, policy.ErrServerNotCovered)
+		s.internal(w, err)
 		return
 	}
 	dec, err := policy.DecideWorkload(s.Workload, s.Policy, *in)
@@ -1104,8 +1100,11 @@ func workloadDenialParams(err error, wl *registry.Workload, a *registry.Workload
 	return nil
 }
 
-// workloadInput loads what policy.DecideWorkload reads. registry.ErrNotFound
-// means a requested server does not exist.
+// workloadInput loads what policy.DecideWorkload reads. When a requested
+// server does not exist the input carries no servers at all: DecideWorkload
+// then checks the workload and the entry first and refuses with
+// ErrServerNotCovered only for an approved entry, so a pending or unapproved
+// workload cannot probe server names (W5-M2).
 func (s *Server) workloadInput(ctx context.Context, tok *authn.WorkloadIdentity, wl *registry.Workload, a *registry.WorkloadAccess,
 	serverNames []string, now time.Time) (*policy.WorkloadInput, error) {
 	svs, err := s.Store.ListServers(ctx)
@@ -1121,7 +1120,8 @@ func (s *Server) workloadInput(ctx context.Context, tok *authn.WorkloadIdentity,
 			}
 		}
 		if found == nil {
-			return nil, registry.ErrNotFound
+			picked = nil
+			break
 		}
 		picked = append(picked, found)
 	}
