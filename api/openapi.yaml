@@ -162,7 +162,7 @@ info:
     (`keycloak.ios_client_id`; để trống = dùng `keycloak.client_id`). Từ 0.15.0 endpoint còn trả `required_acr`
     (policy.required_acr; vắng khi là "none") để client gửi `acr_values` lúc đăng nhập và Keycloak step-up MFA.
 
-    **Workload access (0.18.0, chưa có handler: các thao tác đánh dấu `x-sshtrust-status: planned`).** SSH cho runner CI/CD và agent AI.
+    **Workload access (0.18.0).** SSH cho runner CI/CD và agent AI.
     Ba vùng tin cậy: (1) *vùng yêu cầu* `/v1/workload/*` nhận token của nền tảng (GitHub Actions, GitLab CI, Kubernetes,
     OIDC khác hoặc service account Keycloak) và coi mọi thứ workload tự khai là dữ liệu không tin cậy; (2) *vùng quyết
     định* `/v1/admin/workloads*`, `/v1/admin/exec-profiles*` chỉ nhận token admin người thật qua admin portal, thao tác
@@ -2332,13 +2332,17 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/workload/enroll:
     post:
-      summary: Workload tự đăng ký và xin mục quyền (0.18.0, planned)
+      summary: Workload tự đăng ký và xin mục quyền (0.18.0)
       description: >
         Token nền tảng (workloadToken). CA lấy issuer, sub, claim từ token đã xác minh, tạo workload ở trạng thái pending
         cùng các mục quyền pending; không có gì được cấp. Workload đã có thì thêm yêu cầu vào workload đó (khóa theo (issuer, sub)).
-        Chỉ admin người thật mới duyệt được. Lỗi: workload_exists, workload_too_many_pending, workload_claim_required,
+        Chỉ admin người thật mới duyệt được. CA tự ghim thêm claim của workflow lấy từ token (GitHub `job_workflow_ref`, GitLab
+        `ci_config_ref_uri`, Keycloak `azp`) vào workload mới; `sensitive` do CA tính, field lạ trong body (kể cả `sensitive`) bị bỏ qua.
+        Lời khai (`description`, `owner`, `reason`) được làm sạch (ký tự điều khiển, bidi, độ dài); `owner` chưa được tra Keycloak lúc này
+        (không có token admin) mà tra lúc admin tạo/sửa/duyệt. Yêu cầu cùng tên và cùng nội dung được coi là gọi lại (idempotent); cùng tên khác nội dung ⇒ 409.
+        Mục nhạy cảm không thể duyệt (không phải `server` tường minh, không profile hoặc profile shell, thiếu ghim workflow, TTL quá sensitive_ttl) bị từ chối ngay
+        với 403 workload_access_too_weak. Tối đa 20 mục `pending` mỗi workload. Giới hạn tốc độ theo workload (workload.requests_per_minute) và theo issuer. Lỗi: workload_exists, workload_too_many_pending, workload_claim_required,
         workload_subject_forbidden, workload_client_reserved, workload_token_too_old, workload_issuer_unavailable (503).
-      x-sshtrust-status: planned
       security: [{ workloadToken: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadEnrollRequest" } } } }
       responses:
@@ -2351,11 +2355,10 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/workload/me:
     get:
-      summary: Workload xem hồ sơ và trạng thái các mục quyền của chính mình (0.18.0, planned)
+      summary: Workload xem hồ sơ và trạng thái các mục quyền của chính mình (0.18.0)
       description: >
         Chỉ đọc; trả workload ứng với (issuer, sub) của token. Chưa đăng ký ⇒ 404 workload_not_found.
         Không trả danh sách phiếu duyệt hay digest.
-      x-sshtrust-status: planned
       security: [{ workloadToken: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
@@ -2365,7 +2368,7 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/workload/ssh/sign:
     post:
-      summary: Cấp chứng chỉ SSH ngắn hạn cho workload (0.18.0, planned)
+      summary: Cấp chứng chỉ SSH ngắn hạn cho workload (0.18.0)
       description: >
         Điều kiện: workload active và chưa quá hạn xem lại; token khớp danh tính; mục quyền đã duyệt, chưa hết hạn, digest tính lại
         bằng approved_digest, profile còn; mỗi server nằm trong đích và có account; mục không nhạy cảm không bao giờ nhận principal
@@ -2373,7 +2376,6 @@ paths:
         chỉ permit-pty khi cần). Lỗi: workload_not_active, workload_identity_mismatch, workload_access_not_found,
         workload_access_not_approved, workload_access_too_weak, workload_server_not_covered, too_many_principals, proof_invalid,
         proof_clock_skew, invalid_public_key, key_type_not_allowed.
-      x-sshtrust-status: planned
       security: [{ workloadToken: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadSignRequest" } } } }
       responses:
@@ -2386,10 +2388,9 @@ paths:
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/admin/workloads:
     get:
-      summary: Danh sách workload (0.18.0, planned)
+      summary: Danh sách workload (0.18.0)
       description: >
-        Lọc: status, kind, q (tên). Phân trang cursor/limit. Sắp theo created_at.
-      x-sshtrust-status: planned
+        Lọc: status, kind, owner, q (tên chứa). `limit` (mặc định 200, tối đa 500), mới nhất trước; chưa có cursor. Mỗi workload kèm mục quyền (không kèm phiếu duyệt/digest: dùng GET chi tiết).
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object, required: [workloads], properties: { workloads: { type: array, items: { $ref: "#/components/schemas/WorkloadResponse" } }, next_cursor: { type: string } } } } } }
@@ -2398,11 +2399,10 @@ paths:
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
-      summary: Admin đăng ký workload trước (0.18.0, planned)
+      summary: Admin đăng ký workload trước (0.18.0)
       description: >
         Thao tác cấp quyền: cần đăng nhập gần đây. Workload tạo ở trạng thái pending, origin=admin; vẫn cần duyệt ít nhất một mục quyền mới active.
         Admin tạo workload được ghi lại và không được tính là người duyệt khi sensitive_approvals >= 2.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadCreateRequest" } } } }
       responses:
@@ -2415,10 +2415,9 @@ paths:
   /v1/admin/workloads/{id}:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     get:
-      summary: Chi tiết workload kèm mục quyền, phiếu duyệt và digest (0.18.0, planned)
+      summary: Chi tiết workload kèm mục quyền, phiếu duyệt và digest (0.18.0)
       description: >
         Gồm digest nội dung hiện tại của từng mục để gửi lại khi duyệt.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
@@ -2427,10 +2426,9 @@ paths:
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
     put:
-      summary: Sửa workload (0.18.0, planned)
+      summary: Sửa workload (0.18.0)
       description: >
-        Đổi issuer, subject hay claim ghim ⇒ về pending, thu hồi chứng chỉ, các phiếu duyệt cũ mất hiệu lực (digest đổi). Cần đăng nhập gần đây.
-      x-sshtrust-status: planned
+        Đổi issuer, subject hay claim ghim ⇒ workload về pending (cần đăng nhập gần đây). Đổi issuer/subject/claim ghim hoặc `source_cidrs` làm đổi digest của mọi mục đã duyệt: CA thu hồi chứng chỉ còn hạn và đưa các mục `approved` về `pending` (xóa approved_digest; phiếu cũ mang digest cũ nên không còn được tính) để admin duyệt lại. Chỉ đổi mô tả/owner thì không đổi gì khác. `name` và `kind` không đổi được (400).
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadCreateRequest" } } } }
       responses:
@@ -2441,10 +2439,9 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
-      summary: Xóa workload và thu hồi chứng chỉ còn hạn (0.18.0, planned)
+      summary: Xóa workload và thu hồi chứng chỉ còn hạn (0.18.0)
       description: >
         Cùng một transaction với việc xóa. Cần đăng nhập gần đây.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadDeleteResponse" } } } }
@@ -2456,25 +2453,23 @@ paths:
   /v1/admin/workloads/{id}/suspend:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     post:
-      summary: Tạm ngưng workload (0.18.0, planned)
+      summary: Tạm ngưng workload (0.18.0)
       description: >
-        Không cấp chứng chỉ mới và thu hồi chứng chỉ còn hạn (cùng transaction).
-      x-sshtrust-status: planned
+        Không cấp chứng chỉ mới và thu hồi chứng chỉ còn hạn (cùng transaction). Không cần đăng nhập gần đây (chỉ lấy bớt quyền). Từ active hoặc pending.
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object, required: [workload, revoked_certs], properties: { workload: { $ref: "#/components/schemas/WorkloadResponse" }, revoked_certs: { type: integer, format: int64 } } } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
   /v1/admin/workloads/{id}/resume:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     post:
-      summary: Bỏ tạm ngưng (0.18.0, planned)
+      summary: Bỏ tạm ngưng (0.18.0)
       description: >
-        Về active nếu chưa quá hạn xem lại; cần đăng nhập gần đây.
-      x-sshtrust-status: planned
+        Về active chỉ khi workload từng được duyệt và chưa quá hạn xem lại (`review_due`); ngược lại 409 workload_status_conflict (cần duyệt một mục quyền để mở lại). Cần đăng nhập gần đây.
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadResponse" } } } }
@@ -2486,25 +2481,23 @@ paths:
   /v1/admin/workloads/{id}/revoke-certs:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     post:
-      summary: Thu hồi mọi chứng chỉ còn hạn của workload (0.18.0, planned)
+      summary: Thu hồi mọi chứng chỉ còn hạn của workload (0.18.0)
       description: >
-        Không đổi trạng thái workload.
-      x-sshtrust-status: planned
+        Không đổi trạng thái workload; không cần đăng nhập gần đây.
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object, required: [workload, revoked_certs], properties: { workload: { $ref: "#/components/schemas/WorkloadResponse" }, revoked_certs: { type: integer, format: int64 } } } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
   /v1/admin/workloads/{id}/access:
     parameters: [{ $ref: "#/components/parameters/PathID" }]
     post:
-      summary: Admin thêm mục quyền cho workload (0.18.0, planned)
+      summary: Admin thêm mục quyền cho workload (0.18.0)
       description: >
         Mục tạo ở trạng thái pending; sensitive do CA tính. Cần đăng nhập gần đây.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadAccessRequest" } } } }
       responses:
@@ -2519,13 +2512,12 @@ paths:
       - { $ref: "#/components/parameters/PathID" }
       - { name: aid, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
     post:
-      summary: Duyệt mục quyền (0.18.0, planned)
+      summary: Duyệt mục quyền (0.18.0)
       description: >
         Chỉ admin người thật; cần đăng nhập gần đây; không có đường tự duyệt. Ghi phiếu, đếm phiếu cùng digest và chuyển pending -> approved trong một
         transaction (kèm kích hoạt workload pending và audit; audit lỗi ⇒ hoàn tác). narrow chỉ được thu hẹp. Lỗi: approval_digest_mismatch (409),
         approval_already_voted (409), approval_note_required (400), approval_narrowing_refused (400), workload_access_too_weak (403),
         workload_status_conflict (409).
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadApproveRequest" } } } }
       responses:
@@ -2540,16 +2532,15 @@ paths:
       - { $ref: "#/components/parameters/PathID" }
       - { name: aid, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
     post:
-      summary: Từ chối mục quyền (0.18.0, planned)
+      summary: Từ chối mục quyền (0.18.0)
       description: >
-        Mục bị từ chối không được duyệt lại; workload gửi yêu cầu mới bằng tên khác. Cần đăng nhập gần đây.
-      x-sshtrust-status: planned
+        Mục bị từ chối không được duyệt lại; workload gửi yêu cầu mới bằng tên khác. Không cần đăng nhập gần đây (chỉ lấy bớt quyền). Ghi chú không chứa ký tự điều khiển/ẩn.
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadRejectRequest" } } } }
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadApproveResponse" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/ReauthRequired" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
@@ -2558,10 +2549,9 @@ paths:
       - { $ref: "#/components/parameters/PathID" }
       - { name: aid, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
     delete:
-      summary: Thu hồi mục quyền (0.18.0, planned)
+      summary: Thu hồi mục quyền (0.18.0)
       description: >
         Thu hồi mọi chứng chỉ còn hạn của workload (chứng chỉ không ghi mục quyền nên không tách riêng được). Không cần đăng nhập gần đây.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/WorkloadDeleteResponse" } } } }
@@ -2570,10 +2560,9 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
   /v1/admin/exec-profiles:
     get:
-      summary: Danh sách profile lệnh, bản mới nhất mỗi tên (0.18.0, planned)
+      summary: Danh sách profile lệnh, bản mới nhất mỗi tên (0.18.0)
       description: >
         Chỉ đọc.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object, required: [profiles], properties: { profiles: { type: array, items: { $ref: "#/components/schemas/ExecProfileResponse" } } } } } } }
@@ -2583,10 +2572,9 @@ paths:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$" } }
     get:
-      summary: Mọi phiên bản của một profile (0.18.0, planned)
+      summary: Mọi phiên bản của một profile (0.18.0)
       description: >
         Kèm used_by cho từng bản.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object, required: [profiles], properties: { profiles: { type: array, items: { $ref: "#/components/schemas/ExecProfileResponse" } } } } } } }
@@ -2597,10 +2585,9 @@ paths:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,40}$" } }
     post:
-      summary: Thêm phiên bản profile bất biến (0.18.0, planned)
+      summary: Thêm phiên bản profile bất biến (0.18.0)
       description: >
         Phiên bản đã tạo không sửa, không xóa khi còn mục quyền trỏ tới (409 exec_profile_in_use). Cần đăng nhập gần đây.
-      x-sshtrust-status: planned
       security: [{ keycloak: [] }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ExecProfileRequest" } } } }
       responses:
@@ -2612,10 +2599,9 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
   /v1/node/exec-profiles:
     get:
-      summary: Node lấy các profile lệnh mà mục quyền đã duyệt nhắm tới server của nó (0.18.0, planned)
+      summary: Node lấy các profile lệnh mà mục quyền đã duyệt nhắm tới server của nó (0.18.0)
       description: >
         Chỉ token service account của node (keycloakNode); token khác ⇒ 403. Chỉ trả phiên bản được mục đã duyệt ghim.
-      x-sshtrust-status: planned
       security: [{ keycloakNode: [] }]
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/NodeExecProfilesResponse" } } } }

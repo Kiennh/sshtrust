@@ -45,6 +45,13 @@ import (
 //	opAddServerGroupMembers POST  /v1/admin/server-groups/{id}/members  always                         (route, s.fresh)
 //	opAddServerTags        PUT    /v1/admin/servers/{id}/tags        when a tag is added               (adminSetServerTags)
 //	opAddServerAccounts    PUT    /v1/admin/servers/{id}             when an account is added          (adminUpdateServer)
+//	opCreateWorkload       POST   /v1/admin/workloads                always                            (route, s.fresh)
+//	opUpdateWorkloadBinding PUT   /v1/admin/workloads/{id}           when issuer, subject or pinned claims change (adminUpdateWorkload)
+//	opResumeWorkload       POST   /v1/admin/workloads/{id}/resume    always                            (route, s.fresh)
+//	opDeleteWorkload       DELETE /v1/admin/workloads/{id}           always                            (route, s.fresh)
+//	opCreateWorkloadAccess POST   /v1/admin/workloads/{id}/access    always                            (route, s.fresh)
+//	opApproveWorkloadAccess POST  /v1/admin/workloads/{id}/access/{aid}/approve  always                (route, s.fresh)
+//	opCreateExecProfileVersion POST /v1/admin/exec-profiles/{name}/versions  always                    (route, s.fresh)
 //
 // "policy.host_allow is on" means the EFFECTIVE list (config ∪ admin
 // patterns, hostallow.go) is non-empty. opAttachNodeClient and
@@ -67,6 +74,14 @@ import (
 // hence on the list. So is adding a login account to a server: group, tag
 // and everyone grants may already name that account. Removing members/tags, deleting or renaming a group,
 // and creating one (a new group has no grants) are not.
+//
+// Workload access (docs/vi/dev/plans/agent-clients.md): everything that gives
+// a workload something (register it, add or approve an entry, bring it back
+// from suspension, change what identity it is, define what command it may run)
+// is on the list, and approving is the one that matters most: it is the human
+// decision, so a stale session or an unattended browser must not be enough.
+// Suspend, revoke certs, reject, revoke an entry and reads only take access
+// away or change nothing: never slowed down.
 //
 // Everything else (reads, user directory search, device revoke, user
 // revoke, withdrawing an admin attestation (DELETE .../attest), grant
@@ -95,6 +110,14 @@ const (
 	opAddServerGroupMembers  reauthOp = "server_group.add_members"
 	opAddServerTags          reauthOp = "server.tags.add"
 	opAddServerAccounts      reauthOp = "server.update.accounts_add"
+
+	opCreateWorkload           reauthOp = "workload.create"
+	opUpdateWorkloadBinding    reauthOp = "workload.update.binding"
+	opResumeWorkload           reauthOp = "workload.resume"
+	opDeleteWorkload           reauthOp = "workload.delete"
+	opCreateWorkloadAccess     reauthOp = "workload.access.create"
+	opApproveWorkloadAccess    reauthOp = "workload.access.approve"
+	opCreateExecProfileVersion reauthOp = "exec_profile.create_version"
 )
 
 // AdminReauthOps lists every operation that requires a recent login, for
@@ -104,6 +127,8 @@ var AdminReauthOps = []reauthOp{
 	opRotateNodeClientSecret, opApproveDevice, opChangeServerEnv, opAttestDevice, opDeleteDevice,
 	opAttachNodeClient, opChangeServerHostname, opAddHostAllow, opRemoveHostAllow,
 	opAddServerGroupMembers, opAddServerTags, opAddServerAccounts,
+	opCreateWorkload, opUpdateWorkloadBinding, opResumeWorkload, opDeleteWorkload,
+	opCreateWorkloadAccess, opApproveWorkloadAccess, opCreateExecProfileVersion,
 }
 
 const (

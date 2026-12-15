@@ -88,6 +88,13 @@ type Server struct {
 	// to a recent auth_time. Empty = auth_time only (allowed only while
 	// keycloak.admin_api is off; config.Validate requires it otherwise).
 	AdminElevatedClient string
+	// Workload (workload:, docs/vi/dev/plans/agent-clients.md) and
+	// WorkloadTokens enable SSH for CI runners and AI agents: /v1/workload/*,
+	// /v1/admin/workloads*, /v1/admin/exec-profiles* and
+	// /v1/node/exec-profiles. nil, disabled or without a verifier = every one
+	// of those routes answers 404 workload_disabled (fail closed).
+	Workload       *policy.WorkloadConfig
+	WorkloadTokens WorkloadTokenVerifier
 	// OIDCIssuer (keycloak.issuer) and ClientID (keycloak.client_id, the
 	// public PKCE client of the CLI/app): served unauthenticated at
 	// GET /v1/client-config (clientconfig.go). Not secrets.
@@ -124,6 +131,9 @@ func (s *Server) defaults() {
 		s.Attestation = NoAttestation{}
 	}
 	if s.lim == nil {
+		if s.Limits.WorkloadPerMinute == 0 && s.Workload != nil {
+			s.Limits.WorkloadPerMinute = s.Workload.RequestsPerMinute // workload.requests_per_minute
+		}
 		s.Limits.applyDefaults()
 		s.lim = newLimiters(s.Limits)
 	}
@@ -243,6 +253,7 @@ func (s *Server) Handler() http.Handler {
 		s.admin(s.fresh(opRemoveHostAllow, s.reached(s.adminRemoveHostAllow))))))
 	mux.Handle("GET /v1/admin/audit", s.auth(s.admin(s.adminAudit)))
 	mux.Handle("GET /v1/admin/certs", s.auth(s.admin(s.adminCerts)))
+	s.workloadRoutes(mux)
 	return s.cors(mux)
 }
 

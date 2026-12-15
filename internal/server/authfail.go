@@ -120,6 +120,13 @@ func (s *Server) logAuthFailure(ctx context.Context, level slog.Level, msg, key 
 // errMsg is the (already redacted) server-side reason; errCode and clientMsg
 // are what the client sees on 401.
 func (s *Server) authFailed(w http.ResponseWriter, r *http.Request, level slog.Level, logMsg, errMsg, errCode, clientMsg string) {
+	s.authFailedStatus(w, r, level, logMsg, errMsg, http.StatusUnauthorized, errCode, clientMsg, nil)
+}
+
+// authFailedStatus is authFailed for a refusal that is not a 401 (a verified
+// workload token that is valid but not acceptable, e.g. another tenant): the
+// failure still counts against the client IP and is still gated in the log.
+func (s *Server) authFailedStatus(w http.ResponseWriter, r *http.Request, level slog.Level, logMsg, errMsg string, status int, errCode, clientMsg string, params map[string]string) {
 	key := s.ipKey(r)
 	now := s.Now()
 	within, _ := s.lim.authFailed.allow(key, now)
@@ -133,7 +140,7 @@ func (s *Server) authFailed(w http.ResponseWriter, r *http.Request, level slog.L
 	}
 	s.logAuthFailure(r.Context(), level, logMsg, key, now, attrs...)
 	if within {
-		writeErrCode(w, http.StatusUnauthorized, errCode, clientMsg)
+		writeErrParams(w, status, errCode, clientMsg, params)
 		return
 	}
 	retry := strconv.Itoa(int(s.lim.authFailed.window / time.Second))

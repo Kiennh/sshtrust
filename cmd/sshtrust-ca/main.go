@@ -145,6 +145,20 @@ func main() {
 	}
 	log.Info("dangerous admin operations need a recent login", "admin_reauth_max_age", cfg.AdminReauthMaxAge.String(),
 		"admin_portal_client", cfg.Keycloak.AdminPortalClient, "admin_elevated_client", cfg.Keycloak.AdminElevatedClient)
+	// Workload access (SSH for CI runners and AI agents). Off unless
+	// workload.enabled; issuers are only ever read from this file. The sweep
+	// only closes things (overdue review, expired entries, stale pending).
+	srv.Workload = &cfg.Workload
+	if cfg.Workload.Enabled {
+		wv, err := authn.NewWorkloadVerifier(cfg.Workload.AuthnIssuers(), cfg.Workload.MaxTokenAge)
+		if err != nil {
+			fatal(log, "workload token verifier", err)
+		}
+		srv.WorkloadTokens = wv
+		go srv.RunWorkloadSweep(ctx, 5*time.Minute)
+		log.Info("workload access enabled", "issuers", wv.Issuers(), "sensitive_approvals", cfg.Workload.SensitiveApprovals,
+			"review_days", cfg.Workload.ReviewDays)
+	}
 	if err := srv.ApplySeed(ctx, cfg.Seed); err != nil {
 		fatal(log, "seed", err)
 	}

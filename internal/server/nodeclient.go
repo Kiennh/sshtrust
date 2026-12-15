@@ -59,7 +59,7 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, api.FeaturesResponse{
+	feat := api.FeaturesResponse{
 		NodeClientProvisioning: s.NodeClients != nil,
 		PublicURL:              s.NodeInstall.PublicURL,
 		InstallSessions:        s.installSessionsEnabled(),
@@ -67,7 +67,12 @@ func (s *Server) adminFeatures(w http.ResponseWriter, r *http.Request) {
 		ReauthMaxAgeSeconds:    int(s.reauthMaxAge() / time.Second),
 		AdminAttestation:       s.Policy != nil && s.Policy.AdminAttestation,
 		HostAllow:              allow, // effective (config ∪ admin), never nil
-	})
+		WorkloadAccess:         s.workloadOn(),
+	}
+	if s.workloadOn() {
+		feat.WorkloadSensitiveApprovals = s.Workload.SensitiveApprovals
+	}
+	writeJSON(w, http.StatusOK, feat)
 }
 
 // checkProvisionRequest validates provision_node_client on create.

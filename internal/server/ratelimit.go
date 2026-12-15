@@ -28,6 +28,12 @@ type Limits struct {
 	// HostAllowWritePerMinute: POST and DELETE /v1/admin/host-allow per
 	// admin sub (together). Generous for manual use; bounds scripted churn.
 	HostAllowWritePerMinute int
+	// WorkloadPerMinute: requests per workload (issuer + sub) on /v1/workload/*,
+	// per minute (workload.requests_per_minute; default 30).
+	WorkloadPerMinute int
+	// WorkloadEnrollPerIssuerPerMinute: POST /v1/workload/enroll per token
+	// issuer, so one platform tenant cannot fill the pending queue (default 30).
+	WorkloadEnrollPerIssuerPerMinute int
 	// Node event budgets per node client, by kind, so that failed logins
 	// (attacker-driven: anyone can present a cert from a foreign CA) can
 	// never use up the budget of successful logins. Events over budget are
@@ -65,21 +71,23 @@ type Limits struct {
 }
 
 const (
-	defaultSignPerMinute       = 30
-	defaultEnrollPerHour       = 20
-	defaultHostSignPerMinute   = 10
-	defaultDenyAuditPerMinute  = 20
-	defaultDirectoryPerMinute  = 60
-	defaultHostAllowPerMinute  = 30
-	defaultNodeEventsPerMinute = 600
-	defaultNodeEventsPerHour   = 20000
-	defaultNodeFailedPerMinute = 120
-	defaultNodeFailedPerHour   = 2000
-	defaultInstallPerMinute    = 120
-	defaultClientConfigPerMin  = 120
-	defaultBinaryPerMinute     = 10
-	defaultKRLPerMinute        = 120
-	defaultAuthFailedPerMinute = 120
+	defaultSignPerMinute        = 30
+	defaultEnrollPerHour        = 20
+	defaultHostSignPerMinute    = 10
+	defaultDenyAuditPerMinute   = 20
+	defaultDirectoryPerMinute   = 60
+	defaultHostAllowPerMinute   = 30
+	defaultNodeEventsPerMinute  = 600
+	defaultNodeEventsPerHour    = 20000
+	defaultNodeFailedPerMinute  = 120
+	defaultNodeFailedPerHour    = 2000
+	defaultInstallPerMinute     = 120
+	defaultClientConfigPerMin   = 120
+	defaultBinaryPerMinute      = 10
+	defaultKRLPerMinute         = 120
+	defaultAuthFailedPerMinute  = 120
+	defaultWorkloadPerMinute    = 30
+	defaultWorkloadEnrollIssuer = 30
 
 	// defaultMaxKeys caps the buckets held by one limiter. Authenticated
 	// limiters are keyed by Keycloak sub / node client, so real deployments
@@ -114,6 +122,8 @@ func (l *Limits) applyDefaults() {
 	set(&l.BinaryPerMinute, defaultBinaryPerMinute)
 	set(&l.KRLPerMinute, defaultKRLPerMinute)
 	set(&l.AuthFailedPerMinute, defaultAuthFailedPerMinute)
+	set(&l.WorkloadPerMinute, defaultWorkloadPerMinute)
+	set(&l.WorkloadEnrollPerIssuerPerMinute, defaultWorkloadEnrollIssuer)
 }
 
 // windowLimiter is a fixed-window counter per key, holding at most maxKeys
@@ -248,6 +258,9 @@ type limiters struct {
 	// failures per IP and globally (authfail.go).
 	authFailed          *windowLimiter
 	authLog, authLogAll *logGate
+	// workload: /v1/workload/*, keyed by issuer+sub; workloadEnrollIssuer:
+	// enroll, keyed by issuer name.
+	workload, workloadEnrollIssuer *windowLimiter
 	// node event budgets: [0] ssh.login, [1] ssh.login_failed
 	nodeMinute, nodeHour [2]*windowLimiter
 }
@@ -274,20 +287,22 @@ func (l *limiters) node(failed bool) nodeBudget {
 
 func newLimiters(l Limits) *limiters {
 	return &limiters{
-		sign:         newWindowLimiter(l.SignPerMinute, time.Minute),
-		enroll:       newWindowLimiter(l.EnrollPerHour, time.Hour),
-		hostSign:     newWindowLimiter(l.HostSignPerMinute, time.Minute),
-		denyAudit:    newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
-		directory:    newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),
-		hostAllow:    newWindowLimiter(l.HostAllowWritePerMinute, time.Minute),
-		install:      newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
-		binary:       newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
-		clientConfig: newWindowLimiterCap(l.ClientConfigPerMinute, time.Minute, publicMaxKeys),
-		krl:          newWindowLimiterCap(l.KRLPerMinute, time.Minute, publicMaxKeys),
-		authFailed:   newWindowLimiterCap(l.AuthFailedPerMinute, time.Minute, publicMaxKeys),
-		authLog:      newLogGate(authLogPerIP, authLogWindow, publicMaxKeys),
-		authLogAll:   newLogGate(authLogGlobal, authLogWindow, 1),
-		nodeMinute:   [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
-		nodeHour:     [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
+		sign:                 newWindowLimiter(l.SignPerMinute, time.Minute),
+		enroll:               newWindowLimiter(l.EnrollPerHour, time.Hour),
+		hostSign:             newWindowLimiter(l.HostSignPerMinute, time.Minute),
+		denyAudit:            newWindowLimiter(l.DenyAuditPerMinute, time.Minute),
+		directory:            newWindowLimiter(l.DirectorySearchPerMinute, time.Minute),
+		hostAllow:            newWindowLimiter(l.HostAllowWritePerMinute, time.Minute),
+		install:              newWindowLimiterCap(l.InstallPerMinute, time.Minute, publicMaxKeys),
+		binary:               newWindowLimiterCap(l.BinaryPerMinute, time.Minute, publicMaxKeys),
+		clientConfig:         newWindowLimiterCap(l.ClientConfigPerMinute, time.Minute, publicMaxKeys),
+		krl:                  newWindowLimiterCap(l.KRLPerMinute, time.Minute, publicMaxKeys),
+		authFailed:           newWindowLimiterCap(l.AuthFailedPerMinute, time.Minute, publicMaxKeys),
+		authLog:              newLogGate(authLogPerIP, authLogWindow, publicMaxKeys),
+		authLogAll:           newLogGate(authLogGlobal, authLogWindow, 1),
+		workload:             newWindowLimiter(l.WorkloadPerMinute, time.Minute),
+		workloadEnrollIssuer: newWindowLimiterCap(l.WorkloadEnrollPerIssuerPerMinute, time.Minute, 1000),
+		nodeMinute:           [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerMinute, time.Minute), newWindowLimiter(l.NodeFailedPerMinute, time.Minute)},
+		nodeHour:             [2]*windowLimiter{newWindowLimiter(l.NodeEventsPerHour, time.Hour), newWindowLimiter(l.NodeFailedPerHour, time.Hour)},
 	}
 }
