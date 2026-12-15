@@ -98,6 +98,19 @@ policy:
     - client: sshtrust-node-dev
       hostnames: ["*.dev.evg.internal"]
 
+# Workload access (agent AI, CI): MẪU, đang TẮT. Issuer `keycloak` lấy token của client service account
+# sshtrust-agent-dev (deploy/keycloak/evg-dev-realm.json, aud sshtrust-workload). Trần an toàn mặc định (max_ttl 15m,
+# sensitive_approvals 1...) nằm ở internal/policy/workload.go. KHÔNG tự duyệt: mọi mục quyền do admin duyệt trên portal.
+# Audience phải khác keycloak.audience (sshtrust-ca), nếu không token người dùng được nhận như token workload.
+# Bật được khi keycloak.issuer là https (Keycloak dev hiện chạy http://keycloak:8080, workload.issuers kind keycloak
+# bị từ chối khi issuer không phải https; xem deploy/README-workload.md). Bỏ dấu # để bật:
+#workload:
+#  enabled: true
+#  issuers:
+#    - name: agents
+#      kind: keycloak
+#      audience: "sshtrust-workload"
+
 # Dữ liệu mẫu cho dev: tạo lúc khởi động nếu chưa có (server trùng name thì bỏ qua,
 # không cập nhật). Principal của (server, account) là "<server>:<account>".
 seed:

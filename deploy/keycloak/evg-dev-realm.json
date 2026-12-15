@@ -367,6 +367,32 @@
           "config": { "included.client.audience": "sshtrust-ca", "access.token.claim": "true", "id.token.claim": "false" }
         }
       ]
+    },
+    {
+      "clientId": "sshtrust-agent-dev",
+      "name": "SSHTrust workload (dev, service account)",
+      "description": "DEV ONLY - secret dev, khong dung o production. Agent/CI dev lay token client credentials voi aud sshtrust-workload (issuer keycloak 'agents' trong configs/ca.dev.yaml). Khong dung chung client voi node: K2 cam workload tro vao node_client.",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "dev-only-agent-secret",
+      "attributes": { "access.token.lifespan": "300" },
+      "fullScopeAllowed": false,
+      "defaultClientScopes": ["profile", "email", "basic"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "aud-sshtrust-workload",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "sshtrust-workload", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
     }
   ],
   "users": [
