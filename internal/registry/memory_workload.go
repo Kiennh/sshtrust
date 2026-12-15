@@ -192,9 +192,12 @@ func (m *MemoryStore) UpdateWorkload(_ context.Context, w *Workload, now time.Ti
 	}
 	if rebound || !sameStringSet(cur.SourceCIDRs, next.SourceCIDRs) {
 		revoked = m.revokeWorkloadCertsLocked(cur.ID, now)
+		// Votes of pending and approved entries were cast on the old terms:
+		// none may count again if the terms come back (W5-M1).
 		for _, a := range m.waccess {
-			if a.WorkloadID == cur.ID && a.Status == AccessApproved {
+			if a.WorkloadID == cur.ID && (a.Status == AccessApproved || a.Status == AccessPending) {
 				a.Status, a.ApprovedDigest = AccessPending, ""
+				delete(m.wvotes, a.ID)
 			}
 		}
 	}
@@ -292,6 +295,7 @@ func (m *MemoryStore) demoteApprovedLocked(workloadID, keep string) {
 	for _, a := range m.waccess {
 		if a.WorkloadID == workloadID && a.ID != keep && a.Status == AccessApproved {
 			a.Status, a.ApprovedDigest = AccessPending, ""
+			delete(m.wvotes, a.ID) // stale votes must not count towards the next approval (W5-M1)
 		}
 	}
 }

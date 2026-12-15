@@ -226,6 +226,12 @@ func (p *PostgresStore) UpdateWorkload(ctx context.Context, w *Workload, now tim
 			if revoked, err = revokeWorkloadCertsTx(ctx, tx, cur.ID, now); err != nil {
 				return err
 			}
+			// Votes of pending and approved entries were cast on the old terms:
+			// none may count again if the terms come back (W5-M1).
+			if _, err = tx.Exec(ctx, `DELETE FROM workload_approvals WHERE access_id IN
+				(SELECT id FROM workload_access WHERE workload_id=$1 AND status IN ('pending','approved'))`, cur.ID); err != nil {
+				return err
+			}
 			if _, err = tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
 				WHERE workload_id=$1 AND status='approved'`, cur.ID); err != nil {
 				return err
@@ -317,6 +323,20 @@ func (p *PostgresStore) DeleteStalePendingWorkloads(ctx context.Context, cutoff 
 	return tag.RowsAffected(), nil
 }
 
+// demoteApprovedTx returns the approved entries of a workload (except keep) to
+// pending, clears their digest and deletes their votes: the votes were cast
+// under the lapsed approval and must not count towards the next one (W5-M1).
+// The audit log keeps the history.
+func demoteApprovedTx(ctx context.Context, tx pgx.Tx, workloadID, keep string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM workload_approvals WHERE access_id IN
+		(SELECT id FROM workload_access WHERE workload_id=$1 AND status='approved' AND id<>$2)`, workloadID, keep); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
+		WHERE workload_id=$1 AND status='approved' AND id<>$2`, workloadID, keep)
+	return err
+}
+
 func (p *PostgresStore) ReviewOverdueWorkloads(ctx context.Context, now time.Time) ([]*WorkloadReview, error) {
 	rows, err := p.db.Query(ctx, `SELECT id FROM workloads WHERE status='active' AND review_due IS NOT NULL AND review_due <= $1 ORDER BY id`, now)
 	if err != nil {
@@ -343,8 +363,7 @@ func (p *PostgresStore) ReviewOverdueWorkloads(ctx context.Context, now time.Tim
 			}
 			// Every approval was made under the lapsed review: the next approval
 			// must not silently reopen the old entries (M1).
-			if _, err = tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
-				WHERE workload_id=$1 AND status='approved'`, id); err != nil {
+			if err = demoteApprovedTx(ctx, tx, id, ""); err != nil {
 				return err
 			}
 			w, err := scanWorkload(tx.QueryRow(ctx, `SELECT `+workloadCols+` FROM workloads WHERE id=$1`, id))
@@ -798,8 +817,7 @@ func (p *PostgresStore) ApproveWorkloadAccess(ctx context.Context, req *ApproveR
 				if tag.RowsAffected() == 1 {
 					// The sweep has not run yet: the older approvals belong to the
 					// lapsed review and return to pending (M1).
-					if _, err := tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
-						WHERE workload_id=$1 AND status='approved' AND id<>$2`, w.ID, a.ID); err != nil {
+					if err := demoteApprovedTx(ctx, tx, w.ID, a.ID); err != nil {
 						return err
 					}
 					w.UpdatedAt = req.Now
