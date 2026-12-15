@@ -199,6 +199,9 @@ var (
 	ErrNoteTooShort = errors.New("registry: approval note too short")
 	// ErrNarrowing: the Narrow callback of ApproveWorkloadAccess refused.
 	ErrNarrowing = errors.New("registry: narrowing refused")
+	// ErrAccessExpired: the entry's expires_at has already passed at approval
+	// time (after any narrowing); an expired entry is never approved.
+	ErrAccessExpired = errors.New("registry: access entry already expired")
 )
 
 // WorkloadFilter selects workloads; zero fields match everything.
@@ -241,7 +244,9 @@ type ApproveRequest struct {
 	// target, account, profile, TTL, CIDRs and ExpiresAt of the result are
 	// stored; identity, name, status, sensitive and requester never change.
 	Narrow func(cur *WorkloadAccess) (*WorkloadAccess, error)
-	// ReviewDue is stored on the workload when this approval activates it.
+	// ReviewDue is stored on the workload when this approval activates it, or
+	// when it approves an entry of an active workload whose review_due is
+	// unset or has passed at Now.
 	ReviewDue time.Time
 	Now       time.Time
 	// Audit builds the workload.access.approve event stored in the same
@@ -273,9 +278,19 @@ type ApprovalResult struct {
 	Approved bool
 	// Activated: this vote moved the workload pending -> active.
 	Activated bool
+	// Renewed: this vote approved an entry of an active workload whose
+	// review_due had passed and renewed review_due (the only way back in:
+	// nothing renews it by itself, plan 4.2/4.4).
+	Renewed bool
 	// Rejected: this vote moved the entry pending -> rejected.
 	Rejected bool
 	Digest   string
+}
+
+// WorkloadReview is a workload ReviewOverdueWorkloads sent back to pending.
+type WorkloadReview struct {
+	Workload     *Workload
+	RevokedCerts int64
 }
 
 // WorkloadStore holds workloads, exec profiles and access entries.
@@ -300,9 +315,14 @@ type WorkloadStore interface {
 	ListWorkloads(ctx context.Context, f WorkloadFilter) ([]*Workload, error)
 	// UpdateWorkload replaces Description, Owner, SourceCIDRs, Issuer, Subject
 	// and Claims of w.ID. When Issuer, Subject or Claims change the workload
-	// goes back to pending and its live certs are revoked (the new identity
-	// needs a new approval); reports that and the revoked count.
-	// ErrExists if the new (issuer, subject) is taken.
+	// goes back to pending (the new identity needs a new approval); reports
+	// that. When they or SourceCIDRs change, everything an approval covered
+	// changed (the digest includes them): the live certs are revoked and the
+	// approved entries go back to pending with approved_digest cleared (old
+	// votes carry the old digest and no longer count), so an administrator
+	// reviews them again instead of leaving them approved but unusable. The
+	// revoked count is returned. ErrExists if the new (issuer, subject) is
+	// taken.
 	UpdateWorkload(ctx context.Context, w *Workload, now time.Time) (rebound bool, revoked int64, err error)
 	// TransitionWorkloadStatus atomically moves the workload from -> to:
 	// ErrNotFound, or ErrWrongStatus (nothing changed) when it is not in
@@ -315,8 +335,20 @@ type WorkloadStore interface {
 	// and revokes its live certs, atomically.
 	DeleteWorkload(ctx context.Context, id string, now time.Time) (*Workload, int64, error)
 	// DeleteStalePendingWorkloads deletes workloads still pending that were
-	// created before cutoff; returns how many.
+	// created before cutoff and were never active (review_due unset: a
+	// workload sent back to pending for review keeps its history and is for an
+	// administrator to decide); returns how many.
 	DeleteStalePendingWorkloads(ctx context.Context, cutoff time.Time) (int64, error)
+	// ReviewOverdueWorkloads moves every active workload whose review_due is
+	// not after now back to pending and revokes its live certs, atomically per
+	// workload (docs 4.4: nothing renews review_due by itself; only an
+	// administrator's approval reopens the workload). Returns the workloads
+	// as they are now.
+	ReviewOverdueWorkloads(ctx context.Context, now time.Time) ([]*WorkloadReview, error)
+	// ExpireWorkloadAccess moves pending and approved entries whose expires_at
+	// is not after now to revoked and returns them (as they are now). Certs need no
+	// revocation: their TTL never exceeds the entry's expiry.
+	ExpireWorkloadAccess(ctx context.Context, now time.Time) ([]*WorkloadAccess, error)
 
 	// CreateExecProfile stores an immutable profile at p.Version: ErrExists
 	// if that (name, version) exists, ErrInvalidProfile.
@@ -365,6 +397,14 @@ type WorkloadStore interface {
 // ---- validation shared by the stores (mirrors the CHECK constraints) ----
 
 const maxCIDRs = 32
+
+// sameStringSet reports whether a and b hold the same strings, order aside.
+func sameStringSet(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(slices.Compact(x), slices.Compact(y))
+}
 
 func validCIDRs(cidrs []string) bool {
 	if len(cidrs) > maxCIDRs {
@@ -532,6 +572,12 @@ func checkRejectArgs(r *RejectRequest) error {
 		return ErrInvalidAccess
 	}
 	return nil
+}
+
+// reviewOverdue reports whether an active workload's review_due is unset or
+// no later than now.
+func reviewOverdue(w *Workload, now time.Time) bool {
+	return w.Status == WorkloadActive && (w.ReviewDue == nil || !w.ReviewDue.After(now))
 }
 
 // checkNarrowed validates the content a Narrow callback returned against the

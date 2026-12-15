@@ -41,6 +41,28 @@ func (m *MemoryStore) revokeWorkloadCertsLocked(id string, now time.Time) int64 
 	return n
 }
 
+// revokeWorkloadCoveredLocked revokes the live certs of the workload of entry a
+// that carry '<s>:<a.Account>' (nothing if s lacks the account): server s is
+// leaving the entry's group or tag. It records the principal in *principals
+// when non-nil. Caller holds m.mu for writing.
+func (m *MemoryStore) revokeWorkloadCoveredLocked(a *WorkloadAccess, s *Server, now time.Time, principals *[]string) int64 {
+	if !s.HasAccount(a.Account) {
+		return 0
+	}
+	p := serverPrincipal(s.Name, a.Account)
+	if principals != nil {
+		*principals = addPrincipal(*principals, p)
+	}
+	var n int64
+	for _, c := range m.certs {
+		if c.OwnerSub == WorkloadOwnerSub(a.WorkloadID) && !m.certRevokedLocked(c) && c.ValidUntil.After(now) && slices.Contains(c.Principals, p) {
+			c.Revoked = true
+			n++
+		}
+	}
+	return n
+}
+
 func (m *MemoryStore) workloadIdentityTakenLocked(issuer, subject, exceptID string) bool {
 	for _, o := range m.workloads {
 		if o.ID != exceptID && o.Issuer == issuer && o.Subject == subject {
@@ -167,7 +189,14 @@ func (m *MemoryStore) UpdateWorkload(_ context.Context, w *Workload, now time.Ti
 	var revoked int64
 	if rebound {
 		next.Status = WorkloadPending
+	}
+	if rebound || !sameStringSet(cur.SourceCIDRs, next.SourceCIDRs) {
 		revoked = m.revokeWorkloadCertsLocked(cur.ID, now)
+		for _, a := range m.waccess {
+			if a.WorkloadID == cur.ID && a.Status == AccessApproved {
+				a.Status, a.ApprovedDigest = AccessPending, ""
+			}
+		}
 	}
 	next.UpdatedAt = now
 	m.workloads[cur.ID] = next
@@ -230,13 +259,41 @@ func (m *MemoryStore) DeleteStalePendingWorkloads(_ context.Context, cutoff time
 	defer m.mu.Unlock()
 	var n int64
 	for id, w := range m.workloads {
-		if w.Status == WorkloadPending && w.CreatedAt.Before(cutoff) {
+		if w.Status == WorkloadPending && w.ReviewDue == nil && w.CreatedAt.Before(cutoff) {
 			m.dropWorkloadAccessLocked(func(a *WorkloadAccess) bool { return a.WorkloadID == id })
 			delete(m.workloads, id)
 			n++
 		}
 	}
 	return n, nil
+}
+
+func (m *MemoryStore) ReviewOverdueWorkloads(_ context.Context, now time.Time) ([]*WorkloadReview, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*WorkloadReview
+	for _, w := range m.workloads {
+		if reviewOverdue(w, now) && w.ReviewDue != nil {
+			w.Status, w.UpdatedAt = WorkloadPending, now
+			out = append(out, &WorkloadReview{Workload: cloneWorkload(w), RevokedCerts: m.revokeWorkloadCertsLocked(w.ID, now)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Workload.ID < out[j].Workload.ID })
+	return out, nil
+}
+
+func (m *MemoryStore) ExpireWorkloadAccess(_ context.Context, now time.Time) ([]*WorkloadAccess, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*WorkloadAccess
+	for _, a := range m.waccess {
+		if (a.Status == AccessPending || a.Status == AccessApproved) && a.ExpiresAt != nil && !a.ExpiresAt.After(now) {
+			a.Status = AccessRevoked
+			out = append(out, cloneAccess(a))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // ---- exec profiles ----
@@ -459,6 +516,9 @@ func (m *MemoryStore) ApproveWorkloadAccess(_ context.Context, req *ApproveReque
 		}
 		applyNarrowing(a, n)
 	}
+	if a.ExpiresAt != nil && !a.ExpiresAt.After(req.Now) {
+		return nil, ErrAccessExpired
+	}
 	prof, err := m.profileOfLocked(a)
 	if err != nil {
 		return nil, err
@@ -494,6 +554,11 @@ func (m *MemoryStore) ApproveWorkloadAccess(_ context.Context, req *ApproveReque
 			rd := req.ReviewDue
 			res.Workload.ReviewDue = &rd
 			res.Activated = true
+		} else if reviewOverdue(w, req.Now) {
+			res.Workload.UpdatedAt = req.Now
+			rd := req.ReviewDue
+			res.Workload.ReviewDue = &rd
+			res.Renewed = true
 		}
 	}
 	e, err := req.Audit(res)
@@ -512,7 +577,7 @@ func (m *MemoryStore) ApproveWorkloadAccess(_ context.Context, req *ApproveReque
 	}
 	vcp := *vote
 	m.wvotes[a.ID][req.AdminSub] = &vcp
-	if res.Activated {
+	if res.Activated || res.Renewed {
 		m.workloads[w.ID] = cloneWorkload(res.Workload)
 	}
 	return res, nil

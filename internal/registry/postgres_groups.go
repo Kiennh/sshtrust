@@ -250,6 +250,13 @@ func (p *PostgresStore) DeleteServerGroup(ctx context.Context, id string, now ti
 			res.RevokedCerts += n
 			res.DeletedGrants = append(res.DeletedGrants, g.ID)
 		}
+		// Workload entries of the group cascade away below, and so must the
+		// certs they allowed.
+		n, err := revokeWorkloadEntriesTx(ctx, tx, `target_type = 'server_group' AND group_id = $1`, id, gr.ServerIDs, now, &res.RevokedPrincipals)
+		if err != nil {
+			return err
+		}
+		res.RevokedCerts += n
 		// Cascades to memberships and grants.
 		if _, err := tx.Exec(ctx, `DELETE FROM server_groups WHERE id=$1`, id); err != nil {
 			return err
@@ -316,6 +323,11 @@ func (p *PostgresStore) RemoveServerGroupMember(ctx context.Context, id, serverI
 			}
 			res.RevokedCerts += n
 		}
+		n, err := revokeWorkloadEntriesTx(ctx, tx, `target_type = 'server_group' AND group_id = $1`, id, []string{serverID}, now, &res.RevokedPrincipals)
+		if err != nil {
+			return err
+		}
+		res.RevokedCerts += n
 		_, err = tx.Exec(ctx, `UPDATE server_groups SET updated_at=$2 WHERE id=$1`, id, now)
 		return err
 	})
@@ -374,6 +386,11 @@ func (p *PostgresStore) SetServerTags(ctx context.Context, serverID string, tags
 				}
 				res.RevokedCerts += n
 			}
+			n, err := revokeWorkloadEntriesTx(ctx, tx, `target_type = 'tag' AND tag = ANY($1)`, res.Removed, []string{serverID}, now, &res.RevokedPrincipals)
+			if err != nil {
+				return err
+			}
+			res.RevokedCerts += n
 		}
 		for _, t := range res.Added {
 			if _, err := tx.Exec(ctx, `INSERT INTO server_tags (server_id, tag) VALUES ($1,$2)`, serverID, t); err != nil {

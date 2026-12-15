@@ -120,6 +120,17 @@ func (m *MemoryStore) DeleteServerGroup(_ context.Context, id string, now time.T
 		delete(m.grants, gid)
 	}
 	slices.Sort(res.DeletedGrants)
+	// Workload entries of the group go with it (below); so do the certs they
+	// allowed, revoked while the members are still members.
+	for _, a := range m.waccess {
+		if a.Target() == TargetServerGroup && a.GroupID == id {
+			for _, s := range m.servers {
+				if s.InGroup(id) {
+					res.RevokedCerts += m.revokeWorkloadCoveredLocked(a, s, now, &res.RevokedPrincipals)
+				}
+			}
+		}
+	}
 	for _, s := range m.servers {
 		if i := slices.Index(s.GroupIDs, id); i >= 0 {
 			s.GroupIDs = slices.Delete(s.GroupIDs, i, i+1)
@@ -174,6 +185,11 @@ func (m *MemoryStore) RemoveServerGroupMember(_ context.Context, id, serverID st
 			res.RevokedCerts += m.revokeCoveredLocked(gr, s, now, &res.RevokedPrincipals)
 		}
 	}
+	for _, a := range m.waccess {
+		if a.Target() == TargetServerGroup && a.GroupID == id {
+			res.RevokedCerts += m.revokeWorkloadCoveredLocked(a, s, now, &res.RevokedPrincipals)
+		}
+	}
 	i := slices.Index(s.GroupIDs, id)
 	s.GroupIDs = slices.Delete(s.GroupIDs, i, i+1)
 	g.UpdatedAt = now
@@ -203,6 +219,11 @@ func (m *MemoryStore) SetServerTags(_ context.Context, serverID string, tags []s
 	for _, gr := range m.grants {
 		if gr.Target() == TargetTag && slices.Contains(res.Removed, gr.Tag) {
 			res.RevokedCerts += m.revokeCoveredLocked(gr, s, now, &res.RevokedPrincipals)
+		}
+	}
+	for _, a := range m.waccess {
+		if a.Target() == TargetTag && slices.Contains(res.Removed, a.Tag) {
+			res.RevokedCerts += m.revokeWorkloadCoveredLocked(a, s, now, &res.RevokedPrincipals)
 		}
 	}
 	s.Tags = slices.Clone(after)

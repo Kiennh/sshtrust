@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 	"unicode/utf8"
 
@@ -220,7 +221,13 @@ func (p *PostgresStore) UpdateWorkload(ctx context.Context, w *Workload, now tim
 		status := cur.Status
 		if rebound {
 			status = WorkloadPending
+		}
+		if rebound || !sameStringSet(cur.SourceCIDRs, next.SourceCIDRs) {
 			if revoked, err = revokeWorkloadCertsTx(ctx, tx, cur.ID, now); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE workload_access SET status='pending', approved_digest=''
+				WHERE workload_id=$1 AND status='approved'`, cur.ID); err != nil {
 				return err
 			}
 		}
@@ -295,11 +302,75 @@ func (p *PostgresStore) DeleteWorkload(ctx context.Context, id string, now time.
 }
 
 func (p *PostgresStore) DeleteStalePendingWorkloads(ctx context.Context, cutoff time.Time) (int64, error) {
-	tag, err := p.db.Exec(ctx, `DELETE FROM workloads WHERE status='pending' AND created_at < $1`, cutoff)
+	tag, err := p.db.Exec(ctx, `DELETE FROM workloads WHERE status='pending' AND review_due IS NULL AND created_at < $1`, cutoff)
 	if err != nil {
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (p *PostgresStore) ReviewOverdueWorkloads(ctx context.Context, now time.Time) ([]*WorkloadReview, error) {
+	rows, err := p.db.Query(ctx, `SELECT id FROM workloads WHERE status='active' AND review_due IS NOT NULL AND review_due <= $1 ORDER BY id`, now)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var out []*WorkloadReview
+	for _, id := range ids {
+		var rv *WorkloadReview
+		err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+			// Conditional on the status and the date again under the row lock: a
+			// concurrent approval may have renewed it.
+			tag, err := tx.Exec(ctx, `UPDATE workloads SET status='pending', updated_at=$2
+				WHERE id=$1 AND status='active' AND review_due IS NOT NULL AND review_due <= $2`, id, now)
+			if err != nil || tag.RowsAffected() != 1 {
+				return err
+			}
+			n, err := revokeWorkloadCertsTx(ctx, tx, id, now)
+			if err != nil {
+				return err
+			}
+			w, err := scanWorkload(tx.QueryRow(ctx, `SELECT `+workloadCols+` FROM workloads WHERE id=$1`, id))
+			if err != nil {
+				return err
+			}
+			rv = &WorkloadReview{Workload: w, RevokedCerts: n}
+			return nil
+		})
+		if err != nil {
+			return out, err
+		}
+		if rv != nil {
+			out = append(out, rv)
+		}
+	}
+	return out, nil
+}
+
+func (p *PostgresStore) ExpireWorkloadAccess(ctx context.Context, now time.Time) ([]*WorkloadAccess, error) {
+	rows, err := p.db.Query(ctx, `UPDATE workload_access SET status='revoked'
+		WHERE status IN ('pending','approved') AND expires_at IS NOT NULL AND expires_at <= $1
+		RETURNING `+accessCols, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*WorkloadAccess
+	for rows.Next() {
+		a, err := scanAccessRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // ---- exec profiles ----
@@ -619,6 +690,9 @@ func (p *PostgresStore) ApproveWorkloadAccess(ctx context.Context, req *ApproveR
 				return err
 			}
 		}
+		if a.ExpiresAt != nil && !a.ExpiresAt.After(req.Now) {
+			return ErrAccessExpired
+		}
 		prof, err := profileOfTx(ctx, tx, a)
 		if err != nil {
 			return err
@@ -673,6 +747,19 @@ func (p *PostgresStore) ApproveWorkloadAccess(ctx context.Context, req *ApproveR
 					rd := req.ReviewDue
 					w.ReviewDue = &rd
 					res.Activated = true
+				}
+			} else if reviewOverdue(w, req.Now) {
+				// Conditional on the status and on the review still being overdue.
+				tag, err := tx.Exec(ctx, `UPDATE workloads SET review_due=$2, updated_at=$3
+					WHERE id=$1 AND status='active' AND (review_due IS NULL OR review_due <= $3)`, w.ID, req.ReviewDue, req.Now)
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() == 1 {
+					w.UpdatedAt = req.Now
+					rd := req.ReviewDue
+					w.ReviewDue = &rd
+					res.Renewed = true
 				}
 			}
 		}
@@ -776,4 +863,48 @@ func (p *PostgresStore) DeleteWorkloadAccess(ctx context.Context, id string, now
 		return nil, 0, err
 	}
 	return a, revoked, nil
+}
+
+// revokeWorkloadEntriesTx revokes the live certs of the workloads that have an
+// access entry matching where (a condition on workload_access with one
+// argument: a group id or a tag set) and carrying '<server>:<account>' for a
+// server of serverIDs that has the entry's account: those servers are leaving
+// the entry's target. Principals revoked are added to *principals.
+func revokeWorkloadEntriesTx(ctx context.Context, tx pgx.Tx, where string, arg any, serverIDs []string, now time.Time, principals *[]string) (int64, error) {
+	if len(serverIDs) == 0 {
+		return 0, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT workload_id, account FROM workload_access WHERE `+where+` ORDER BY 1, 2`, arg)
+	if err != nil {
+		return 0, err
+	}
+	type pair struct{ wid, account string }
+	pairs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (pair, error) {
+		var p pair
+		return p, r.Scan(&p.wid, &p.account)
+	})
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, pr := range pairs {
+		names, err := collectIDs(ctx, tx, `SELECT s.name FROM servers s
+			JOIN server_accounts a ON a.server_id = s.id AND a.account = $2
+			WHERE s.id = ANY($1) ORDER BY s.name`, serverIDs, pr.account)
+		if err != nil {
+			return 0, err
+		}
+		for _, name := range names {
+			princ := serverPrincipal(name, pr.account)
+			*principals = addPrincipal(*principals, princ)
+			tag, err := tx.Exec(ctx, `UPDATE issued_certs SET revoked=TRUE
+				WHERE owner_sub = $1 AND principals @> ARRAY[$2]::text[] AND valid_until > $3 AND NOT `+certRevokedExpr,
+				WorkloadOwnerSub(pr.wid), princ, now)
+			if err != nil {
+				return 0, err
+			}
+			n += tag.RowsAffected()
+		}
+	}
+	return n, nil
 }
