@@ -16,6 +16,9 @@ legend.form-label { font-size: inherit; padding: 0; }
 .cell-on:hover { background: var(--tblr-green-lt); color: var(--tblr-green); border-color: var(--tblr-green); filter: brightness(0.95); }
 
 /* hộp thoại: <dialog> native, bố cục do .modal-dialog / .modal-content của Tabler */
+/* Lời khai của workload: văn bản thuần trong khối code, xuống dòng giữ nguyên, không tràn ngang. */
+.untrusted-block { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 dialog.native-modal { width: 100%; max-width: 100vw; max-height: 100vh; padding: 0; border: 0; background: transparent; color: var(--tblr-body-color); overflow: auto; }
 dialog.native-modal::backdrop { background: rgb(0 0 0 / 0.5); }
 

@@ -42,6 +42,19 @@ import type {
   ServerUpdateResponse,
   UserAccess,
   UserSummary,
+  ExecProfile,
+  ExecProfileRequest,
+  ExecProfilesResponse,
+  Workload,
+  WorkloadAccess,
+  WorkloadAccessRequest,
+  WorkloadApproveRequest,
+  WorkloadApproveResponse,
+  WorkloadCreateRequest,
+  WorkloadDeleteResponse,
+  WorkloadFilter,
+  WorkloadListResponse,
+  WorkloadStatusResponse,
 } from './types';
 
 export class ApiError extends Error {
@@ -426,6 +439,37 @@ export function createApi(opts: ClientOptions) {
     // certs
     listCerts: (f: CertFilter = {}, cursor?: string, limit = 100) =>
       json<CertPage>('GET', '/v1/admin/certs' + buildQuery({ ...f, limit, cursor })),
+
+    // workload access (0.18.0): vùng quyết định, chỉ token admin người thật; thao tác cấp quyền cần đăng nhập gần đây
+    // (RULES trong lib/dangerous.ts). Không có đường duyệt tự động: approveWorkloadAccess chỉ được gọi từ hành động bấm của admin.
+    /** Danh sách (chỉ limit; CA chưa có con trỏ). Mỗi workload kèm mục quyền, không kèm phiếu duyệt. */
+    listWorkloads: (f: WorkloadFilter = {}) => json<WorkloadListResponse>('GET', '/v1/admin/workloads' + buildQuery({ ...f })),
+    getWorkload: (id: string) => json<Workload>('GET', `/v1/admin/workloads/${enc(id)}`),
+    /** Đăng ký workload trước (admin): pending, chưa cấp gì cho tới khi có mục được duyệt. Cần đăng nhập gần đây. */
+    createWorkload: (req: WorkloadCreateRequest) => json<Workload>('POST', '/v1/admin/workloads', req),
+    /** Tạm ngưng: không cấp chứng chỉ mới, thu hồi chứng chỉ còn hạn. Không cần đăng nhập gần đây. */
+    suspendWorkload: (id: string) => json<WorkloadStatusResponse>('POST', `/v1/admin/workloads/${enc(id)}/suspend`),
+    /** Bỏ tạm ngưng: chỉ khi đã từng được duyệt và chưa quá review_due (409 workload_status_conflict nếu không). Cần đăng nhập gần đây. */
+    resumeWorkload: (id: string) => json<Workload>('POST', `/v1/admin/workloads/${enc(id)}/resume`),
+    /** Thu hồi mọi chứng chỉ còn hạn, không đổi trạng thái. Không cần đăng nhập gần đây. */
+    revokeWorkloadCerts: (id: string) => json<WorkloadStatusResponse>('POST', `/v1/admin/workloads/${enc(id)}/revoke-certs`),
+    /** Thêm mục quyền (pending). Cần đăng nhập gần đây. */
+    addWorkloadAccess: (id: string, req: WorkloadAccessRequest) => json<WorkloadAccess>('POST', `/v1/admin/workloads/${enc(id)}/access`, req),
+    /** Duyệt một mục: digest là digest mục ĐÃ XEM; narrow chỉ thu hẹp. Cần đăng nhập gần đây; không có đường tự duyệt. */
+    approveWorkloadAccess: (id: string, aid: string, req: WorkloadApproveRequest) =>
+      json<WorkloadApproveResponse>('POST', `/v1/admin/workloads/${enc(id)}/access/${enc(aid)}/approve`, req),
+    /** Từ chối mục pending (không duyệt lại được). Không cần đăng nhập gần đây. */
+    rejectWorkloadAccess: (id: string, aid: string, note?: string) =>
+      json<WorkloadApproveResponse>('POST', `/v1/admin/workloads/${enc(id)}/access/${enc(aid)}/reject`, note ? { note } : {}),
+    /** Thu hồi mục đã duyệt: thu hồi mọi chứng chỉ còn hạn của workload. Không cần đăng nhập gần đây. */
+    revokeWorkloadAccess: (id: string, aid: string) => json<WorkloadDeleteResponse>('DELETE', `/v1/admin/workloads/${enc(id)}/access/${enc(aid)}`),
+
+    // exec profile (0.18.0): chỉ đọc, và thêm phiên bản bất biến (cần đăng nhập gần đây)
+    listExecProfiles: () => json<ExecProfilesResponse>('GET', '/v1/admin/exec-profiles'),
+    /** Mọi phiên bản của một profile, kèm used_by. */
+    getExecProfile: (name: string) => json<ExecProfilesResponse>('GET', `/v1/admin/exec-profiles/${enc(name)}`),
+    /** Tạo phiên bản mới (CA gán số). Phiên bản cũ không đổi; tên chưa có thì đây là phiên bản 1 của profile mới. */
+    createExecProfileVersion: (name: string, req: ExecProfileRequest) => json<ExecProfile>('POST', `/v1/admin/exec-profiles/${enc(name)}/versions`, req),
 
     // audit
     listAudit: (f: AuditFilter = {}, cursor?: string, limit = 100) =>

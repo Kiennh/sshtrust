@@ -15,6 +15,10 @@ import { ServerGroupsPage } from './pages/ServerGroupsPage';
 import { ServerByName, ServerDetailPage } from './pages/ServerDetailPage';
 import { ServersPage } from './pages/ServersPage';
 import { UserDetailPage, UsersPage } from './pages/UsersPage';
+import { ExecProfileDetailPage, ExecProfilesPage } from './pages/ExecProfilesPage';
+import { WorkloadDetailPage } from './pages/WorkloadDetailPage';
+import { WorkloadsPage } from './pages/WorkloadsPage';
+import { useFeatures } from './auth/useFeatures';
 
 export function App({ config }: { config: AppConfig }) {
   return (
@@ -89,6 +93,9 @@ function LanguageSwitcher() {
   );
 }
 
+// Mục điều hướng cần bật features.workload_access (CA 0.18.0); CA tắt => ẩn mục và trang báo tính năng tắt.
+const WORKLOAD_NAV = new Set(['/workloads', '/exec-profiles']);
+
 const NAV = [
   ['/servers', 'nav.servers', 'server'],
   ['/server-groups', 'nav.serverGroups', 'category'],
@@ -98,6 +105,8 @@ const NAV = [
   ['/certs', 'nav.certs', 'certificate'],
   ['/host-allow', 'nav.hostAllow', 'list-check'],
   ['/audit', 'nav.audit', 'history'],
+  ['/workloads', 'workloads.nav', 'robot'],
+  ['/exec-profiles', 'execProfiles.nav', 'terminal-2'],
 ] as const;
 
 function NavItem({ to, label, icon, onNavigate }: { to: string; label: string; icon: string; onNavigate: () => void }) {
@@ -119,6 +128,8 @@ function Shell() {
   const { t } = useTranslation();
   const { username, logout, reauthNotice, dismissReauthNotice } = useAuth();
   const { pathname } = useLocation();
+  const { features } = useFeatures();
+  const navItems = NAV.filter(([to]) => !WORKLOAD_NAV.has(to) || features?.workload_access === true);
   // Menu hamburger ở màn hình hẹp do React quản lý (không dùng JS của Bootstrap).
   const [menuOpen, setMenuOpen] = useState(false);
   const sectionKey = NAV.find(([to]) => matchPath(`${to}/*`, pathname))?.[1];
@@ -144,7 +155,7 @@ function Shell() {
           <div className={`collapse navbar-collapse${menuOpen ? ' show' : ''}`} id="sidebar-menu">
             <nav aria-label={t('app.primaryNav')}>
               <ul className="navbar-nav pt-lg-3">
-                {NAV.map(([to, label, icon]) => (
+                {navItems.map(([to, label, icon]) => (
                   <NavItem key={to} to={to} label={label} icon={icon} onNavigate={() => setMenuOpen(false)} />
                 ))}
               </ul>
@@ -203,6 +214,10 @@ function Shell() {
               <Route path="certs" element={<CertsPage />} />
               <Route path="host-allow" element={<HostAllowPage />} />
               <Route path="audit" element={<AuditPage />} />
+              <Route path="workloads" element={<WorkloadsPage />} />
+              <Route path="workloads/:id" element={<WorkloadDetailPage />} />
+              <Route path="exec-profiles" element={<ExecProfilesPage />} />
+              <Route path="exec-profiles/:name" element={<ExecProfileDetailPage />} />
               <Route path="*" element={<div className="alert alert-warning">{t('common.pageNotFound')}</div>} />
             </Routes>
           </div>

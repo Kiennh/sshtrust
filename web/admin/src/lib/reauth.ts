@@ -47,7 +47,7 @@ export function formatMaxAge(seconds: number): string {
   return i18n.t('reauth.minutes', { n: Math.ceil(s / 60) });
 }
 
-export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'device-attest' | 'device-delete' | 'host-allow-add' | 'host-allow-remove' | 'grant' | 'group-members' | 'server-tags' | 'server-accounts';
+export type ReauthPurpose = 'server-client' | 'server-delete' | 'install-session' | 'node-secret-rotate' | 'device-approve' | 'device-attest' | 'device-delete' | 'host-allow-add' | 'host-allow-remove' | 'grant' | 'group-members' | 'server-tags' | 'server-accounts' | 'workload-create' | 'workload-resume' | 'workload-access-create' | 'workload-approve' | 'exec-profile-version';
 
 /** Khóa lý do (theo ngôn ngữ đang chọn) vì sao thao tác cần xác thực lại. */
 const REASON_KEYS: Record<ReauthPurpose, string> = {
@@ -64,6 +64,11 @@ const REASON_KEYS: Record<ReauthPurpose, string> = {
   'group-members': 'reauth.reasons.groupMembers',
   'server-tags': 'reauth.reasons.serverTags',
   'server-accounts': 'reauth.reasons.serverAccounts',
+  'workload-create': 'workloads.reauth.create',
+  'workload-resume': 'workloads.reauth.resume',
+  'workload-access-create': 'workloads.reauth.accessCreate',
+  'workload-approve': 'workloads.reauth.approve',
+  'exec-profile-version': 'execProfiles.reauth.version',
 };
 
 function reauthReason(purpose: ReauthPurpose): string {

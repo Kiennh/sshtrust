@@ -1,6 +1,6 @@
 import type { Server, ServerRequest } from '../api/types';
 
-// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 0.10.0: 17 mục, trong đó 11, 12, 16 và 17 có điều kiện). Thao tác nguy hiểm gửi token
+// MỘT chỗ duy nhất liệt kê thao tác nguy hiểm của CA (khớp openapi.yaml, 0.18.1: 22 mục, trong đó 11, 12, 16 và 17 có điều kiện). Thao tác nguy hiểm gửi token
 // NÂNG QUYỀN (client `VITE_OIDC_ELEVATED_CLIENT_ID`, auth_time mới) khi đã cấu hình; mọi endpoint khác dùng token thường.
 //  1. POST   /v1/admin/servers                          khi provision_node_client=true   (có điều kiện)
 //  2. PUT    /v1/admin/servers/{id}                     khi node_client đổi              (có điều kiện)
@@ -19,6 +19,11 @@ import type { Server, ServerRequest } from '../api/types';
 // 15. POST   /v1/admin/server-groups/{id}/members   thêm server vào nhóm = cấp quyền theo grant của nhóm (0.10.0)
 // 16. PUT    /v1/admin/servers/{id}/tags     khi THÊM ít nhất một tag mới (0.10.0; chỉ gỡ tag thì không)  (có điều kiện)
 // 17. PUT    /v1/admin/servers/{id}          khi body có account MỚI so với hiện tại (0.10.0; bớt account thì không)  (có điều kiện)
+// 18. POST   /v1/admin/workloads                        đăng ký workload trước (0.18.0)
+// 19. POST   /v1/admin/workloads/{id}/resume               bỏ tạm ngưng (0.18.0; chỉ khi đã từng duyệt)
+// 20. POST   /v1/admin/workloads/{id}/access               thêm mục quyền, pending (0.18.0)
+// 21. POST   /v1/admin/workloads/{id}/access/{aid}/approve duyệt mục quyền (0.18.0; không có đường tự duyệt)
+// 22. POST   /v1/admin/exec-profiles/{name}/versions       tạo phiên bản profile lệnh (0.18.0)
 
 export type DangerRule = 'always' | 'conditional';
 
@@ -36,6 +41,13 @@ const RULES: { method: string; path: RegExp; rule: DangerRule }[] = [
   { method: 'DELETE', path: /^\/v1\/admin\/host-allow$/, rule: 'always' },
   { method: 'POST', path: /^\/v1\/admin\/server-groups\/[^/]+\/members$/, rule: 'always' },
   { method: 'PUT', path: /^\/v1\/admin\/servers\/[^/]+\/tags$/, rule: 'conditional' },
+  // Workload access (0.18.0): đăng ký trước, thêm mục, duyệt, bỏ tạm ngưng, tạo phiên bản profile. Tạm ngưng, thu hồi,
+  // từ chối và thu hồi mục KHÔNG cần đăng nhập gần đây nên không có trong danh sách này.
+  { method: 'POST', path: /^\/v1\/admin\/workloads$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/workloads\/[^/]+\/resume$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/workloads\/[^/]+\/access$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/workloads\/[^/]+\/access\/[^/]+\/approve$/, rule: 'always' },
+  { method: 'POST', path: /^\/v1\/admin\/exec-profiles\/[^/]+\/versions$/, rule: 'always' },
 ];
 
 /** null => không phải thao tác nguy hiểm. `conditional` phụ thuộc nội dung request (nơi gọi quyết định). */

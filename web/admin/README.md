@@ -244,6 +244,16 @@ Ghi chú:
   "Theo chủ thể / mục tiêu" lọc thêm theo mục tiêu (`?target=server|server_group|tag&group=<id>&tag=`) và chủ thể `everyone` (`?type=everyone`).
 - `UserGrant.via` là chuỗi tự do (0.10.0 có hậu tố `@server-group:<tên>` / `@tag:<tag>`, vd. `role:ops@tag:web`); `parseVia`/`viaLabel` (`src/lib/grantSubject.ts`) đọc được cả giá trị lạ.
 
+### Workload access (0.18.0)
+
+- `/workloads` (danh sách, lọc, huy hiệu số mục chờ duyệt, "Đăng ký workload" trước) và `/workloads/:id`: khối **"Đã xác minh bởi CA"** (issuer, subject, claim ghim/thấy lần cuối, IP) tách khỏi khối **"Lời khai của workload — không tin cậy"** (name, owner, description, lý do mục). Lời khai đi qua `untrustedView` (`src/lib/workloads.ts`: bỏ ký tự điều khiển và bidi, cắt 500 ký tự) và chỉ hiển thị dạng văn bản thuần trong khối code.
+- Duyệt mục (`ApproveAccessDialog`, `reauth="workload-approve"`): gửi lại `digest` mục đã xem, chỉ thu hẹp (TTL, hết hạn, CIDR, server của nhóm/tag; trường không đổi không gửi), ghi chú ≥ 10 ký tự không tính khoảng trắng với mục nhạy cảm, tóm tắt rủi ro bằng lời ngay trước nút, cảnh báo khi mục nhạy cảm không có IP nguồn. Không có đường duyệt tự động; `tests` quét mã để giữ điều đó (`src/lib/workloadGuard.test.ts`).
+- Tạm ngưng, thu hồi chứng chỉ, từ chối và thu hồi mục dùng `ConfirmDialog` (không cần đăng nhập gần đây theo openapi). Bỏ tạm ngưng, thêm mục, duyệt và tạo phiên bản profile cần đăng nhập gần đây (`RULES` trong `src/lib/dangerous.ts`).
+- Chứng chỉ gần đây: `GET /v1/admin/certs?user=wl-<tên>` (KeyID của workload có tiền tố `wl-`).
+- `/exec-profiles` và `/exec-profiles/:name`: xem phiên bản, mục quyền đang dùng (`used_by`), cảnh báo regex quá rộng (`broadRegexReasons`), tạo phiên bản mới (bất biến).
+- Hai mục điều hướng chỉ hiện khi `features.workload_access` bật; tắt thì trang báo tính năng tắt.
+- Chưa có (thiếu endpoint hoặc chưa làm): danh sách issuer để chọn (CA không có endpoint; ô nhập tự do), phân trang danh sách workload (CA chưa có cursor), sửa (`PUT`) và xóa workload, chỉ báo số mục chờ duyệt trên thanh điều hướng.
+
 ## Cấu trúc
 
 ```

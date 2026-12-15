@@ -192,6 +192,13 @@ export interface Features {
    * 0.5.0 (CA cũ không trả => coi là false): policy.admin_attestation bật. false => ẩn nút xác nhận phần cứng thủ công
    * (POST trả 403 admin_attestation_disabled); vẫn cho gỡ (DELETE luôn dùng được).
    */
+  /**
+   * 0.18.0 (CA cũ không trả => coi là false): workload.enabled. false => trang Workloads/Exec profiles bị ẩn và
+   * /v1/admin/workloads* trả 404 workload_disabled.
+   */
+  workload_access?: boolean;
+  /** 0.18.0: workload.sensitive_approvals (>= 1); số phiếu cần cho mục nhạy cảm. */
+  workload_sensitive_approvals?: number;
   admin_attestation?: boolean;
   /**
    * 0.7.0 (CA cũ không trả => coi là rỗng); từ 0.8.0 là danh sách HIỆU LỰC (policy.host_allow của cấu hình ∪ mẫu admin
@@ -462,4 +469,192 @@ export interface AuditFilter {
   source?: string;
   from?: string;
   to?: string;
+}
+
+// ---------- workload access (0.18.0) ----------
+// Trường do workload tự khai (name, description, owner, reason của mục) là LỜI KHAI, không tin cậy: chỉ hiển thị
+// dạng văn bản thuần đã làm sạch (lib/sanitize.ts) trong khối code. Không bao giờ đưa vào Trans hay dùng làm định dạng.
+
+export type WorkloadStatus = 'pending' | 'active' | 'suspended' | 'rejected';
+export type WorkloadKind = 'ci' | 'agent';
+export type WorkloadAccessStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
+export type WorkloadTargetType = 'server' | 'server_group' | 'tag';
+
+export interface WorkloadApproval {
+  admin_sub: string;
+  admin_name: string;
+  decision: 'approve' | 'reject';
+  note?: string;
+  digest: string;
+  self_approved: boolean;
+  created_at: string;
+}
+
+export interface WorkloadAccess {
+  id: string;
+  /** LỜI KHAI của workload (không tin cậy). */
+  name: string;
+  target_type: WorkloadTargetType;
+  server_id?: string;
+  server_group_id?: string;
+  tag?: string;
+  servers: ServerRef[];
+  account: string;
+  profile?: string;
+  profile_version?: number;
+  ttl_seconds: number;
+  source_cidrs: string[];
+  /** Do CA tính. */
+  sensitive: boolean;
+  sensitive_reasons?: string[];
+  expires_at?: string;
+  /** LỜI KHAI của bên yêu cầu (không tin cậy). */
+  reason?: string;
+  status: WorkloadAccessStatus;
+  approved_digest?: string;
+  /** Digest nội dung hiện tại: giá trị phải gửi lại khi duyệt (chỉ endpoint admin). */
+  digest?: string;
+  required_approvals: number;
+  requested_by: string;
+  /** Gợi ý do CA sinh (văn bản do CA viết, vẫn hiển thị như chữ thường). */
+  warnings?: string[];
+  approvals?: WorkloadApproval[];
+  created_at: string;
+}
+
+export interface Workload {
+  id: string;
+  /** LỜI KHAI (không tin cậy). */
+  name: string;
+  kind: WorkloadKind;
+  /** LỜI KHAI (không tin cậy). */
+  description?: string;
+  /** LỜI KHAI (không tin cậy). */
+  owner?: string;
+  issuer: string;
+  subject: string;
+  /** Claim ghim (admin nhập hoặc CA lấy từ token đã xác minh). */
+  claims: Record<string, string>;
+  /** Claim trong danh sách trắng thấy lần gần nhất, CA đã làm sạch. */
+  seen_claims: Record<string, string>;
+  source_cidrs: string[];
+  status: WorkloadStatus;
+  origin: 'self' | 'admin';
+  created_by?: string;
+  review_due?: string;
+  last_seen_at?: string;
+  created_at: string;
+  updated_at: string;
+  access: WorkloadAccess[];
+  /** Chỉ chi tiết admin: workload khác cùng owner hoặc subject. */
+  related?: string[];
+  /** Chỉ chi tiết admin. */
+  enroll_ip?: string;
+  pending_access: number;
+}
+
+export interface WorkloadListResponse {
+  workloads: Workload[];
+  next_cursor?: string;
+}
+
+export interface WorkloadFilter {
+  status?: WorkloadStatus;
+  kind?: WorkloadKind;
+  owner?: string;
+  q?: string;
+  limit?: number;
+}
+
+export interface WorkloadCreateRequest {
+  name: string;
+  kind: WorkloadKind;
+  description?: string;
+  owner?: string;
+  issuer: string;
+  subject: string;
+  claims?: Record<string, string>;
+  source_cidrs?: string[];
+}
+
+export interface WorkloadAccessRequest {
+  name: string;
+  server?: string;
+  server_group?: string;
+  tag?: string;
+  account: string;
+  profile?: string;
+  profile_version?: number;
+  ttl_seconds?: number;
+  source_cidrs?: string[];
+  expires_in_seconds?: number;
+  reason?: string;
+}
+
+/** Chỉ được thu hẹp khi duyệt; trường vắng giữ nguyên. */
+export interface WorkloadNarrowing {
+  ttl_seconds?: number;
+  expires_at?: string;
+  source_cidrs?: string[];
+  server?: string;
+  profile?: string;
+  profile_version?: number;
+}
+
+export interface WorkloadApproveRequest {
+  digest: string;
+  note?: string;
+  narrow?: WorkloadNarrowing;
+}
+
+export interface WorkloadApproveResponse {
+  access: WorkloadAccess;
+  votes: number;
+  required: number;
+  approved: boolean;
+  workload_activated: boolean;
+  self_approved: boolean;
+}
+
+/** Phản hồi của suspend và revoke-certs. */
+export interface WorkloadStatusResponse {
+  workload: Workload;
+  revoked_certs: number;
+}
+
+export interface WorkloadDeleteResponse {
+  revoked_certs: number;
+}
+
+export interface ExecParam {
+  enum?: string[];
+  regex?: string;
+}
+
+export interface ExecProfile {
+  name: string;
+  version: number;
+  description?: string;
+  /** null = shell tương tác. */
+  argv: string[] | null;
+  params: Record<string, ExecParam>;
+  pty: boolean;
+  max_runtime_seconds: number;
+  created_by: string;
+  created_at: string;
+  warnings?: string[];
+  /** "<workload>/<mục>" trỏ tới bản này. */
+  used_by?: string[];
+}
+
+export interface ExecProfileRequest {
+  description?: string;
+  argv: string[] | null;
+  params?: Record<string, ExecParam>;
+  pty?: boolean;
+  max_runtime_seconds: number;
+}
+
+export interface ExecProfilesResponse {
+  profiles: ExecProfile[];
 }
