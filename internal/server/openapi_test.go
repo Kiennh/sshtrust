@@ -25,9 +25,14 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		t.Fatalf("openapi.yaml: %v", err)
 	}
-	src, err := os.ReadFile("server.go")
-	if err != nil {
-		t.Fatal(err)
+	// Routes are registered in server.go and, for workload access, workload.go.
+	var src []byte
+	for _, f := range []string{"server.go", "workload.go"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = append(src, b...)
 	}
 	re := regexp.MustCompile(`mux\.Handle(?:Func)?\("(GET|POST|PUT|DELETE) ([^"]+)"`)
 	routes := map[string]bool{}

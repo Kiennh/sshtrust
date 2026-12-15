@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/evgcorp/sshtrust/internal/api"
 	"github.com/evgcorp/sshtrust/internal/authn"
 	"github.com/evgcorp/sshtrust/internal/keycloakadmin/kctest"
+	"github.com/evgcorp/sshtrust/internal/policy"
 	"github.com/evgcorp/sshtrust/internal/registry"
 )
 
@@ -29,6 +31,9 @@ type reauthFixture struct {
 	attestable string                   // an active tpm device of kien (admin attestation)
 	deletable  string                   // an active device of kien (hard delete)
 	group      string                   // an empty server group
+	wl         map[string]*registry.Workload
+	wlEntry    map[string]*registry.WorkloadAccess
+	wlProf     *registry.ExecProfile
 }
 
 func newReauthFixture(t *testing.T) *reauthFixture {
@@ -80,13 +85,75 @@ func newReauthFixture(t *testing.T) *reauthFixture {
 	if err := f.store.CreateServerGroup(context.Background(), g); err != nil {
 		t.Fatal(err)
 	}
-	return &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID, deletable: x.ID, group: g.ID}
+	rf := &reauthFixture{sessFixture: f, prov: f.provisioned(t, "db1"), pending: d.ID, attestable: a.ID, deletable: x.ID, group: g.ID}
+	rf.seedWorkloads(t)
+	return rf
+}
+
+// seedWorkloads turns workload access on and stores the workloads the
+// dangerous workload requests act on, one per request so that the success
+// pass has exactly one thing to change each.
+func (f *reauthFixture) seedWorkloads(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	wc := &policy.WorkloadConfig{Enabled: true, Issuers: []policy.WorkloadIssuerConfig{
+		{Name: "github", Kind: authn.IssuerGitHub, Issuer: "https://token.actions.githubusercontent.com", Audience: "sshtrust-ca"}}}
+	wc.Defaults()
+	f.srv.Workload = wc
+	f.srv.WorkloadTokens = &fakeWLTokens{}
+	f.h = f.srv.Handler()
+	f.wlProf = &registry.ExecProfile{Name: "deploy-web", Argv: []string{"/usr/local/bin/deploy", "{service}"},
+		Params: map[string]registry.ExecParam{"service": {Enum: []string{"web"}}}, MaxRuntime: 60, CreatedBy: "admin"}
+	if err := f.store.CreateExecProfileVersion(ctx, f.wlProf); err != nil {
+		t.Fatal(err)
+	}
+	f.wl, f.wlEntry = map[string]*registry.Workload{}, map[string]*registry.WorkloadAccess{}
+	review := f.now.Add(30 * 24 * time.Hour)
+	mk := func(key string, status registry.WorkloadStatus, due *time.Time) *registry.Workload {
+		w := &registry.Workload{ID: registry.NewID(), Name: "wl-" + key, Kind: registry.WorkloadCI, Issuer: "github",
+			Subject: "repo:evgcorp/" + key + ":ref:refs/heads/main", Status: status, Origin: registry.OriginAdmin, ReviewDue: due,
+			Owner: "kien", CreatedAt: f.now, UpdatedAt: f.now}
+		if err := f.store.CreateWorkload(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		f.wl[key] = w
+		return w
+	}
+	mk("bind", registry.WorkloadActive, &review)
+	mk("del", registry.WorkloadActive, &review)
+	mk("acc", registry.WorkloadActive, &review)
+	mk("res", registry.WorkloadSuspended, &review)
+	app := mk("app", registry.WorkloadPending, nil)
+	a := &registry.WorkloadAccess{ID: registry.NewID(), WorkloadID: app.ID, Name: "dev", TargetType: registry.TargetServer, ServerID: f.prov.ID,
+		Account: f.prov.Accounts[0], Profile: "deploy-web", ProfileVersion: 1, TTLSecs: 120, Status: registry.AccessPending, RequestedBy: "workload", CreatedAt: f.now}
+	if err := f.store.CreateWorkloadAccess(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	f.wlEntry["app"] = a
+}
+
+func (f *reauthFixture) workloadState(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	ws, _ := f.store.ListWorkloads(ctx, registry.WorkloadFilter{})
+	as, _ := f.store.ListWorkloadAccess(ctx, registry.WorkloadAccessFilter{})
+	ps, _ := f.store.ListExecProfiles(ctx)
+	var b strings.Builder
+	for _, w := range ws {
+		fmt.Fprintf(&b, "%s/%s/%s;", w.Name, w.Status, w.Subject)
+	}
+	for _, a := range as {
+		fmt.Fprintf(&b, "%s/%s/%s;", a.Name, a.Status, a.ApprovedDigest)
+	}
+	fmt.Fprintf(&b, "profiles=%d", len(ps))
+	return b.String()
 }
 
 type state struct {
 	servers, grants, sessions, kcReq, kcClients, rotations, hostAllow, members int
 	nodeClient, env, hostname, pendingStatus, attestation, tags, accounts      string
 	deletableExists                                                            bool
+	workloads                                                                  string
 }
 
 func (f *reauthFixture) state(t *testing.T) state {
@@ -112,6 +179,7 @@ func (f *reauthFixture) state(t *testing.T) state {
 	st.deletableExists = err == nil
 	ha, _ := f.store.ListHostAllow(context.Background())
 	st.hostAllow = len(ha)
+	st.workloads = f.workloadState(t)
 	return st
 }
 
@@ -128,8 +196,19 @@ func (f *reauthFixture) dangerous() []dangerousReq {
 	host := api.ServerRequest{Name: "db1", Hostname: "db1b.evg.internal", Env: "staging", Accounts: f.prov.Accounts, NodeClient: "sshtrust-node-db1"}
 	addAcc := api.ServerRequest{Name: "db1", Hostname: f.prov.Hostname, Env: "dev", Accounts: append(slices.Clone(f.prov.Accounts), "extra"), NodeClient: "sshtrust-node-db1"}
 	attach := api.ServerRequest{Name: "att1", Hostname: "att1.evg.internal", Env: "dev", Accounts: []string{"deploy"}, NodeClient: "sshtrust-node-att1"}
+	bind := api.WorkloadCreateRequest{Name: f.wl["bind"].Name, Kind: "ci", Owner: "kien", Issuer: "github", Subject: "repo:evgcorp/elsewhere:ref:refs/heads/main"}
+	app := f.wlEntry["app"]
+	digest := policy.ApprovedDigest(f.wl["app"], app, f.wlProf)
 	return []dangerousReq{
 		// Order matters for the success pass: PUT then DELETE come last.
+		{opCreateWorkload, "POST", "/v1/admin/workloads", api.WorkloadCreateRequest{Name: "wl-new", Kind: "ci", Owner: "kien", Issuer: "github", Subject: "repo:evgcorp/new:ref:refs/heads/main"}, http.StatusOK},
+		{opUpdateWorkloadBinding, "PUT", "/v1/admin/workloads/" + f.wl["bind"].ID, bind, http.StatusOK},
+		{opResumeWorkload, "POST", "/v1/admin/workloads/" + f.wl["res"].ID + "/resume", nil, http.StatusOK},
+		{opCreateWorkloadAccess, "POST", "/v1/admin/workloads/" + f.wl["acc"].ID + "/access",
+			api.WorkloadAccessRequest{Name: "adm", Server: "db1", Account: f.prov.Accounts[0], Profile: "deploy-web", TTLSeconds: 120}, http.StatusOK},
+		{opApproveWorkloadAccess, "POST", "/v1/admin/workloads/" + f.wl["app"].ID + "/access/" + app.ID + "/approve", api.WorkloadApproveRequest{Digest: digest}, http.StatusOK},
+		{opCreateExecProfileVersion, "POST", "/v1/admin/exec-profiles/other-prof/versions", api.ExecProfileRequest{Argv: []string{"/bin/true"}, MaxRuntime: 30}, http.StatusOK},
+		{opDeleteWorkload, "DELETE", "/v1/admin/workloads/" + f.wl["del"].ID, nil, http.StatusOK},
 		{opProvisionNodeClient, "POST", "/v1/admin/servers", provReq("new1", "sshtrust-node-new1"), http.StatusCreated},
 		{opAttachNodeClient, "POST", "/v1/admin/servers", attach, http.StatusCreated},
 		{opCreateInstallSession, "POST", sessPath(f.prov.ID), nil, http.StatusCreated},
