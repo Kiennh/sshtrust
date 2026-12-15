@@ -950,6 +950,7 @@ Nhánh lỗi và luật an toàn (theo kế hoạch):
 - Token phải qua `require_claims` của issuer đa tenant (vd GitHub `repository_owner`) trước khi tạo hồ sơ chờ; `sub` GitHub chứa `:pull_request` bị từ chối.
 - Danh tính (issuer, `sub`, claim) là dữ liệu đã xác minh; tên, mô tả, owner, lý do là lời khai không tin cậy (escape, cắt độ dài).
 - `sensitive` do CA tính (server prod, root, mẫu nhạy cảm); mục nhạy cảm chỉ nhắm `server` tường minh, bắt buộc profile cố định, ghim workflow, ghi chú giải thích, và cần `workload.sensitive_approvals` (mặc định 1) phiếu; `source_cidrs` tùy chọn (portal cảnh báo nếu thiếu). Phiếu ghi tên admin, digest; tự duyệt đánh dấu `self_approved`.
+- AI (agent) chỉ ở phía xin quyền. Duyệt, từ chối, thu hồi, xem lại đến hạn do admin làm bằng tay: route admin chỉ nhận token người + đăng nhập mới, không có đường tự duyệt, không tóm tắt hay khuyến nghị bằng AI; hết hạn xem lại thì mục đóng, không tự gia hạn.
 - Khi duyệt chỉ được thu hẹp; phiếu lưu digest nội dung đã xem; đổi nội dung thì phiếu cũ vô hiệu; `approved_digest` được tính lại lúc ký.
 - Mục không nhạy cảm không bao giờ cấp principal nhạy cảm, tính tại lúc ký (server đổi sang prod thì principal bị loại).
 - Profile lệnh bất biến theo phiên bản; sửa = phiên bản mới = duyệt lại. Node ép profile bằng `execve` không shell.

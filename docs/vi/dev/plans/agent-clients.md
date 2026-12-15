@@ -14,6 +14,21 @@ Hai loại **workload** cần SSH sang server khác để chạy lệnh, không 
 5. **Luật và profile nằm trong DB, sửa trên portal**; chỉ danh sách issuer tin cậy và các trần an toàn nằm trong YAML (không ai thêm được nguồn tin cậy từ portal).
 6. **Truy vết đầy đủ:** mọi quyết định duyệt, ai duyệt, nội dung đã duyệt (băm), và mỗi lần cấp chứng chỉ truy được về một lần chạy CI.
 
+### Vùng tin cậy: AI chỉ ở vùng yêu cầu, mọi quyết định và kiểm tra lại do admin làm bằng tay
+
+| Vùng | Ai/cái gì ở đó | AI có mặt? |
+| --- | --- | --- |
+| **Yêu cầu (không tin cậy)** | workload: runner CI, agent AI; token, `name`/`description`/`owner`/`reason` do workload khai; `SSH_ORIGINAL_COMMAND` | **Có thể có.** Agent AI là bên *xin*; coi như có thể bị prompt injection hay bị chiếm. Mọi chữ nó gửi là dữ liệu không tin cậy |
+| **Quyết định (con người)** | portal và `/v1/admin/*`: duyệt, từ chối, thu hẹp, thu hồi, tạm ngưng, xem lại đến hạn (`review_due`), tạo phiên bản profile, đọc audit | **Không.** Hoàn toàn thao tác bằng tay admin |
+| **Thực thi (xác định)** | CA (`DecideWorkload`, `approved_digest`), sshd, `sshtrust-node exec` | **Không.** Chỉ luật xác định, không mô hình nào ra quyết định |
+
+Quy tắc kéo theo (mỗi mục có test ở mục 10):
+1. **Không có đường duyệt tự động.** Không cờ cấu hình, route hay vai trò nào cho phép "tự duyệt", duyệt theo luật, duyệt bởi bot hay bởi workload khác. Bản đầu cũng không có kênh duyệt ngoài portal (đã bỏ Telegram).
+2. **Route quyết định chỉ nhận token người.** Dùng nguyên `authorizeAdmin` (`policy.CheckHumanIdentity`, thuộc `AdminGroup`, `azp` là client portal) cộng `s.fresh` (đăng nhập mới) cho `approve`/`reject`/thu hồi/tạo profile. Token service account, client credentials, token workload và token node/host đều bị 403 trên mọi route admin mới.
+3. **Không có AI trong màn hình duyệt:** không tóm tắt, không "khuyến nghị duyệt", không điền sẵn ghi chú bằng mô hình; lời khai của workload hiển thị nguyên văn như dữ liệu (escape, cắt độ dài), không bao giờ là thứ để hệ thống khác đọc rồi hành động.
+4. **Xem lại đến hạn cũng là việc của admin:** hết `review_due` hay `expires_at` thì mục quyền tự đóng, **không tự gia hạn** dù workload xin; chỉ admin duyệt lại (phiếu mới, digest mới) mới mở lại. Kiểm tra lại, thu hồi, đối chiếu audit là thao tác tay, không có tác vụ nền nào "tự kiểm" rồi mở quyền.
+5. Admin không dùng agent AI cầm token admin để bấm duyệt thay mình: CA không phân biệt được người thật với trình duyệt/công cụ do AI điều khiển sau đăng nhập, nên đây là **quy định vận hành** (ghi ở runbook), được hỗ trợ bằng đăng nhập mới bắt buộc, danh tính người duyệt ghi lại, và `sensitive_approvals: 2` khi cần.
+
 Đã bỏ so với bản trước: Telegram, hàng đợi `access_requests`/`once`/`window` riêng, client Keycloak do CA tạo cho từng agent, đăng ký khóa thiết bị và PoP thiết bị cho workload, sửa bảng `grants`. JIT được thay bằng mục quyền có hạn (`expires_at`) mà workload tự xin thêm và admin duyệt (mục 4.4).
 
 Ngoài phạm vi: gateway ghi phiên (GĐ 4 của dự án), cắt phiên đang mở, thông báo đẩy ra ngoài portal (portal hiện số mục chờ duyệt; thêm kênh sau nếu cần), `once` nghiêm ngặt (thay bằng TTL ngắn + `force-command`).
@@ -239,7 +254,8 @@ Audit mới: `workload.enroll|create|update|suspend|resume|delete|revoke_certs`,
 
 - **Không có "một lần" nghiêm ngặt.** Chứng chỉ dùng được nhiều kết nối trong TTL (≤ 15 phút). Giảm nhẹ: khóa chỉ ở bộ nhớ job, `force-command`, `source-address`, thu hồi qua KRL. Chặt hơn cần gateway.
 - **Runner IP động** (runner do GitHub/GitLab cung cấp) không đặt được `source_cidrs`; vẫn được mục nhạy cảm (O3) nhưng chứng chỉ không bị khóa theo IP, chỉ còn `force-command`, TTL ngắn, ghim workflow và thu hồi. Nên dùng runner tự dựng hoặc IP ra cố định cho prod khi có thể.
-- **Agent AI bị chiếm quyền (prompt injection)** chỉ làm được trong mục quyền đã duyệt; nó có thể *xin thêm* quyền với `reason` thuyết phục, nhưng hồ sơ `pending` không cấp gì, lý do hiển thị như dữ liệu không tin cậy, và mục nhạy cảm cần ghi chú giải thích và được ghi danh tính người duyệt (2 admin nếu tổ chức đặt `sensitive_approvals: 2`).
+- **Agent AI bị chiếm quyền (prompt injection)** chỉ làm được trong mục quyền đã duyệt; nó có thể *xin thêm* quyền với `reason` thuyết phục, nhưng AI chỉ nằm ở vùng yêu cầu (mục 1): hồ sơ `pending` không cấp gì, lý do hiển thị như dữ liệu không tin cậy, và duyệt, kiểm tra lại là thao tác tay của admin, không có đường tự duyệt; mục nhạy cảm cần ghi chú giải thích và được ghi danh tính người duyệt (2 admin nếu tổ chức đặt `sensitive_approvals: 2`).
+- **Không chặn kỹ thuật được admin dùng AI ở máy mình** (dán nội dung vào công cụ AI, hoặc để công cụ AI điều khiển trình duyệt đã đăng nhập). CA chỉ ép được: token người, đăng nhập mới, ghi rõ ai duyệt. Phần còn lại là quy định vận hành.
 - **Mệt mỏi duyệt:** nhiều mục chờ có thể khiến admin bấm nhanh. Giảm nhẹ: thu hẹp-chỉ, digest buộc xem đúng nội dung, trần `max_pending`, `review_due`.
 - Rate limit theo replica; đua giữa ký và thu hồi được đóng bằng kiểm lại sau `RecordCert` (mục 5.2.6).
 - Kênh thông báo: chỉ portal; không có đẩy ra ngoài ở bản này.
@@ -263,6 +279,7 @@ Nguyên tắc: hai agent ghi mã không chạy song song trên cùng thư mục;
 
 - **Token/issuer:** sai `iss`/`aud`, hết hạn, `nbf` tương lai, `iat` quá cũ, `alg=none`, nhầm HS/RS, thiếu `sub`, issuer lạ, xoay JWKS; token GitHub của repo ngoài tổ chức bị `require_claims` chặn **trước** khi tạo hồ sơ chờ; `sub` `:pull_request` bị từ chối ở đăng ký, duyệt và ký.
 - **Đăng ký:** trùng `(issuer, sub)`; vượt `max_pending`; client gửi `sensitive:false` cho server prod vẫn bị tính nhạy cảm; lời khai chứa markdown/HTML/bidi/điều khiển/quá dài; `owner` không tồn tại.
+- **Không AI trong đường quyết định:** mọi route admin workload mới trả 403 với token service account/client credentials, token workload, node, host; không có đường để workload gọi `approve`/`reject`; không có cờ cấu hình auto-approve (test quét cấu hình và route); mục hết `review_due`/`expires_at` không tự mở lại khi workload gọi `enroll` lại; hiển thị lời khai chỉ qua escape, không có bước tóm tắt/khuyến nghị.
 - **Duyệt:** tự duyệt (người tạo/owner/người yêu cầu); cùng admin bấm hai lần; hai admin đồng thời; đủ phiếu nhưng digest khác (admin A duyệt bản cũ, nội dung đổi); thu hẹp được, mở rộng bị từ chối; reject chặn; duyệt sau `pending_ttl`; mục nhạy cảm với `sensitive_approvals=1` (mặc định) cần ghi chú ≥ 10 ký tự và phiếu ghi đúng admin; tự duyệt đánh dấu `self_approved`; với `sensitive_approvals=2` thì tự duyệt không được tính và hai phiếu phải khác admin.
 - **Chính sách:** mục không nhạy cảm + server đổi sang prod → principal bị loại; tag mở rộng sang prod; mục nhạy cảm dùng tag/group bị từ chối; không profile ở prod/root; mục nhạy cảm không `source_cidrs` vẫn cấp được (chứng chỉ không có `source-address`); `approved_digest` bị sửa tay trong DB → từ chối; `review_due` và `expires_at` qua hạn; TTL = min các trần.
 - **Profile/lệnh:** profile bất biến; mục ghim `profile_version`; node chỉ nhận profile của server mình; `exec` từ chối ký tự lạ, thừa/thiếu tham số, regex/enum sai, không qua shell, vượt `max_runtime`.
